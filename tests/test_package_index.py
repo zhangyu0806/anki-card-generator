@@ -168,6 +168,21 @@ class PackageIndexTests(unittest.TestCase):
         self.assertEqual(matched, {0, 1, 2, 3})
         self.assertEqual({c.anki_identity[1] for c in restored}, occupied)
 
+    def test_concept_may_match_both_sides_of_a_previous_question_but_never_update_its_answer(self):
+        table = self.path.with_suffix(".tsv")
+        table.write_text("📖 光合作用\t光合作用是植物制造有机物的过程", encoding="utf-8")
+        other = self.path.with_name("同题.tsv")
+        other.write_text("📖 光合作用\t其他", encoding="utf-8")
+        for answer in ["制造有机物", "利用光能"]:
+            updates = AnswerUpdates()
+            text = f"光合作用是植物{answer}的过程。"
+            cards, _ = generate_batch([(other, other.name)], self.types, text=text, answer_updates=updates)
+            concept = next(i for i, c in enumerate(cards) if c.card_type == "concept")
+            matched = reuse_previous_ids(cards, [(table, table.name)], self.types, answer_updates=updates)
+            self.assertEqual(matched, {concept} if answer == "制造有机物" else set())
+            self.assertFalse(updates.revised)
+            self.assertEqual(updates.ambiguous, {0})
+
     def test_bad_or_missing_index_never_falls_back_to_guessing_or_opens_the_database(self):
         notes, _ = generate_batch([], self.types, text=self.text)
         with ZipFile(self.path) as package:

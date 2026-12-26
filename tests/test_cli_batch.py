@@ -303,6 +303,27 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertNotIn("本次未写入文件", log)
 
+    def test_reordering_a_concept_and_its_table_copy_creates_no_extra_notes_or_changes(self):
+        book, table = self.root / "书.txt", self.root / "表.tsv"
+        sentence = "光合作用是植物制造有机物的过程"
+        book.write_text(sentence + "。", encoding="utf-8")
+        table.write_text("📖 光合作用\t" + sentence, encoding="utf-8")
+        for i, (a, b) in enumerate([(book, table), (table, book)]):
+            with patch("core.anki_exporter.time", return_value=1750000000):
+                before = self.export_notes(f"old{i}", a, b, "--bidirectional")
+            [package] = self.output.glob("*.apkg")
+            self.assertEqual(len(before), 3)
+            for j, ref in enumerate([("--previous-file", a, "--previous-file", b), ("--previous-file", package)]):
+                opts = (b, a, "--bidirectional", *ref)
+                after = self.export_notes(f"new{i}{j}", *opts)
+                self.assertEqual({q: v[:2] for q, v in before.items()}, {q: v[:2] for q, v in after.items()})
+                self.assertIn(b.name, after["📖 光合作用"][2])
+                self.output = self.root / f"delta{i}{j}"
+                status, log = self.run_cli(*opts, "--changes-only")
+                self.assertEqual(status, 0, log)
+                self.assertIn("本次未写入文件", log)
+                self.assertFalse(self.output.exists())
+
     def test_limit_and_changes_only_agree_when_two_questions_share_the_legacy_first_option(self):
         old, new = self.root / "old.txt", self.root / "new.txt"
         old.write_text("问：另一题？答：旧值", encoding="utf-8")

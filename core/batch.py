@@ -91,7 +91,8 @@ class AnswerUpdates:
         self.ambiguous = set()
 
     def prepare(self, cards, indices):
-        self.questions.update((i, c.front) for i, c in zip(indices, cards) if c.card_type == "qa")
+        # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
+        self.questions.update((i, c.front) for i, c in zip(indices, cards) if c.card_type != "cloze")
         self.current = Counter(self.questions.values())
         self.revised.clear()
         self.ambiguous.clear()
@@ -205,7 +206,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 row["duplicate_notes"] += 1
                 continue
             seen.add(card.note_key)
-            if answer_updates is not None and card.card_type == "qa":
+            if answer_updates is not None and card.card_type != "cloze":
                 answer_updates.questions[len(cards)] = card.front
             card.source_index = index
             if not is_pdf:
@@ -363,7 +364,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
 
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
                        answer_updates=None, previous_pages=""):
-    """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
+    """先按 Anki 模型、题面和答案匹配。显式开启时，允许两版中均唯一的问答题修订答案。"""
     index = load_previous_index(previous_documents, card_types, bidirectional, max_text_chars=max_text_chars,
                                 previous_pages=previous_pages)
     matched = reuse_package_ids(cards, index, bidirectional, answer_updates)

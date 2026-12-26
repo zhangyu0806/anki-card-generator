@@ -48,6 +48,11 @@ def _read_index(path):
         raise ValueError("无法解析旧卡包索引，请重新选择文件。") from error
 
 
+def _note_key(kind, sides):
+    # 两列表格把教材概念卡读成问答卡。它们使用同一个 Anki 模型，正反面完全相同时只算一条。
+    return ("cloze" if kind == "cloze" else "basic", sides)
+
+
 class NoteIndex:
     """用同一种规则核对旧材料和旧卡包。只有旧材料能提供原始答案。"""
 
@@ -61,14 +66,14 @@ class NoteIndex:
 
     def add(self, guid, kind, sides, prompt, original=None):
         self.guids.add(guid)
-        self.by_note[kind, sides] = guid
+        self.by_note[_note_key(kind, sides)] = guid
         if kind == "qa":
             self.by_question[prompt] = None if prompt in self.by_question else guid
             if original is not None:
                 self.originals[guid] = original
 
     def exact(self, card):
-        return self.by_note.get((card.card_type, fingerprint(card.note_key)))
+        return self.by_note.get(_note_key(card.card_type, fingerprint(card.note_key)))
 
     def wait_for_newer_timestamp(self):
         # 同秒导出的新包需要更新来源或手工修订时，Anki 会忽略时间相同的字段。
@@ -94,7 +99,7 @@ class PackageIndex(NoteIndex):
             guid, kind, sides, prompt = row
             if (kind not in ("qa", "concept", "cloze") or not _DIGEST.fullmatch(sides)
                     or not re.fullmatch(r"[!-~]{1,10}", guid) or guid in self.guids
-                    or (kind, sides) in self.by_note
+                    or _note_key(kind, sides) in self.by_note
                     or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
                 raise ValueError(invalid)
             self.add(guid, kind, sides, prompt)
