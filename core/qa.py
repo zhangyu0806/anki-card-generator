@@ -32,11 +32,16 @@ _VERDICT = r"正确|错误|[对错√✓×✗]"
 _MARK = re.compile(r"[（(]\s*(" + _VERDICT + r"|对\s*[/／]\s*错|正确\s*[/／]\s*错误)?\s*[)）]\s*[。.]*$")
 _EMBEDDED_VERDICT = re.compile(r"[（(]\s*(?:" + _VERDICT + r")\s*[)）]")
 _KEY = re.compile(r"(" + _VERDICT + r")(?=$|[\s。.!！,，、;；（(])")
-# 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
-TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
+# 术语可含技术词常用符号和一组配对的别名。括号里的年份、单个选项字母不算别名。
+_ALIAS = (r"[ \t]*(?!(?:\d+年?|正确|错误|第[一二三四五六七八九十\d]+题)[ \t]*[)）])"
+          r"\w[\w .+#/&，、,-]{0,62}[\w+#][ \t]*")
+_TERM_ALIAS = rf"[ \t]*(?:（{_ALIAS}）|\({_ALIAS}\))"
+TERM = rf"(\w[\w .+#/-]{{0,38}}?[\w+#](?:{_TERM_ALIAS})?)"
 SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
-_FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|包括|分为)")
+# 别名后也可能有「并不」「不再」等否定词，判断时保留紧随其后的修饰语。
+_FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?(?:" + _TERM_ALIAS
+                             + r"[\w \t]{0,12}?)?)(是|包括|分为)")
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
 _ACTION_VERB = r"(?:计算|解决|降低|减少|提高|提升|实现|提取|获取|吸收|生成|识别|更新|预测|优化|控制|判断|保护)"
 _PROCESS = (
@@ -136,6 +141,8 @@ def ambiguous_statement(text):
     if not match:
         return False
     if _NEGATION.search(match[1].rstrip()):
+        return True
+    if re.fullmatch(r"(?:指)?(?:什么|哪些|哪几类|哪几种)呢?[。.]?", text[match.end():].strip()):
         return True
     if match[2] == "是" and text[match.end():].lstrip().startswith(("否", "不是")):
         # 「通过…判断是否…」针对判断依据提问，原句没有断言结果。

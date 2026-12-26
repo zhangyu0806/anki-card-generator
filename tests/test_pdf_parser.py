@@ -103,6 +103,11 @@ class ParserTests(unittest.TestCase):
             ("Faster R-CNN", "包括区域提议网络和Fast R-CNN两个部分", "Faster R-CNN包括哪些？"),
             ("C++", " 是支持多种编程范式的语言", "什么是C++？"),
             ("H.264", " 是视频压缩编码标准", "什么是H.264？"),
+            ("卷积神经网络（CNN）", "是一种前馈神经网络", "什么是卷积神经网络（CNN）？"),
+            ("自然语言处理（Natural Language Processing，NLP）", "是研究计算机处理人类语言的技术",
+             "什么是自然语言处理（Natural Language Processing，NLP）？"),
+            ("处理器 ( CPU )", " 是执行程序指令的硬件", "什么是处理器 ( CPU )？"),
+            ("计算机（Computer）", "包括硬件和软件两部分", "计算机（Computer）包括哪些？"),
         ]:
             with self.subTest(term=term):
                 parser = PDFParser("")
@@ -112,6 +117,22 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(qa.front, expected)
                 self.assertEqual(cloze.plain_sides()[1], term + predicate)
                 self.assertEqual(concept.front, "📖 " + term)
+                if predicate.strip().startswith("是") and not predicate.startswith("是指"):
+                    self.assertEqual(cloze.plain_sides()[0], "［…］" + predicate)
+
+    def test_aliases_keep_the_method_and_skip_negatives_years_and_option_labels(self):
+        parser = PDFParser("")
+        parser.parse_pages(["ResNet（残差网络）通过引入残差连接解决梯度消失问题。\n"
+                            "定义：机器学习（ML）并不是某一个具体算法。\n硬件（CPU）不包括网络设备。\n"
+                            "机器学习（ML）是指什么\n卷积网络（CNN）是否需要训练样本\n"
+                            "数字（2026）是年份示例。\n选项（A）是一个错误选项。\n"
+                            "数学题（第二题）是这次的练习。\nHTTP (协议）是一种传输协议。\n"
+                            "判断：处理器（CPU）是硬件。（对）"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points])
+        self.assertEqual([c.front for c in cards], [
+            "ResNet（残差网络）如何解决梯度消失问题？", "ResNet（残差网络）通过{{c1::引入残差连接}}解决梯度消失问题",
+            "📖 ResNet（残差网络）的工作原理", "判断正误：处理器（CPU）是硬件"])
+        self.assertEqual([e["line"] for e in parser.issues], [2, 3, 4, 5])
 
     def test_multiple_inline_questions_have_separate_sides_and_keep_physical_line_numbers(self):
         parser = PDFParser("")
