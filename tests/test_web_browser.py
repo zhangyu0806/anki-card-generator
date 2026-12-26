@@ -224,6 +224,48 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statNotes").inner_text(), "2")
         self.assertNotIn("本地修订", page.locator("#preview").inner_text())
 
+    def test_previous_changes_survive_source_undo_or_failure_but_never_transfer_to_new_text(self):
+        page = self.page
+        source = "问：最初题目？答：最初答案"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(source)
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("上一版修订")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        previous = page.locator("a.download-btn").get_attribute("href")
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(source + "。")
+        self.assertTrue(page.locator("#materialChange").is_visible())
+        page.locator("#sourceText").fill(source)
+        self.assertTrue(page.locator("#materialChange").is_hidden())
+        self.assertIn("保留编辑", page.locator("#generateBtn").inner_text())
+        page.locator("#sourceText").fill("问：缺少答案")
+        page.locator("#generateBtn").click()
+        page.locator("#error").wait_for()
+        self.assertIn("更改前", page.locator(".result-title").inner_text())
+        self.assertEqual(page.locator("a.download-btn").get_attribute("href"), previous)
+        page.locator("#restoreMaterials").click()
+        self.assertEqual(page.locator("#sourceText").input_value(), source)
+        page.locator("#openEditor").click()
+        page.locator("#editor").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "上一版修订")
+        page.locator("#cancelEdit").click()
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：新题目？答：新答案")
+        self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
+        page.locator("#generateBtn").click()
+        page.locator(".preview-card-front").filter(has_text="新题目").wait_for()
+        self.assertTrue(page.locator("#materialChange").is_hidden())
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "new.json"
+        download.value.save_as(str(path))
+        [record] = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(record["back"], "新答案")
+
     def test_short_screen_keeps_navigation_and_save_visible_while_scrolling(self):
         page = self.page
         with page.expect_file_chooser() as chooser:

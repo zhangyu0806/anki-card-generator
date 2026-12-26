@@ -91,6 +91,15 @@
         .paste-area summary { color: #4338ca; font-weight: 500; cursor: pointer; }
         .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
         .paste-area small { color: #475569; line-height: 1.6; }
+        #materialChange {
+            margin: 0 0 20px;
+            padding: 14px;
+            border-radius: 10px;
+            background: #fffbeb;
+            color: #92400e;
+            line-height: 1.6;
+        }
+        #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
         
         #fileInput {
             display: none;
@@ -577,6 +586,13 @@
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
             </details>
+            <div id="materialChange" hidden>
+                <p role="status">材料已更改。下方仍是上次的下载和编辑，可先在编辑器下载草稿。新材料生成成功后会替换上次结果。</p>
+                <div class="file-row">
+                    <button type="button" class="editor-button" id="restoreMaterials">恢复上次材料</button>
+                    <button type="button" class="file-remove" id="discardResult">放弃上次结果</button>
+                </div>
+            </div>
             
             <div class="options">
                 <div class="option-group">
@@ -788,21 +804,25 @@
         
         let selectedFiles = [];
         let pendingUpload = null;
+        let lastTitle = '';
         const editor = createNoteEditor(showResult);
         const preview = createQuestionPreview(editor.openAt);
 
-        function clearResult() {
+        function materialsChanged() {
             pendingUpload?.abort();
             pendingUpload = null;
-            editor.reset();
+            if (!editor.hasEdits()) {
+                editor.reset();
+                lastTitle = '';
+            }
             updateAction();
             progress.classList.remove('show');
-            result.classList.remove('show');
+            result.classList.toggle('show', !!lastTitle);
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
 
         sourceText.addEventListener('input', () => {
-            clearResult();
+            materialsChanged();
             const length = sourceText.value.trim().length;
             document.getElementById('pasteSummary').textContent = length
                 ? `已添加文本 · ${length} 字符` : '粘贴文本制卡';
@@ -811,6 +831,17 @@
             sourceText.value = '';
             sourceText.dispatchEvent(new Event('input'));
             sourceText.focus();
+        };
+        document.getElementById('restoreMaterials').onclick = () => {
+            const {files, text} = editor.materials();
+            sourceText.value = text;
+            sourceText.dispatchEvent(new Event('input'));
+            selectFiles(files);
+            pasteArea.open = false;
+        };
+        document.getElementById('discardResult').onclick = () => {
+            editor.reset();
+            materialsChanged();
         };
         
         // 上传区域点击
@@ -853,7 +884,7 @@
             const bytes = files.reduce((sum, file) => sum + file.size, 0);
             if (bytes >= 50 * 1024 * 1024) return showError('这批文件太大，请分批上传，每批小于 50 MB。');
             selectedFiles = files;
-            clearResult();
+            materialsChanged();
             error.classList.remove('show');
             const list = document.getElementById('fileList');
             list.replaceChildren();
@@ -894,8 +925,16 @@
             updateAction();
         }
         function updateAction() {
+            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, sourceText.value.trimEnd());
+            document.getElementById('materialChange').hidden = !changed;
+            if (lastTitle) {
+                result.querySelector('.result-title').textContent = changed
+                    ? '上次的结果（使用更改前的材料）' : lastTitle;
+            }
             if (!editor.hasEdits()) {
                 generateBtn.textContent = '🚀 生成学习卡片';
+            } else if (changed) {
+                generateBtn.textContent = '按新材料生成（重置编辑）';
             } else {
                 generateBtn.textContent = editor.matchesSelection(cardTypes().join(','), cardLimit.value)
                     ? '保留编辑并更新下载' : '按新题型或上限重新生成（重置编辑）';
@@ -975,7 +1014,10 @@
                 if (controller.signal.aborted) return;
                 progress.classList.remove('show');
                 result.classList.toggle('show', hadResult);
-                if (hadResult) result.querySelector('.result-title').textContent = '上次生成的结果（本次未更新）';
+                if (hadResult) {
+                    lastTitle = '上次生成的结果（本次未更新）';
+                    updateAction();
+                }
                 showError(err.message);
                 generateBtn.disabled = false;
             } finally {
@@ -986,7 +1028,7 @@
         
         function showResult(data, edited = false) {
             progress.classList.remove('show');
-            result.querySelector('.result-title').textContent = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
+            lastTitle = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
             
             // 更新统计
             const textOnly = !data.stats.total_pages && data.stats.text_lines;
@@ -1051,7 +1093,7 @@
             
             result.classList.add('show');
             updateAction();
-            generateBtn.disabled = false;
+            generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
         function showError(message) {

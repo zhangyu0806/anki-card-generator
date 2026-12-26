@@ -14,10 +14,12 @@ function createNoteEditor(showResult) {
     const tryNote = byId('tryNote');
     let reviewPosition = 0;
     let source, modified, notes, saved, draft, index;
+    let edited = false;
 
     function reset() {
         source = modified = null;
         notes = saved = draft = null;
+        edited = false;
         front.value = back.value = '';
         index = 0;
         dialog.close();
@@ -25,6 +27,18 @@ function createNoteEditor(showResult) {
 
     function matchesSelection(types, limit) {
         return source && source.get('card_types') === types && source.get('card_limit') === limit;
+    }
+
+    function materials() {
+        return {files: source.getAll('file'), text: source.get('text') || ''};
+    }
+
+    function matchesMaterials(files, text) {
+        if (!source) return false;
+        const previous = materials();
+        // 只信任原文件对象及其顺序，文件名相同也可能是另一份 PDF。
+        return previous.text === text && previous.files.length === files.length
+            && previous.files.every((file, i) => file === files[i]);
     }
 
     function changes(items) {
@@ -42,8 +56,8 @@ function createNoteEditor(showResult) {
     }
 
     function prepare(body) {
-        // 换文件或改原文时页面会 reset。题型和上限决定笔记顺序，必须与原来的相同。
-        if (!saved || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
+        if (!saved || !matchesMaterials(body.getAll('file'), body.get('text') || '')
+            || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
         appendEdits(body, saved);
         return true;
     }
@@ -57,7 +71,7 @@ function createNoteEditor(showResult) {
     }
 
     function hasEdits() {
-        return saved && Object.keys(changes(saved)).length > 0;
+        return edited;
     }
 
     async function send(path, body) {
@@ -290,6 +304,7 @@ function createNoteEditor(showResult) {
             const data = await send('/upload', body);
             modified = data.modified ?? modified;
             saved = draft;
+            edited = Object.keys(changes(saved)).length > 0;
             dialog.close();
             showResult(data, true);
             byId('downloadButtons').scrollIntoView({block: 'center'});
@@ -300,5 +315,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, openAt, prepare, accept, matchesSelection, hasEdits};
+    return {reset, openAt, prepare, accept, matchesSelection, matchesMaterials, materials, hasEdits};
 }
