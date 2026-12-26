@@ -54,6 +54,34 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual(rows[0][1][1], "")
         self.assertEqual(card.back, "甲与乙")
 
+    def test_marked_text_is_not_wrapped_or_used_in_reverse_questions(self):
+        text = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
+        generator = AnkiCardGenerator()
+        self.assertEqual(generator.generate_from_text(text, ["qa", "concept"]), [])
+        [card] = generator.generate_from_text(text, ["qa", "cloze", "concept"])
+        self.assertEqual((card.front, card.back), (text, "元素包括甲、乙和丙"))
+        exporter = AnkiExporter(bidirectional=True)
+        exporter.add_cards([card, card])
+        exporter.add_cards([card])
+        rows = self.read_package(exporter.export(str(self.folder / "numbered.apkg")))
+        self.assertEqual(exporter.get_stats()["note_count"], 1)
+        self.assertEqual([row[3] for row in rows], [1, 2])
+        self.assertEqual(rows[0][1][:2], [text, ""])
+
+    def test_duplicate_notes_are_removed_from_every_download(self):
+        qa = AnkiCard("问", "答", "qa", [], "")
+        cloze = AnkiCard("{{c1::甲}}与{{c2::乙}}", "补充", "cloze", [], "")
+        stats = {}
+        paths = export_cards([qa, cloze] * 2, output_format="all", bidirectional=True,
+                             output_dir=str(self.folder), anki_stats=stats)
+        self.assertEqual((stats["note_count"], stats["card_count"]), (2, 4))
+        self.assertEqual(len(self.read_package(paths["apkg"])), 4)
+        records = json.loads(Path(paths["flashcards"]).read_text(encoding="utf-8"))
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[-1]["back"], "甲与乙\n补充")
+        with open(paths["quizlet"], encoding="utf-8-sig", newline="") as csv_file:
+            self.assertEqual(list(csv.reader(csv_file))[1:], [["问", "答"], ["［…］与［…］", "甲与乙\n补充"]])
+
     def test_reverse_template_only_applies_to_basic_notes(self):
         cards = [AnkiCard("问", "答", "qa", [], ""), AnkiCard("词", "释义", "concept", [], ""),
                  AnkiCard("{{c1::甲}}", "甲", "cloze", [], "")]
@@ -78,5 +106,7 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual(data[0]["front"], card.front)
 
     def test_invalid_cloze_is_not_silently_dropped(self):
-        with self.assertRaisesRegex(ValueError, "填空"):
-            AnkiExporter().add_cards([AnkiCard("没有标记", "答案", "cloze", [], "")])
+        for front in ("没有标记", "{{c1::}}", "{{c0::甲}}", "{{c501::甲}}",
+                      "{{c1::甲}}与{{c2::乙", "{{c1::{{c2::乙}}}}"):
+            with self.subTest(front=front), self.assertRaisesRegex(ValueError, "填空"):
+                AnkiExporter().add_cards([AnkiCard(front, "答案", "cloze", [], "")])

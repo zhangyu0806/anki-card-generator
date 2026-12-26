@@ -11,6 +11,8 @@ from typing import List, Dict, Literal
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
+from .cloze import CLOZE_START, cloze_numbers, mask_cloze, reveal_cloze
+
 
 @dataclass
 class AnkiCard:
@@ -20,6 +22,30 @@ class AnkiCard:
     card_type: str  # 类型: qa(问答), cloze(填空), concept(概念)
     tags: List[str]  # 标签
     source: str  # 来源页/章节
+
+    @property
+    def note_key(self):
+        return self.front, self.back
+
+    def plain_sides(self):
+        """不支持 Anki 模板的预览与导出使用纯文本正反面。"""
+        if self.card_type != "cloze":
+            return self.front, self.back
+        answer = reveal_cloze(self.front)
+        if self.back and self.back != answer:
+            answer += "\n" + self.back
+        return mask_cloze(self.front), answer
+
+
+def unique_cards(cards: List[AnkiCard]) -> List[AnkiCard]:
+    """相同题面和答案只保留首次出现的来源。"""
+    seen = set()
+    unique = []
+    for card in cards:
+        if card.note_key not in seen:
+            unique.append(card)
+            seen.add(card.note_key)
+    return unique
 
 
 class CardGenerator(ABC):
@@ -152,7 +178,7 @@ class ClozeCardGenerator(CardGenerator):
         
         # Anki填空格式: {{c1::答案}}
         cloze_text = self._create_cloze(text)
-        if cloze_text and cloze_text != text:
+        if cloze_text and cloze_text != text and cloze_numbers(cloze_text):
             cards.append(AnkiCard(
                 front=cloze_text,
                 back=text,
@@ -271,6 +297,20 @@ class AnkiCardGenerator:
             "cloze": ClozeCardGenerator(),
             "concept": ConceptCardGenerator()
         }
+
+    def _generate(self, text, context, metadata, card_types):
+        # 已标注的原句只对应一条填空笔记。再次按定义等规则处理会嵌套挖空，
+        # 还会把含答案的标记放到反向问答卡的正面。
+        if CLOZE_START.search(text):
+            if "cloze" in card_types and cloze_numbers(text):
+                return [AnkiCard(text, reveal_cloze(text), "cloze", **metadata)]
+            return []
+
+        cards = []
+        for kind in card_types:
+            if kind in self.generators:
+                cards.extend(self.generators[kind].generate(text, context, metadata))
+        return cards
     
     def generate_from_keypoints(
         self,
@@ -291,21 +331,9 @@ class AnkiCardGenerator:
                 "source": f"第{kp.get('page', '')}页"
             }
             
-            for card_type in card_types:
-                if card_type in self.generators:
-                    cards = self.generators[card_type].generate(text, context, metadata)
-                    all_cards.extend(cards)
-        
-        # 去重
-        seen = set()
-        unique_cards = []
-        for card in all_cards:
-            key = (card.front, card.back)
-            if key not in seen:
-                seen.add(key)
-                unique_cards.append(card)
-        
-        return unique_cards
+            all_cards.extend(self._generate(text, context, metadata, card_types))
+
+        return unique_cards(all_cards)
     
     def generate_from_text(
         self,
@@ -321,13 +349,7 @@ class AnkiCardGenerator:
             "source": "手动输入"
         }
         
-        all_cards = []
-        for card_type in card_types:
-            if card_type in self.generators:
-                cards = self.generators[card_type].generate(text, "", metadata)
-                all_cards.extend(cards)
-        
-        return all_cards
+        return unique_cards(self._generate(text, "", metadata, card_types))
     
     def export_to_dict(self, cards: List[AnkiCard]) -> List[Dict]:
         """导出为字典格式"""

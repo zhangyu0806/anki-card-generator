@@ -10,6 +10,8 @@ from typing import List, Dict, Tuple
 from dataclasses import dataclass
 import pdfplumber
 
+from .cloze import CLOZE_START, cloze_numbers
+
 
 @dataclass
 class Section:
@@ -81,7 +83,7 @@ class PDFParser:
             
             for line in lines:
                 line = line.strip()
-                if not line:
+                if not line or CLOZE_START.search(line):
                     continue
                 
                 # 检测章标题
@@ -124,6 +126,11 @@ class PDFParser:
             
             for sent in sentences:
                 sent = sent.strip()
+                # 明确标注的填空无需满足中文关键词或最短句长。
+                if CLOZE_START.search(sent):
+                    if cloze_numbers(sent):
+                        self.key_points.append(KeyPoint(sent, sent, i, section_name))
+                    continue
                 if len(sent) < 8 or len(sent) > 300:
                     continue
                 # 过滤纯数字、页码等噪音
@@ -181,7 +188,9 @@ class PDFParser:
         for i, page in enumerate(pdf.pages, 1):
             text = page.extract_text() or ""
             # 按句号、分号、换行分割
-            sentences = re.split(r'[。；\n]', text)
+            # 填空已按完整句子处理，不能再按分号拆成重复的半句。
+            sentences = (part for line in re.split(r'[。\n]', text)
+                         if not CLOZE_START.search(line) for part in line.split('；'))
             section_name = self._find_section_for_page(i)
             
             for sent in sentences:

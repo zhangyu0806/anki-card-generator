@@ -717,7 +717,7 @@
                 const preview = document.getElementById('preview');
                 const title = document.createElement('div');
                 title.className = 'preview-title';
-                title.textContent = `笔记预览（前${data.preview.length}条）`;
+                title.textContent = `题面预览（前 ${data.preview.length} 条笔记）`;
                 preview.replaceChildren(title);
                 const previewCards = document.createElement('div');
                 previewCards.className = 'preview-cards';
@@ -726,11 +726,9 @@
                     const cardDiv = document.createElement('div');
                     cardDiv.className = 'preview-card';
                     const kind = { qa: '问答', concept: '概念', cloze: '填空' }[card.type];
-                    const label = card.bidirectional ? kind + ' · 双向' : kind;
-                    const front = card.type === 'cloze'
-                        ? card.front.replace(/\{\{c\d+::.*?(?:\}\}|$)/gs, '［…］')
-                        : card.front;
-                    for (const [name, text] of [['type', label], ['front', front], ['back', card.back]]) {
+                    let label = card.bidirectional ? kind + ' · 双向' : kind;
+                    if (data.files.apkg) label += ` · ${card.card_count} 张卡`;
+                    for (const [name, text] of [['type', label], ['front', card.front]]) {
                         const el = document.createElement(name === 'type' ? 'span' : 'div');
                         el.className = 'preview-card-' + name;
                         el.textContent = text;

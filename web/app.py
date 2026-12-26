@@ -19,6 +19,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import PDFParser, AnkiCardGenerator, export_cards
+from core.cloze import cloze_numbers, mask_cloze
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -31,6 +32,19 @@ ALLOWED_EXTENSIONS = {'pdf'}
 def allowed_file(filename):
     """检查文件类型"""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def preview_note(card, bidirectional):
+    """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
+    cloze = card.card_type == 'cloze'
+    reverse = bidirectional and not cloze
+    front = mask_cloze(card.front) if cloze else card.front
+    return {
+        'front': front[:100],
+        'type': card.card_type,
+        'bidirectional': reverse,
+        'card_count': len(cloze_numbers(card.front)) if cloze else (2 if reverse else 1),
+    }
 
 
 @app.route('/')
@@ -106,20 +120,12 @@ def upload():
             'total_pages': parse_result['total_pages'],
             'sections': parse_result['sections'],
             'key_points': parse_result['key_points'],
-            'notes_generated': len(cards),
+            'notes_generated': anki_stats.get('note_count', len(cards)),
             'cards_generated': anki_stats.get('card_count', len(cards)),
         },
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[
-            {
-                'front': card.front[:100],
-                'back': card.back[:100],
-                'type': card.card_type,
-                'bidirectional': bidirectional and card.card_type != 'cloze',
-            }
-            for card in cards[:5]
-        ],
+        preview=[preview_note(card, bidirectional) for card in cards[:5]],
     )
 
 

@@ -80,6 +80,32 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["cards_generated"], 3)
                 self.assertFalse(any(note["bidirectional"] for note in result["preview"]))
 
+    def test_numbered_clozes_are_single_notes_with_masked_previews(self):
+        marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
+        long_answer = "不可提前显示" * 25
+        text = "\n".join(["行星的优点是适合反复观测", marked, marked,
+                          "{{c1::春}}与{{c3::秋}}", "起点{{c1::" + long_answer + "}}终点"])
+        with patch("pdfplumber.page.Page.extract_text", return_value=text):
+            result = self.upload(card_types="qa,cloze", format="all", bidirectional="on").get_json()
+            limited = self.upload(card_types="qa,cloze", card_limit="3", bidirectional="on").get_json()
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (5, 8))
+        self.assertEqual((limited["stats"]["notes_generated"], limited["stats"]["cards_generated"]), (3, 5))
+        self.check_deck(result, "学习卡片")
+        self.check_deck(limited, "学习卡片")
+        preview = result["preview"]
+        self.assertEqual([item["card_count"] for item in preview], [2, 1, 2, 2, 1])
+        self.assertEqual(preview[2]["front"], "元素包括［…］、［…］和［…］")
+        self.assertEqual(preview[-1]["front"], "起点［…］终点")
+        for secret in ("{{c", "甲", "乙", "丙", "提示", "不可提前显示"):
+            self.assertNotIn(secret, str(preview))
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual(len(records), 5)
+        self.assertEqual(records[2]["front"], preview[2]["front"])
+        self.assertEqual(records[2]["back"], "元素包括甲、乙和丙")
+        csv_data = self.download(result, "quizlet").decode("utf-8-sig")
+        self.assertEqual(list(csv.reader(io.StringIO(csv_data)))[1:],
+                         [[item["front"], item["back"]] for item in records])
+
     def test_bad_uploads_return_actionable_errors_without_leaving_files(self):
         for opts in ({"card_types": ""}, {"card_limit": "-1"}, {"card_limit": "x"},
                      {"format": "unknown"}):

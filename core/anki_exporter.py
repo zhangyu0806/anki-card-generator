@@ -5,14 +5,14 @@ Anki导出器
 生成Anki .apkg文件
 """
 
-import re
 from datetime import datetime
 from html import escape
 from typing import List, Dict, Optional
 
 import genanki
 
-from .card_generator import AnkiCard
+from .card_generator import AnkiCard, unique_cards
+from .cloze import cloze_numbers, reveal_cloze
 
 
 # Anki模型ID (固定值，保证每次导入不会创建重复模型)
@@ -121,18 +121,22 @@ class AnkiExporter:
         self.model = AnkiModel.get_basic_model(bidirectional)
         self.cloze_model = AnkiModel.get_cloze_model()
         self.deck = genanki.Deck(DECK_ID, deck_name)
+        self._seen = set()
         
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
         for card in cards:
+            if card.note_key in self._seen:
+                continue
             model = self.cloze_model if card.card_type == "cloze" else self.model
             fields = [card.front, card.back, ", ".join(card.tags), card.source]
             # 保留旧问答笔记的 GUID。不同模型不能用同一 GUID 覆盖已导入的笔记。
             identity = fields if model.model_id == MODEL_ID else [str(model.model_id), *fields]
             if card.card_type == "cloze":
                 # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
-                revealed = re.sub(r"{{c[1-9]\d*::([^{}]+?)}}", r"\1", card.front)
-                if revealed == card.back:
+                if not cloze_numbers(card.front):
+                    raise ValueError("填空卡正面需要有效的填空标记，例如 {{c1::答案}}")
+                if reveal_cloze(card.front) == card.back:
                     fields[1] = ""
             note = genanki.Note(
                 model=model,
@@ -140,9 +144,8 @@ class AnkiExporter:
                 tags=["_".join(t.split()) for t in card.tags if t.strip()],
                 guid=genanki.guid_for(*identity),
             )
-            if card.card_type == "cloze" and not note.cards:
-                raise ValueError("填空卡正面需要有效的填空标记，例如 {{c1::答案}}")
             self.deck.add_note(note)
+            self._seen.add(card.note_key)
     
     def export(self, output_path: str) -> str:
         """导出为.apkg文件"""
@@ -153,6 +156,7 @@ class AnkiExporter:
         """获取统计信息"""
         return {
             "deck_name": self.deck_name,
+            "note_count": len(self.deck.notes),
             "card_count": sum(len(note.cards) for note in self.deck.notes),
             "export_time": datetime.now().isoformat()
         }
@@ -171,7 +175,7 @@ class QuizletExporter:
             writer.writerow(["Term", "Definition"])  # Quizlet格式
             
             for card in cards:
-                writer.writerow([card.front, card.back])
+                writer.writerow(card.plain_sides())
         
         return output_path
 
@@ -184,14 +188,10 @@ class FlashcardsExporter:
         """导出为通用JSON格式"""
         import json
         
-        data = [
-            {
-                "front": card.front,
-                "back": card.back,
-                "tags": card.tags
-            }
-            for card in cards
-        ]
+        data = []
+        for card in cards:
+            front, back = card.plain_sides()
+            data.append({"front": front, "back": back, "tags": card.tags})
         
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -226,6 +226,7 @@ def export_cards(
     """
     import os
     os.makedirs(output_dir, exist_ok=True)
+    cards = unique_cards(cards)
     
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     prefix = filename_prefix or deck_name
