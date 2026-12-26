@@ -9,6 +9,9 @@ from .cloze import CLOZE_START, outside_cloze
 
 QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
 QUESTION = re.compile("^" + QUESTION_LABEL, re.IGNORECASE)
+# 英文答标与问答、填空共用。保留 data[answer] 这样的下标表达式。
+ENGLISH_ANSWER = (r"(?<!\w)(?:Ans(?:wers?)?\s*[:：]"
+                  r"|(?:\[\s*Ans(?:wers?)?\s*\]|【\s*Ans(?:wers?)?\s*】)\s*[:：]?)\s*")
 _HEADING = re.compile(r"^(?:(?:单|多)(?:项?选择|选)|选择)题?\s*[:：]")
 _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
 _STEM = re.compile(r"[？?]|[（(]\s*[)）]|下列|以下|下述|哪[一几]?项|请(?:选择|选出)")
@@ -16,7 +19,8 @@ _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．�
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     r"(?:【(?:参考|正确|标准)?答案】|\[(?:参考|正确|标准)?答案\])\s*[:：]?"
-    r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答|\bAnswer)\s*[:：]", re.IGNORECASE)
+    r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答)\s*[:：]"
+    r"|" + ENGLISH_ANSWER, re.IGNORECASE)
 EXPLANATION = re.compile(r"(?:【解析】|\[解析\])\s*[:：]?|(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
 # 只检查题干末尾紧接首个选项或换行的括号，避开 f(A) 一类表达式。

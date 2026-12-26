@@ -1195,6 +1195,27 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(fronts, ["{{c1::北京}}是中国首都", "{{c2::巴黎}}是法国首都",
                                   "{{c1::罗马}}是意大利首都", "英国首都"])
 
+    def test_english_answer_keys_never_appear_after_numbered_blanks_in_study_or_edits(self):
+        front = "France: {{c1::Paris}}, Germany: {{c2::Berlin}}."
+        for label in ("Answers:", "[Answer]", "【Answers】", "Ans:", "[ANS]："):
+            labelled = front + " " + label + " Paris, Berlin"
+            for text in [labelled, "题面\t答案\n" + labelled + "\t提示"]:
+                with self.subTest(text=text):
+                    data = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+                    [preview] = data["preview"]
+                    self.assertEqual(preview["front"], "France: ［…］, Germany: ［…］.")
+                    self.assertEqual(preview["card_count"], 2)
+                    self.assertNotIn("cloze_warning", preview)
+                    for i, answer in enumerate(["Paris", "Berlin"]):
+                        side = self.client.post("/study", json={"filename": data["files"]["apkg"],
+                                                               "index": 0, "position": i}).get_json()
+                        self.assertNotIn(answer, side["question"])
+                        self.assertNotIn(label, side["question"])
+            result = self.client.post("/review", json={"type": "cloze", "original_front": front,
+                                                       "edit": {"front": labelled, "back": ""}})
+            self.assertEqual(result.status_code, 400)
+            self.assertNotIn("Paris", str(result.get_json()))
+
     def test_judgment_answers_and_explanations_stay_out_of_previews_and_plain_fronts(self):
         text = ("判断：水星是恒星。答案：错误。解析：水星是行星。\n地球是太阳系的一颗行星（正确）\n"
                 "判断题：{{c1::太阳}}是恒星（正确）\n机器学习等于AI（对/错）答案：错")

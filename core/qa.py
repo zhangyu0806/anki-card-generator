@@ -2,7 +2,7 @@
 
 import re
 
-from .choices import EXPLANATION, QUESTION, QUESTION_LABEL, choice_block
+from .choices import ENGLISH_ANSWER, EXPLANATION, QUESTION, QUESTION_LABEL, choice_block
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -14,7 +14,7 @@ _PLAIN_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + _PLAIN_ANSWER.pa
                             r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
 _KEYWORD = r"(?:参考|正确|标准)?答案"
 _LABEL = (r"(?:【\s*" + _KEYWORD + r"\s*】|\[\s*" + _KEYWORD + r"\s*\])\s*[:：]?\s*"
-          r"|" + _KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*")
+          r"|" + _KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*|" + ENGLISH_ANSWER)
 ANSWER = re.compile(_LABEL + "|" + _PLAIN_ANSWER.pattern, re.IGNORECASE)
 _DIVIDER = re.compile(_LABEL + "|" + _PLAIN_DIVIDER.pattern, re.IGNORECASE)
 _QUESTION_NUMBER = re.compile(

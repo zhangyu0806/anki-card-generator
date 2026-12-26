@@ -98,6 +98,18 @@ class ChoiceTests(unittest.TestCase):
                                                    "Q: Word? A: Apple"])
         self.assertEqual(cards[-1].plain_sides()[0], "Q: Word? A: ［…］")
 
+    def test_english_keys_work_for_multi_select_blanks_and_qa_without_splitting_identifiers(self):
+        text = ("Q: Which? A. First B. Second C. Third Answers: A,C\n"
+                "Q: What is data[answer]? [Answer] Value\n"
+                "Q: Check myAnswers: is it a list?\nAns: Yes\n"
+                "Colors are ___ and ___. [Answers] Red, Blue")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([c.note_key for c in cards], [
+            ("Which?\nA. First\nB. Second\nC. Third", "A. First\nC. Third"),
+            ("What is data[answer]?", "Value"), ("Check myAnswers: is it a list?", "Yes"),
+            ("Colors are {{c1::Red}} and {{c2::Blue}}.", "Colors are Red and Blue.")])
+
     def test_prefilled_letters_are_checked_and_removed_before_preview_and_keep_the_old_id(self):
         original = "下列属于质数的是（B）\nA. 4\nB. 5"
         text = (original + "\n答案：B\n问：请选择质数？ （Ａ、Ｃ）。 A. 3 B. 6 C. 7 答案：（CA）\n"
