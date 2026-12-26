@@ -487,6 +487,10 @@
         .editor-button:hover { background: #eef2ff; }
         .editor-button:disabled { opacity: 0.55; cursor: default; }
         .editor-button.primary { background: #4338ca; color: white; }
+        .cloze-tools .editor-row { margin: 6px 0; gap: 6px; }
+        .cloze-tools .editor-button { padding: 7px 9px; font-size: .9rem; }
+        .cloze-tools [role=status]:empty { display: none; }
+        .cloze-tools [role=status] { display: block; color: #4338ca; }
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
         .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
@@ -604,6 +608,14 @@
                 <summary id="pasteSummary">粘贴文本制卡</summary>
                 <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
                     aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
+                <div class="cloze-tools" id="pasteCloze">
+                    <div class="editor-row">
+                        <button type="button" class="editor-button" data-mark>选词挖空</button>
+                        <button type="button" class="editor-button" data-same>与前一空同号</button>
+                        <button type="button" class="editor-button" data-undo hidden>撤销挖空</button>
+                    </div>
+                    <small role="status"></small>
+                </div>
                 <div class="file-row">
                     <small id="pasteHint">可粘贴两列表格（左题右答）或带表头的 Quizlet CSV。与文本文件合计最多 10 万字符。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
@@ -793,6 +805,14 @@
             <small id="noteInfo" aria-live="polite"></small>
             <label class="option-label" for="noteFront">题面</label>
             <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
+            <div class="cloze-tools" id="noteCloze" hidden>
+                <div class="editor-row">
+                    <select class="editor-button" aria-label="原填空编号"></select>
+                    <button type="button" class="editor-button" data-mark>选词挖空</button>
+                    <button type="button" class="editor-button" data-undo hidden>撤销挖空</button>
+                </div>
+                <small role="status"></small>
+            </div>
             <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
             <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
             <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
@@ -839,6 +859,7 @@
             <button type="button" class="editor-button" id="nextReview">下一张</button>
         </div>
     </dialog>
+    <script src="{{ url_for('static', filename='cloze.js') }}"></script>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script>
@@ -848,6 +869,7 @@
         const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
         const sourceText = document.getElementById('sourceText');
+        attachClozeTools(sourceText, document.getElementById('pasteCloze'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
         const generateBtn = document.getElementById('generateBtn');

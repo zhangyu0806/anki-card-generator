@@ -4,6 +4,7 @@ function createNoteEditor(showResult) {
     const dialog = byId('editor');
     const open = byId('openEditor');
     const front = byId('noteFront');
+    const showClozeTools = attachClozeTools(front, byId('noteCloze'));
     const back = byId('noteBack');
     const include = byId('includeNote');
     const indexField = byId('noteIndex');
@@ -135,6 +136,7 @@ function createNoteEditor(showResult) {
             cards += note.cloze_count ?? basicCount;
         }
         front.disabled = back.disabled = !include.checked;
+        byId('noteCloze').hidden = !include.checked || draft[index].type !== 'cloze';
         tryNote.disabled = !include.checked;
         tryNote.hidden = !['apkg', 'all'].includes(activeSource().get('format'));
         const estimate = tryNote.hidden ? '' : `，预计 ${cards} 张 Anki 卡`;
@@ -161,6 +163,7 @@ function createNoteEditor(showResult) {
         byId('clozeHint').hidden = note.type !== 'cloze';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : '答案';
         front.value = note.front;
+        showClozeTools(originals()[index]);
         back.value = note.back;
         include.checked = note.include;
         refreshCount();

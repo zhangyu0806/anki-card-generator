@@ -1,0 +1,75 @@
+// 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
+function attachClozeTools(field, tools) {
+    const select = tools.querySelector('select');
+    const same = tools.querySelector('[data-same]');
+    const undo = tools.querySelector('[data-undo]');
+    const status = tools.querySelector('[role=status]');
+    const marker = /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
+
+    function reset() {
+        status.textContent = '';
+        undo.hidden = true;
+        undo.onclick = null;
+    }
+    field.addEventListener('input', reset);
+
+    function replace(start, end, text, mode) {
+        field.focus();
+        field.setRangeText(text, start, end, mode);
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+
+    function mark(reuse) {
+        // 把焦点还给输入框，这样编号选错后仍可沿用同一个选区。
+        const left = field.selectionStart, right = field.selectionEnd;
+        field.focus();
+        field.setSelectionRange(left, right);
+        const text = field.value;
+        const selected = text.slice(left, right);
+        const word = selected.trim();
+        if (!word) return '请先在上方选中要隐藏的词。';
+        if (/[\n\t{}｛｝]|::/.test(selected)) return '请选同一行内的文字，避开括号标记和双冒号。';
+        const start = left + selected.indexOf(word);
+        const end = start + word.length;
+        const offset = text.lastIndexOf('\n', start - 1) + 1;
+        const line = text.slice(offset).split('\n', 1)[0];
+        const blanks = Array.from(line.matchAll(marker));
+        if (blanks.some(m => start < offset + m.index + m[0].length && end > offset + m.index)) {
+            return '选区已在填空内，不能嵌套挖空。';
+        }
+        if (/\{\{|\}\}/.test(line.replace(marker, '')) || text[start - 1] === '{' || text[end] === '}') {
+            return '请先检查本行已有的填空括号。';
+        }
+
+        let number = select?.value;
+        if (reuse) {
+            number = blanks.filter(m => offset + m.index < start).pop()?.[1];
+            if (!number) return '请先在本行前面挖一个空。';
+        } else if (!select) {
+            // 同一个答案一起隐藏，避免另一处把答案提示出来。
+            number = blanks.find(m => m[2].split('::', 1)[0].trim() === word)?.[1];
+            if (!number) {
+                const used = new Set(blanks.map(m => Number(m[1])));
+                number = 1;
+                while (used.has(number)) number++;
+            }
+        }
+        if (!number || number > 500) return '填空编号范围为 1 到 500，请检查已有编号。';
+        const marked = '{{c' + number + '::' + word + '}}';
+        replace(start, end, marked, 'end');
+        undo.hidden = false;
+        undo.onclick = () => replace(start, start + marked.length, word, 'select');
+        return '已标记 c' + number + '，同号一起隐藏。';
+    }
+
+    tools.querySelector('[data-mark]').onclick = () => { status.textContent = mark(false); };
+    if (same) same.onclick = () => { status.textContent = mark(true); };
+    // 切换笔记后，撤销不能修改下一条。编辑已有笔记只可沿用原始编号。
+    return note => {
+        reset();
+        select.replaceChildren();
+        if (note.type !== 'cloze') return;
+        const numbers = new Set(Array.from(note.front.matchAll(marker), m => Number(m[1])));
+        for (const n of [...numbers].sort((a, b) => a - b)) select.add(new Option('c' + n, n));
+    };
+}

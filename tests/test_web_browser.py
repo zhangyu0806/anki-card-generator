@@ -591,6 +591,79 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#noteIndex").input_value(), "2")
         self.assertEqual(page.locator("#editorBody").evaluate("el => el.scrollTop"), 0)
 
+    def test_selection_clozes_can_share_numbers_undo_and_keep_original_ordinals(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        page.locator("#pasteSummary").click()
+        source = page.locator("#sourceText")
+        source.fill("🍁 四季包括春、夏、秋和冬\n问：一加二？答：三")
+        tools = page.locator("#pasteCloze")
+
+        def select(field, word):
+            field.wait_for()
+            field.evaluate("""(el, word) => {
+                el.focus();
+                const start = el.value.indexOf(word);
+                el.setSelectionRange(start, start + word.length);
+            }""", word)
+
+        select(source, "春")
+        tools.locator("[data-mark]").press("Enter")
+        select(source, "夏")
+        tools.locator("[data-same]").click()
+        select(source, "秋")
+        tools.locator("[data-mark]").click()
+        self.assertIn("🍁 四季包括{{c1::春}}、{{c1::夏}}、{{c2::秋}}和冬", source.input_value())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        front = page.locator("#noteFront")
+        tools = page.locator("#noteCloze")
+        select(front, "冬")
+        tools.locator("select").select_option("2")
+        tools.locator("[data-mark]").click()
+        self.assertTrue(front.input_value().endswith("和{{c2::冬}}"))
+        tools.locator("[data-undo]").click()
+        self.assertTrue(front.input_value().endswith("和冬"))
+        tools.locator("[data-mark]").click()
+        page.locator("#tryNote").click()
+        page.locator("#nextReview").click()
+        page.locator("#reviewTitle").filter(has_text="c2").wait_for()
+        self.assertEqual(page.locator("#reviewQuestion").inner_text(), "🍁 四季包括春、夏、[...]和[...]")
+        page.locator("#closeReview").click()
+        page.locator("#nextNote").click()
+        self.assertTrue(tools.is_hidden())
+        page.locator("#previousNote").click()
+        self.assertTrue(tools.locator("[data-undo]").is_hidden())
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statCards").inner_text(), "3")
+        self.assertEqual(page.locator("#preview").inner_text().count("［…］"), 4)
+
+    def test_paste_cloze_selection_guards_invalid_ranges_and_reuses_repeated_answers(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        tools = page.locator("#pasteCloze")
+        text = "前{{c5::甲::提示}}后\n乙和乙"
+        field.fill(text)
+        for word, button, message in [("", "mark", "选中"), ("提示", "mark", "嵌套"),
+                                      ("后\n乙", "mark", "同一行"), ("乙", "same", "本行")]:
+            field.evaluate("""(el, w) => {
+                const i = el.value.indexOf(w);
+                el.setSelectionRange(i, i + w.length);
+            }""", word)
+            tools.locator("[data-" + button + "]").click()
+            self.assertIn(message, tools.inner_text())
+            self.assertEqual(field.input_value(), text)
+        tools.locator("[data-mark]").click()
+        field.evaluate("el => el.setSelectionRange(el.value.length - 1, el.value.length)")
+        tools.locator("[data-mark]").click()
+        self.assertEqual(field.input_value(), "前{{c5::甲::提示}}后\n{{c1::乙}}和{{c1::乙}}")
+        page.locator("#clearText").click()
+        self.assertTrue(tools.locator("[data-undo]").is_hidden())
+        self.assertTrue(page.locator("#generateBtn").is_disabled())
+
     def test_try_note_shows_each_cloze_and_returns_to_the_unsaved_draft(self):
         page = self.page
         page.locator("#pasteSummary").click()
