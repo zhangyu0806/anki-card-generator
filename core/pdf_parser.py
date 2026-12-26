@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import pdfplumber
 
 from .cloze import CLOZE_START, cloze_numbers
-from .qa import QUESTION, page_entries
+from .qa import DEFINITION, QUESTION, page_entries
 
 
 @dataclass
@@ -146,11 +146,11 @@ class PDFParser:
                     continue
                 
                 # 匹配知识点模式（在完整句子中匹配）
-                is_keypoint = False
+                is_keypoint = (not sent.startswith(("这", "那", "它", "其", "本"))
+                               and DEFINITION.match(sent) is not None)
                 for pattern in [
                     r'定义[：:]',
                     r'是指',
-                    r'^(?!这|那|它|其|本)\w{2,20}是(?!否).{5,}$',
                     r'的特点是',
                     r'包括',
                     r'分为',

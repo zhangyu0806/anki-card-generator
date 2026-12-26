@@ -42,3 +42,23 @@ class ParserTests(unittest.TestCase):
         parser.parse_pages([first + "\n第二术语是另一个独立定义。\n问：紧跟的问题？答：独立答案"])
         self.assertEqual([kp.text for kp in parser.get_key_points()],
                          [first, "第二术语是另一个独立定义", "问：紧跟的问题？答：独立答案"])
+
+    def test_compound_terms_survive_every_card_type_with_spacing_preserved(self):
+        for term, predicate, expected in [
+            ("TF-IDF", "是指词频与逆文档频率的乘积", "什么是TF-IDF？"),
+            ("Faster R-CNN", "包括区域提议网络和Fast R-CNN两个部分", "Faster R-CNN包括哪些？"),
+            ("C++", " 是支持多种编程范式的语言", "什么是C++？"),
+            ("H.264", " 是视频压缩编码标准", "什么是H.264？"),
+        ]:
+            with self.subTest(term=term):
+                parser = PDFParser("")
+                parser.parse_pages([term + predicate])
+                qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints(
+                    [vars(k) for k in parser.key_points])
+                self.assertEqual(qa.front, expected)
+                self.assertEqual(cloze.plain_sides()[1], term + predicate)
+                self.assertEqual(concept.front, "📖 " + term)
+
+    def test_unanswered_heading_is_not_a_definition(self):
+        cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
+        self.assertEqual(cards, [])

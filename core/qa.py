@@ -8,6 +8,10 @@ from .cloze import CLOZE_START
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 ANSWER = re.compile(r"(?:答案?|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
 _DIVIDER = re.compile(r"(?:\s+|(?<=[?？]))" + ANSWER.pattern, re.IGNORECASE)
+# 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
+TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
+SUBJECT = "^" + TERM + r"[ \t]*"
+DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 
 
 def _continues_definition(line, following):
