@@ -494,7 +494,8 @@ class AnkiCardGenerator:
             term = definition["term"]
             start, end = definition.span("term" if "::" in definition["detail"] else "detail")
             cloze = text[:start] + "{{c1::" + text[start:end] + "}}" + text[end:]
-            sides = {"qa": (term + "的定义是什么？", text), "concept": ("📖 " + term, text), "cloze": (cloze, text)}
+            question = term + ("是什么？" if not definition.start() and "的" in term else "的定义是什么？")
+            sides = {"qa": (question, text), "concept": ("📖 " + term, text), "cloze": (cloze, text)}
             return self._specialized(text, context, metadata, card_types, sides)
         relation = study_relation(text.rstrip("。"))
         if relation:

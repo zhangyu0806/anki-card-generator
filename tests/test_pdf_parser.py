@@ -324,9 +324,39 @@ class ParserTests(unittest.TestCase):
                 if term == "光年":
                     self.assertEqual(cloze.original_sides[0], "定义：{{c1::光年是长度单位}}")
 
+    def test_explicit_meanings_keep_quoted_terms_and_words_starting_with_zhi_intact(self):
+        rows = [
+            ("所谓“光年”，是", "光年", "光在一年中走过的距离"),
+            ("所谓「缓存」，指的是", "缓存", "临时保存的数据"),
+            ("所谓深度学习，是指", "深度学习", "使用多层网络的学习方法"),
+            ("内存（RAM）指的是", "内存（RAM）", "临时存储数据的硬件"),
+            ("动量，指的是", "动量", "质量与速度的乘积"),
+            ("熵指的是", "熵", "系统的无序程度"),
+            ("所谓手指指的是", "手指", "手的分支部分"),
+            ("指南针是", "指南针", "指示方向的工具"),
+            ("计算机程序是", "计算机程序", "指令序列"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。".join(prefix + value for prefix, _, value in rows)])
+        self.assertEqual(len(parser.key_points), len(rows))
+        for point, (prefix, term, value) in zip(parser.key_points, rows):
+            qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(qa.note_key, (term + "的定义是什么？", prefix + value))
+            self.assertEqual(cloze.front, prefix + "{{c1::" + value + "}}")
+            self.assertEqual(concept.front, "📖 " + term)
+            if term == "熵":
+                self.assertEqual(qa.original_sides[0], "什么是熵指的？")
+            if term == "指南针":
+                self.assertEqual(cloze.original_sides[0], "指南针是指{{c1::示方向的工具}}")
+        text = "软件的主要功能是指导用户完成设置"
+        [card] = AnkiCardGenerator().generate_from_text(text, ["cloze"])
+        self.assertEqual(card.front, "软件的主要功能是{{c1::指导用户完成设置}}")
+
     def test_definition_labels_never_convert_negations_or_open_questions_into_facts(self):
         texts = ["名词解释：算法不是指某种编程语言", "定义：鱼类，不是哺乳动物", "【概念】地壳是什么？",
-                 "术语：如果温度是常数", "定义：熵是指什么", "[定义] 算法不包括在线推断"]
+                 "术语：如果温度是常数", "定义：熵是指什么", "[定义] 算法不包括在线推断",
+                 "所谓“效率”，并不是指工作时长", "所谓热量，是否指热能？", "动量指的是什么？",
+                 "热量指的是不是热能", "如果热量指的是能量变化", "功并非指的是力的大小"]
         parser = PDFParser("")
         parser.parse_pages(["\n".join(texts)])
         self.assertFalse(parser.key_points)

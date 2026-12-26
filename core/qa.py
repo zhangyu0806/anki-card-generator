@@ -43,13 +43,19 @@ SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 _DEFINITION_LABEL = r"(?:定义|名词解释|概念|术语)"
 _DEFINITION_PREFIX = re.compile(
-    rf"^(?:{_DEFINITION_LABEL}\s*[:：]|(?:【{_DEFINITION_LABEL}】|\[{_DEFINITION_LABEL}\])\s*[:：]?)\s*"
+    rf"^(?:所谓的?|{_DEFINITION_LABEL}\s*[:：]|(?:【{_DEFINITION_LABEL}】|\[{_DEFINITION_LABEL}\])\s*[:：]?)\s*"
 )
+_DEFINED_TERM = (r'(?:(?P<curly>“)|(?P<corner>「)|(?P<quote>"))?'
+                 rf"(?P<term>[\u4e00-\u9fff]|{_TERM_NAME})"
+                 r'(?(curly)”)(?(corner)」)(?(quote)")\s*')
+# 「是指令的集合」的「指」属于解释，不能按「是指」拆开。
+_ZHI_WORD = r"指[令针标导数南向定示明着]"
+_MEANS = rf"(?:指的是|是?(?!{_ZHI_WORD})指(?!是|指的是))"
 _DEFINED = re.compile(
-    rf"(?P<term>[\u4e00-\u9fff]|{_TERM_NAME})\s*[,，]?\s*"
-    # 「是指令的集合」中的「指」属于解释，不能按「是指」拆开。
-    r"(?:指的是|是?指(?![令针标导数南向定示是])|是|[:：])\s*"
-    r"(?P<detail>.+)"
+    _DEFINED_TERM + rf"[,，]?\s*(?:{_MEANS}|是|[:：])\s*(?P<detail>.+)"
+)
+_EXPLICIT_MEANING = re.compile(
+    _DEFINED_TERM + rf"(?:指的是|[,，]\s*{_MEANS}|是(?={_ZHI_WORD}))\s*(?P<detail>.+)"
 )
 # 别名后也可能有「并不」「不再」等否定词，判断时保留紧随其后的修饰语。
 _FIRST_RELATION = re.compile(r"^([\w .+#/\t-]{1,45}?(?:" + _TERM_ALIAS
@@ -72,7 +78,7 @@ _RELATION = re.compile(
     r"(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
     r"|(?:(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的优势是)"
     # 只在「的定义是指」中吞掉「指」，保留「主要功能是指导…」里的完整动词。
-    r"|(?P<attribute>" + _ATTRIBUTE + r")\s*(?:(?<=的定义)是指|[是为]\s*[:：]?|[:：]))\s*(?P<detail>.+)"
+    r"|(?P<attribute>" + _ATTRIBUTE + rf")\s*(?:(?<=的定义)是(?!{_ZHI_WORD})指|[是为]\s*[:：]?|[:：]))\s*(?P<detail>.+)"
     r"|(?:(?P<reason>的(?:主要|直接|根本)?原因是|是因为)|(?P<effect>(?:可能|通常)?会?导致)"
     r"|(?P<contrast>的(?:主要|本质)?(?:区别|差异|不同))(?:是|在于))\s*(?P<description>.+)"
     r"|" + _PROCESS +
@@ -117,10 +123,11 @@ def named_formula(text):
 def labelled_definition(text):
     """显式定义允许单字术语和简短解释，保留原文中两个字段的位置。"""
     prefix = _DEFINITION_PREFIX.match(text)
-    if not prefix or len(text) > 300 or ambiguous_statement(text):
+    if len(text) > 300 or (not prefix and "指" not in text):
         return None
-    match = _DEFINED.fullmatch(text, prefix.end())
-    if (not match or _NEGATION.search(match["term"])
+    match = _DEFINED.fullmatch(text, prefix.end()) if prefix else _EXPLICIT_MEANING.fullmatch(text)
+    if (not match or ambiguous_statement(text) or _NEGATION.search(match["term"])
+            or (not prefix and (study_relation(text) or match["term"].startswith(("这", "那", "它", "其", "本"))))
             or match["term"].startswith(("什么", "是否", "请问", "如何"))
             or match["detail"].startswith(("否", "不是", "什么", "如何", "哪些"))
             or not re.search(r"\w", match["detail"])):
@@ -190,10 +197,14 @@ def ambiguous_statement(text):
     """只看首个关系，保留「集合是指不包括重复元素的…」等肯定定义。"""
     if marker := _QUESTION_NUMBER.match(text) or _BULLET.match(text):
         text = text[marker.end():]
-    if prefix := _DEFINITION_PREFIX.match(text):
-        text = text[prefix.end():]
+    prefix = _DEFINITION_PREFIX.match(text)
+    if prefix or "指的是" in text:
+        if prefix:
+            text = text[prefix.end():]
         if text.endswith(("?", "？", "吗", "呢")) or text.startswith(("如果", "假如", "请解释", "什么是", "是否")):
             return True
+        text = re.sub(r'^“[^”]+”|^「[^」]+」|^"[^"]+"', lambda m: m[0][1:-1], text)
+        text = text.replace("指的是", "是", 1)
         text = re.sub(r"[,，]\s*(?=(?:并)?不?是)", "", text, count=1)
     match = _FIRST_RELATION.match(text)
     if not match:
