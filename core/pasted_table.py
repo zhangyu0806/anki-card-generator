@@ -106,8 +106,18 @@ def _note(front, back, *, was_text=False, literal=False):
     if blanks and not choice and "\n" in front and not prefix:
         # 导出的选择题已经去掉问标，题干也可能没有问号。下划线仍属于题干。
         choice = choice_block(("问：" + front).splitlines())
+    if choice and choice.filled and choice.key is None:
+        # 左列有预填选项时，用右列给出的答案核对，不能把括号中的字母直接当作答案。
+        label = ANSWER.match(back)
+        answer = back[label.end():].strip() if label else back
+        checked = choice_block([*front.splitlines(), "答案：" + answer])
+        if not checked or not checked.sides:
+            raise ValueError((checked and checked.issue) or "请核对题干括号中的选项与右列答案。")
+        note = _plain_note(checked.sides[0], back if literal else answer, choice=choice)
+        note.original_sides = front, back
+        return note
     if choice and choice.key is not None and not choice.sides:
-        raise ValueError("左列的选择题答案无效，请核对选项和答标。")
+        raise ValueError(choice.issue or "左列的选择题答案无效，请核对选项和答标。")
     if blanks and not choice:
         return _plain_note(front, back)
     if choice:
@@ -147,6 +157,8 @@ def _note(front, back, *, was_text=False, literal=False):
         previous = None
     if previous and previous.card_type == note.card_type and previous.note_key != note.note_key:
         note.original_sides = previous.original_sides or previous.note_key
+    elif choice and choice.original_sides:
+        note.original_sides = choice.original_sides[0], answer
     return note
 
 

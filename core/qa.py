@@ -470,7 +470,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
         if choice:
             if not choice.sides:
                 if report:
-                    report(numbers[i], "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
+                    report(numbers[i], choice.issue or "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
             else:
                 yield choice.text, original, numbers[i]
             i = choice.end

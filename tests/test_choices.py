@@ -98,6 +98,28 @@ class ChoiceTests(unittest.TestCase):
                                                    "Q: Word? A: Apple"])
         self.assertEqual(cards[-1].plain_sides()[0], "Q: Word? A: ［…］")
 
+    def test_prefilled_letters_are_checked_and_removed_before_preview_and_keep_the_old_id(self):
+        original = "下列属于质数的是（B）\nA. 4\nB. 5"
+        text = (original + "\n答案：B\n问：请选择质数？ （Ａ、Ｃ）。 A. 3 B. 6 C. 7 答案：（CA）\n"
+                "太阳系最大的行星是（B）\nA. 地球\nB. 木星\n答案：木星\n"
+                "问：求 f(A)\nA. 1\nB. 2\n答案：B\n下列说法（A）(A) 甲 (B) 乙 答案：A")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([preview_note(c, False, i, True)["front"].splitlines()[0] for i, c in enumerate(cards)],
+                         ["下列属于质数的是（ ）", "请选择质数？ （ ）。", "太阳系最大的行星是（ ）", "求 f(A)", "下列说法（ ）"])
+        self.assertEqual([c.back for c in cards], ["B. 5", "C. 7\nA. 3", "B. 木星", "B. 2", "A. 甲"])
+        self.assertEqual(cards[0].original_sides, (original, "B. 5"))
+
+    def test_prefilled_choices_do_not_override_conflicting_or_missing_keys(self):
+        for key in ("答案：B", "答案：B. 5", "答案：A、B", ""):
+            text = f"下列属于质数的是（A）\nA. 4\nB. 5\n{key}\n问：后题？答：保留"
+            cards, stats = generate_batch([], TYPES, text=text)
+            self.assertEqual([c.note_key for c in cards], [("后题？", "保留")])
+            [issue] = stats["files"][0]["issues"]
+            if key:
+                self.assertIn("不一致", issue)
+            self.assertNotIn("质数", issue)
+
     def test_colon_option_updates_the_legacy_incorrect_answer_in_place(self):
         text = "问：哪个是质数？\nA: 4\nB: 5\nC: 6\n答案：B"
         [card] = generate_batch([], TYPES, text=text)[0]

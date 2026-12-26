@@ -767,6 +767,19 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual([r["back"] for r in json.loads(self.download(data, "flashcards"))],
                          ["巴黎\n补充说明", "Rome", "首都？\n伦敦", "B. 乙\n解析内容", "氢\n正确答案补充"])
 
+    def test_table_choice_stems_do_not_reveal_letters_in_preview_or_download(self):
+        text = ('题面\t答案\n"下列质数（B）\nA. 4\nB. 5"\t答案：B\n'
+                '问：请选择（A） A. 甲 B. 乙 答案：A\t说明\n'
+                '请选质数（A） A. 4 B. 5\tB')
+        data = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual(data["stats"]["paste_issue_lines"], [6])
+        self.assertNotIn("（B）", str(data))
+        self.assertNotIn("（A）", str(data))
+        rows = json.loads(self.download(data, "flashcards"))
+        self.assertEqual([n["front"] for n in rows], [n["front"] for n in data["preview"]])
+        self.assertEqual([n["back"] for n in rows], ["B", "A. 甲\n说明"])
+        self.assertTrue(all("（ ）" in n["front"] for n in rows))
+
     def test_tab_alignment_does_not_swallow_the_next_two_line_pair_or_change_quizlet_placeholders(self):
         data = self.client.post("/editor", data={"text": "问：试题？\t甲\n问：下题？\n答：乙"}).get_json()
         self.assertEqual([c["back"] for c in data["notes"]], ["甲", "乙"])

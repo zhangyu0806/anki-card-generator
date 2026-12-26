@@ -19,6 +19,11 @@ _ANSWER = re.compile(
     r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答|\bAnswer)\s*[:：]", re.IGNORECASE)
 EXPLANATION = re.compile(r"(?:【解析】|\[解析\])\s*[:：]?|(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
+# 只检查题干末尾紧接首个选项或换行的括号，避开 f(A) 一类表达式。
+_PICK = r"[A-HＡ-Ｈ](?:[ \t,，、]*[A-HＡ-Ｈ]){0,7}"
+_FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(][ \t]*(" + _PICK
+                     + r")[ \t]*[)）](?=\s*[。.?？:：]?\s*(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]))", re.I)
+_WRAPPED_KEY = re.compile(r"[（(]\s*(" + _PICK + r")\s*[)）][。.]?", re.I)
 _LABELED_VALUE = re.compile(r"([A-HＡ-Ｈ])(?:[.．、:：)）]\s*(.+)|\s+(.+)|（(.+)）|\((.+)\))", re.I)
 
 
@@ -28,10 +33,15 @@ class ChoiceBlock:
     text: str
     sides: Optional[Tuple[str, str]] = None
     key: Optional[str] = None  # 空串表示存在答标但无法确认选项。
+    filled: bool = False
+    original_sides: Optional[Tuple[str, str]] = None
+    issue: str = ""
 
 
 def _answer_letters(key, labels, values):
     """字母优先。附带的文字必须对应同一选项，单独的文字必须唯一。"""
+    if wrapped := _WRAPPED_KEY.fullmatch(key):
+        key = wrapped[1]
     letters = re.sub(r"[,，、\s]", "", key.rstrip("。.")).upper().translate(_ASCII)
     if re.fullmatch(r"[A-H]+|[A-Z]", letters):
         return letters
@@ -52,7 +62,10 @@ def choice_block(lines, start=0):
     title = first[prefix.end():] if prefix else first
     heading = _HEADING.match(title)
     orphan = _OPTION.match(first)
-    if not (prefix or heading or _NUMBERED.match(title) or _STEM.search(title) or orphan):
+    filled = _FILLED.search(first)
+    if filled and _OPTION.search(first[:filled.start()]):
+        filled = None  # 选项文字里的括号不属于题干。
+    if not (prefix or heading or _NUMBERED.match(title) or _STEM.search(title) or orphan or filled):
         return None
     if orphan and start and _OPTION.match(lines[start - 1].strip()):
         return None
@@ -61,6 +74,10 @@ def choice_block(lines, start=0):
         end += 1
     block = "\n".join(line.strip() for line in lines[start:end])
     visible = outside_cloze(block)
+    if filled:
+        # 题干里独立的「（B）」也形似选项。只为定位遮住字母，保留原始偏移。
+        left, right = filled.span(1)
+        visible = visible[:left] + " " * (right - left) + visible[right:]
     # 人名出现在问题中时，缩写的首字母不是选项。
     stop = re.search(r"[?？]", visible[:len(first)])
     offset = 0
@@ -94,10 +111,10 @@ def choice_block(lines, start=0):
     if key and end < len(lines) and EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
         end += 1
-    result = ChoiceBlock(end, block, key="" if key else None)
+    result = ChoiceBlock(end, block, key="" if key else None, filled=bool(filled))
     if len(options) < 2 or not key or CLOZE_START.search(block):
         return result
-    stem = QUESTION.sub("", question[:options[0].start()]).strip()
+    stem = QUESTION.sub("", block[:options[0].start()]).strip()
     labels = [(match[1] or match[2]).translate(_ASCII) for match in options]
     if not stem or "".join(labels) != "ABCDEFGH"[:len(options)]:
         return result
@@ -113,9 +130,15 @@ def choice_block(lines, start=0):
             or (heading and title.startswith("单") and len(letters) != 1)):
         return result
     choices = {label: f"{label}. {value}" for label, value in zip(labels, values)}
+    if filled and sorted(_answer_letters(filled[1], labels, values)) != sorted(letters):
+        result.issue = "题干括号中的选项与答案不一致，请核对后重新生成。"
+        return result
     result.key = letters
     back = "\n".join(choices[letter] for letter in letters)
     if explanation:
         back += "\n" + answer[explanation.start():]
+    if filled:
+        result.original_sides = "\n".join([stem, *choices.values()]), back
+        stem = _FILLED.sub("（ ）", stem, count=1)
     result.sides = "\n".join([stem, *choices.values()]), back
     return result

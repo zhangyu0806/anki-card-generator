@@ -426,7 +426,7 @@ class AnkiCardGenerator:
             if not choice.sides or "qa" not in card_types:
                 return []
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
-            old = split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
+            old = split_qa(lines[0]) or split_qa("\n".join(lines[:2])) or choice.original_sides
             return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
         body, extra = split_explanation(text)
         cards = self._generate_body(body, lines[:-1] if extra else lines, context, metadata, card_types)
