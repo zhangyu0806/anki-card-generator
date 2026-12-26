@@ -805,6 +805,7 @@
         const error = document.getElementById('error');
         const result = document.getElementById('result');
         const bidirectional = document.getElementById('bidirectional');
+        const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
         const cardLimit = document.getElementById('cardLimit');
         const cardTypes = () => Array.from(
@@ -947,16 +948,29 @@
         // 移除文件
         fileRemove.addEventListener('click', () => selectFiles([]));
         
+        function selectedOptions() {
+            return {
+                deck_name: deckName.value.trim() || '学习卡片',
+                card_types: cardTypes().join(','),
+                format: outputFormat.value,
+                card_limit: cardLimit.value,
+                bidirectional: String(bidirectional.checked && !bidirectional.disabled)
+            };
+        }
+
+        // CSV、JSON 和纯填空临时禁用双向选项，回到问答卡时恢复本页的选择。
+        let reversePreference = bidirectional.checked;
+        bidirectional.onchange = () => { reversePreference = bidirectional.checked; };
         function updateOptions() {
             const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
             const canReverse = cardTypes().some(type => type !== 'cloze');
             bidirectional.disabled = !hasAnki || !canReverse;
-            if (bidirectional.disabled) bidirectional.checked = false;
+            bidirectional.checked = !bidirectional.disabled && reversePreference;
             document.getElementById('directionHint').textContent = !hasAnki
                 ? '选择 Anki 或全部格式后可以启用双向复习。'
                 : !canReverse
                     ? '请先选择问答卡或概念卡。填空卡按填空编号生成。'
-                    : '每条问答或概念笔记生成正反两张 Anki 卡片。填空卡、CSV 和 JSON 保持原样。';
+                    : '勾选后每条问答或概念笔记生成正反两张卡。重导同一材料时请保持原方向，切换单向和双向会新增笔记。';
             document.querySelectorAll('.checkbox-label input').forEach(input => {
                 input.closest('label').classList.toggle('checked', input.checked);
             });
@@ -966,8 +980,10 @@
             const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, sourceText.value.trimEnd());
             document.getElementById('materialChange').hidden = !changed;
             if (lastTitle) {
-                result.querySelector('.result-title').textContent = changed
-                    ? '上次的结果（使用更改前的材料）' : lastTitle;
+                let title = lastTitle;
+                if (changed) title = '上次的结果（使用更改前的材料）';
+                else if (!editor.matchesOptions(selectedOptions())) title = '上次的结果（新选项尚未应用）';
+                result.querySelector('.result-title').textContent = title;
             }
             if (!editor.hasEdits()) {
                 generateBtn.textContent = '🚀 生成学习卡片';
@@ -979,6 +995,7 @@
             }
         }
         cardLimit.addEventListener('input', updateAction);
+        deckName.addEventListener('input', updateAction);
         document.querySelector('.options').addEventListener('change', updateOptions);
         updateOptions();
         
@@ -1023,12 +1040,8 @@
             const formData = new FormData();
             selectedFiles.forEach(file => formData.append('file', file));
             if (text) formData.append('text', text);
-            formData.append('deck_name', document.getElementById('deckName').value || '学习卡片');
-            formData.append('card_types', cardTypes().join(','));
-            formData.append('format', outputFormat.value);
+            for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
             formData.append('full_preview', '1');
-            formData.append('card_limit', cardLimit.value);
-            formData.append('bidirectional', String(bidirectional.checked && !bidirectional.disabled));
             const reuse = editor.prepare(formData);
             
             try {

@@ -29,6 +29,10 @@ function createNoteEditor(showResult) {
         return source && source.get('card_types') === types && source.get('card_limit') === limit;
     }
 
+    function matchesOptions(options) {
+        return source && Object.entries(options).every(([key, value]) => source.get(key) === value);
+    }
+
     function materials() {
         return {files: source.getAll('file'), text: source.get('text') || ''};
     }
@@ -315,5 +319,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, openAt, prepare, accept, matchesSelection, matchesMaterials, materials, hasEdits};
+    return {reset, openAt, prepare, accept, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
 }

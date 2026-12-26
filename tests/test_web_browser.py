@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -13,14 +14,28 @@ from werkzeug.serving import make_server
 from web.app import app
 
 
-def local_server():
-    # Windows 有时分配 6668 等 Chromium 保留端口。仍由系统选择空闲端口。
-    for _ in range(10):
-        server = make_server("127.0.0.1", 0, app)
-        if server.server_port not in {6000, 6665, 6666, 6667, 6668, 6669, 6697, 10080}:
-            return server
-        server.server_close()
-    raise RuntimeError("未能分配可供浏览器访问的本机测试端口")
+def open_local_app(page):
+    from playwright.sync_api import Error
+
+    # Windows 可能分配 Chromium 保留端口。按实际拒绝原因释放并重选，不重试应用错误。
+    for attempt in range(10):
+        with ExitStack() as cleanup:
+            server = make_server("127.0.0.1", 0, app)
+            cleanup.callback(server.server_close)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            cleanup.callback(thread.join)
+            cleanup.callback(server.shutdown)
+            base = f"http://127.0.0.1:{server.server_port}/"
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
+            cleanup.callback(page.unroute, "**/*")
+            try:
+                page.goto(base)
+            except Error as exc:
+                if "net::ERR_UNSAFE_PORT" not in str(exc) or attempt == 9:
+                    raise
+            else:
+                return cleanup.pop_all()
 
 
 @unittest.skipUnless(os.environ.get("ANKI_BROWSER_TESTS") == "1", "设置 ANKI_BROWSER_TESTS=1 启用浏览器测试")
@@ -35,21 +50,13 @@ class BrowserTests(unittest.TestCase):
                             OUTPUT_FOLDER=self.root / "output")
         config.start()
         self.addCleanup(config.stop)
-        server = local_server()
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(thread.join)
-        self.addCleanup(server.shutdown)
-        base = f"http://127.0.0.1:{server.server_port}/"
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)
         browser = pw.chromium.launch(headless=True)
         self.addCleanup(browser.close)
         self.page = browser.new_page(viewport={"width": 390, "height": 844})
         self.page.set_default_timeout(6000)
-        self.page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
-        self.page.goto(base)
+        self.addCleanup(open_local_app(self.page).close)
 
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
@@ -174,6 +181,39 @@ class BrowserTests(unittest.TestCase):
         page.locator("#cancelEdit").click()
         page.locator("#cardLimit").fill("1")
         self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
+
+    def test_returning_from_plain_text_formats_restores_the_selected_anki_direction(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：三加四？答：七\n{{c1::春}}和{{c2::秋}}")
+        reverse = page.locator("#bidirectional")
+        reverse.check()
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertEqual(page.locator("#statCards").inner_text(), "4")
+        for format_name in ("quizlet", "flashcards"):
+            page.locator("#outputFormat").select_option(format_name)
+            self.assertIn("尚未应用", page.locator(".result-title").inner_text())
+            self.assertTrue(reverse.is_disabled())
+            self.assertFalse(reverse.is_checked())
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertTrue(page.locator("#ankiCount").is_hidden())
+            self.assertNotIn("尚未应用", page.locator(".result-title").inner_text())
+        page.locator("#outputFormat").select_option("all")
+        self.assertTrue(reverse.is_checked())
+        page.locator('input[value="qa"]').uncheck()
+        page.locator('input[value="concept"]').uncheck()
+        self.assertTrue(reverse.is_disabled())
+        page.locator('input[value="qa"]').check()
+        self.assertTrue(reverse.is_checked())
+        page.locator("#generateBtn").click()
+        page.locator("#ankiCount").wait_for()
+        self.assertEqual(page.locator("#statCards").inner_text(), "4")
+        reverse.uncheck()
+        page.locator("#outputFormat").select_option("quizlet")
+        page.locator("#outputFormat").select_option("apkg")
+        self.assertFalse(reverse.is_checked())
 
     def test_invalid_changes_focus_the_original_field_and_keep_other_drafts(self):
         page = self.page
