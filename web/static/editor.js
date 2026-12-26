@@ -16,6 +16,10 @@ function createNoteEditor(showResult) {
     let source, modified, notes, saved, draft, index, group;
     let edited = false;
     let pendingRead = null;
+    // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
+    let candidate = null;
+    const originals = () => candidate?.notes ?? notes;
+    const activeSource = () => candidate?.source ?? source;
 
     function cancelRead() {
         pendingRead?.abort();
@@ -26,7 +30,7 @@ function createNoteEditor(showResult) {
 
     function reset() {
         cancelRead();
-        source = modified = null;
+        source = modified = candidate = null;
         notes = saved = draft = group = null;
         edited = false;
         front.value = back.value = '';
@@ -58,9 +62,10 @@ function createNoteEditor(showResult) {
 
     function changes(items) {
         const edits = {};
+        const initial = originals();
         items.forEach(({front, back, include}, i) => {
             if (!include) edits[i] = null;
-            else if (front !== notes[i].front || back !== notes[i].back) edits[i] = {front, back};
+            else if (front !== initial[i].front || back !== initial[i].back) edits[i] = {front, back};
         });
         return edits;
     }
@@ -122,7 +127,7 @@ function createNoteEditor(showResult) {
     }
 
     function refreshCount() {
-        const basicCount = source.get('bidirectional') === 'true' ? 2 : 1;
+        const basicCount = activeSource().get('bidirectional') === 'true' ? 2 : 1;
         let count = 0, cards = 0;
         for (const note of draft) {
             if (!note.include) continue;
@@ -131,7 +136,7 @@ function createNoteEditor(showResult) {
         }
         front.disabled = back.disabled = !include.checked;
         tryNote.disabled = !include.checked;
-        tryNote.hidden = !['apkg', 'all'].includes(source.get('format'));
+        tryNote.hidden = !['apkg', 'all'].includes(activeSource().get('format'));
         const estimate = tryNote.hidden ? '' : `，预计 ${cards} 张 Anki 卡`;
         byId('editorCount').textContent = count
             ? `导出 ${count} 条笔记${estimate}，排除 ${draft.length - count} 条。`
@@ -161,6 +166,18 @@ function createNoteEditor(showResult) {
         refreshCount();
     }
 
+    function showDraft(position, matches, message = '') {
+        group = matches;
+        byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
+        byId('bulkTools').hidden = !group;
+        if (group) byId('bulkInfo').textContent = `匹配 ${group.size} 条笔记（所有预览页）`;
+        status.textContent = message;
+        byId('draftTools').open = false;
+        byId('matchDraft').checked = false;
+        display(position);
+        dialog.showModal();
+    }
+
     async function openAt(position, matches = null) {
         if (open.disabled || !source) return;
         const controller = new AbortController();
@@ -175,14 +192,7 @@ function createNoteEditor(showResult) {
                 saved = notes;
             }
             draft = saved.map(note => ({...note}));
-            group = matches;
-            byId('bulkTools').hidden = !group;
-            if (group) byId('bulkInfo').textContent = `匹配 ${group.size} 条笔记（所有预览页）`;
-            status.textContent = '';
-            byId('draftTools').open = false;
-            byId('matchDraft').checked = false;
-            display(position);
-            dialog.showModal();
+            showDraft(position, matches);
         } catch (err) {
             if (!controller.signal.aborted) showError(err.message);
         } finally {
@@ -207,10 +217,10 @@ function createNoteEditor(showResult) {
         clearError();
         try {
             const side = await send('/review', {
-                type: notes[index].type,
-                original_front: notes[index].front,
+                type: originals()[index].type,
+                original_front: originals()[index].front,
                 edit: {front: front.value, back: back.value},
-                bidirectional: source.get('bidirectional') === 'true',
+                bidirectional: activeSource().get('bidirectional') === 'true',
                 position, reveal
             });
             reviewPosition = position;
@@ -255,25 +265,30 @@ function createNoteEditor(showResult) {
         refreshCount();
     };
     byId('resetNote').onclick = () => {
-        draft[index] = {...notes[index]};
+        draft[index] = {...originals()[index]};
         display(index);
     };
 
     // 草稿只在用户点击下载时生成，不把题库写入浏览器存储。
     const draftFormat = 'anki-card-generator/edits-v1';
     const maxDraftBytes = 8 * 1024 * 1024;
+    function draftData(items) {
+        const initial = originals();
+        const entries = Object.keys(changes(items)).map(key => {
+            const {front, back, include} = items[key];
+            return {index: Number(key), original: initial[key], front, back, include};
+        });
+        return {format: draftFormat, count: initial.length, entries};
+    }
     byId('exportDraft').onclick = () => {
         clearError();
         status.textContent = '';
-        const entries = Object.keys(changes(draft)).map(key => {
-            const {front, back, include} = draft[key];
-            return {index: Number(key), original: notes[key], front, back, include};
-        });
-        if (!entries.length) {
+        const file = draftData(draft);
+        if (!file.entries.length) {
             status.textContent = '暂时没有要保存的修改。';
             return;
         }
-        const content = JSON.stringify({format: draftFormat, count: notes.length, entries});
+        const content = JSON.stringify(file);
         const blob = new Blob([content], {type: 'application/json'});
         if (blob.size > maxDraftBytes) {
             error.textContent = '草稿超过 8 MB，请减少单批笔记数量。';
@@ -284,7 +299,7 @@ function createNoteEditor(showResult) {
         link.download = 'anki-edits-' + Date.now() + '.json';
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        status.textContent = `草稿包含 ${entries.length} 条修改，尚未更新牌组下载。`;
+        status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
     };
 
     // 不使用遮盖后的题面匹配。同题不同答案、不同填空编号应当是不同的笔记。
@@ -292,18 +307,17 @@ function createNoteEditor(showResult) {
         return JSON.stringify([note.type, note.front, note.back]);
     }
 
-    function restoreDraft(file) {
+    function mergeDraft(file, initial, currentDraft, match) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
         if (file?.format !== draftFormat || !Number.isSafeInteger(file.count)
             || !Array.isArray(file.entries) || !file.entries.length || file.entries.length > file.count) {
             throw new Error(invalid);
         }
         const mismatch = '草稿与当前笔记不匹配。请核对材料顺序、题型和上限。';
-        const match = byId('matchDraft').checked;
-        if (!match && file.count !== notes.length) throw new Error(mismatch);
+        if (!match && file.count !== initial.length) throw new Error(mismatch);
         const positions = new Map();
         if (match) {
-            notes.forEach((note, i) => {
+            initial.forEach((note, i) => {
                 const key = originalKey(note);
                 positions.set(key, positions.has(key) ? null : i);
             });
@@ -311,7 +325,7 @@ function createNoteEditor(showResult) {
         const seen = new Set();
         const restored = new Set();
         const skipped = [];
-        const next = draft.slice();
+        const next = currentDraft.map(note => ({...note}));
         for (const entry of file.entries) {
             if (!entry || !Number.isSafeInteger(entry.index) || seen.has(entry.index)
                 || entry.index < 0 || entry.index >= file.count
@@ -321,9 +335,9 @@ function createNoteEditor(showResult) {
             seen.add(entry.index);
             const key = originalKey(entry.original);
             const target = match ? positions.get(key) : entry.index;
-            const original = notes[target];
+            const original = initial[target];
             if (match) {
-                const current = draft[target];
+                const current = currentDraft[target];
                 if (!original || !current.include || originalKey(current) !== key) {
                     skipped.push(entry.index + 1);
                     continue;
@@ -336,11 +350,17 @@ function createNoteEditor(showResult) {
             next[target] = {...original, front: entry.front, back: entry.back, include: entry.include};
         }
         if (!restored.size) throw new Error('没有可恢复的原题。请核对题型、原答案和已有修改。');
-        // 全部校对成功后才更新编辑器。取消对话框会放弃本次恢复。
-        draft = next;
-        display(restored.values().next().value);
         const detail = skipped.length ? `跳过 ${skipped.length} 条（原序号 ${skipped.slice(0, 5).join('、')}${skipped.length > 5 ? '…' : ''}）。` : '';
-        status.textContent = `已恢复 ${restored.size} 条修改。${detail}核对后请点击「应用并更新下载」。`;
+        const message = `已恢复 ${restored.size} 条修改。${detail}核对后请点击「应用并更新下载」。`;
+        return {next, first: restored.values().next().value, message};
+    }
+
+    function matchBatch(body, items) {
+        const initial = items.map(note => ({...note, include: true}));
+        const merged = mergeDraft(draftData(saved), initial, initial, true);
+        candidate = {source: body, notes: initial, previousIndex: index};
+        draft = merged.next;
+        showDraft(merged.first, null, merged.message);
     }
 
     const draftFile = byId('draftFile');
@@ -354,29 +374,44 @@ function createNoteEditor(showResult) {
         dialog.inert = true;
         try {
             if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
-            restoreDraft(JSON.parse(await file.text()));
+            const merged = mergeDraft(JSON.parse(await file.text()), originals(), draft, byId('matchDraft').checked);
+            draft = merged.next;
+            display(merged.first);
+            status.textContent = merged.message;
         } catch (err) {
             error.textContent = err instanceof SyntaxError ? '无法解析草稿，请检查 JSON 文件。' : err.message;
         } finally {
             dialog.inert = false;
         }
     };
-    byId('cancelEdit').onclick = () => dialog.close();
-    dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };
+    function cancelEdit() {
+        if (dialog.inert) return;
+        dialog.close();
+        if (candidate) index = candidate.previousIndex;
+        candidate = draft = null;
+    }
+    byId('cancelEdit').onclick = cancelEdit;
+    dialog.oncancel = event => { event.preventDefault(); cancelEdit(); };
     save.onclick = async () => {
         const body = new FormData();
-        for (const [key, value] of source) body.append(key, value);
+        for (const [key, value] of activeSource()) body.append(key, value);
         appendEdits(body, draft);
         clearError();
         save.textContent = '正在更新…';
         dialog.inert = true;
         try {
             const data = await send('/upload', body);
+            const replacing = !!candidate;
+            if (candidate) {
+                source = candidate.source;
+                notes = candidate.notes;
+                candidate = null;
+            }
             modified = data.modified ?? modified;
             saved = draft;
             edited = Object.keys(changes(saved)).length > 0;
             dialog.close();
-            showResult(data, true);
+            showResult(data, true, replacing);
             byId('downloadButtons').scrollIntoView({block: 'center'});
         } catch (err) {
             showEditError(err);
@@ -385,5 +420,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, cancelRead, openAt, prepare, accept, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
+    return {reset, cancelRead, openAt, prepare, accept, matchBatch, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
 }

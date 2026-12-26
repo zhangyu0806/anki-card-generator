@@ -103,6 +103,8 @@
             line-height: 1.6;
         }
         #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
+        #matchChanges { margin-bottom: 14px; }
+        #matchChanges small { display: block; margin-bottom: 8px; }
         
         #fileInput {
             display: none;
@@ -669,6 +671,10 @@
                 </div>
                 <div id="previousNames" aria-live="polite"></div>
             </details>
+            <div class="paste-area" id="matchChanges" hidden>
+                <small>材料、题型或上限有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
+                <button type="button" class="editor-button" id="matchEdits">按原题匹配并查看答案</button>
+            </div>
             <button class="btn btn-primary" id="generateBtn" disabled>
                 🚀 生成学习卡片
             </button>
@@ -845,6 +851,7 @@
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
         const generateBtn = document.getElementById('generateBtn');
+        const matchEdits = document.getElementById('matchEdits');
         const progress = document.getElementById('progress');
         const error = document.getElementById('error');
         const result = document.getElementById('result');
@@ -869,6 +876,7 @@
             error.classList.remove('show');
             pendingUpload?.abort();
             pendingUpload = null;
+            matchEdits.disabled = false;
             if (!editor.hasEdits()) {
                 editor.reset();
                 lastTitle = '';
@@ -1044,6 +1052,9 @@
         }
         function updateAction() {
             const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, pastedText());
+            const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
+            document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
+                || (!selectedFiles.length && !pastedText());
             document.getElementById('materialChange').hidden = !changed;
             if (lastTitle) {
                 let title = lastTitle;
@@ -1056,7 +1067,7 @@
             } else if (changed) {
                 generateBtn.textContent = '按新材料生成（重置编辑）';
             } else {
-                generateBtn.textContent = editor.matchesSelection(cardTypes().join(','), cardLimit.value)
+                generateBtn.textContent = sameSelection
                     ? '保留编辑并更新下载' : '按新题型或上限重新生成（重置编辑）';
             }
         }
@@ -1066,7 +1077,8 @@
         updateOptions();
         
         // 生成按钮
-        generateBtn.addEventListener('click', generateCards);
+        generateBtn.onclick = () => generateCards(false);
+        matchEdits.onclick = () => generateCards(true);
         document.getElementById('stopWaiting').onclick = () => {
             if (!pendingUpload) return;
             pendingUpload.abort();
@@ -1075,11 +1087,11 @@
             result.classList.toggle('show', !!lastTitle);
             if (lastTitle) lastTitle = '上次生成的结果（已停止等待新结果）';
             updateAction();
-            generateBtn.disabled = false;
+            generateBtn.disabled = matchEdits.disabled = false;
             generateBtn.focus();
         };
         
-        async function generateCards() {
+        async function generateCards(matching) {
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
@@ -1099,7 +1111,9 @@
             error.classList.remove('show');
             result.classList.remove('show');
             progress.classList.add('show');
-            generateBtn.disabled = true;
+            progress.querySelector('.progress-text').textContent = matching
+                ? '正在按原题匹配已应用的编辑…' : '正在处理材料并生成文件…';
+            generateBtn.disabled = matchEdits.disabled = true;
             
             // 准备表单数据
             const formData = new FormData();
@@ -1108,10 +1122,10 @@
             if (text) formData.append('text', text);
             for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
             formData.append('full_preview', '1');
-            const reuse = editor.prepare(formData);
+            const reuse = !matching && editor.prepare(formData);
             
             try {
-                const response = await fetch('/upload', {
+                const response = await fetch(matching ? '/editor' : '/upload', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal
@@ -1120,6 +1134,12 @@
                 if (controller.signal.aborted) return;
                 if (!response.ok || !data?.success) {
                     throw new Error(data?.error || '生成失败，请检查材料后重试。');
+                }
+                if (matching) {
+                    progress.classList.remove('show');
+                    result.classList.toggle('show', hadResult);
+                    editor.matchBatch(formData, data.notes);
+                    return;
                 }
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
@@ -1134,14 +1154,17 @@
                     updateAction();
                 }
                 showError(err.message);
-                generateBtn.disabled = false;
             } finally {
-                if (pendingUpload === controller) pendingUpload = null;
+                if (pendingUpload === controller) {
+                    pendingUpload = null;
+                    generateBtn.disabled = matchEdits.disabled = false;
+                }
             }
         }
         
-        function showResult(data, edited = false) {
+        function showResult(data, edited = false, replacing = false) {
             progress.classList.remove('show');
+            if (replacing) pasteArea.open = false;
             lastTitle = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
             
             // 更新统计
@@ -1210,7 +1233,7 @@
                 downloadButtons.appendChild(btn);
             }
             
-            preview.update(data, edited);
+            preview.update(data, edited && !replacing);
             
             result.classList.add('show');
             updateAction();
