@@ -34,7 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import AnswerUpdates, BatchReadError, generate_batch, limit_batch, reuse_previous_ids
+from core.batch import (AnswerUpdates, BatchReadError, generate_batch, limit_batch,
+                        load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 
 
@@ -192,12 +193,13 @@ def main():
     try:
         updates = AnswerUpdates() if args.update_answers else None
         matched = None
+        previous_index = None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
-            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates,
-                                         previous_pages=args.previous_pages)
+            previous_index = load_previous_index(previous, card_types, args.bidirectional, previous_pages=args.previous_pages)
+            matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
         if matched is not None:
@@ -208,6 +210,7 @@ def main():
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
             if args.changes_only:
                 cards = _select_changes(cards, stats["files"], matched, updates, args.limit)
+        wait_for_newer_timestamp(cards, previous_index, updates)
     except BatchReadError as error:
         print(f"❌ {error}")
         return 1
@@ -253,8 +256,6 @@ def main():
 
     print(f"\n📦 [2/2] 导出卡片 ({args.format})...")
     anki_stats = {}
-    if updates is not None:
-        updates.wait_for_newer_timestamp()
     output_paths = export_cards(
         cards,
         deck_name=deck_name,

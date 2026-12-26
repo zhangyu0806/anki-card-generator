@@ -110,11 +110,24 @@ class AnswerUpdates:
         self.revised[i] = index.originals.get(guid)
         return guid
 
-    def wait_for_newer_timestamp(self):
-        # 旧包可能刚在本次处理开始前导出。Anki 默认忽略同一秒的字段更新。
-        now = time()
-        if self.revised and self.started == int(now):
-            sleep(self.started + 1 - now)
+
+def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None):
+    """仅检查实际要导出的笔记。Anki 忽略修改时间相同或更早的更新。"""
+    if not cards:
+        return
+    cutoff = previous_mod or 0
+    if previous and any(c.anki_identity and c.anki_identity[1] in previous.guids for c in cards):
+        cutoff = max(cutoff, previous.modified or 0)
+        if updates and updates.revised:
+            # 对照原材料时没有旧包时间。原包可能刚在本次处理开始前导出。
+            cutoff = max(cutoff, updates.started)
+    if not cutoff:
+        return
+    now = time()
+    if cutoff > int(now):
+        raise BatchReadError("上次导出时间晚于本机当前时间，Anki 会忽略修订。请核对设备时间，等本机时间超过上次导出时间后再试。")
+    if cutoff == int(now):
+        sleep(cutoff + 1 - now)
 
 
 def _pdf_ranges(sources, spec):
@@ -378,6 +391,5 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
     index = load_previous_index(previous_documents, card_types, bidirectional, max_text_chars=max_text_chars,
                                 previous_pages=previous_pages)
     matched = reuse_package_ids(cards, index, bidirectional, answer_updates)
-    if matched:
-        index.wait_for_newer_timestamp()
+    wait_for_newer_timestamp(cards, index)
     return matched

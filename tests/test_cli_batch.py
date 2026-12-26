@@ -256,6 +256,27 @@ class CliBatchTests(unittest.TestCase):
             notes[front] = guid, back, source
         return notes
 
+    def test_future_package_time_only_blocks_exports_that_reuse_its_notes(self):
+        path = self.root / "样本.txt"
+        path.write_text("问：修改？答：原答", encoding="utf-8")
+        with patch("core.anki_exporter.time", return_value=1750000001):
+            self.export_notes("before", path)
+        [package] = self.output.glob("*.apkg")
+        self.output = self.root / "after"
+        args = (path, "--previous-file", package, "--changes-only", "--update-answers")
+        with patch("core.batch.time", return_value=1749999999.25), patch("core.batch.sleep") as pause:
+            status, log = self.run_cli(*args)
+            self.assertEqual(status, 0, log)
+            self.assertIn("本次未写入文件", log)
+            path.write_text("问：新增？答：甲\n问：修改？答：新答", encoding="utf-8")
+            status, log = self.run_cli(*args)
+            self.assertNotEqual(status, 0)
+            self.assertIn("上次导出时间晚于本机", log)
+            self.assertFalse(self.output.exists())
+            selected = self.export_notes("new", *args, "--limit", 1)
+            self.assertEqual(list(selected), ["新增？"])
+            pause.assert_not_called()
+
     def test_changes_only_uses_limit_after_matching_and_exports_the_same_ids_as_a_full_batch(self):
         old, current, more = (self.root / name for name in ("原始.txt", "甲.txt", "乙.tsv"))
         old.write_text("问：首题？答：保持\n问：订正？答：旧答\n问：多义？答：原义", encoding="utf-8")

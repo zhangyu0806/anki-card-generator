@@ -603,6 +603,33 @@ class WebExportTests(unittest.TestCase):
                     self.assertNotIn("巴黎", str(result))
                     self.assertNotIn("春", str(result))
 
+    def test_future_timestamp_refuses_stale_revisions_without_sleeping_or_writing(self):
+        old = "问：合成成绩？答：80"
+        edit = {"0": {"front": "合成成绩？", "back": "95"}}
+        with patch("core.anki_exporter.time", return_value=1750000001):
+            before = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.download(before, "apkg")
+        with patch("core.batch.time", return_value=1749999999.25), patch("core.batch.sleep") as pause:
+            for data in ({"text": old, "edits": json.dumps(edit), "previous_mod": str(before["modified"])},
+                         {"text": old.replace("80", "95"), "previous_pdf": (io.BytesIO(package), "上次.apkg"),
+                          "update_answers": "true"}):
+                response = self.client.post("/upload", data=data)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("上次导出时间晚于本机", response.get_json()["error"])
+                self.assertNotIn("合成成绩", str(response.get_json()))
+            self.assertEqual([p.name for p in (self.root / "output").iterdir()], [before["files"]["apkg"]])
+            data = {"text": old + "\n问：新题？答：新增", "previous_pdf": (io.BytesIO(package), "上次.apkg"),
+                    "export_indices": "[1]"}
+            selected = self.client.post("/upload", data=data).get_json()
+            self.assertEqual(selected["stats"]["previous_matches"], 0)
+            pause.assert_not_called()
+        with patch("core.batch.time", return_value=1750000001.25), patch("core.batch.sleep") as pause, \
+                patch("core.anki_exporter.time", side_effect=lambda: 1750000001.25 + pause.call_args.args[0]):
+            after = self.client.post("/upload", data={"text": old, "edits": json.dumps(edit),
+                                                      "previous_pdf": (io.BytesIO(package), "上次.apkg")}).get_json()
+            pause.assert_called_once_with(0.75)
+            self.assertGreater(after["modified"], before["modified"])
+
     def test_old_answers_are_only_returned_for_unique_revisions_in_explicit_editor(self):
         old = "问：修订？答：旧值\n问：多义？答：旧义甲\n问：多义？答：旧义乙\n问：已删？答：旧版独有"
         current = "问：修订？答：新值\n问：多义？答：新义"

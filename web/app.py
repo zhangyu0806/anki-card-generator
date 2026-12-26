@@ -13,7 +13,6 @@ import uuid
 from collections import Counter
 from datetime import datetime
 from tempfile import TemporaryDirectory
-from time import sleep, time
 
 from flask import Flask, jsonify, render_template, request, send_from_directory, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -24,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch,
-                        load_previous_index, match_package_edits, reuse_package_ids)
+                        load_previous_index, match_package_edits, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
@@ -271,25 +270,21 @@ def upload(editing):
             cards = [card for i, card in zip(indices, cards) if i in selection]
             indices = [i for i in indices if i in selection]
 
-        # Anki 只接受修改时间严格更新的字段。快速保存时最多等到下一秒。
-        now = time()
-        if output_format in {'apkg', 'all'} and request.form.get('previous_mod') == str(int(now)):
-            sleep(int(now) + 1 - now)
-
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
         stats['matched_changes'] = len(changed.intersection(indices))
         if package:
             stats['previous_package'] = True
-            if stats['previous_matches']:
-                previous_index.wait_for_newer_timestamp()
         if previous_pages:
             stats['previous_pages'] = previous_pages
         if updates is not None:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
-            if stats['answers_revised']:
-                updates.wait_for_newer_timestamp()
+    if output_format in {'apkg', 'all'}:
+        try:
+            wait_for_newer_timestamp(cards, previous_index, updates, request.form.get('previous_mod', type=int))
+        except BatchReadError as error:
+            return jsonify(error=str(error)), 422
     counts = Counter(card.source_index for card in cards)
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
