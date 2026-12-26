@@ -355,6 +355,39 @@ class BrowserTests(unittest.TestCase):
         [record] = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(record["back"], "新答案")
 
+    def test_optional_draft_matching_skips_changed_answers_and_current_edits(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：同题？答：新答案\n问：已有？答：原答\n{{c2::甲}}\n{{c1::甲}}\n问：排除？答：乙")
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#nextNote").click()
+        page.locator("#noteBack").fill("本次修订")
+        page.locator("#draftTools summary").click()
+        page.locator("#matchDraft").check()
+
+        def entry(i, front, back, replacement, include=True):
+            original = {"front": front, "back": back, "type": "qa" if back else "cloze", "source": "第7页"}
+            return {"index": i, "original": original, "front": front, "back": replacement, "include": include}
+
+        entries = [entry(0, "{{c1::甲}}", "", "旧卷补充"), entry(1, "排除？", "乙", "乙", False),
+                   entry(2, "同题？", "旧答案", "不覆盖新答案"), entry(3, "已有？", "原答", "不覆盖本次修订")]
+        file = self.root / "old-draft.json"
+        file.write_text(json.dumps({"format": "anki-card-generator/edits-v1", "count": 4, "entries": entries}))
+        page.locator("#draftFile").set_input_files(file)
+        page.locator("#draftStatus").filter(has_text="已恢复 2 条修改。跳过 2 条").wait_for()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "4")
+        self.assertEqual(page.locator("#noteBack").input_value(), "旧卷补充")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "restored.json"
+        download.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([record["back"] for record in records], ["新答案", "本次修订", "甲", "甲\n旧卷补充"])
+
     def test_short_screen_keeps_navigation_and_save_visible_while_scrolling(self):
         page = self.page
         with page.expect_file_chooser() as chooser:

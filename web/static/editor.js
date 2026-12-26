@@ -156,6 +156,7 @@ function createNoteEditor(showResult) {
             draft = saved.map(note => ({...note}));
             status.textContent = '';
             byId('draftTools').open = false;
+            byId('matchDraft').checked = false;
             display(position);
             dialog.showModal();
         } catch (err) {
@@ -253,30 +254,60 @@ function createNoteEditor(showResult) {
         status.textContent = `草稿包含 ${entries.length} 条修改，尚未更新牌组下载。`;
     };
 
+    // 不使用遮盖后的题面匹配。同题不同答案、不同填空编号应当是不同的笔记。
+    function originalKey(note) {
+        return JSON.stringify([note.type, note.front, note.back]);
+    }
+
     function restoreDraft(file) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
-        if (file?.format !== draftFormat || !Array.isArray(file.entries) || !file.entries.length) {
+        if (file?.format !== draftFormat || !Number.isSafeInteger(file.count)
+            || !Array.isArray(file.entries) || !file.entries.length || file.entries.length > file.count) {
             throw new Error(invalid);
         }
         const mismatch = '草稿与当前笔记不匹配。请核对材料顺序、题型和上限。';
-        if (file.count !== notes.length) throw new Error(mismatch);
+        const match = byId('matchDraft').checked;
+        if (!match && file.count !== notes.length) throw new Error(mismatch);
+        const positions = new Map();
+        if (match) {
+            notes.forEach((note, i) => {
+                const key = originalKey(note);
+                positions.set(key, positions.has(key) ? null : i);
+            });
+        }
         const seen = new Set();
+        const restored = new Set();
+        const skipped = [];
         const next = draft.slice();
         for (const entry of file.entries) {
-            if (!entry || !Number.isInteger(entry.index) || seen.has(entry.index)
+            if (!entry || !Number.isSafeInteger(entry.index) || seen.has(entry.index)
+                || entry.index < 0 || entry.index >= file.count
+                || ['front', 'back', 'type', 'source'].some(key => typeof entry.original?.[key] !== 'string')
                 || typeof entry.front !== 'string' || typeof entry.back !== 'string'
                 || typeof entry.include !== 'boolean') throw new Error(invalid);
-            const original = notes[entry.index];
-            if (!original || ['front', 'back', 'type', 'source'].some(key => original[key] !== entry.original?.[key])) {
+            seen.add(entry.index);
+            const key = originalKey(entry.original);
+            const target = match ? positions.get(key) : entry.index;
+            const original = notes[target];
+            if (match) {
+                const current = draft[target];
+                if (!original || !current.include || originalKey(current) !== key) {
+                    skipped.push(entry.index + 1);
+                    continue;
+                }
+            } else if (originalKey(original) !== key || original.source !== entry.original.source) {
                 throw new Error(mismatch);
             }
-            seen.add(entry.index);
-            next[entry.index] = {...original, front: entry.front, back: entry.back, include: entry.include};
+            if (restored.has(target)) throw new Error(invalid);
+            restored.add(target);
+            next[target] = {...original, front: entry.front, back: entry.back, include: entry.include};
         }
+        if (!restored.size) throw new Error('没有可恢复的原题。请核对题型、原答案和已有修改。');
         // 全部校对成功后才更新编辑器。取消对话框会放弃本次恢复。
         draft = next;
-        display(file.entries[0].index);
-        status.textContent = `已恢复 ${seen.size} 条修改。核对后请点击「应用并更新下载」。`;
+        display(restored.values().next().value);
+        const detail = skipped.length ? `跳过 ${skipped.length} 条（原序号 ${skipped.slice(0, 5).join('、')}${skipped.length > 5 ? '…' : ''}）。` : '';
+        status.textContent = `已恢复 ${restored.size} 条修改。${detail}核对后请点击「应用并更新下载」。`;
     }
 
     const draftFile = byId('draftFile');

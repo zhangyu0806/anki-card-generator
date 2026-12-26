@@ -483,7 +483,7 @@
         .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
         #draftTools { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
         #draftTools summary { cursor: pointer; color: #4338ca; }
-        #draftStatus { color: #166534; }
+        #draftStatus { color: #166534; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #noteIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
         #editor [aria-invalid="true"] { border-color: #b91c1c; }
         #editorError:not(:empty) { color: #b91c1c; max-height: 15vh; overflow: auto; flex-shrink: 0; }
@@ -772,7 +772,12 @@
             <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
             <details id="draftTools">
                 <summary>保存或恢复本地草稿</summary>
-                <small>草稿包含改动或排除的原题、答案和修改内容，请妥善保管。恢复前请用相同材料、题型和上限生成笔记。</small>
+                <small>草稿含原题、答案和修订，请妥善保管。默认按原材料、顺序和题型恢复。</small>
+                <label class="editor-row">
+                    <input type="checkbox" id="matchDraft" aria-describedby="matchHint">
+                    换页或重排后按原题恢复
+                </label>
+                <small id="matchHint">勾选后只恢复题型、原题和原答案都一致的唯一匹配项。跳过已有修改的笔记。</small>
                 <div class="editor-row">
                     <button type="button" class="editor-button" id="exportDraft">下载草稿</button>
                     <button type="button" class="editor-button" id="importDraft">读取草稿</button>
