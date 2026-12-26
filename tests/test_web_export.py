@@ -381,6 +381,21 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(records[0]["back"], "Mercury")
         self.assertEqual(records[2]["front"], "［…］与［…］")
 
+    def test_numbered_questions_keep_only_prompts_on_front_and_deduplicate(self):
+        text = ("1.光年是什么？答：距离单位 问：谁提出？答：某人\n问：光年是什么？答：距离单位\n"
+                "序列中少了什么？\n答案：a___b\n二、哪项正确？ A. 甲 B. 乙 答案：B\n"
+                "{{c1::隐一}}与{{c3::隐二}}")
+        result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (5, 6))
+        for answer in ("距离单位", "某人", "a___b", "隐一", "隐二"):
+            self.assertNotIn(answer, str(result))
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([(r["front"], r["back"]) for r in records[:3]],
+                         [("光年是什么？", "距离单位"), ("谁提出？", "某人"), ("序列中少了什么？", "a___b")])
+        self.assertIn("A. 甲", records[3]["front"])
+        self.assertNotIn("答案", records[3]["front"])
+        self.assertEqual(records[4]["front"], "［…］与［…］")
+
     def test_pasted_text_follows_pdfs_and_uses_the_same_limit(self):
         with patch("pdfplumber.page.Page.extract_text", return_value="问：一加一？答：二"):
             data = self.upload(text="问：一加一？答：二\n{{c1::三个}}\n{{c1::四个}}",

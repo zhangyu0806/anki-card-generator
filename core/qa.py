@@ -17,6 +17,11 @@ _LABEL = (r"(?:【\s*" + _KEYWORD + r"\s*】|\[\s*" + _KEYWORD + r"\s*\])\s*[:�
           r"|" + _KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*")
 ANSWER = re.compile(_LABEL + "|" + _PLAIN_ANSWER.pattern, re.IGNORECASE)
 _DIVIDER = re.compile(_LABEL + "|" + _PLAIN_DIVIDER.pattern, re.IGNORECASE)
+_QUESTION_NUMBER = re.compile(
+    r"^(?:第[一二三四五六七八九十百零\d]+题\s*[:：、]?|[（(]\d{1,4}[）)]"
+    r"|\d{1,4}(?:[.．](?!\d)|[、)）])|[一二三四五六七八九十百零]+、)\s*"
+)
+_QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
     _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
@@ -165,6 +170,18 @@ def _judgment_pair(text):
     if not statement or not _KEY.match(answer) or "。" in visible or _EMBEDDED_VERDICT.search(visible):
         return None
     return "判断正误：" + statement, answer
+
+
+def label_question(text, next_answer=False):
+    """只在题号后有问标，或问号紧接答标时补全问答格式。"""
+    if QUESTION.match(text) or ANSWER.match(text) or CLOZE_START.search(text) or is_judgment(text):
+        return text
+    prompt = _QUESTION_NUMBER.sub("", text, count=1)
+    if QUESTION.match(prompt):
+        return prompt
+    if _QUESTION_ANSWER.search(prompt) or (next_answer and prompt.endswith(("?", "？"))):
+        return "问：" + prompt
+    return text
 
 
 def split_qa(text):
@@ -321,7 +338,8 @@ _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNOR
 
 def inline_questions(line):
     """PDF 可能把多道题排在同一行。只拆明确的问题，保留答案内的标记示例。"""
-    if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)):
+    if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)
+            or _QUESTION_ANSWER.search(line)):
         return [line]
     visible = outside_cloze(line)
     starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
@@ -340,7 +358,8 @@ def inline_questions(line):
                 (QUESTION.match(following) and CLOZE_START.search(following))):
             continue
         current = line[start:pos].strip()
-        if split_qa(current) or ANSWER.match(current) or (QUESTION.match(current) and current.endswith(("?", "？"))):
+        if (split_qa(label_question(current)) or ANSWER.match(current)
+                or (QUESTION.match(current) and current.endswith(("?", "？")))):
             parts.append(current)
             start = pos
     return [*parts, line[start:].strip()]
@@ -399,6 +418,8 @@ def numbered_entries(text, report=None, *, with_previous=False):
                     report(number, str(error))
                 continue
         judgment = is_judgment(line)
+        if not judgment:
+            line = label_question(line, i < len(lines) and ANSWER.match(lines[i]))
         if judgment and i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(outside_cloze(line)):
             line = "判断：" + _JUDGMENT.sub("", line) + "\n" + lines[i]
             i += 1

@@ -166,6 +166,25 @@ class ParserTests(unittest.TestCase):
                 self.assertTrue(following.startswith(point.text))
                 self.assertNotIn("前题", point.text)
 
+    def test_answer_labels_pair_with_unprefixed_and_numbered_questions_without_guessing(self):
+        text = ("1.光年是什么？答：距离单位\n2、两加三等于几？答案：五\n（3） 问：地球绕什么转？答：太阳\n"
+                "4) Q: Capital of France? A: Paris\n第一题：谁写了《背影》？【答案】朱自清\n"
+                "Who wrote Hamlet?\nAnswer: Shakespeare\n3.14 是哪个常数的近似值？\n答：圆周率")
+        expected = [("光年是什么？", "距离单位"), ("两加三等于几？", "五"), ("地球绕什么转？", "太阳"),
+                    ("Capital of France?", "Paris"), ("谁写了《背影》？", "朱自清"),
+                    ("Who wrote Hamlet?", "Shakespeare"), ("3.14 是哪个常数的近似值？", "圆周率")]
+        parser = PDFParser("")
+        parser.parse_pages([text])
+        self.assertFalse(parser.issues)
+        generator = AnkiCardGenerator()
+        cards = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.note_key for c in cards], expected)
+        self.assertEqual({c.card_type for c in cards}, {"qa"})
+        for raw, pair in zip(text.splitlines()[:5], expected):
+            self.assertEqual([c.note_key for c in generator.generate_from_text(raw)], [pair])
+        parser.parse_pages(["第六题：同页缺答？", "答案：跨页\n2. 未作答？\n\n答：跨空行\n问：正常？答：保留"])
+        self.assertEqual([p.text for p in parser.key_points], ["问：正常？答：保留"])
+
     def test_unanswered_heading_is_not_a_definition(self):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])

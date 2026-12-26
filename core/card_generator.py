@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment, join_answer_lines,
-                 named_formula, previous_cloze_sides, split_qa, study_relation)
+                 label_question, named_formula, previous_cloze_sides, split_qa, study_relation)
 
 
 @dataclass
@@ -405,7 +405,8 @@ class AnkiCardGenerator:
         if filled:
             front, back, original = filled
             return [AnkiCard(front, back, "cloze", original_sides=original, **metadata)] if "cloze" in card_types else []
-        joined, previous = join_answer_lines(text, lines)
+        labeled = label_question(text)
+        joined, previous = join_answer_lines(labeled, lines if labeled == text else labeled.splitlines())
         cards = self._from_statement(joined, context, metadata, card_types)
         if previous and len(cards) == 1:
             old = self._from_statement(previous, context, metadata, card_types)
@@ -512,6 +513,8 @@ class AnkiCardGenerator:
         return unique_cards(cards)
 
     def _reuse_inline_identity(self, cards, original, context, metadata, card_types):
+        if label_question(original) != original:
+            return  # 旧版未把这类题识别成整行问答，没有可沿用的问答标识。
         old = self._generate(original, context, metadata, card_types)
         if len(old) != 1:
             return
