@@ -59,6 +59,36 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(cloze.plain_sides()[1], term + predicate)
                 self.assertEqual(concept.front, "📖 " + term)
 
+    def test_multiple_inline_questions_have_separate_sides_and_keep_physical_line_numbers(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：一加一？答：二。问：三加三？答：六。\n"
+                            "Q: Capital? A: Rome. Q: Currency? A: Euro.\n"
+                            "问：首题？\n答：甲 问：次题？答：乙 问：末题？\n答案：丙\n"
+                            "问：完整？答：丁 问：漏答？\n{{c0::错号}}"])
+        self.assertEqual([issue["line"] for issue in parser.issues], [6, 7])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.note_key for c in cards], [
+            ("一加一？", "二。"), ("三加三？", "六。"), ("Capital?", "Rome."), ("Currency?", "Euro."),
+            ("首题？", "甲"), ("次题？", "乙"), ("末题？", "丙"), ("完整？", "丁")])
+        self.assertEqual(cards[0].original_sides, ("一加一？", "二。问：三加三？答：六。"))
+        self.assertEqual(cards[4].original_sides, ("首题？", "甲 问：次题？答：乙 问：末题？"))
+
+    def test_inline_clozes_do_not_expose_the_previous_answer_or_split_hints(self):
+        line = "问：二加二？答：四 问：元素{{c1::氢}}和{{c2::氧}} 答：氢、氧"
+        generator = AnkiCardGenerator()
+        qa, cloze = generator.generate_from_text(line, ["qa", "cloze"])
+        self.assertEqual(qa.note_key, ("二加二？", "四"))
+        self.assertEqual(cloze.plain_sides(), ("元素［…］和［…］", "元素氢和氧"))
+        self.assertEqual(cloze.original_sides[0], line)
+        parser = PDFParser("")
+        parser.parse_pages(["{{c1::甲}}。答案：甲。{{c1::乙}}。答案：乙\n"
+                            "问：前缀的写法？答：如 Q: 这类前缀。\n"
+                            "词语{{c1::秘密::见 Q: 问？ A: 答}}"])
+        self.assertFalse(parser.issues)
+        cards = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.plain_sides() for c in cards], [
+            ("［…］。", "甲。"), ("［…］。", "乙。"), ("前缀的写法？", "如 Q: 这类前缀。"), ("词语［…］", "词语秘密")])
+
     def test_explicit_qa_joins_only_clear_answer_continuations(self):
         parser = PDFParser("")
         parser.parse_pages(["问：四季？答：春、夏、\n秋、冬。\nQ: Colours?\nA: Red, green,\nand blue.\n"

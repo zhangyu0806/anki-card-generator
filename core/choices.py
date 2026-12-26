@@ -7,7 +7,8 @@ from typing import Optional, Tuple
 from .cloze import CLOZE_START, outside_cloze
 
 
-QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
+QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
+QUESTION = re.compile("^" + QUESTION_LABEL, re.IGNORECASE)
 _HEADING = re.compile(r"^(?:(?:单|多)(?:项?选择|选)|选择)题?\s*[:：]")
 _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
 _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")

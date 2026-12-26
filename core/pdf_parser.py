@@ -33,6 +33,7 @@ class KeyPoint:
     page: int
     section: str
     occurrences: int = 1
+    previous_text: str = ""
 
 
 class PDFParser:
@@ -140,10 +141,10 @@ class PDFParser:
             def report(line, message):
                 self.issues.append({"page": i, "line": line, "message": message})
 
-            for sent in page_entries(text, report):
+            for sent, previous in page_entries(text, report, with_previous=True):
                 if (QUESTION.match(sent) or CLOZE_START.search(sent) or BLANK.search(sent) or is_judgment(sent)
                         or named_formula(sent) or study_relation(sent) or choice_block(sent.splitlines())):
-                    self.key_points.append(KeyPoint(sent, sent, i, section_name))
+                    self.key_points.append(KeyPoint(sent, sent, i, section_name, previous_text=previous))
                     continue
                 if len(sent) < 8 or len(sent) > 300:
                     continue

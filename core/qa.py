@@ -2,7 +2,7 @@
 
 import re
 
-from .choices import QUESTION, choice_block
+from .choices import QUESTION, QUESTION_LABEL, choice_block
 from .cloze import (BLANK, CLOZE_START, cloze_back, cloze_numbers, fill_blanks, outside_cloze,
                     reveal_cloze, split_sentences)
 
@@ -291,30 +291,77 @@ def join_answer_lines(text, lines):
     return "".join(parts), prefix
 
 
-def page_entries(text, report=None):
+_NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNORECASE)
+
+
+def inline_questions(line):
+    """PDF 可能把多道题排在同一行。只拆明确的问题，保留答案内的标记示例。"""
+    if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)):
+        return [line]
+    visible = outside_cloze(line)
+    starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
+    if CLOZE_START.search(line):
+        # 「{{c1::甲}}。答案：甲。{{c1::乙}}。答案：乙」也有两套独立答标。
+        starts.extend(m.end() for m in re.finditer(r"。\s*", visible)
+                      if CLOZE_START.match(line, m.end()))
+        starts.sort()
+    if not starts:
+        return [line]
+    parts = []
+    start = 0
+    for pos, stop in zip(starts, starts[1:] + [len(line)]):
+        following = line[pos:stop].strip()
+        if not (split_qa(following) or following.endswith(("?", "？")) or
+                (QUESTION.match(following) and CLOZE_START.search(following))):
+            continue
+        current = line[start:pos].strip()
+        if split_qa(current) or ANSWER.match(current) or (QUESTION.match(current) and current.endswith(("?", "？"))):
+            parts.append(current)
+            start = pos
+    return [*parts, line[start:].strip()]
+
+
+def page_entries(text, report=None, *, with_previous=False):
     """返回已配对的整道题或普通句子，跳过缺少配对的单独标记行。"""
-    lines = [line.strip() for line in text.splitlines()]
+    lines, numbers, previous = [], [], {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        parts = inline_questions(line)
+        if with_previous and len(parts) > 1:
+            # 旧版整行最多生成一条笔记。优先给同类型的第一条沿用旧标识。
+            original, offset = line, len(lines)
+            if ANSWER.match(line) and lines and QUESTION.match(lines[-1]) and not split_qa(lines[-1]):
+                original = lines[-1] + "\n" + line
+                offset -= 1
+            group = lines[offset:] + parts
+            target = next((i for i, part in enumerate(group) if CLOZE_START.search(part)), 0)
+            if offset < len(lines) and target == 1:
+                target = 0  # 第一段答案与上行问题组成同一道题。
+            previous[offset + target] = original
+        lines.extend(parts)
+        numbers.extend([number] * len(parts))
     i = 0
     while i < len(lines):
         line = lines[i]
+        original = previous.get(i, "")
         choice = choice_block(lines, i)
         if choice:
             if not choice.sides:
                 if report:
-                    report(i + 1, "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
+                    report(numbers[i], "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
             else:
-                yield choice.text
+                yield (choice.text, original) if with_previous else choice.text
             i = choice.end
             continue
         i += 1
-        number = i
+        number = numbers[i - 1]
         if BLANK.search(line) and not CLOZE_START.search(line):
             if i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(line):
                 line += "\n" + lines[i]
                 i += 1
             try:
                 if blank_sides(line):
-                    yield line
+                    yield (line, original) if with_previous else line
                     continue
             except ValueError as error:
                 if report:
@@ -370,4 +417,4 @@ def page_entries(text, report=None):
                 if report:
                     report(number, "否定或疑问句不自动转为定义，请写成「问：… 答：…」或标出填空。")
             elif entry.strip():
-                yield entry.strip()
+                yield (entry.strip(), original) if with_previous else entry.strip()

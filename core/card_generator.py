@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
-from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, is_judgment, join_answer_lines,
+from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment, join_answer_lines,
                  named_formula, previous_cloze_sides, split_qa, study_relation)
 
 
@@ -475,7 +475,10 @@ class AnkiCardGenerator:
                 "source": f"第{kp.get('page', '')}页"
             }
             
-            all_cards.extend(self._generate(text, context, metadata, card_types))
+            generated = self._generate(text, context, metadata, card_types)
+            if generated and kp.get("previous_text"):
+                self._reuse_inline_identity(generated, kp["previous_text"], context, metadata, card_types)
+            all_cards.extend(generated)
 
         return unique_cards(all_cards)
     
@@ -493,7 +496,23 @@ class AnkiCardGenerator:
             "source": "手动输入"
         }
         
-        return unique_cards(self._generate(text, "", metadata, card_types))
+        parts = inline_questions(text)
+        cards = [card for part in parts for card in self._generate(part, "", metadata, card_types)]
+        if cards and len(parts) > 1:
+            self._reuse_inline_identity(cards, text, "", metadata, card_types)
+        return unique_cards(cards)
+
+    def _reuse_inline_identity(self, cards, original, context, metadata, card_types):
+        old = self._generate(original, context, metadata, card_types)
+        if len(old) != 1:
+            return
+        for card in cards:
+            if card.card_type != old[0].card_type:
+                continue
+            if card.card_type == "cloze" and cloze_numbers(card.front) != cloze_numbers(old[0].front):
+                continue
+            card.original_sides = old[0].original_sides or old[0].note_key
+            break
     
     def export_to_dict(self, cards: List[AnkiCard]) -> List[Dict]:
         """导出为字典格式"""
