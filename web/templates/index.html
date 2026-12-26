@@ -125,6 +125,11 @@
             padding: 5px 0;
         }
         #fileList { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
+        #fileOrderHint { font-size: 0.9rem; color: #475569; line-height: 1.6; }
+        #fileList .file-row + .file-row { border-top: 1px solid #dbeafe; }
+        .file-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+        .file-actions .file-remove { margin-left: 0; }
+        .file-actions button { min-height: 34px; }
         #batchStats { margin-bottom: 16px; font-size: 0.92rem; color: #166534; }
         #batchStats summary { cursor: pointer; font-weight: 600; }
         #batchStats p { margin-top: 8px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -546,6 +551,9 @@
 
         @media (max-width: 560px) {
             .header h1 { font-size: clamp(1.35rem, 6vw, 1.8rem); }
+            #fileList { max-height: 320px; }
+            #fileList .sortable { flex-direction: column; align-items: stretch; }
+            .file-actions { justify-content: flex-end; }
             .card { padding: 20px; }
             .result { padding: 15px; }
             .download-btn { width: 100%; text-align: center; }
@@ -572,6 +580,7 @@
                     <strong id="fileSummary"></strong>
                     <button type="button" class="file-remove" id="fileRemove">全部移除</button>
                 </div>
+                <p id="fileOrderHint" hidden>可调整 PDF 顺序。去重和数量上限都按此顺序处理，粘贴文本排在最后。</p>
                 <div id="fileList"></div>
                 <button type="button" class="editor-button" id="addFilesButton">继续添加 PDF</button>
                 <input type="file" id="addFiles" accept=".pdf" multiple hidden>
@@ -888,6 +897,7 @@
             error.classList.remove('show');
             const list = document.getElementById('fileList');
             list.replaceChildren();
+            document.getElementById('fileOrderHint').hidden = files.length < 2;
             document.getElementById('fileSummary').textContent = `已选 ${files.length} 份 · ${(bytes / 1048576).toFixed(2)} MB`;
             files.forEach((file, i) => {
                 const row = document.createElement('div');
@@ -896,11 +906,39 @@
                 name.className = 'file-name';
                 name.textContent = `${i + 1}. ${file.name}`;
                 const remove = document.createElement('button');
+                remove.type = 'button';
                 remove.className = 'file-remove';
                 remove.textContent = '移除';
                 remove.setAttribute('aria-label', '移除 ' + file.name);
                 remove.onclick = () => selectFiles(files.filter((_, index) => i !== index));
-                row.append(name, remove);
+                const actions = document.createElement('div');
+                actions.className = 'file-actions';
+                if (files.length > 1) {
+                    row.classList.add('sortable');
+                    for (const [delta, label] of [[-1, '上移'], [1, '下移']]) {
+                        const target = i + delta;
+                        const move = document.createElement('button');
+                        move.type = 'button';
+                        move.className = 'editor-button';
+                        move.textContent = label;
+                        move.setAttribute('aria-label', label + '第 ' + (i + 1) + ' 份 ' + file.name);
+                        move.disabled = target < 0 || target >= files.length;
+                        move.onclick = () => {
+                            const ordered = files.slice();
+                            [ordered[i], ordered[target]] = [ordered[target], ordered[i]];
+                            selectFiles(ordered);
+                            const moved = list.children[target];
+                            const button = moved.querySelectorAll('.editor-button')[delta < 0 ? 0 : 1];
+                            if (button.disabled) {
+                                moved.tabIndex = -1;
+                                moved.focus();
+                            } else button.focus();
+                        };
+                        actions.appendChild(move);
+                    }
+                }
+                actions.appendChild(remove);
+                row.append(name, actions);
                 list.appendChild(row);
             });
             fileInfo.classList.toggle('show', !!files.length);

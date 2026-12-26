@@ -51,6 +51,33 @@ class BrowserTests(unittest.TestCase):
         self.page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
         self.page.goto(base)
 
+    def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        pdf = (Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf").read_bytes()
+        page.locator("#fileInput").set_input_files([
+            {"name": name, "mimeType": "application/pdf", "buffer": pdf}
+            for name in ("较长的文件名用来检查手机端是否出现横向溢出.pdf", "第二份.pdf", "优先.pdf")
+        ])
+        self.assertTrue(page.locator("#fileList").evaluate("el => el.scrollWidth === el.clientWidth"))
+        page.get_by_label("上移第 3 份 优先.pdf").press("Enter")
+        self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-label')"), "上移第 2 份 优先.pdf")
+        page.keyboard.press("Enter")
+        self.assertTrue(page.get_by_label("上移第 1 份 优先.pdf").is_disabled())
+        page.locator("#cardLimit").fill("1")
+        page.locator("#outputFormat").select_option("flashcards")
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：同一题？答：甲\n问：第二题？答：乙"):
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+        self.assertEqual(page.locator("#statNotes").inner_text(), "1")
+        self.assertIn("优先.pdf", page.locator("#preview").inner_text())
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "ordered.json"
+        download.value.save_as(str(path))
+        [note] = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(note["source"], "优先.pdf · 第1页")
+
     def test_search_exclude_then_edit_another_note_and_download(self):
         page = self.page
         lines = [f"问：第{i}题？答：第{i}个答案" for i in range(1, 8)]
