@@ -29,7 +29,7 @@ class AnkiCard:
 
     @property
     def display_source(self):
-        return f"{self.source_file} · {self.source}" if self.source_file else self.source
+        return " · ".join(part for part in (self.source_file, self.source) if part)
 
     @property
     def note_key(self):

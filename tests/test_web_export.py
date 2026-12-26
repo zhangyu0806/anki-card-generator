@@ -119,6 +119,40 @@ class WebExportTests(unittest.TestCase):
                 self.assertIn(name, response.get_json()["error"])
         self.assertFalse((self.root / "output").exists())
 
+    def test_pasted_questions_can_be_edited_without_a_pdf(self):
+        data = {"text": "问：最近的行星？答：水星\nQ: Capital of Italy?\nA: Rome.\n{{c1::春}}与{{c3::秋}}",
+                "format": "all", "bidirectional": "on"}
+        result = self.client.post("/upload", data=data).get_json()
+        self.assertEqual((result["stats"]["total_pages"], result["stats"]["text_lines"]), (0, 4))
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (3, 6))
+        self.assertNotIn("Rome", str(result))
+        self.assertNotIn("春", str(result))
+        self.check_deck(result, "学习卡片")
+        notes = self.client.post("/editor", data=data).get_json()["notes"]
+        self.assertEqual(notes[1]["back"], "Rome.")
+        self.assertEqual(notes[1]["source"], "粘贴文本")
+        data["edits"] = json.dumps({"0": {"front": "最近的行星？", "back": "Mercury"}})
+        edited = self.client.post("/upload", data=data).get_json()
+        records = json.loads(self.download(edited, "flashcards"))
+        self.assertEqual(records[0]["back"], "Mercury")
+        self.assertEqual(records[2]["front"], "［…］与［…］")
+
+    def test_pasted_text_follows_pdfs_and_uses_the_same_limit(self):
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：一加一？答：二"):
+            data = self.upload(text="问：一加一？答：二\n{{c1::三个}}\n{{c1::四个}}",
+                               card_limit="2", format="flashcards").get_json()
+        first, second = data["stats"]["files"]
+        self.assertEqual(first["notes_generated"], 1)
+        self.assertEqual((second["duplicate_notes"], second["limited_notes"]), (1, 1))
+        records = json.loads(self.download(data, "flashcards"))
+        self.assertEqual([item["back"] for item in records], ["二", "三个"])
+
+    def test_blank_and_oversized_text_produce_no_files(self):
+        for text in ("  \n", "长" * 100001):
+            response = self.client.post("/upload", data={"text": text}, content_type="multipart/form-data")
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse((self.root / "output").exists())
+
     def test_numbered_clozes_are_single_notes_with_masked_previews(self):
         marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
         long_answer = "不可提前显示" * 25

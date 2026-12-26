@@ -76,6 +76,17 @@
             font-size: 0.9rem;
             color: #999;
         }
+
+        .paste-area {
+            margin: -8px 0 24px;
+            border: 1px solid #c7d2fe;
+            border-radius: 10px;
+            background: #f8faff;
+            padding: 12px 16px;
+        }
+        .paste-area summary { color: #4338ca; font-weight: 500; cursor: pointer; }
+        .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
+        .paste-area small { color: #475569; line-height: 1.6; }
         
         #fileInput {
             display: none;
@@ -464,7 +475,7 @@
     <div class="container">
         <div class="header">
             <h1>📚 Anki学习卡片生成器</h1>
-            <p>上传PDF，自动生成Anki学习卡片</p>
+            <p>上传 PDF 或粘贴文本，生成 Anki 学习卡片</p>
         </div>
         
         <div class="card">
@@ -484,6 +495,16 @@
                 <button type="button" class="editor-button" id="addFilesButton">继续添加 PDF</button>
                 <input type="file" id="addFiles" accept=".pdf" multiple hidden>
             </div>
+
+            <details class="paste-area" id="pasteArea">
+                <summary id="pasteSummary">粘贴文本制卡</summary>
+                <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
+                    aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
+                <div class="file-row">
+                    <small id="pasteHint">每行一道题，最多 10 万字符。可单独生成，也可追加到 PDF 后一起去重。</small>
+                    <button type="button" class="file-remove" id="clearText">清空文本</button>
+                </div>
+            </details>
             
             <div class="options">
                 <div class="option-group">
@@ -547,7 +568,7 @@
                 <div class="result-stats">
                     <div class="stat-item">
                         <div class="stat-value" id="statPages">0</div>
-                        <div class="stat-label">页数</div>
+                        <div class="stat-label" id="pageLabel">PDF 页数</div>
                     </div>
                     <div class="stat-item">
                         <div class="stat-value" id="statKeypoints">0</div>
@@ -623,6 +644,8 @@
         const fileInfo = document.getElementById('fileInfo');
         const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
+        const sourceText = document.getElementById('sourceText');
+        const pasteArea = document.getElementById('pasteArea');
         const generateBtn = document.getElementById('generateBtn');
         const progress = document.getElementById('progress');
         const progressFill = document.getElementById('progressFill');
@@ -646,7 +669,20 @@
             editor.reset();
             progress.classList.remove('show');
             result.classList.remove('show');
+            generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
+
+        sourceText.addEventListener('input', () => {
+            clearResult();
+            const length = sourceText.value.trim().length;
+            document.getElementById('pasteSummary').textContent = length
+                ? `已添加文本 · ${length} 字符` : '粘贴文本制卡';
+        });
+        document.getElementById('clearText').onclick = () => {
+            sourceText.value = '';
+            sourceText.dispatchEvent(new Event('input'));
+            sourceText.focus();
+        };
         
         // 上传区域点击
         uploadArea.addEventListener('click', () => fileInput.click());
@@ -708,7 +744,6 @@
                 list.appendChild(row);
             });
             fileInfo.classList.toggle('show', !!files.length);
-            generateBtn.disabled = !files.length;
         }
         
         // 移除文件
@@ -735,7 +770,9 @@
         generateBtn.addEventListener('click', generateCards);
         
         async function generateCards() {
-            if (!selectedFiles.length) return;
+            const text = sourceText.value.trim();
+            if (!selectedFiles.length && !text) return;
+            if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
             const controller = new AbortController();
@@ -749,13 +786,14 @@
             
             // 更新进度
             const progressSteps = [
-                '正在上传PDF...',
-                '正在解析PDF...',
+                '正在读取材料...',
+                '正在解析文本...',
                 '正在提取知识点...',
                 '正在生成卡片...',
                 '正在导出文件...'
             ];
             let stepIndex = 0;
+            progressText.textContent = progressSteps[0];
             const progressInterval = setInterval(() => {
                 if (stepIndex < progressSteps.length) {
                     progressText.textContent = progressSteps[stepIndex];
@@ -767,6 +805,7 @@
             // 准备表单数据
             const formData = new FormData();
             selectedFiles.forEach(file => formData.append('file', file));
+            if (text) formData.append('text', text);
             formData.append('deck_name', document.getElementById('deckName').value || '学习卡片');
             formData.append('card_types', cardTypes().join(','));
             formData.append('format', outputFormat.value);
@@ -787,6 +826,7 @@
                     throw new Error(data?.error || '生成失败，请检查 PDF 后重试。');
                 }
                 editor.reset(formData, data.modified);
+                pasteArea.open = false;
                 showResult(data);
                 
             } catch (err) {
@@ -804,7 +844,9 @@
             progress.classList.remove('show');
             
             // 更新统计
-            document.getElementById('statPages').textContent = data.stats.total_pages;
+            const textOnly = !data.stats.total_pages && data.stats.text_lines;
+            document.getElementById('pageLabel').textContent = textOnly ? '文本行数' : 'PDF 页数';
+            document.getElementById('statPages').textContent = textOnly ? data.stats.text_lines : data.stats.total_pages;
             document.getElementById('statKeypoints').textContent = data.stats.key_points;
             document.getElementById('statNotes').textContent = data.stats.notes_generated;
             document.getElementById('ankiCount').hidden = !data.files.apkg;
@@ -812,12 +854,13 @@
             const batch = data.stats.files;
             document.getElementById('batchStats').hidden = batch.length < 2;
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
-            document.getElementById('batchSummary').textContent = `${batch.length} 份 PDF · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
+            document.getElementById('batchSummary').textContent = `${batch.length} 份材料 · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
             const details = document.getElementById('batchDetails');
             details.replaceChildren();
             batch.forEach((row, i) => {
                 const item = document.createElement('p');
-                let text = `${i + 1}. ${row.name} · ${row.total_pages} 页 · 导出 ${row.notes_generated} 条`;
+                const size = row.text_lines ? `${row.text_lines} 行` : `${row.total_pages} 页`;
+                let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
                 if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;

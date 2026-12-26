@@ -65,10 +65,13 @@ def upload_too_large(_error):
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
 def upload(editing):
-    """上传并处理 PDF，返回笔记预览和实际导出数量。"""
+    """处理 PDF 和粘贴文本，返回笔记预览和实际导出数量。"""
     uploads = request.files.getlist('file')
-    if not uploads or any(not file.filename for file in uploads):
-        return jsonify(error='请选择 PDF 文件。'), 400
+    text = request.form.get('text', '').strip()
+    if not uploads and not text:
+        return jsonify(error='请选择 PDF 文件或粘贴文本。'), 400
+    if len(text) > 100000:
+        return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
     if any(not allowed_file(file.filename) for file in uploads):
         return jsonify(error='只支持 PDF 格式。'), 400
 
@@ -100,12 +103,12 @@ def upload(editing):
                 file.save(path)
                 name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
                 documents.append((path, name))
-            cards, stats = generate_batch(documents, card_types, limit=card_limit)
+            cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text)
     except PDFReadError as error:
         return jsonify(error=str(error)), 422
 
     if not cards:
-        return jsonify(error='没有生成笔记。请调整卡片类型，或改用可复制文字的 PDF。'), 422
+        return jsonify(error='没有生成笔记。请检查题型和文本格式，或使用可复制文字的 PDF。'), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
