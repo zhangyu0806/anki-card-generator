@@ -717,6 +717,45 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(undo.is_hidden())
         self.assertIn("导出 2 条", count.inner_text())
 
+    def test_source_filter_distinguishes_same_names_and_stays_empty_after_exclusion(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.locator("#fileInput").set_input_files([
+            {"name": "词汇.tsv", "mimeType": "text/plain", "buffer": rows.encode()}
+            for rows in ("天气\t晴\n物候\t{{c1::春}}", "天气\t雨\n物候\t{{c2::秋}}")])
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：天气？答：雪")
+        page.locator("#generateBtn").click()
+        source = page.get_by_label("筛选材料")
+        source.select_option(label="1. 词汇.tsv（2 条）")
+        self.assertEqual(page.locator(".preview-card").count(), 2)
+        self.assertIn("1. 词汇.tsv", page.locator(".preview-footer").first.inner_text())
+        source.select_option(label="2. 词汇.tsv（2 条）")
+        page.locator("#questionType").select_option("cloze")
+        self.assertEqual(page.locator(".preview-card").count(), 1)
+        self.assertNotIn("秋", page.locator("#preview").inner_text())
+        page.get_by_label("从第 4 条笔记开始自测").click()
+        page.locator("#reviewTitle").filter(has_text="c2").wait_for()
+        self.assertIn("1 / 1", page.locator("#reviewProgress").inner_text())
+        page.locator("#closeReview").click()
+        page.locator("#questionType").select_option("")
+        page.locator("#questionSearch").fill("天气")
+        self.assertEqual(page.locator(".preview-card").count(), 1)
+        page.locator("#questionSearch").fill("")
+        page.locator("#batchEdit").click()
+        page.locator("#editor").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "雨")
+        page.locator("#excludeMatches").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(source.locator("option:checked").inner_text(), "2. 词汇.tsv（0 条）")
+        self.assertEqual(page.locator(".preview-card").count(), 0)
+        self.assertTrue(page.locator("#batchEdit").is_hidden())
+        page.locator("#clearFilter").click()
+        self.assertEqual(source.input_value(), "")
+        self.assertEqual(page.locator(".preview-card").count(), 3)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_per_source_subdecks_follow_edits_and_survive_format_changes(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 640})

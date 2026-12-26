@@ -429,6 +429,7 @@
 
         .preview-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
         #questionSearch { flex: 1 1 180px; min-width: 0; }
+        #questionSource { flex: 1 1 240px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
         #reviewFilter:not([hidden]), #revisionFilter:not([hidden]), #clozeFilter:not([hidden]),
         .cloze-warning { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
         .preview-card-type.repeated { background: #fef3c7; color: #854d0e; }
@@ -792,6 +793,7 @@
                 <section class="preview" id="preview" aria-labelledby="previewTitle">
                     <div class="preview-title" id="previewTitle" aria-live="polite">题面预览</div>
                     <div class="preview-filters">
+                        <select id="questionSource" class="option-input" aria-label="筛选材料" hidden></select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
                             <option value="">全部题型</option>

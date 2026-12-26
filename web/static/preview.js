@@ -3,6 +3,7 @@ function createQuestionPreview(openAt, studyAt) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
+    const sourceFilter = byId('questionSource');
     const sameFront = byId('sameFrontOnly');
     const revisions = byId('revisionOnly');
     const warnings = byId('clozeWarningOnly');
@@ -34,7 +35,7 @@ function createQuestionPreview(openAt, studyAt) {
         page = Math.max(0, Math.min(page, pages - 1));
         byId('previewTitle').textContent = `题面预览 · ${matches.length} 条笔记`;
         list.replaceChildren();
-        if (!matches.length) list.textContent = '没有匹配的题面，请更换关键词或题型。';
+        if (!matches.length) list.textContent = '没有匹配的题面，请调整或清除筛选。';
         for (const card of matches.slice(page * size, (page + 1) * size)) {
             const row = document.createElement('article');
             row.className = 'preview-card';
@@ -55,7 +56,8 @@ function createQuestionPreview(openAt, studyAt) {
             const footer = document.createElement('div');
             footer.className = 'preview-footer';
             const source = document.createElement('small');
-            source.textContent = `第 ${card.index + 1} 条 · ${card.source}`;
+            const number = sourceFilter.hidden ? '' : (card.source_index + 1) + '. ';
+            source.textContent = `第 ${card.index + 1} 条 · ${number}${card.source}`;
             const edit = document.createElement('button');
             edit.className = 'editor-button';
             edit.textContent = '查看与编辑';
@@ -98,10 +100,11 @@ function createQuestionPreview(openAt, studyAt) {
         const term = search.value.trim().toLowerCase();
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
+            && (!sourceFilter.value || card.source_index === Number(sourceFilter.value))
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
-        filtered = Boolean(term || type.value || sameFront.checked || revisions.checked || warnings.checked);
+        filtered = Boolean(term || type.value || sourceFilter.value || sameFront.checked || revisions.checked || warnings.checked);
         byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
@@ -110,6 +113,16 @@ function createQuestionPreview(openAt, studyAt) {
 
     function update(result, edited) {
         data = result;
+        // 文件名和页码都可能相同。沿用生成时的材料序号，排除整份后也不能切到其他文件。
+        const selected = edited ? sourceFilter.value : '';
+        sourceFilter.replaceChildren(new Option('全部材料', ''));
+        sourceFilter.hidden = data.stats.files.length < 2;
+        if (!sourceFilter.hidden) {
+            data.stats.files.forEach((row, i) => {
+                sourceFilter.add(new Option((i + 1) + '. ' + row.name + '（' + row.notes_generated + ' 条）', String(i)));
+            });
+            sourceFilter.value = selected;
+        }
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {
             card.packageIndex = position;  // 排除笔记后与编辑器的原始序号不同。
@@ -145,13 +158,13 @@ function createQuestionPreview(openAt, studyAt) {
     next.onclick = () => go(1);
     batchEdit.onclick = () => openAt(matches[0].index, matchedIndices());
     byId('clearFilter').onclick = () => {
-        search.value = type.value = '';
+        search.value = type.value = sourceFilter.value = '';
         sameFront.checked = revisions.checked = warnings.checked = false;
         page = 0;
         filter();
         search.focus();
     };
-    search.oninput = type.onchange = sameFront.onchange = revisions.onchange = warnings.onchange = () => {
+    search.oninput = type.onchange = sourceFilter.onchange = sameFront.onchange = revisions.onchange = warnings.onchange = () => {
         page = 0;
         filter();
     };

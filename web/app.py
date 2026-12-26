@@ -57,6 +57,7 @@ def preview_note(card, bidirectional, index, full, updates=None):
     front, warning = cloze_preview(card.front) if cloze else (card.front, "")
     note = {
         'index': index,
+        'source_index': card.source_index,
         'source': card.display_source,
         'front': front if full else front[:100],
         'type': card.card_type,
