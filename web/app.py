@@ -207,6 +207,7 @@ def upload(editing):
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
             cards, stats = generate_batch(documents, card_types, text=text,
+                                          paste_format=request.form.get('paste_format', 'auto'),
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates, page_range=request.form.get('pages', ''))
             if cards and references and (not editing or update_answers):

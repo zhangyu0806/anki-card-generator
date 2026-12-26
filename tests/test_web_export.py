@@ -700,6 +700,27 @@ class WebExportTests(unittest.TestCase):
         note = self.client.post("/editor", data={"text": last}).get_json()["notes"][0]
         self.assertEqual((note["type"], note["back"]), ("cloze", ""))
 
+    def test_explicit_paste_format_applies_only_to_the_paste_and_keeps_physical_line_numbers(self):
+        text = '太阳,Sun\n月亮,"Moon,\nsatellite"\n缺列\n季节,{{c1::春}}与{{c3::秋}}'
+        table = {"file": (io.BytesIO("地球\tEarth\n太阳\tSun".encode()), "现有.tsv"),
+                 "text": text, "paste_format": "csv", "format": "all", "bidirectional": "true"}
+        data = self.client.post("/upload", data=table).get_json()
+        stats = data["stats"]
+        self.assertEqual((stats["notes_generated"], stats["cards_generated"]), (4, 8))
+        self.assertEqual(stats["files"][1]["duplicate_notes"], 1)
+        self.assertEqual(stats["paste_issue_lines"], [4])
+        self.assertNotIn("satellite", str(data))
+        self.assertNotIn("秋", str(data))
+        records = json.loads(self.download(data, "flashcards"))
+        self.assertEqual([n["back"] for n in records], ["Earth", "Sun", "Moon,\nsatellite", "季节\n春与秋"])
+        text = "第一章\t天文\n问：最近的恒星？答：太阳"
+        for mode, expected in [("text", ["最近的恒星？"]), ("tsv", ["第一章"]), ("auto", ["第一章", "最近的恒星？"])]:
+            data = self.client.post("/editor", data={"text": text, "paste_format": mode}).get_json()
+            self.assertEqual([n["front"] for n in data["notes"]], expected)
+        invalid = self.client.post("/upload", data={"text": text, "paste_format": "other"})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertIn("粘贴格式", invalid.get_json()["error"])
+
     def test_unclosed_quote_rejects_incomplete_table_instead_of_exporting_partial_file(self):
         bad = 'Term,Definition\nfirst,answer\nsecond,"未闭合'
         result = self.client.post("/upload", data={"text": bad})

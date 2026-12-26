@@ -134,10 +134,12 @@ def _pdf_ranges(sources, spec):
     return {i: ("" if pages == "*" else pages) for i, pages in zip(positions, groups)}
 
 
-def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False,
+def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
                    answer_updates=None, page_range=""):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
+    if paste_format not in ("auto", "text", "csv", "tsv"):
+        raise BatchReadError("粘贴格式请选择自动识别、正文、CSV 或 TSV。")
     ranges = _pdf_ranges(sources, page_range.strip())
     if text:
         sources.append((None, "粘贴文本"))
@@ -157,7 +159,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             if remaining is not None and path is not None:
                 remaining -= len(content)
             try:
-                table = parse_pasted_table(content, delimiter=DELIMITERS.get(suffix))
+                if path is not None or paste_format != "text":
+                    delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
+                    table = parse_pasted_table(content, delimiter=delimiter)
             except TableReadError as exc:
                 raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if path is None else None) from exc
             # csv.reader 只在 CR/LF 处换行。普通正文使用 splitlines，也识别换页符等分隔符。

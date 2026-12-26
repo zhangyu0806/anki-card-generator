@@ -662,6 +662,14 @@
 
             <details class="paste-area" id="pasteArea">
                 <summary id="pasteSummary">粘贴文本制卡</summary>
+                <label class="editor-row">粘贴格式
+                    <select id="pasteFormat" class="editor-button">
+                        <option value="auto">自动识别</option>
+                        <option value="text">正文与练习题</option>
+                        <option value="csv">CSV（逗号分列）</option>
+                        <option value="tsv">TSV（制表符分列）</option>
+                    </select>
+                </label>
                 <div id="pasteReview" hidden>
                     <div class="editor-row">
                         <label>问题行 <input type="number" id="issueIndex" min="1" required aria-label="问题行序号">
@@ -686,7 +694,7 @@
                     <small role="status"></small>
                 </div>
                 <div class="file-row">
-                    <small id="pasteHint">可粘贴两列表格（左题右答）或带表头的 Quizlet CSV。与文本文件合计最多 10 万字符。</small>
+                    <small id="pasteHint">两列表格左题右答。没有表头的逗号分列数据请选择 CSV。与文本文件合计最多 10 万字符。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
             </details>
@@ -1030,8 +1038,9 @@
         const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
         const sourceText = document.getElementById('sourceText');
+        const pasteFormat = document.getElementById('pasteFormat');
         attachBatchPaste(sourceText, document.getElementById('undoPaste'));
-        attachClozeTools(sourceText, document.getElementById('pasteCloze'));
+        attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
         const pasteIssues = createPasteIssues(pasteArea, sourceText);
@@ -1062,6 +1071,7 @@
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
         const preview = createQuestionPreview(editor);
+        const sameMaterials = () => editor.matchesMaterials(selectedFiles, pastedText(), selectedPages(), pasteFormat.value);
 
         function materialsChanged(typing = false) {
             if (!typing) pasteIssues.clear();
@@ -1070,7 +1080,7 @@
             pendingUpload?.abort();
             pendingUpload = null;
             matchEdits.disabled = false;
-            if (!editor.hasEdits() && !editor.matchesMaterials(selectedFiles, pastedText(), selectedPages())) {
+            if (!editor.hasEdits() && !sameMaterials()) {
                 editor.reset();
                 lastTitle = '';
             }
@@ -1080,6 +1090,7 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
 
+        pasteFormat.onchange = () => materialsChanged();
         sourceText.addEventListener('input', () => {
             materialsChanged(true);
             const length = sourceText.value.trim().length;
@@ -1092,8 +1103,9 @@
             sourceText.focus();
         };
         document.getElementById('restoreMaterials').onclick = () => {
-            const {files, text, pages} = editor.materials();
+            const {files, text, pages, pasteFormat: format} = editor.materials();
             ranges.setFiles(files, pages);
+            pasteFormat.value = format;
             sourceText.value = text;
             sourceText.dispatchEvent(new Event('input'));
             selectFiles(files);
@@ -1268,7 +1280,7 @@
             updateAction();
         }
         function updateAction() {
-            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, pastedText(), selectedPages());
+            const changed = !!lastTitle && !sameMaterials();
             const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
             document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
                 || (!selectedFiles.length && !pastedText());
@@ -1339,7 +1351,10 @@
             const formData = new FormData();
             selectedFiles.forEach(file => formData.append('file', file));
             previous.forEach(file => formData.append('previous_pdf', file));
-            if (text) formData.append('text', text);
+            if (text) {
+                formData.append('text', text);
+                formData.append('paste_format', pasteFormat.value);
+            }
             for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
             formData.append('full_preview', '1');
             formData.append('all_issues', '1');

@@ -1,21 +1,23 @@
 // 与 parse_pasted_table 共用表头。双引号内的换行和分隔符属于同一单元格。
-function pasteClozeScope(text, start, end, headers) {
+function pasteClozeScope(text, start, end, headers, format) {
     let offset = text.match(/^\ufeff*/)[0].length;
     const lines = text.slice(offset).split('\n');
     const first = lines.find(row => row.trim()) || '';
     const isHeader = (row, separator) => headers.has(row.split(separator)
         .map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(','));
-    const csv = !first.includes('\t') && isHeader(first, ',');
-    const questionFirst = /^(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(first.trim()) && !first.includes('\t');
-    const tsv = first.trim().includes('\t') || (text.includes('\t') && (first.startsWith('"') || questionFirst
-        || lines.some(row => row.includes('\t') && isHeader(row, '\t'))));
-    if (!csv && !tsv) {
+    if (format === 'auto') {
+        const questionFirst = /^(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(first.trim()) && !first.includes('\t');
+        if (!first.includes('\t') && isHeader(first, ',')) format = 'csv';
+        else if (first.trim().includes('\t') || (text.includes('\t') && (first.startsWith('"') || questionFirst
+            || lines.some(row => row.includes('\t') && isHeader(row, '\t'))))) format = 'tsv';
+    }
+    if (format !== 'csv' && format !== 'tsv') {
         offset = start;
         while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;
         return {offset, line: text.slice(offset).split(plainLineBreak, 1)[0]};
     }
 
-    const separator = csv ? ',' : '\t';
+    const separator = format === 'csv' ? ',' : '\t';
     let quoted = false;
     for (let i = offset; i <= text.length; i++) {
         if (text[i] === '"' && (quoted || i === offset)) {
@@ -39,7 +41,7 @@ function pasteClozeScope(text, start, end, headers) {
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
-function attachClozeTools(field, tools, send) {
+function attachClozeTools(field, tools, {send, pasteFormat}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const same = tools.querySelector('[data-same]');
@@ -90,7 +92,7 @@ function attachClozeTools(field, tools, send) {
         }
         const start = left + selected.indexOf(word);
         const end = start + word.length;
-        const scope = select ? {offset: 0, line: text} : pasteClozeScope(text, start, end, headers);
+        const scope = select ? {offset: 0, line: text} : pasteClozeScope(text, start, end, headers, pasteFormat.value);
         if (!scope) return '请选同一单元格内的文字，避开表格两端的引号。';
         const {offset, line} = scope;
         const blanks = Array.from(line.matchAll(marker));
