@@ -752,6 +752,16 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(self.upload(content=b"not a PDF").status_code, 422)
         self.assertFalse((self.root / "output").exists())
 
+    def test_section_title_that_names_a_cloze_answer_is_only_shown_in_the_editor(self):
+        data = {"text": "第一章 城市\n第一节 北京\n首都为{{c1::北京}}", "full_preview": "1"}
+        result = self.client.post("/upload", data=data).get_json()
+        self.assertNotIn("北京", str(result))
+        response = self.client.post("/editor", data=data)
+        self.assertTrue(response.cache_control.no_store)
+        [note] = response.get_json()["notes"]
+        self.assertEqual(note["headings"], ["第一章 城市", "第一节 北京"])
+        self.assertEqual(note["source"], "粘贴文本")
+
     def test_answers_require_editor_and_edits_replace_all_three_downloads(self):
         text = "行星的优点是适合反复观测\n元素包括{{c2::甲}}和{{c3::乙}}"
         opts = {"card_types": "qa,cloze", "format": "all", "bidirectional": "on"}

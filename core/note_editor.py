@@ -21,6 +21,9 @@ def editable_note(card):
     if card.card_type == "cloze" and back == reveal_cloze(card.front):
         back = ""
     note = {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
+    # 章名本身可能是填空答案，仅在明确打开答案编辑器时提供。
+    note["source_index"] = card.source_index
+    note["headings"] = [tag for tag in card.tags if tag and tag != "未知章节"]
     if card.card_type == "cloze":
         note["cloze_count"] = len(cloze_numbers(card.front))
     return note

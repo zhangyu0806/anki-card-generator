@@ -258,6 +258,51 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#reviewFilter").is_hidden())
         self.assertEqual(page.locator(".preview-card").count(), 3)
 
+    def test_choose_one_section_within_the_filter_without_mixing_same_named_files(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        page.locator("#fileInput").set_input_files([
+            {"name": "课本.txt", "mimeType": "text/plain", "buffer": text.encode()}
+            for text in (
+                "第一章 词汇\n第一节 城市\n问：城市甲？答：巴黎\n第二节 人物\n问：人物？答：作者",
+                "第一章 词汇\n第一节 城市\n问：城市乙？答：伦敦\n地点{{c1::隐藏}}\n问：城市丙？答：东京",
+            )
+        ])
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#bidirectional").check()
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertNotIn("第一章", page.locator("#preview").inner_text())
+        page.locator("#questionType").select_option("qa")
+        page.locator("#batchEdit").click()
+        scope = page.get_by_label("按材料或章节核对")
+        scope.wait_for()
+        labels = scope.locator("option").all_text_contents()
+        self.assertIn("1. 课本.txt · 第一章 词汇 · 第一节 城市（1 条）", labels)
+        scope.select_option(label="1. 课本.txt · 第一章 词汇 · 第一节 城市（1 条）")
+        self.assertTrue(page.locator("#nextNote").is_disabled())
+        self.assertTrue(page.locator("#previousNote").is_disabled())
+        scope.select_option(label="2. 课本.txt · 第一章 词汇 · 第一节 城市（2 条）")
+        self.assertEqual(page.locator("#noteIndex").input_value(), "3")
+        self.assertIn("第一节 城市", page.locator("#noteInfo").inner_text())
+        page.locator("#noteBack").fill("已修改")
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "5")
+        self.assertIn("导出 5 条笔记", page.locator("#editorCount").inner_text())
+        page.locator("#keepMatches").click()
+        self.assertIn("导出 2 条笔记，预计 4 张 Anki 卡", page.locator("#editorCount").inner_text())
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statCards").inner_text(), "4")
+        with page.expect_download() as event:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "chapter.json"
+        event.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([(r["front"], r["back"]) for r in records], [("城市乙？", "已修改"), ("城市丙？", "东京")])
+        self.assertEqual(records[0]["tags"], ["第一章 词汇", "第一节 城市"])
+
     def test_editor_steps_through_filtered_results_across_pages_and_keeps_original_indices(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

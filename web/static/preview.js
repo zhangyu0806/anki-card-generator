@@ -48,8 +48,7 @@ function createQuestionPreview(openAt) {
             edit.className = 'editor-button';
             edit.textContent = '查看与编辑';
             edit.setAttribute('aria-label', `查看与编辑第 ${card.index + 1} 条笔记`);
-            edit.onclick = () => openAt(card.index,
-                matches.length > 1 && matches.length < data.preview.length ? matchedIndices() : null);
+            edit.onclick = () => openAt(card.index, matches.length < data.preview.length ? matchedIndices() : null);
             footer.append(source, edit);
             row.append(badge, question, footer);
             list.appendChild(row);

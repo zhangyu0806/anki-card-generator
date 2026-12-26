@@ -9,6 +9,7 @@ function createNoteEditor(showResult) {
     const include = byId('includeNote');
     const indexField = byId('noteIndex');
     const matchesOnly = byId('matchesOnly');
+    const scope = byId('materialScope');
     const save = byId('saveNotes');
     const error = byId('editorError');
     const status = byId('draftStatus');
@@ -175,7 +176,7 @@ function createNoteEditor(showResult) {
         }
         const type = {qa: '问答', concept: '概念', cloze: '填空'}[note.type];
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
-        byId('noteInfo').textContent = type + ' · ' + note.source + match;
+        byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
         byId('clozeHint').hidden = note.type !== 'cloze';
         const old = (candidate?.previousAnswers ?? previousAnswers)[index];
         byId('oldAnswerBlock').hidden = !old;
@@ -189,13 +190,50 @@ function createNoteEditor(showResult) {
         refreshCount();
     }
 
-    function showDraft(position, matches, message = '') {
+    function setGroup(matches) {
         group = matches;
         order = group ? [...group] : [];
-        byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
         byId('bulkTools').hidden = !group;
-        byId('matchNavigation').hidden = order.length < 2;
-        matchesOnly.checked = order.length > 1;
+        matchesOnly.checked = !!group;
+    }
+
+    // 只缩小当前筛选范围。使用材料序号区分同名文件，章节名不参与笔记匹配。
+    function prepareScopes(matches) {
+        scope.replaceChildren();
+        scope.hidden = true;
+        scope.onchange = null;
+        if (candidate) return;
+        const files = source.getAll('file');
+        const multiple = files.length + Number(source.has('text')) > 1;
+        const indices = matches ? [...matches] : saved.flatMap((note, i) => note.include ? [i] : []);
+        const scopes = new Map();
+        for (const i of indices) {
+            const note = saved[i];
+            const file = note.source_index;
+            const names = multiple ? [(file + 1) + '. ' + (files[file]?.name ?? note.source)] : [];
+            const path = names.concat(note.headings ?? []);
+            for (let depth = 1; depth <= path.length; depth++) {
+                const parts = path.slice(0, depth);
+                const key = JSON.stringify(parts);
+                if (!scopes.has(key)) scopes.set(key, {label: parts.join(' · '), items: new Set()});
+                scopes.get(key).items.add(i);
+            }
+        }
+        scope.add(new Option(matches ? '全部筛选结果' : '按材料或章节核对', ''));
+        for (const [key, {label, items}] of scopes) {
+            if (items.size < indices.length) scope.add(new Option(label + '（' + items.size + ' 条）', key));
+        }
+        scope.hidden = scope.options.length < 2;
+        scope.onchange = () => {
+            setGroup(scopes.get(scope.value)?.items ?? matches);
+            display(order[0] ?? index);
+        };
+    }
+
+    function showDraft(position, matches, message = '') {
+        setGroup(matches);
+        prepareScopes(matches);
+        byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
         status.textContent = message;
         byId('draftTools').open = false;
         byId('matchDraft').checked = false;
@@ -305,7 +343,8 @@ function createNoteEditor(showResult) {
         const initial = originals();
         const entries = Object.keys(changes(items)).map(key => {
             const {front, back, include} = items[key];
-            return {index: Number(key), original: initial[key], front, back, include};
+            const {headings, source_index, ...original} = initial[key];
+            return {index: Number(key), original, front, back, include};
         });
         return {format: draftFormat, count: initial.length, entries};
     }
@@ -422,6 +461,8 @@ function createNoteEditor(showResult) {
     byId('cancelEdit').onclick = cancelEdit;
     dialog.onclose = () => {
         if (dialog.open) return;
+        scope.replaceChildren();
+        scope.onchange = null;
         byId('oldAnswerBlock').hidden = true;
         byId('oldAnswer').replaceChildren();
         byId('oldAnswerSource').replaceChildren();
