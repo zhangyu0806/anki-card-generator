@@ -25,13 +25,17 @@ _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六�
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
 _INDEXED_ANSWER = re.compile(
+    r"(?:(?P<wide>【)[ \t]*|(?P<square>(?<![a-z0-9_])\[)[ \t]*)?"
     r"(?:(?<![a-z0-9_])A(?:ns(?:wers?)?)?|(?<![回解作问抢简应对])(?:答|(?:参考|正确|标准)?答案))"
-    r"[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
+    r"[ \t]*(?P<number>[0-9０-９]{1,4})[ \t]*"
+    r"(?(wide)】[ \t]*[:：]?|(?(square)\][ \t]*[:：]?|[:：]))[ \t]*", re.I)
 _CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
     _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
-    r"|(?:" + CLOZE_EXPLANATION.pattern + r")\s*", re.IGNORECASE
+    # 没写问号或问标时，答案仍可能带编号。保留表格表达式中的 A1:B2。
+    + r"|(?!" + _CELL_RANGE.pattern + r")" + _INDEXED_ANSWER.pattern
+    + r"|(?:" + CLOZE_EXPLANATION.pattern + r")\s*", re.IGNORECASE
 )
 _JUDGMENT = re.compile(r"^判断(?:题|正误|对错)?\s*[:：]\s*")
 _VERDICT = r"正确|错误|[对错√✓×✗]"
@@ -304,7 +308,7 @@ def indexed_pair(text):
         if _QUESTION_ANSWER.search(visible):
             return "问：" + text[prefix.end():]
         return text
-    if int(prefix[1]) != int(key[1]):
+    if int(prefix[1]) != int(key["number"]):
         raise ValueError("问题和答案的编号不一致，请核对同号的问答标记。")
     prompt = text[prefix.end():key.start()].strip()
     if not prompt:
@@ -320,7 +324,7 @@ def indexed_columns(front, back):
     key = _INDEXED_ANSWER.match(back)
     if not key:
         return indexed_pair(front), back
-    if int(prefix[1]) != int(key[1]):
+    if int(prefix[1]) != int(key["number"]):
         raise ValueError("问题和答案的编号不一致，请核对同号的问答标记。")
     if _indexed_key(outside_cloze(front), prefix.end()):
         raise ValueError("请只在右列保留带编号的答案。")
@@ -503,6 +507,14 @@ def blank_sides(text, answer=None):
     return front, back, original
 
 
+def numbered_cloze_key(text):
+    """旧版只把无编号答标移出填空题面。表格重导时需要区分两种旧标识。"""
+    if blank := CLOZE_START.search(text):
+        divider = _CLOZE_DIVIDER.search(outside_cloze(text), blank.end())
+        return bool(divider and divider["number"])
+    return False
+
+
 def previous_cloze_sides(text, question, back):
     """对照旧版未拆出的答案标签，让重新生成的填空更新原笔记。"""
     if is_judgment(text):
@@ -604,10 +616,12 @@ def inline_questions(line):
     start = 0
     for pos, stop in zip(starts, starts[1:] + [len(line)]):
         following = line[pos:stop].strip()
-        if not (split_qa(following) or following.endswith(("?", "？")) or
-                (QUESTION.match(following) and CLOZE_START.search(following))):
-            continue
         current = line[start:pos].strip()
+        # 已完整作答的普通问答之后，句首的原生填空即使没有答标也应单独出题。
+        separate_cloze = CLOZE_START.match(following) and not CLOZE_START.search(current)
+        if not (split_qa(following) or following.endswith(("?", "？")) or
+                (QUESTION.match(following) and CLOZE_START.search(following)) or separate_cloze):
+            continue
         # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。
         after_explanation = (current.endswith(("。", ".", "！", "!")) and EXPLANATION.search(current)
                              and (EXPLANATION.match(current) or choice_block([current])))

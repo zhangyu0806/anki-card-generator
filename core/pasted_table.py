@@ -9,7 +9,7 @@ from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text
-from .qa import (ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_rows,
+from .qa import (ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_cloze_key, numbered_rows,
                  single_cloze_prompt, split_qa)
 
 
@@ -102,6 +102,8 @@ def _plain_note(front, back, *, choice=None):
 
 def _note(front, back, *, was_text=False, literal=False):
     single_cloze_prompt(front)
+    # 右列含原生填空时也会成为 Anki 题面的一部分。
+    single_cloze_prompt(back)
     current = indexed_columns(front, back)
     note = _read_columns(*current, was_text=was_text, literal=literal)
     if current != (front, back):
@@ -171,7 +173,8 @@ def _read_columns(front, back, *, was_text=False, literal=False):
         previous = _plain_note(front, back, choice=choice)
     else:
         previous = None
-    if previous and previous.card_type == note.card_type and previous.note_key != note.note_key:
+    if previous and previous.card_type == note.card_type and (
+            previous.note_key != note.note_key or (prefix and numbered_cloze_key(front))):
         note.original_sides = previous.original_sides or previous.note_key
     elif choice and choice.original_sides:
         note.original_sides = choice.original_sides[0], answer

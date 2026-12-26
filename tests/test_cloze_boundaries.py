@@ -240,6 +240,35 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(note.note_key, ("Capital?", "Rome"))
         self.assertEqual(stats["paste_issue_lines"], [3, 4])
 
+    def test_numbered_keys_after_unlabelled_clozes_stay_off_both_table_sides_and_drafts(self):
+        for raw in ("Q: Town {{c2::Paris}}? A2: hidden", "首都{{c1::巴黎}}。答案 1：hidden",
+                    "1. {{c2::Madrid}}? [Answer 3]: hidden", "问：题目{{c2::雪}}。【答案１２】：hidden"):
+            with self.subTest(raw=raw):
+                for source in (raw, "题面\t答案\n" + raw + "\t备注", "题面\t答案\n提示\t" + raw):
+                    [note], _ = generate_batch([], ["cloze"], text=source)
+                    self.assertNotIn("hidden", note.front)
+                    self.assertIn("hidden", note.back)
+                    self.assertNotIn("hidden", str(preview_note(note, True, 0, True)))
+                    with self.assertRaisesRegex(NoteEditError, "补充说明"):
+                        apply_edits([note], {"0": {"front": raw, "back": ""}})
+                    if source.endswith("备注"):
+                        self.assertEqual(note.original_sides, (raw, "备注"))
+        for raw in ("Excel {{c1::区域}} A1:B2 是矩形", "答案在{{c1::表格::答案3：提示}}的 data[A1] 中"):
+            [note], _ = generate_batch([], ["cloze"], text=raw)
+            self.assertEqual(note.front, raw)
+        _, stats = generate_batch([], ["cloze"], text="问题1：{{c1::雨}}？【答案2】错")
+        self.assertEqual(stats["paste_issue_lines"], [1])
+
+    def test_standalone_cloze_after_complete_qa_keeps_the_previous_answer_private(self):
+        raw = "问：第一题？答：秘密。{{c1::巴黎}}。"
+        notes, _ = generate_batch([], ["qa", "cloze"], text=raw)
+        self.assertEqual([n.note_key for n in notes], [("第一题？", "秘密。"), ("{{c1::巴黎}}", "巴黎")])
+        self.assertEqual(notes[1].original_sides, (raw, reveal_cloze(raw)))
+        for value in (raw, "问：第一题？答：秘密。问2：{{c2::答案}}？答2：补充"):
+            notes, stats = generate_batch([], ["cloze"], text="题目\t答案\n提示\t" + value)
+            self.assertFalse(notes)
+            self.assertEqual(stats["paste_issue_lines"], [2])
+
     def test_answer_labels_inside_a_prompt_or_blank_are_not_dividers(self):
         question = "请回答：{{c1::A 答：甲::提示 答：乙}}是代号？"
         card, note, preview = self.marked_note(f"问：{question}\n参考答案：额外说明")
