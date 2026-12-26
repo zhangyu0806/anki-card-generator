@@ -19,6 +19,7 @@ _ANSWER = re.compile(
     r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答|\bAnswer)\s*[:：]", re.IGNORECASE)
 _EXPLANATION = re.compile(r"【解析】\s*[:：]?|(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
+_LABELED_VALUE = re.compile(r"([A-HＡ-Ｈ])(?:[.．、:：)）]\s*(.+)|\s+(.+)|（(.+)）|\((.+)\))", re.I)
 
 
 @dataclass
@@ -27,6 +28,19 @@ class ChoiceBlock:
     text: str
     sides: Optional[Tuple[str, str]] = None
     key: Optional[str] = None  # 空串表示存在答标但无法确认选项。
+
+
+def _answer_letters(key, labels, values):
+    """字母优先。附带的文字必须对应同一选项，单独的文字必须唯一。"""
+    letters = re.sub(r"[,，、\s]", "", key.rstrip("。.")).upper().translate(_ASCII)
+    if re.fullmatch(r"[A-H]+|[A-Z]", letters):
+        return letters
+    match = _LABELED_VALUE.fullmatch(key)
+    if match:
+        label = match[1].upper().translate(_ASCII)
+        value = next(part for part in match.groups()[1:] if part).strip()
+        return label if label in labels and value == values[labels.index(label)] else ""
+    return labels[values.index(key)] if values.count(key) == 1 else ""
 
 
 def choice_block(lines, start=0):
@@ -93,8 +107,8 @@ def choice_block(lines, start=0):
         return result
     answer = block[key.end():].strip()
     explanation = _EXPLANATION.search(answer)
-    letters = answer[:explanation.start()] if explanation else answer
-    letters = re.sub(r"[,，、\s]", "", letters.strip().rstrip("。.")).upper().translate(_ASCII)
+    key_text = answer[:explanation.start()].strip() if explanation else answer
+    letters = _answer_letters(key_text, labels, values)
     if (not letters or len(set(letters)) != len(letters) or not set(letters) <= set(labels)
             or (heading and title.startswith("单") and len(letters) != 1)):
         return result

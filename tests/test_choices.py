@@ -31,6 +31,28 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(stats["files"][0]["duplicate_notes"], 1)
         self.assertFalse(generate_batch([], ["cloze", "concept"], text=text)[0])
 
+    def test_single_answer_with_option_text_matches_letter_only_and_keeps_explanation(self):
+        stem = "单选题：太阳系最大的行星是？\nA. 地球\nB. 木星\nC. 火星\n"
+        answers = ["答案：B", "答案：Ｂ. 木星", "参考答案：B（木星）", "【答案】木星", "答案：B、木星", "答案：b 木星"]
+        text = "\n".join(stem + key + "\n解析：体积最大。" for key in answers)
+        cards, stats = generate_batch([], TYPES, text=text)
+        [card] = cards
+        self.assertEqual(stats["files"][0]["duplicate_notes"], len(answers) - 1)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual(card.back, "B. 木星\n解析：体积最大。")
+        self.assertEqual(card.front, stem.rstrip())
+        text = ("Q: Which? A. Earth B. Sun Answer: A) Earth\n"
+                "Q: Pick one? A. Earth B. Mars Answer: Mars\n问：选一项？ A. B B. A 答案：A")
+        cards, _ = generate_batch([], TYPES, text=text)
+        self.assertEqual([card.back for card in cards], ["A. Earth", "B. Mars", "A. B"])
+
+    def test_conflicting_partial_or_ambiguous_text_is_not_a_choice_key(self):
+        for answer in ("B. 火星", "B（木）", "木", "D、木星", "木星", "B. 木星（理由）"):
+            text = "单选题：行星？ A. 木星 B. 木星 C. 火星 答案：" + answer + "\n问：下一题？答：甲"
+            cards, stats = generate_batch([], TYPES, text=text)
+            self.assertEqual([c.note_key for c in cards], [("下一题？", "甲")], answer)
+            self.assertEqual(stats["files"][0]["issue_count"], 1)
+
     def test_invalid_keys_and_non_contiguous_labels_skip_the_whole_block(self):
         for tail in ["B. 木星是太阳系最大的行星。", "C. 选项\n答案：C", "B. 选项\n答案：D",
                      "B. 选项\n答案：AA", "B. 选项\n答案：A、B", "B. {{c1::乙}}\n答案：B"]:
