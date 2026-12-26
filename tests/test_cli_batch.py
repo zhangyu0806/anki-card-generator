@@ -69,6 +69,17 @@ class CliBatchTests(unittest.TestCase):
         with closing(sqlite3.connect(db)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0], 3)
 
+    def test_invalid_deck_name_fails_before_processing_materials_but_not_for_csv(self):
+        path = self.root / "单元.txt"
+        path.write_text("问：哪一天？答：星期一", encoding="utf-8")
+        with patch("anki_gen.generate_batch", side_effect=AssertionError("不应开始读取")):
+            status, output = self.run_cli(path, "--deck-name", "父:: ::子", "--format", "all")
+            self.assertNotEqual(status, 0)
+            self.assertIn("牌组名称", output)
+            self.assertFalse(self.output.exists())
+        status, output = self.run_cli(path, "--deck-name", "父:: ::子", "--format", "quizlet")
+        self.assertEqual(status, 0, output)
+
     def test_single_pdf_defaults_to_its_stem_and_counts_reverse_cards(self):
         status, output = self.run_cli(DEMO, "--limit", 6, "--bidirectional")
         self.assertEqual(status, 0, output)

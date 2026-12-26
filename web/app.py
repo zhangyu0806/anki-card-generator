@@ -21,6 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
+from core.anki_exporter import normalize_deck_name
 from core.batch import INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
@@ -117,6 +118,11 @@ def upload(editing):
     output_format = request.form.get('format', 'apkg')
     if output_format not in {'apkg', 'quizlet', 'flashcards', 'all'}:
         return jsonify(error='请选择有效的输出格式。'), 400
+    if output_format in {'apkg', 'all'}:
+        try:
+            deck_name = normalize_deck_name(deck_name)
+        except ValueError as error:
+            return jsonify(error=str(error), field='deck_name'), 400
     if references and output_format not in {'apkg', 'all'}:
         return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
     update_answers = request.form.get('update_answers', '').lower() in {'1', 'true', 'on'}

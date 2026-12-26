@@ -196,6 +196,12 @@ class AnkiExportTests(unittest.TestCase):
             with self.subTest(front=front), self.assertRaisesRegex(ValueError, "填空"):
                 AnkiExporter().add_cards([AnkiCard(front, "答案", "cloze", [], "")])
 
+    def test_invalid_deck_levels_cannot_become_implicit_blank_subdecks(self):
+        for name in ("::首", "末::", "甲::::乙", "甲::  ::乙", "甲:::乙", ":", "A\x1fB", "甲\n乙"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "牌组名称"):
+                AnkiExporter(name)
+        self.assertEqual(AnkiExporter(" 父 :: 子 组 :: 原文:示例 ").deck.name, "父::子 组::原文:示例")
+
     def test_same_second_exports_keep_both_versions_and_the_real_deck_name(self):
         name = "教材::第二章/复习"
         with patch("core.anki_exporter.datetime") as clock:

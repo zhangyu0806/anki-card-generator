@@ -653,7 +653,7 @@
             <div class="options">
                 <div class="option-group">
                     <label class="option-label" for="deckName">牌组名称</label>
-                    <input type="text" class="option-input" id="deckName" placeholder="学习卡片" value="学习卡片">
+                    <input type="text" class="option-input" id="deckName" placeholder="例如 语言::法语" value="学习卡片">
                 </div>
                 
                 <div class="option-group">
@@ -1214,6 +1214,7 @@
                     const failure = new Error(data?.error || '生成失败，请检查材料后重试。');
                     failure.report = data?.issue_report;
                     failure.lines = data?.paste_issue_lines;
+                    failure.field = data?.field;
                     throw failure;
                 }
                 if (matching) {
@@ -1235,6 +1236,11 @@
                     updateAction();
                 }
                 showError(err.message, err.report, err.lines);
+                if (err.field === 'deck_name' && deckName.value.trim() === formData.get('deck_name')) {
+                    deckName.setCustomValidity(err.message);
+                    deckName.reportValidity();
+                    deckName.setCustomValidity('');
+                }
             } finally {
                 if (pendingUpload === controller) {
                     pendingUpload = null;

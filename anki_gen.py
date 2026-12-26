@@ -13,6 +13,7 @@ Options:
     --types TYPES        卡片类型 (qa,cloze,concept，默认: all)
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
+    --pages PAGES        选择当前 PDF 的原页码，例如 3,5-7
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
     --update-answers     修订新旧版中均唯一的同题问答
@@ -29,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
+from core.anki_exporter import normalize_deck_name
 from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
 
 
@@ -125,6 +127,12 @@ def main():
         print("❌ --update-answers 需要选择问答卡")
         return 1
     deck_name = args.deck_name or (paths[0].stem if len(paths) == 1 else "学习卡片")
+    if args.format in ("apkg", "all"):
+        try:
+            deck_name = normalize_deck_name(deck_name)
+        except ValueError as error:
+            print(f"❌ {error}")
+            return 1
     
     print("="*60)
     print("📚 Anki学习卡片生成器")

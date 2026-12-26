@@ -32,6 +32,16 @@ REVERSE_MODEL_ID = MODEL_ID + 2
 DECK_ID = 2059400110
 
 
+def normalize_deck_name(name: str) -> str:
+    """显式处理 Anki 的层级分隔，避免导入时生成 blank 子牌组或截掉冒号。"""
+    parts = [part.strip() for part in name.split("::")]
+    if re.search(r"[\x00-\x1f\x7f]", name):
+        raise ValueError("牌组名称不能包含换行、制表符或其他控制字符。")
+    if any(not part or part.startswith(":") or part.endswith(":") for part in parts):
+        raise ValueError("请填写每一级牌组名称。层级之间使用两个半角冒号，例如「语言::法语」。")
+    return "::".join(parts)
+
+
 def assign_note_ids(cards, bidirectional=False, reserved=()):
     """在编辑和排除前确定每条笔记的身份，兼容既有牌组的 GUID。"""
     assigned = {}
@@ -162,11 +172,11 @@ class AnkiExporter:
     """Anki导出器"""
     
     def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False):
-        self.deck_name = deck_name
+        self.deck_name = normalize_deck_name(deck_name)
         self.bidirectional = bidirectional
         self.model = AnkiModel.get_basic_model(bidirectional)
         self.cloze_model = AnkiModel.get_cloze_model()
-        self.deck = genanki.Deck(DECK_ID, deck_name)
+        self.deck = genanki.Deck(DECK_ID, self.deck_name)
         self._seen = set()
         self.export_timestamp = None
         

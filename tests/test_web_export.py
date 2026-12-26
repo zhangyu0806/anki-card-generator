@@ -87,6 +87,15 @@ class WebExportTests(unittest.TestCase):
             self.assertFalse(list(self.uploads.iterdir()))
             self.assertEqual(len(list((self.root / "output").iterdir())), 3)
 
+    def test_deck_hierarchy_is_checked_before_upload_and_normalized_for_anki(self):
+        invalid = self.upload(content=b"bad", deck_name="语言::::法语", format="all")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.get_json()["field"], "deck_name")
+        self.assertIn("牌组名称", invalid.get_json()["error"])
+        self.assertFalse((self.root / "output").exists())
+        valid = self.client.post("/upload", data={"text": "问：城市？答：巴黎", "deck_name": "语言 :: 法语"})
+        self.check_deck(valid.get_json(), "语言::法语")
+
     def test_blank_limit_exports_all_notes_without_reverse_cards(self):
         result = self.upload().get_json()
         self.assertGreater(result["stats"]["notes_generated"], 6)
