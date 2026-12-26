@@ -5,11 +5,13 @@ Anki学习卡片生成器 - Web界面
 上传PDF → 下载.apkg文件
 """
 
+import json
 import os
 import sys
 import uuid
 from datetime import datetime
 from tempfile import TemporaryDirectory
+from time import sleep, time
 
 from flask import Flask, jsonify, render_template, request, send_from_directory, url_for
 from pdfplumber.utils.exceptions import PdfminerException
@@ -20,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import PDFParser, AnkiCardGenerator, export_cards
 from core.cloze import cloze_numbers, mask_cloze
+from core.note_editor import apply_edits, editable_note
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -58,8 +61,9 @@ def upload_too_large(_error):
     return jsonify(error='文件太大，请选择小于 50 MB 的 PDF。'), 413
 
 
-@app.route('/upload', methods=['POST'])
-def upload():
+@app.post('/editor', defaults={'editing': True})
+@app.post('/upload', defaults={'editing': False})
+def upload(editing):
     """上传并处理 PDF，返回笔记预览和实际导出数量。"""
     file = request.files.get('file')
     if not file or not file.filename:
@@ -103,6 +107,25 @@ def upload():
     if not cards:
         return jsonify(error='没有生成笔记。请调整卡片类型，或改用可复制文字的 PDF。'), 422
 
+    # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
+    if editing:
+        response = jsonify(success=True, notes=[editable_note(card) for card in cards])
+        response.cache_control.no_store = True
+        return response
+
+    if 'edits' in request.form:
+        try:
+            cards = apply_edits(cards, json.loads(request.form['edits']))
+        except json.JSONDecodeError:
+            return jsonify(error='无法读取编辑内容。'), 400
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+
+        # Anki 只接受修改时间严格更新的字段。快速保存时最多等到下一秒。
+        now = time()
+        if output_format in {'apkg', 'all'} and request.form.get('previous_mod') == str(int(now)):
+            sleep(int(now) + 1 - now)
+
     anki_stats = {}
     output_paths = export_cards(
         cards,
@@ -116,6 +139,7 @@ def upload():
     files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
     return jsonify(
         success=True,
+        modified=anki_stats.get('modified'),
         stats={
             'total_pages': parse_result['total_pages'],
             'sections': parse_result['sections'],

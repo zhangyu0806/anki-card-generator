@@ -7,6 +7,7 @@ Anki导出器
 
 from datetime import datetime
 from html import escape
+from time import time
 from typing import List, Dict, Optional
 
 import genanki
@@ -122,6 +123,7 @@ class AnkiExporter:
         self.cloze_model = AnkiModel.get_cloze_model()
         self.deck = genanki.Deck(DECK_ID, deck_name)
         self._seen = set()
+        self.export_timestamp = None
         
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
@@ -131,7 +133,9 @@ class AnkiExporter:
             model = self.cloze_model if card.card_type == "cloze" else self.model
             fields = [card.front, card.back, ", ".join(card.tags), card.source]
             # 保留旧问答笔记的 GUID。不同模型不能用同一 GUID 覆盖已导入的笔记。
-            identity = fields if model.model_id == MODEL_ID else [str(model.model_id), *fields]
+            identity = [*(card.original_sides or card.note_key), *fields[2:]]
+            if model.model_id != MODEL_ID:
+                identity.insert(0, str(model.model_id))
             if card.card_type == "cloze":
                 # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
                 if not cloze_numbers(card.front):
@@ -149,7 +153,8 @@ class AnkiExporter:
     
     def export(self, output_path: str) -> str:
         """导出为.apkg文件"""
-        genanki.Package(self.deck).write_to_file(output_path)
+        self.export_timestamp = time()
+        genanki.Package(self.deck).write_to_file(output_path, timestamp=self.export_timestamp)
         return output_path
     
     def get_stats(self) -> Dict:
@@ -158,6 +163,7 @@ class AnkiExporter:
             "deck_name": self.deck_name,
             "note_count": len(self.deck.notes),
             "card_count": sum(len(note.cards) for note in self.deck.notes),
+            "modified": int(self.export_timestamp) if self.export_timestamp else None,
             "export_time": datetime.now().isoformat()
         }
 

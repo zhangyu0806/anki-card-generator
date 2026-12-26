@@ -6,6 +6,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -29,10 +30,10 @@ class WebExportTests(unittest.TestCase):
         self.addCleanup(config.stop)
         self.client = app.test_client()
 
-    def upload(self, content=None, **options):
+    def upload(self, content=None, endpoint="/upload", **options):
         pdf = DEMO.read_bytes() if content is None else content
         data = {"file": (io.BytesIO(pdf), "示例.PDF"), "card_limit": "", **options}
-        response = self.client.post("/upload", data=data)
+        response = self.client.post(endpoint, data=data)
         self.assertFalse(any(self.uploads.glob("*")))
         return response
 
@@ -113,3 +114,62 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(self.upload(**opts).status_code, 400)
         self.assertEqual(self.upload(content=b"not a PDF").status_code, 422)
         self.assertFalse((self.root / "output").exists())
+
+    def test_answers_require_editor_and_edits_replace_all_three_downloads(self):
+        text = "行星的优点是适合反复观测\n元素包括{{c2::甲}}和{{c3::乙}}"
+        opts = {"card_types": "qa,cloze", "format": "all", "bidirectional": "on"}
+        with patch("pdfplumber.page.Page.extract_text", return_value=text):
+            response = self.upload(endpoint="/editor", **opts)
+            self.assertTrue(response.cache_control.no_store)
+            notes = response.get_json()["notes"]
+            self.assertEqual(len(notes), 3)
+            self.assertEqual(notes[2]["back"], "")
+            self.assertFalse((self.root / "output").exists())
+            edits = {"0": {"front": "改后的问题", "back": "改后的答案"}, "1": None,
+                     "2": {"front": "元素包括{{c2::丙}}和{{c3::丁::提示}}", "back": "补充"}}
+            result = self.upload(edits=json.dumps(edits), **opts).get_json()
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (2, 4))
+        self.assertNotIn("改后的答案", str(result["preview"]))
+        self.assertNotIn("丙", str(result["preview"]))
+        self.check_deck(result, "学习卡片")
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([item["back"] for item in records], ["改后的答案", "元素包括丙和丁\n补充"])
+        csv_data = self.download(result, "quizlet").decode("utf-8-sig")
+        self.assertEqual(list(csv.reader(io.StringIO(csv_data)))[1:],
+                         [[item["front"], item["back"]] for item in records])
+
+    def test_invalid_changes_never_create_partial_files(self):
+        with patch("pdfplumber.page.Page.extract_text", return_value="{{c2::甲}}\n{{c2::乙}}"):
+            for edits in ([], {"0": None, "1": None}, {"2": None}, {"0": {"front": "无答案"}},
+                          {"0": {"front": "{{c3::甲}}", "back": ""}},
+                          {"0": {"front": "{{c2::甲}}和{{c2:不应显示}}", "back": ""}},
+                          {"0": {"front": "{{c2::乙}}", "back": ""}},
+                          {"1": {"front": "{{c2::}}", "back": ""}}):
+                with self.subTest(edits=edits):
+                    self.assertEqual(self.upload(edits=json.dumps(edits)).status_code, 400)
+        self.assertFalse((self.root / "output").exists())
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_edited_download_updates_original_notes_in_a_temporary_collection(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        text = "元素包括氢元素和氧元素\n{{c1::春}}与{{c3::秋}}"
+        opts = {"card_types": "qa,cloze", "bidirectional": "on"}
+        edits = {"0": {"front": "新问题", "back": "新答案"},
+                 "2": {"front": "{{c1::夏}}与{{c3::冬}}", "back": ""}}
+        with patch("pdfplumber.page.Page.extract_text", return_value=text):
+            original = self.upload(**opts).get_json()
+            edited = self.upload(edits=json.dumps(edits), previous_mod=str(original["modified"]),
+                                 **opts).get_json()
+        self.assertGreater(edited["modified"], original["modified"])
+        with closing(Collection(str(self.root / "isolated.anki2"))) as collection:
+            for result in (original, edited, edited):
+                path = self.root / result["files"]["apkg"]
+                path.write_bytes(self.download(result, "apkg"))
+                collection.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((collection.note_count(), collection.card_count()), (3, 5))
+            answers = "".join(collection.get_card(cid).answer() for cid in collection.find_cards(""))
+            for value in ("夏", "冬", "新问题", "新答案"):
+                self.assertIn(value, answers)
+            self.assertNotIn("春", answers)

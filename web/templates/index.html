@@ -350,10 +350,42 @@
             margin-bottom: 5px;
         }
         
-        .preview-card-back {
-            color: #666;
-            font-size: 0.9rem;
+        .editor {
+            margin: auto;
+            width: min(560px, 94vw);
+            padding: 22px;
+            border: none;
+            border-radius: 16px;
+            color: #253047;
         }
+
+        .editor::backdrop { background: rgba(20, 24, 48, 0.55); }
+        .editor-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 12px;
+        }
+        .editor-button {
+            padding: 8px 12px;
+            font: inherit;
+            font-size: 0.94rem;
+            color: #4338ca;
+            background: #fff;
+            border: 1px solid #a5b4fc;
+            border-radius: 7px;
+            cursor: pointer;
+        }
+        .editor-button:hover { background: #eef2ff; }
+        .editor-button:disabled { opacity: 0.55; cursor: default; }
+        .editor-button.primary { background: #4338ca; color: white; }
+        .editor label.option-label { display: block; margin-top: 16px; }
+        .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
+        .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
+        #noteIndex { width: 5em; font: inherit; padding: 4px; }
+        #editorError { color: #b91c1c; }
+        #openEditor { margin-top: 14px; }
         
         .preview-card-type {
             display: inline-block;
@@ -514,6 +546,7 @@
                 </div>
                 <div class="download-buttons" id="downloadButtons"></div>
                 <div class="preview" id="preview"></div>
+                <button type="button" id="openEditor" class="editor-button">查看答案与编辑笔记</button>
             </div>
         </div>
         
@@ -536,6 +569,32 @@
         </div>
     </div>
     
+    <dialog class="editor" id="editor" aria-labelledby="editorTitle">
+        <h2 id="editorTitle">编辑笔记</h2>
+        <div class="editor-row">
+            <button type="button" class="editor-button" id="previousNote">上一条</button>
+            <label>第 <input id="noteIndex" type="number" min="1" aria-label="笔记序号"> / <span id="noteTotal"></span> 条</label>
+            <button type="button" class="editor-button" id="nextNote">下一条</button>
+        </div>
+        <small id="noteInfo"></small>
+        <label class="option-label" for="noteFront">题面</label>
+        <textarea class="option-input" id="noteFront" rows="4"></textarea>
+        <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
+        <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
+        <textarea class="option-input" id="noteBack" rows="3"></textarea>
+        <div class="editor-row">
+            <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
+            <button type="button" class="editor-button" id="resetNote">还原本条</button>
+        </div>
+        <small id="editorCount" aria-live="polite"></small>
+        <small>重新生成会清空本次编辑。排除笔记不会删除已导入 Anki 的内容。</small>
+        <small id="editorError" role="alert"></small>
+        <div class="editor-row">
+            <button type="button" class="editor-button" id="cancelEdit">取消</button>
+            <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
+        </div>
+    </dialog>
+    <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -556,6 +615,16 @@
         );
         
         let selectedFile = null;
+        let pendingUpload = null;
+        const editor = createNoteEditor(showResult);
+
+        function clearResult() {
+            pendingUpload?.abort();
+            pendingUpload = null;
+            editor.reset();
+            progress.classList.remove('show');
+            result.classList.remove('show');
+        }
         
         // 上传区域点击
         uploadArea.addEventListener('click', () => fileInput.click());
@@ -592,7 +661,7 @@
                 return;
             }
             selectedFile = file;
-            result.classList.remove('show');
+            clearResult();
             error.classList.remove('show');
             fileName.textContent = file.name;
             fileInfo.classList.add('show');
@@ -603,6 +672,7 @@
         fileRemove.addEventListener('click', (e) => {
             e.stopPropagation();
             selectedFile = null;
+            clearResult();
             fileInput.value = '';
             fileInfo.classList.remove('show');
             generateBtn.disabled = true;
@@ -632,6 +702,8 @@
             if (!selectedFile) return;
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
+            const controller = new AbortController();
+            pendingUpload = controller;
             
             // 重置状态
             error.classList.remove('show');
@@ -668,24 +740,27 @@
             try {
                 const response = await fetch('/upload', {
                     method: 'POST',
-                    body: formData
+                    body: formData,
+                    signal: controller.signal
                 });
-                
-                clearInterval(progressInterval);
+                const data = await response.json().catch(() => null);
+                if (controller.signal.aborted) return;
                 progressFill.style.width = '100%';
                 progressText.textContent = '处理完成！';
-                
-                const data = await response.json().catch(() => null);
                 if (!response.ok || !data?.success) {
                     throw new Error(data?.error || '生成失败，请检查 PDF 后重试。');
                 }
+                editor.reset(formData, data.modified);
                 showResult(data);
                 
             } catch (err) {
-                clearInterval(progressInterval);
+                if (controller.signal.aborted) return;
                 progress.classList.remove('show');
                 showError(err.message);
                 generateBtn.disabled = false;
+            } finally {
+                clearInterval(progressInterval);
+                if (pendingUpload === controller) pendingUpload = null;
             }
         }
         

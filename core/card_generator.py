@@ -7,7 +7,7 @@ Anki卡片生成器
 
 import re
 import json
-from typing import List, Dict, Literal
+from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
@@ -22,6 +22,7 @@ class AnkiCard:
     card_type: str  # 类型: qa(问答), cloze(填空), concept(概念)
     tags: List[str]  # 标签
     source: str  # 来源页/章节
+    original_sides: Optional[Tuple[str, str]] = None
 
     @property
     def note_key(self):

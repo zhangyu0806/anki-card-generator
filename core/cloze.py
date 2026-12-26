@@ -3,17 +3,17 @@
 import re
 
 
-CLOZE_START = re.compile(r"{{c\d+::")
+CLOZE_START = re.compile(r"{{\s*c\s*[\d:]", re.IGNORECASE)
 _CLOZE = re.compile(r"{{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}", re.DOTALL)
 
 
 def cloze_numbers(text: str) -> set:
     """Anki 最多生成 500 号填空。整句含残缺或嵌套标记时拒绝部分解析。"""
     numbers = set()
-    matches = list(_CLOZE.finditer(text))
-    if len(matches) != len(CLOZE_START.findall(text)):
+    remainder = _CLOZE.sub("", text)
+    if "{{" in remainder or "}}" in remainder:
         return set()
-    for match in matches:
+    for match in _CLOZE.finditer(text):
         number = int(match[1])
         if number > 500 or not match[2].partition("::")[0].strip():
             return set()
