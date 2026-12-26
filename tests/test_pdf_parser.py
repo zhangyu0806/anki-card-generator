@@ -63,6 +63,25 @@ class ParserTests(unittest.TestCase):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])
 
+    def test_named_equations_keep_the_original_expression_off_both_fronts(self):
+        parser = PDFParser("")
+        formulas = [("牛顿第二定律", "：", "F=ma"), ("勾股定理", ": ", "a²+b²=c²"),
+                    ("三角形面积公式", "为 ", "S=ah/2"), ("圆面积公式", "是 ", "S = πr²"),
+                    ("欧姆定律公式", "：", "U＝IR"), ("理想气体状态方程", "：", "pV = nRT")]
+        parser.parse_pages(["。\n".join("".join(line) for line in formulas)])
+        self.assertEqual(len(parser.key_points), len(formulas))
+        for point, (name, separator, expression) in zip(parser.key_points, formulas):
+            qa, cloze = AnkiCardGenerator().generate_from_keypoints([vars(point)], ["qa", "cloze"])
+            self.assertEqual(qa.plain_sides(), (name + "？", expression))
+            self.assertEqual(cloze.plain_sides(), (name + separator + "［…］", point.text))
+            self.assertEqual(cloze.front, name + separator + "{{c1::" + expression + "}}")
+
+    def test_unlabelled_and_incomplete_equations_are_not_interpreted_as_formulas(self):
+        for text in ("x=1", "示例：x=1", "公式：F=ma", "勾股定理：说明略", "速度公式：v=",
+                     "速度公式：v==s/t", "速度公式：v=？"):
+            with self.subTest(text=text):
+                self.assertEqual(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze"]), [])
+
     def test_negative_statements_are_not_rewritten_as_positive_definitions(self):
         generator = AnkiCardGenerator()
         lines = ["水不是有机化合物", "算法不是指某种编程语言", "软件不能分为这些类型",

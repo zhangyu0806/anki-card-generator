@@ -17,6 +17,23 @@ SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 _FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|包括|分为)")
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
+_FORMULA = re.compile(
+    r"([\w .+#/-]{1,40}?(?:公式|定律|定理|方程式?|恒等式|关系式))\s*(?:[：:]|[是为]\s*[：:]?)\s*"
+    r"([^，,；;。！？!?：:{}\n]{3,200})"
+)
+
+
+def named_formula(text):
+    """只识别标有名称和完整等式的单行纯文本，不尝试计算或推导。"""
+    if len(text) > 300:
+        return None
+    match = _FORMULA.fullmatch(text)
+    if not match:
+        return None
+    sides = re.split(r"[=＝≈]", match[2])
+    if len(sides) > 1 and all(re.search(r"\w", side) for side in sides):
+        return match
+    return None
 
 
 def ambiguous_statement(text):

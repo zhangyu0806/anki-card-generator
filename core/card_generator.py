@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
-from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, split_qa
+from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, named_formula, split_qa
 
 
 @dataclass
@@ -349,6 +349,23 @@ class AnkiCardGenerator:
 
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
+        formula = named_formula(text.rstrip("。"))
+        if formula:
+            name, expression = formula.groups()
+            front = text[:formula.start(2)] + "{{c1::" + expression + "}}"
+            sides = {"qa": (name + "？", expression), "cloze": (front, formula[0])}
+            cards = []
+            for kind in card_types:
+                if kind not in self.generators:
+                    continue
+                # 「公式是……」原来按普通定义出题，保留已有标识与概念卡。
+                old = self.generators[kind].generate(formula[0], context, metadata)
+                if kind in sides:
+                    original = old[0].note_key if old else None
+                    cards.append(AnkiCard(*sides[kind], kind, original_sides=original, **metadata))
+                else:
+                    cards.extend(old)
+            return cards
         if (text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么"))
                 or ambiguous_statement(text)):
             return []

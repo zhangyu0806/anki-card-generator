@@ -116,6 +116,17 @@ class AnkiExportTests(unittest.TestCase):
         self.assertIn("{{Front}}", reverse["afmt"])
         self.assertNotIn("{{Front}}", reverse["qfmt"])
 
+    def test_named_equation_reuses_previous_definition_identities(self):
+        text = "圆面积公式是 S = πr²"
+        original = AnkiExporter()
+        original.add_cards([AnkiCard(front, text, kind, [], "手动输入") for kind, front in [
+            ("qa", "什么是圆面积公式？"), ("cloze", "{{c1::圆面积公式}}是 S = πr²"), ("concept", "📖 圆面积公式"),
+        ]])
+        current = AnkiExporter()
+        current.add_cards(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]))
+        self.assertEqual([n.guid for n in original.deck.notes], [n.guid for n in current.deck.notes])
+        self.assertEqual(current.deck.notes[1].fields[:2], ["圆面积公式是 {{c1::S = πr²}}", ""])
+
     def test_distinct_questions_keep_stable_ids_across_order_and_repeated_adds(self):
         cards = [AnkiCard("left", "middle__right", "qa", [], ""),
                  AnkiCard("left__middle", "right", "qa", [], "")]
