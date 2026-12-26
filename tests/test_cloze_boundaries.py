@@ -4,7 +4,7 @@ import unittest
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
-from core.cloze import cloze_preview, cloze_warning, reveal_cloze
+from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, reveal_cloze
 from core.note_editor import NoteEditError, apply_edits, review_side
 from core.pasted_table import parse_pasted_table
 from web.app import preview_note
@@ -41,6 +41,21 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertIn("提示与同号", message)
         self.assertNotIn("paris", message.lower())
         self.assertNotIn("首都", message)
+
+    def test_repeated_words_share_a_number_but_single_letter_variables_remain_distinct(self):
+        text = "重复___与___，再比较___和___。答案：Café、CAFE\u0301、A、a"
+        [note], _ = generate_batch([], ["cloze"], text=text)
+        self.assertEqual(note.front, "重复{{c1::Café}}与{{c1::CAFÉ}}，再比较{{c2::A}}和{{c3::a}}。")
+        self.assertEqual(cloze_warning(note.front), "")
+        raw = "{{c3::A}} and {{c5::a}} with A and a"
+        updated, count, skipped = fill_repeated_clozes(raw)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertEqual(updated, "{{c3::A}} and {{c5::a}} with {{c3::A}} and {{c5::a}}")
+        self.assertEqual(cloze_warning(updated), "")
+        explicit = "{{c1::Paris}} and {{c4::PARIS}}"
+        [manual], _ = generate_batch([], ["cloze"], text=explicit)
+        self.assertEqual(manual.front, explicit)
+        self.assertIn("不同编号", cloze_warning(manual.front))
 
     def marked_note(self, text):
         [card] = AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"])

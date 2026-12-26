@@ -65,6 +65,12 @@ function attachClozeTools(field, tools, send) {
         field.dispatchEvent(new Event('input', {bubbles: true}));
     }
 
+    function answerKey(value) {
+        // 与生成时的 NFC 和 _answer_key 一致。大小写不同的单字母可代表不同变量。
+        const plain = value.trim().normalize('NFC');
+        return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
+    }
+
     function mark(reuse) {
         // 把焦点还给输入框，这样编号选错后仍可沿用同一个选区。
         const left = field.selectionStart, right = field.selectionEnd;
@@ -96,7 +102,10 @@ function attachClozeTools(field, tools, send) {
             if (!number) return '请先在本行前面挖一个空。';
         } else if (!select) {
             // 同一个答案一起隐藏，避免另一处把答案提示出来。
-            number = blanks.find(m => m[2].split('::', 1)[0].trim() === word)?.[1];
+            const key = answerKey(word);
+            const matching = new Set(blanks.filter(m => answerKey(m[2].split('::', 1)[0]) === key).map(m => m[1]));
+            if (matching.size > 1) return '相同答案已有多个编号，请先统一编号或点「与前一空同号」。';
+            [number] = matching;
             if (!number) {
                 const used = new Set(blanks.map(m => Number(m[1])));
                 number = 1;

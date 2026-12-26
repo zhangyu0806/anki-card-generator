@@ -1614,6 +1614,28 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(tools.locator("[data-undo]").is_hidden())
         self.assertTrue(page.locator("#generateBtn").is_disabled())
 
+    def test_selected_cloze_reuses_normalized_words_and_refuses_ambiguous_numbers(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        tools = page.locator("#pasteCloze")
+        for prefix, word, number in [
+                ("{{c3::Paris::city}} or ", "PARIS", 3),
+                ("{{c2::Café}} or ", "CAFE\u0301", 2),
+                ("{{c1::A}} versus ", "a", 2),
+                ("{{c1::Paris}} {{c4::PARIS}} and ", "paris", None)]:
+            field.fill(prefix + word)
+            field.evaluate("(t,w) => t.setSelectionRange(t.value.length-w.length, t.value.length)", word)
+            tools.locator("[data-mark]").click()
+            if not number:
+                self.assertEqual(field.input_value(), prefix + word)
+                self.assertIn("多个编号", tools.inner_text())
+                tools.locator("[data-same]").click()
+                number = 4
+            self.assertEqual(field.input_value(), prefix + "{{c" + str(number) + "::" + word + "}}")
+            tools.locator("[data-undo]").click()
+            self.assertEqual(field.input_value(), prefix + word)
+
     def test_large_multiline_input_replaces_only_selection_and_can_be_undone_once(self):
         page = self.page
         page.locator("#pasteSummary").click()

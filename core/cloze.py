@@ -16,6 +16,12 @@ CLOZE_EXPLANATION = re.compile(
 )
 
 
+def _answer_key(value):
+    """单字母可能代表不同变量。较长词按大小写变体一起复习，保留原文写法。"""
+    value = value.strip()
+    return value.lower() if len(value) > 1 else value
+
+
 def fill_blanks(prompt, key, *, previous=False):
     """只把逐一对应的显式答案写入下划线。同一个答案用同号，避免互相提示。"""
     prompt = prompt.strip()
@@ -37,7 +43,7 @@ def fill_blanks(prompt, key, *, previous=False):
     numbers = {}
     parts = [segments[0]]
     for value, tail in zip(values, segments[1:]):
-        number = numbers.setdefault(value, len(numbers) + 1)
+        number = numbers.setdefault(value if previous else _answer_key(value), len(numbers) + 1)
         parts.extend(("{{c" + str(number) + "::" + value + "}}", tail))
     front = "".join(parts)
     if ("::" in answers or not cloze_numbers(front) or CLOZE_START.search(extra)
@@ -111,9 +117,9 @@ def cloze_preview(text: str):
     answers, hints = set(), set()
     for match in blanks:
         value, _, hint = match[2].partition("::")
-        answers.add((match[1], value.strip().casefold()))
+        answers.add((match[1], _answer_key(value)))
         if hint.strip():
-            hints.add((match[1], hint.strip().casefold()))
+            hints.add((match[1], _answer_key(hint)))
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
@@ -135,13 +141,13 @@ def fill_repeated_clozes(text):
         return text, 0, 0
     by_answer = {}
     for blank in blanks:
-        key = blank[2].partition("::")[0].strip().casefold()
+        key = _answer_key(blank[2].partition("::")[0])
         by_answer.setdefault(key, set()).add(blank[1])
     count = skipped = 0
 
     def fill(match):
         nonlocal count, skipped
-        choices = by_answer.get(match[0].casefold(), set())
+        choices = by_answer.get(_answer_key(match[0]), set())
         if len(choices) != 1:
             skipped += 1
             return match[0]
