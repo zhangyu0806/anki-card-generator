@@ -1,5 +1,18 @@
+function renderDownloads(container, data, prefix = '下载 ') {
+    container.replaceChildren();
+    const formats = {apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV'};
+    for (const [format, filename] of Object.entries(data.files)) {
+        const link = document.createElement('a');
+        link.className = 'download-btn';
+        link.href = data.download_urls[format];
+        link.download = filename;
+        link.textContent = prefix + formats[format];
+        container.append(link);
+    }
+}
+
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
-function createQuestionPreview(openAt, studyAt) {
+function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
@@ -11,12 +24,48 @@ function createQuestionPreview(openAt, studyAt) {
     const menus = [sourceFilter, comparison, type];
     const toggles = [sameFront, revisions, warnings];
     const batchEdit = byId('batchEdit');
+    const saveSelection = byId('saveSelection');
+    const status = byId('selectionStatus');
+    const links = byId('selectionDownloads');
     const list = byId('previewCards');
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
     let data, matches, filtered, page = 0;
     let repeated = [];
+    let pending;
+
+    function clearSelection() {
+        pending?.abort();
+        pending = null;
+        status.textContent = '';
+        links.replaceChildren();
+        saveSelection.textContent = '另存筛选结果';
+        saveSelection.hidden = batchEdit.hidden;
+    }
+
+    saveSelection.onclick = async () => {
+        if (pending) return clearSelection();
+        pending = new AbortController();
+        const {signal} = pending;
+        saveSelection.textContent = '停止等待';
+        status.textContent = '正在按原顺序生成筛选结果…';
+        try {
+            const result = await exportSelection([...matchedIndices()], signal);
+            if (signal.aborted) return;
+            const {notes_generated, cards_generated} = result.stats;
+            const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
+            status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
+            renderDownloads(links, result, '下载筛选结果 · ');
+            saveSelection.hidden = true;
+        } catch (error) {
+            if (signal.aborted) return;
+            status.textContent = error.message;
+            saveSelection.textContent = '重试另存';
+        } finally {
+            if (!signal.aborted) pending = null;
+        }
+    };
 
     function matchedIndices() {
         return new Set(matches.map(card => card.index));
@@ -116,6 +165,7 @@ function createQuestionPreview(openAt, studyAt) {
         filtered = Boolean(term || menus.some(menu => menu.value) || toggles.some(toggle => toggle.checked));
         byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
+        clearSelection();
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
         render();
     }
@@ -187,5 +237,5 @@ function createQuestionPreview(openAt, studyAt) {
     }
     search.oninput = refilter;
     for (const control of [...menus, ...toggles]) control.onchange = refilter;
-    return {update};
+    return {update, clearSelection};
 }

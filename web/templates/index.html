@@ -439,6 +439,7 @@
         .preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+        #selectionStatus:not(:empty), #selectionDownloads:not(:empty) { margin-bottom: 10px; overflow-wrap: anywhere; }
         #bulkTools { padding: 10px; border-radius: 8px; background: #f1f5ff; }
         #materialScope { width: 100%; margin-bottom: 8px; text-overflow: ellipsis; }
         #matchNavigation:not([hidden]) { display: block; margin-top: 8px; font-size: 0.94rem; }
@@ -818,9 +819,12 @@
                         <input type="checkbox" id="clozeWarningOnly"> <span id="clozeWarningCount"></span>
                     </label>
                     <div id="filterActions" hidden>
+                        <button type="button" class="editor-button" id="saveSelection">另存筛选结果</button>
                         <button type="button" class="editor-button" id="batchEdit"></button>
                         <button type="button" class="editor-button" id="clearFilter">清除筛选</button>
                     </div>
+                    <div id="selectionStatus" role="status"></div>
+                    <div id="selectionDownloads" class="download-buttons"></div>
                     <div class="preview-cards" id="previewCards"></div>
                     <div id="previewPages" hidden>
                         <button type="button" class="editor-button" id="prevPage">上一页</button>
@@ -984,9 +988,10 @@
         let pendingUpload = null;
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
-        const preview = createQuestionPreview(editor.openAt, editor.studyAt);
+        const preview = createQuestionPreview(editor);
 
         function materialsChanged() {
+            preview.clearSelection();
             error.classList.remove('show');
             pendingUpload?.abort();
             pendingUpload = null;
@@ -1402,18 +1407,7 @@
                 details.appendChild(item);
             });
             
-            // 生成下载按钮
-            const downloadButtons = document.getElementById('downloadButtons');
-            downloadButtons.innerHTML = '';
-            const formats = { apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV' };
-            for (const [format, filename] of Object.entries(data.files)) {
-                const btn = document.createElement('a');
-                btn.className = 'download-btn';
-                btn.href = data.download_urls[format];
-                btn.download = filename;
-                btn.textContent = `下载 ${formats[format]}`;
-                downloadButtons.appendChild(btn);
-            }
+            renderDownloads(document.getElementById('downloadButtons'), data);
             
             preview.update(data, edited && !replacing);
             

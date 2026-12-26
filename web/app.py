@@ -133,6 +133,16 @@ def upload_too_large(_error):
 @app.post('/upload', defaults={'editing': False})
 def upload(editing):
     """处理上传材料和粘贴文本，返回笔记预览和实际导出数量。"""
+    selection = None
+    if 'export_indices' in request.form:
+        try:
+            requested = json.loads(request.form['export_indices'])
+        except (ValueError, RecursionError):
+            requested = None
+        if (editing or not isinstance(requested, list) or not requested
+                or any(type(i) is not int for i in requested) or len(set(requested)) != len(requested)):
+            return jsonify(error='筛选序号无效，请重新筛选。'), 400
+        selection = set(requested)
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
     text = request.form.get('text', '').rstrip(' \r\n')
@@ -233,9 +243,9 @@ def upload(editing):
         return response
 
     indices = range(len(cards))
-    if 'edits' in request.form:
+    if 'edits' in request.form or selection is not None:
         try:
-            edits = json.loads(request.form['edits'])
+            edits = json.loads(request.form.get('edits', '{}'))
             cards = apply_edits(cards, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if package_index:
@@ -244,6 +254,13 @@ def upload(editing):
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
             return edit_error(error)
+
+        if selection is not None:
+            # 整批编辑和旧版匹配先确定每条笔记的标识，再按原顺序另存筛选结果。
+            if not selection.issubset(indices):
+                return jsonify(error='筛选包含已排除或不存在的笔记，请重新筛选。'), 400
+            cards = [card for i, card in zip(indices, cards) if i in selection]
+            indices = [i for i in indices if i in selection]
 
         # Anki 只接受修改时间严格更新的字段。快速保存时最多等到下一秒。
         now = time()

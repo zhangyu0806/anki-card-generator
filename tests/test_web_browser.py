@@ -1656,6 +1656,61 @@ class BrowserTests(unittest.TestCase):
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
         self.assertEqual(len(list((self.root / "output").iterdir())), 1)
 
+    def test_save_filtered_copy_respects_applied_edits_across_pages_without_replacing_the_full_batch(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 600})
+        page.locator("#pasteSummary").click()
+        text = "\n".join(f"问：练习{i}？答：答案{i}" for i in range(8))
+        page.locator("#sourceText").fill(text + "\n问：旁题？答：其他")
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#editor").wait_for()
+        page.locator("#includeNote").uncheck()
+        page.locator("#nextNote").click()
+        page.locator("#noteBack").fill("修订过的答案")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        original = page.locator("#downloadButtons a").evaluate_all("links => links.map(a => a.href)")
+        search = page.locator("#questionSearch")
+        save = page.locator("#saveSelection")
+        search.fill("？")
+        self.assertTrue(save.is_hidden())
+        search.fill("练习")
+        page.locator("#nextPage").click()
+        save.click()
+        with page.expect_download() as download:
+            page.locator("#selectionDownloads a[download$='.json']").click()
+        notes = json.loads(download.value.path().read_text(encoding="utf-8"))
+        self.assertEqual([note["front"] for note in notes], [f"练习{i}？" for i in range(1, 8)])
+        self.assertEqual(notes[0]["back"], "修订过的答案")
+        self.assertNotIn("修订过的答案", page.locator("#preview").text_content())
+        self.assertIn("7 条笔记", page.locator("#selectionStatus").inner_text())
+        self.assertEqual(page.locator("#pageInfo").inner_text(), "第 2 / 2 页")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        self.assertEqual(page.locator("#statNotes").inner_text(), "8")
+        self.assertEqual(page.locator("#downloadButtons a").evaluate_all("links => links.map(a => a.href)"), original)
+        page.locator("#clearFilter").click()
+        self.assertEqual(page.locator("#selectionDownloads a").count(), 0)
+        page.get_by_label("查看与编辑第 2 条笔记").click()
+        self.assertEqual(page.locator("#noteBack").input_value(), "修订过的答案")
+
+    def test_changing_the_filter_cancels_an_outdated_selection_export(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：甲？答：一\n问：乙？答：二")
+        page.locator("#generateBtn").click()
+        page.locator("#questionSearch").fill("甲")
+        pending = []
+        page.route("**/upload", lambda route: pending.append(route), times=1)
+        with page.expect_request("**/upload"):
+            page.locator("#saveSelection").click()
+        with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/upload")):
+            page.locator("#questionSearch").fill("乙")
+            pending[0].fulfill(json={"success": True})
+        self.assertEqual(page.locator("#selectionStatus").text_content(), "")
+        self.assertEqual(page.locator("#saveSelection").inner_text(), "另存筛选结果")
+
     def test_study_returns_to_visible_page_and_edits_original_filtered_note_after_exclusion(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 460})

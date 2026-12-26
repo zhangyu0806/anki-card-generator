@@ -84,6 +84,25 @@ function createNoteEditor(showResult) {
         if (modified) body.set('previous_mod', modified);
     }
 
+    function copySource(material) {
+        const body = new FormData();
+        for (const [key, value] of material) body.append(key, value);
+        return body;
+    }
+
+    async function exportSelection(indices, signal) {
+        const body = copySource(source);
+        if (saved) appendEdits(body, saved);
+        body.delete('previous_mod');
+        body.delete('all_issues');
+        body.delete('full_preview');
+        body.set('export_indices', JSON.stringify(indices));
+        const data = await send('/upload', body, signal);
+        // 随后的整批修订也要比用户刚下载的筛选包更新。
+        if (!signal.aborted) modified = data.modified ?? modified;
+        return data;
+    }
+
     function prepare(body) {
         if (!saved || !matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '')
             || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
@@ -490,8 +509,7 @@ function createNoteEditor(showResult) {
     };
     dialog.oncancel = event => { event.preventDefault(); cancelEdit(); };
     save.onclick = async () => {
-        const body = new FormData();
-        for (const [key, value] of activeSource()) body.append(key, value);
+        const body = copySource(activeSource());
         appendEdits(body, draft);
         clearError();
         save.textContent = '正在更新…';
@@ -519,5 +537,6 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, cancelRead, openAt, studyAt, prepare, accept, matchBatch, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
+    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, matchBatch,
+        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
 }

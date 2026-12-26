@@ -138,6 +138,33 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("春", str(data))
         self.assertFalse(any("subdeck" in row for row in submit(subdecks="on", format="quizlet")["stats"]["files"]))
 
+    def test_selection_keeps_original_order_and_guids_even_when_the_other_collision_is_absent(self):
+        from core.package_index import INDEX_FILE
+
+        def export(**extra):
+            data = {"text": "A__B\tC\nA\tB__C\n填空\t{{c1::隐藏甲}}和{{c7::隐藏乙}}", **extra}
+            result = self.client.post("/upload", data=data).get_json()
+            with ZipFile(io.BytesIO(self.download(result, "apkg"))) as archive:
+                return result, json.loads(archive.read(INDEX_FILE))["notes"]
+
+        _, full = export()
+        result, filtered = export(export_indices="[2,0]")
+        self.assertEqual(filtered, [full[0], full[2]])
+        self.assertEqual([row["index"] for row in result["preview"]], [0, 2])
+        self.assertNotIn("隐藏", str(result))
+        stats = result["stats"]
+        self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
+                         (2, 3, 1))
+
+    def test_selection_rejects_empty_invalid_duplicate_or_excluded_indices(self):
+        for indices in ("", "[]", "null", "{}", "[[0]]", "[0.0]", "[true]", "[-1]", "[0,0]", "[2]", "[0,1]"):
+            with self.subTest(indices=indices):
+                data = {"text": "问：甲？答：一\n问：乙？答：二", "export_indices": indices, "edits": '{"1":null}'}
+                self.assertEqual(self.client.post("/upload", data=data).status_code, 400)
+        data["export_indices"] = "[0]"
+        self.assertEqual(self.client.post("/editor", data=data).status_code, 400)
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_page_ranges_filter_only_current_pdfs_keep_sources_and_reject_partial_batches(self):
         def files():
             return [(io.BytesIO(DEMO.read_bytes()), "课本.pdf"), (io.BytesIO("问：文本？答：秘密".encode()), "追加.txt")]
