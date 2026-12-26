@@ -664,6 +664,45 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(tools.locator("[data-undo]").is_hidden())
         self.assertTrue(page.locator("#generateBtn").is_disabled())
 
+    def test_large_multiline_input_replaces_only_selection_and_can_be_undone_once(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        undo = page.locator("#undoPaste")
+        field.fill("🍁前中后")
+        field.evaluate("el => el.setSelectionRange(3, 4)")
+        rows = "问：重复？答：合并\n" * 500
+        page.keyboard.insert_text(rows)
+        self.assertEqual(field.input_value(), "🍁前" + rows + "后")
+        self.assertTrue(undo.is_visible())
+        field.press("Control+z")
+        self.assertEqual(field.input_value(), "🍁前中后")
+        self.assertEqual(field.evaluate("el => [el.selectionStart, el.selectionEnd]"), [3, 4])
+        self.assertTrue(undo.is_hidden())
+        page.keyboard.insert_text("短内容\n")
+        self.assertTrue(undo.is_hidden())
+        page.locator("#clearText").click()
+
+        # 模拟浏览器粘贴事件，不访问本机剪贴板。换行统一后再计算撤销范围。
+        def paste():
+            return field.evaluate("""(el, data) => {
+                const event = new InputEvent('beforeinput', {
+                    data, inputType: 'insertFromPaste', bubbles: true, cancelable: true
+                });
+                return !el.dispatchEvent(event);
+            }""", rows.replace("\n", "\r\n"))
+
+        self.assertTrue(paste())
+        self.assertEqual(field.input_value(), rows)
+        undo.click()
+        self.assertEqual(field.input_value(), "")
+        self.assertTrue(page.locator("#generateBtn").is_disabled())
+        self.assertTrue(paste())
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertEqual(page.locator("#statNotes").inner_text(), "1")
+        self.assertIn("499", page.locator("#batchSummary").inner_text())
+
     def test_issue_download_includes_skipped_rows_with_or_without_valid_notes(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -614,6 +614,7 @@
                         <button type="button" class="editor-button" data-mark>选词挖空</button>
                         <button type="button" class="editor-button" data-same>与前一空同号</button>
                         <button type="button" class="editor-button" data-undo hidden>撤销挖空</button>
+                        <button type="button" class="editor-button" id="undoPaste" hidden>撤销批量粘贴</button>
                     </div>
                     <small role="status"></small>
                 </div>
@@ -860,6 +861,7 @@
             <button type="button" class="editor-button" id="nextReview">下一张</button>
         </div>
     </dialog>
+    <script src="{{ url_for('static', filename='paste.js') }}"></script>
     <script src="{{ url_for('static', filename='cloze.js') }}"></script>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
@@ -870,6 +872,7 @@
         const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
         const sourceText = document.getElementById('sourceText');
+        attachBatchPaste(sourceText, document.getElementById('undoPaste'));
         attachClozeTools(sourceText, document.getElementById('pasteCloze'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
