@@ -61,6 +61,22 @@ _FORMULA = re.compile(
     r"([\w .+#/-]{1,40}?(?:公式|定律|定理|方程式?|恒等式|关系式))\s*(?:[：:]|[是为]\s*[：:]?)\s*"
     r"([^，,；;。！？!?：:{}\n]{3,200})"
 )
+_METHOD_EFFECT = re.compile(r"[,，]\s*(?:使得|从而|因此)\s*([^，,；;。！？!?：:]{3,80})")
+
+
+def method_effect(relation):
+    """只拆方法和目标之后明确标注的单一结果，不推断并列或转折关系。"""
+    if not relation["method"]:
+        return None
+    match = _METHOD_EFFECT.fullmatch(relation[0], relation.end("target"))
+    if not match:
+        return None
+    effect = match[1].strip()
+    if (len(effect) < 3 or "::" in effect or effect.startswith(("请", "若", "如果", "但是", "然而"))
+            or re.search(r"什么|哪些|是否|怎样|如何|为什么", effect)
+            or effect in relation[0][:match.start(1)] or relation["method"] in effect):
+        return None
+    return effect
 
 
 def named_formula(text):

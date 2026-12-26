@@ -294,6 +294,44 @@ class ParserTests(unittest.TestCase):
                 self.assertNotIn(answer, front)
                 self.assertEqual(back, text)
 
+    def test_explicit_method_outcomes_become_independent_questions_and_clozes(self):
+        examples = [
+            ("ResNet通过引入残差连接，解决了深层网络中的梯度消失问题，使得训练非常深的网络成为可能",
+             "ResNet如何解决深层网络中的梯度消失问题？", "引入残差连接", "训练非常深的网络成为可能"),
+            ("缓存通过复用数据，减少了重复计算，从而提高响应速度",
+             "缓存如何减少重复计算？", "复用数据", "提高响应速度"),
+            ("模型通过调整参数来降低误差，因此可能提高预测精度",
+             "模型如何降低误差？", "调整参数", "可能提高预测精度"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。".join(text for text, *_ in examples)])
+        self.assertEqual(len(parser.key_points), len(examples))
+        for point, (text, question, method, effect) in zip(parser.key_points, examples):
+            first, second, cloze, outcome, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(first.note_key, (question, method))
+            self.assertEqual(second.front, question.replace("如何", "").replace("？", "后有什么效果？"))
+            self.assertEqual(second.back, effect)
+            self.assertEqual(first.original_sides, (question, text))
+            previous = text.replace(method, "{{c1::" + method + "}}")
+            self.assertEqual(cloze.original_sides, (previous, text))
+            self.assertEqual(cloze.front, previous.rsplit("，", 1)[0])
+            self.assertTrue(outcome.front.endswith("{{c1::" + effect + "}}"))
+            self.assertIsNone(outcome.original_sides)
+            for card in (first, second, cloze, outcome, concept):
+                self.assertNotIn(method, card.plain_sides()[0])
+                self.assertNotIn(effect, card.plain_sides()[0])
+            self.assertEqual(cloze.plain_sides()[1], text.rsplit("，", 1)[0])
+            self.assertIn(effect, outcome.plain_sides()[1])
+            self.assertEqual(concept.back, text)
+
+    def test_no_extra_effect_for_unmarked_tails_multiple_clauses_or_exercises(self):
+        generator = AnkiCardGenerator()
+        for suffix in ("，继续观察数据", "，从而提高速度，但降低精度", "，从而获得什么", "，因此请继续学习"):
+            text = "缓存通过复用数据来减少重复计算" + suffix
+            self.assertEqual(len(generator.generate_from_text(text)), 1)
+        prompt = "问：缓存有何作用？答：缓存通过复用数据来减少重复计算，从而提高速度"
+        self.assertEqual(len(generator.generate_from_text(prompt, ["qa", "concept", "cloze"])), 1)
+
     def test_process_cards_skip_passage_denials_and_questions(self):
         for text in ("公交车通过隧道后降低行驶速度", "代码通过测试后更新系统配置",
                      "算法通过调整参数无法降低误差", "模型未通过调整参数提高准确率",

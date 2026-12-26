@@ -14,7 +14,8 @@ from abc import ABC, abstractmethod
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment, join_answer_lines,
-                 label_question, named_formula, previous_cloze_sides, split_explanation, split_qa, study_relation)
+                 label_question, method_effect, named_formula, previous_cloze_sides, split_explanation, split_qa,
+                 study_relation)
 
 
 @dataclass
@@ -389,6 +390,32 @@ class AnkiCardGenerator:
         cloze = text[:start] + "{{c1::" + text[start:end] + "}}" + text[end:]
         return {"qa": (question, text), "cloze": (cloze, text), "concept": ("📖 " + label, text)}
 
+    def _relation_cards(self, match, context, metadata, card_types):
+        cards = self._specialized(match[0], context, metadata, card_types, self._relation_sides(match))
+        effect = method_effect(match)
+        if not effect:
+            return cards
+        result = []
+        for card in cards:
+            result.append(card)
+            if card.card_type == "qa":
+                card.original_sides = card.original_sides or card.note_key
+                card.back = match["method"].strip()
+                question = match[1].strip() + match["verb"] + match["target"] + "后有什么效果？"
+                result.append(AnkiCard(question, effect, "qa", **metadata))
+            elif card.card_type == "cloze" and card.front.endswith(effect):
+                # 若 Anki 保留较新的旧题面，向旧笔记添加 c2 会产生空卡。两道题都只用 c1。
+                full = match[0]
+                first = card.front.removesuffix(full[match.end("target"):]).rstrip()
+                second = match[1].strip() + full[match.start("verb"):]
+                front = second[:-len(effect)] + "{{c1::" + effect + "}}"
+                if not cloze_numbers(front) or reveal_cloze(front) != second:
+                    continue
+                card.original_sides = card.original_sides or card.note_key
+                card.front, card.back = first, reveal_cloze(first)
+                result.append(AnkiCard(front, second, "cloze", **metadata))
+        return result
+
     def _generate(self, text, context, metadata, card_types):
         lines = text.splitlines()
         choice = choice_block(lines)
@@ -451,7 +478,7 @@ class AnkiCardGenerator:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
         relation = study_relation(text.rstrip("。"))
         if relation:
-            return self._specialized(relation[0], context, metadata, card_types, self._relation_sides(relation))
+            return self._relation_cards(relation, context, metadata, card_types)
         formula = named_formula(text.rstrip("。"))
         if formula:
             name, expression = formula.groups()

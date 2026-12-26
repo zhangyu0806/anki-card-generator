@@ -67,6 +67,19 @@ class AnkiExportTests(unittest.TestCase):
             decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
             self.assertEqual({d["name"] for d in decks.values() if d["id"] != 1}, set(stats["subdecks"].values()))
 
+    def test_method_and_effect_keep_the_old_question_and_cloze_ordinals(self):
+        text = "缓存通过复用数据，减少了重复计算，从而提高响应速度"
+        old = AnkiExporter(bidirectional=True)
+        old.add_cards([AnkiCard("缓存如何减少重复计算？", text, "qa", [], "手动输入"),
+                       AnkiCard(text.replace("复用数据", "{{c1::复用数据}}"), text, "cloze", [], "手动输入")])
+        new = AnkiExporter(bidirectional=True)
+        new.add_cards(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze"]))
+        self.assertEqual([note.guid for note in old.deck.notes], [note.guid for note in new.deck.notes[::2]])
+        rows = self.read_package(new.export(str(self.folder / "process.apkg")))
+        self.assertEqual([row[3] for row in rows], [0, 1, 0, 1, 0, 0])
+        self.assertEqual([row[1][0] for row in rows[-2:]],
+                         ["缓存通过{{c1::复用数据}}，减少了重复计算", "缓存减少了重复计算，从而{{c1::提高响应速度}}"])
+
     def test_cloze_shows_answer_once_without_changing_source_note(self):
         card = AnkiCard("{{c1::甲}}与{{c2::乙}}", "甲与乙", "cloze", [], "")
         exporter = AnkiExporter()
