@@ -103,6 +103,8 @@
             line-height: 1.6;
         }
         #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
+        #pdfPageOptions { margin-top: 14px; }
+        #pdfPageOptions small { display: block; margin-top: 6px; color: #475569; line-height: 1.5; }
         #matchChanges { margin-bottom: 14px; }
         #matchChanges small { display: block; margin-bottom: 8px; }
         
@@ -614,6 +616,12 @@
                 <div id="fileList"></div>
                 <button type="button" class="editor-button" id="addFilesButton">继续添加文件</button>
                 <input type="file" id="addFiles" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
+                <div id="pdfPageOptions" hidden>
+                    <label class="option-label" for="pageRange">PDF 页码范围</label>
+                    <input class="option-input" id="pageRange" type="text" aria-describedby="pageHint"
+                        placeholder="例如 3,5-7，留空选全部" autocomplete="off" disabled>
+                    <small id="pageHint">每份当前 PDF 使用同一范围，从文件第 1 页起算。按原页序制卡，旧版对照仍用全文。</small>
+                </div>
             </div>
 
             <details class="paste-area" id="pasteArea">
@@ -700,7 +708,7 @@
                         <input type="checkbox" id="updateAnswers" aria-describedby="answerUpdateHint">
                         按原题修订问答卡答案
                     </label>
-                    <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。导入时可能覆盖旧答案和手工修改。同题多答、概念和填空仍按原规则匹配。</small>
+                    <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。未选页不参与新版答案核对。导入时可能覆盖旧答案和手工修改。同题多答、概念和填空仍按原规则匹配。</small>
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
@@ -917,6 +925,8 @@
         let references = [];
         const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
+        const pageRange = document.getElementById('pageRange');
+        const selectedPages = () => pageRange.disabled ? '' : pageRange.value.trim();
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
         );
@@ -932,7 +942,7 @@
             pendingUpload?.abort();
             pendingUpload = null;
             matchEdits.disabled = false;
-            if (!editor.hasEdits()) {
+            if (!editor.hasEdits() && !editor.matchesMaterials(selectedFiles, pastedText(), selectedPages())) {
                 editor.reset();
                 lastTitle = '';
             }
@@ -954,7 +964,8 @@
             sourceText.focus();
         };
         document.getElementById('restoreMaterials').onclick = () => {
-            const {files, text} = editor.materials();
+            const {files, text, pages} = editor.materials();
+            pageRange.value = pages;
             sourceText.value = text;
             sourceText.dispatchEvent(new Event('input'));
             selectFiles(files);
@@ -1016,6 +1027,9 @@
                 updateOptions();
             } else {
                 selectedFiles = files;
+                pageRange.disabled = !files.some(file => /\.pdf$/i.test(file.name));
+                document.getElementById('pdfPageOptions').hidden = pageRange.disabled;
+                if (pageRange.disabled) pageRange.value = '';
                 materialsChanged();
                 fileInfo.classList.toggle('show', !!files.length);
                 document.getElementById('fileOrderHint').hidden = files.length < 2;
@@ -1082,6 +1096,7 @@
                 card_types: cardTypes().join(','),
                 format: outputFormat.value,
                 card_limit: cardLimit.value,
+                pages: selectedPages(),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
             };
@@ -1110,7 +1125,7 @@
             updateAction();
         }
         function updateAction() {
-            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, pastedText());
+            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, pastedText(), selectedPages());
             const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
             document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
                 || (!selectedFiles.length && !pastedText());
@@ -1133,6 +1148,7 @@
             }
         }
         cardLimit.addEventListener('input', updateAction);
+        pageRange.addEventListener('input', updateAction);
         deckName.addEventListener('input', updateAction);
         document.querySelector('.options').addEventListener('change', updateOptions);
         updateOptions();
@@ -1251,8 +1267,10 @@
             
             // 更新统计
             const textOnly = !data.stats.total_pages && data.stats.text_lines;
-            document.getElementById('pageLabel').textContent = textOnly ? '文本行数' : 'PDF 页数';
-            document.getElementById('statPages').textContent = textOnly ? data.stats.text_lines : data.stats.total_pages;
+            const selected = data.stats.selected_pages;
+            document.getElementById('pageLabel').textContent = textOnly ? '文本行数' : selected
+                ? '已选页数（共 ' + data.stats.total_pages + ' 页）' : 'PDF 页数';
+            document.getElementById('statPages').textContent = textOnly ? data.stats.text_lines : selected ?? data.stats.total_pages;
             document.getElementById('statKeypoints').textContent = data.stats.key_points;
             document.getElementById('statNotes').textContent = data.stats.notes_generated;
             document.getElementById('ankiCount').hidden = !data.files.apkg;
@@ -1296,7 +1314,8 @@
             details.replaceChildren();
             batch.forEach((row, i) => {
                 const item = document.createElement('p');
-                const size = row.is_pdf ? `${row.total_pages} 页` : `${row.text_lines} 行`;
+                const size = row.selected_pages ? '选中 ' + row.selected_pages + ' / ' + row.total_pages + ' 页'
+                    : row.is_pdf ? `${row.total_pages} 页` : `${row.text_lines} 行`;
                 let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;

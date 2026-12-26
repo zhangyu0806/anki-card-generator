@@ -56,14 +56,14 @@ function createNoteEditor(showResult) {
     }
 
     function materials() {
-        return {files: source.getAll('file'), text: source.get('text') || ''};
+        return {files: source.getAll('file'), text: source.get('text') || '', pages: source.get('pages') || ''};
     }
 
-    function matchesMaterials(files, text) {
+    function matchesMaterials(files, text, pages) {
         if (!source) return false;
         const previous = materials();
         // 只信任原文件对象及其顺序，文件名相同也可能是另一份 PDF。
-        return previous.text === text && previous.files.length === files.length
+        return previous.text === text && previous.pages === pages && previous.files.length === files.length
             && previous.files.every((file, i) => file === files[i]);
     }
 
@@ -83,7 +83,7 @@ function createNoteEditor(showResult) {
     }
 
     function prepare(body) {
-        if (!saved || !matchesMaterials(body.getAll('file'), body.get('text') || '')
+        if (!saved || !matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '')
             || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
         appendEdits(body, saved);
         return true;

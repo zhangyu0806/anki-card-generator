@@ -63,6 +63,30 @@ class WebExportTests(unittest.TestCase):
                 count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                 self.assertEqual(count, result["stats"][table + "_generated"])
 
+    def test_page_ranges_filter_only_current_pdfs_keep_sources_and_reject_partial_batches(self):
+        def files():
+            return [(io.BytesIO(DEMO.read_bytes()), "课本.pdf"), (io.BytesIO("问：文本？答：秘密".encode()), "追加.txt")]
+
+        def extract(page):
+            if "previous-" in Path(page.pdf.stream.name).name:
+                return "问：保留？答：旧答" if page.page_number == 1 else ""
+            return {1: "问：范围外？答：保密", 3: "问：保留？答：旧答", 5: "问：新增？答：乙"}.get(page.page_number, "")
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            opts = {"file": files(), "pages": "5，3,5", "format": "all",
+                    "previous_pdf": (io.BytesIO(DEMO.read_bytes()), "旧版.pdf")}
+            result = self.client.post("/upload", data=opts).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["total_pages"], stats["selected_pages"], stats["previous_matches"]), (11, 2, 1))
+            self.assertEqual([r["front"] for r in result["preview"]], ["保留？", "新增？", "文本？"])
+            self.assertEqual([r["source"] for r in result["preview"]], ["课本.pdf · 第3页", "课本.pdf · 第5页", "追加.txt"])
+            self.assertNotIn("范围外", str(result))
+            bad = self.client.post("/upload", data={"file": files()[::-1], "pages": "12"})
+            self.assertEqual(bad.status_code, 422)
+            self.assertIn("课本.pdf", bad.get_json()["error"])
+            self.assertFalse(list(self.uploads.iterdir()))
+            self.assertEqual(len(list((self.root / "output").iterdir())), 3)
+
     def test_blank_limit_exports_all_notes_without_reverse_cards(self):
         result = self.upload().get_json()
         self.assertGreater(result["stats"]["notes_generated"], 6)

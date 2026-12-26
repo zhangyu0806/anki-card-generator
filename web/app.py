@@ -141,7 +141,7 @@ def upload(editing):
             documents = save_materials(uploads, folder)
             cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
-                                          answer_updates=updates)
+                                          answer_updates=updates, page_range=request.form.get('pages', ''))
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
