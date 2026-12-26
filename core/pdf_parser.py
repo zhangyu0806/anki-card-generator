@@ -10,6 +10,7 @@ from bisect import bisect_right
 from typing import List, Dict
 from dataclasses import dataclass
 import pdfplumber
+from pdfplumber.utils.exceptions import PdfminerException
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
@@ -22,6 +23,25 @@ CHAPTER = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲�
 
 class PageRangeError(ValueError):
     """页码表达式无效或超出当前材料。"""
+
+
+def _page_spec(numbers):
+    """按原文件的顺序将页码合并成可直接重试的范围。"""
+    ranges = []
+    for number in numbers:
+        if ranges and ranges[-1][1] + 1 == number:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    return ",".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
+
+
+class PageExtractionError(ValueError):
+    """选中的部分页面无法取文，交由调用方确认是否缩小页码范围。"""
+
+    def __init__(self, failed, selected):
+        self.retry = _page_spec(n for n in selected if n not in failed)
+        super().__init__(f"第 {_page_spec(sorted(failed))} 页提取文字失败。")
 
 
 def page_numbers(spec, total):
@@ -112,19 +132,30 @@ class PDFParser:
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
             sparse = []
+            failed = set()
             for number, page in enumerate(pdf.pages[:last], 1):
-                text = page.extract_text() or ""
+                included = selected is None or number in selected
+                try:
+                    text = page.extract_text() or ""
+                    if included:
+                        compact = "".join(material_text(text).split())
+                        if not compact:
+                            objects = page.objects
+                            kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
+                            no_text[kind].append(number)
+                        elif len(compact) < 80 and _large_image(page):
+                            # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
+                            sparse.append(number)
+                except (PdfminerException, OSError, ValueError):
+                    # 范围外的页只补充章名。即使无法读取也要保留其位置，避免后续页码错位。
+                    text = ""
+                    if included:
+                        failed.add(number)
+                finally:
+                    page.close()
                 pages.append(text)
-                if selected is None or number in selected:
-                    compact = "".join(material_text(text).split())
-                    if not compact:
-                        objects = page.objects
-                        kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
-                        no_text[kind].append(number)
-                    elif len(compact) < 80 and _large_image(page):
-                        # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
-                        sparse.append(number)
-                page.close()
+            if failed:
+                raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1))
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total,
                     pages_without_text=no_text, sparse_image_pages=sparse)

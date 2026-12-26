@@ -60,6 +60,45 @@ class BrowserTests(unittest.TestCase):
         self.page.set_default_timeout(6000)
         self.addCleanup(open_local_app(self.page).close)
 
+    def test_fill_retry_pages_separately_without_exporting_or_replacing_changed_ranges(self):
+        from pdfplumber.utils.exceptions import PdfminerException
+
+        def extract(page):
+            if page.page_number == 2:
+                raise PdfminerException(ValueError("提取失败"))
+            return f"问：页码{page.page_number}？答：保密"
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 550})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files([pdf, pdf])
+        page.locator("#pageRange").fill("1|1-3")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(pdf)
+        page.locator("#previousPages").fill("2-3")
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            retry = page.get_by_role("button", name="填入排除失败页后的页码", exact=True)
+            page.locator("#generateBtn").click()
+            retry.wait_for()
+            page.locator("#pageRange").fill("3|1-3")
+            retry.click()
+            self.assertIn("已经改变", page.locator("#error").inner_text())
+            self.assertEqual(page.locator("#pageRange").input_value(), "3|1-3")
+            page.locator("#generateBtn").click()
+            retry.click()
+            self.assertEqual(page.locator("#pdfPageOptions .range-groups input").evaluate_all(
+                "inputs => inputs.map(input => input.value)"), ["3", "1,3"])
+            self.assertEqual(page.locator("#previousPages").input_value(), "2-3")
+            page.locator("#generateBtn").click()
+            page.get_by_role("button", name="填入排除失败页后的旧版页码").click()
+            self.assertEqual(page.locator("#previousPages").input_value(), "3")
+            self.assertFalse((self.root / "output").exists())
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+        self.assertEqual(page.locator("#statNotes").inner_text(), "2")
+        self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

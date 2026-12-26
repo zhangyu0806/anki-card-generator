@@ -11,7 +11,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
-from .pdf_parser import PDFParser, PageRangeError
+from .pdf_parser import PDFParser, PageExtractionError, PageRangeError
 
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
@@ -22,9 +22,10 @@ TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
 
-    def __init__(self, message, *, paste_table_line=None):
+    def __init__(self, message, *, paste_table_line=None, page_retry=None):
         super().__init__(message)
         self.paste_table_line = paste_table_line
+        self.page_retry = page_retry
 
 
 class PDFReadError(BatchReadError):
@@ -199,6 +200,18 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             else:
                 try:
                     summary = parser.parse(ranges.get(index, ""))
+                except PageExtractionError as exc:
+                    message = f"第 {index + 1} 份材料「{name}」{exc}本次未导出。"
+                    retry = None
+                    if exc.retry:
+                        # 保留其余 PDF 的原范围，非 PDF 材料不占分组位置。
+                        groups = [exc.retry if i == index else ranges.get(i) or "*"
+                                  for i, (_, filename) in enumerate(sources) if Path(filename).suffix.lower() == ".pdf"]
+                        retry = {"pages": "|".join(groups), "previous": False}
+                        message += f"如需排除失败页，可将 PDF 页码范围改为 {retry['pages']} 后重试。"
+                    else:
+                        message += "选中页全部无法读取，请更换页码或替换该文件。"
+                    raise PDFReadError(message, page_retry=retry) from exc
                 except PageRangeError as exc:
                     raise BatchReadError(f"「{name}」{exc}") from exc
                 except (PdfminerException, OSError) as exc:
@@ -384,7 +397,8 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
                                          page_range=previous_pages)
     except BatchReadError as exc:
-        raise BatchReadError(f"旧版对照失败。{exc}") from exc
+        retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
+        raise BatchReadError(f"旧版对照失败。{exc}", page_retry=retry) from exc
     if not previous:
         reasons = [f"{row['name']} · {reason}" for row in stats["files"]
                    for reason in (row["issues"] + row["warnings"])[:1]]

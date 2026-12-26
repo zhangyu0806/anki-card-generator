@@ -213,6 +213,9 @@ def main():
         wait_for_newer_timestamp(cards, previous_index, updates)
     except BatchReadError as error:
         print(f"❌ {error}")
+        if error.page_retry:
+            option = "--previous-pages" if error.page_retry["previous"] else "--pages"
+            print(f'   核对后可用 {option} "{error.page_retry["pages"]}" 重试。')
         return 1
     for item in stats["files"]:
         if "selected_pages" in item:

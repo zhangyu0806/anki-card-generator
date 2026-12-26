@@ -1417,6 +1417,7 @@
                     updateAction();
                 }
                 showError(err.message, err.report, err.locations);
+                if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 if (err.field === 'deck_name' && deckName.value.trim() === formData.get('deck_name')) {
                     deckName.setCustomValidity(err.message);
                     deckName.reportValidity();
@@ -1535,6 +1536,31 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
+        function offerPageRetry({previous, pages}, request) {
+            const control = previous ? previousRanges : ranges;
+            const original = request.getAll(previous ? 'previous_pdf' : 'file');
+            const spec = request.get(previous ? 'previous_pages' : 'pages');
+            const files = () => previous ? previousFiles() : selectedFiles;
+            const valid = () => control.value() === spec && files().length === original.length
+                && original.every((file, i) => files()[i] === file);
+            if (!valid()) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'editor-button';
+            button.textContent = previous ? '填入排除失败页后的旧版页码' : '填入排除失败页后的页码';
+            button.onclick = () => {
+                if (!valid()) return showError('文件或页码已经改变，请按当前选择重新生成。');
+                control.setFiles(files(), pages);
+                if (previous) document.getElementById('previousTools').open = true;
+                error.replaceChildren();
+                error.classList.remove('show');
+                updateAction();
+                const input = document.getElementById(previous ? 'previousPages' : 'pageRange');
+                (input.hidden ? input.closest('.page-options').querySelector('.range-groups input') : input).focus();
+            };
+            error.append(document.createElement('br'), button);
+        }
+
         function showError(message, report, locations) {
             error.textContent = message;
             pasteIssues.offer(error, locations);

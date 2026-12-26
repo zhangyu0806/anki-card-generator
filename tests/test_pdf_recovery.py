@@ -1,12 +1,18 @@
 """离线混合 PDF，验证页码诊断和制卡结果。"""
 
 import io
+import sys
 import unittest
 import zlib
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from pdfplumber.page import Page
+from pdfplumber.utils.exceptions import PdfminerException
+
+from anki_gen import main
 from web.app import app
 
 
@@ -46,6 +52,19 @@ SCAN = b"q 600 0 0 800 0 0 cm /Im Do Q "
 FOOTER = b"BT /F 12 Tf 310 8 Td (Page 2) Tj ET"
 
 LOGO = b"q 40 0 0 40 0 0 cm /Im Do Q "
+BROKEN = b"BT /F 12 Tf 20 200 Td (ERROR) Tj ET"
+
+
+def fail_marked_pages():
+    read = Page.extract_text
+
+    def extract(page):
+        text = read(page)
+        if text == "ERROR":
+            raise PdfminerException(ValueError("内部错误，不能显示"))
+        return text
+
+    return patch.object(Page, "extract_text", extract)
 
 
 class MixedPDFTests(unittest.TestCase):
@@ -87,3 +106,50 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("第 1、2、3、4、5、6、7 页，大图", data["issue_report"])
         self.assertNotIn("Page 2", str(data))
         self.assertFalse((self.root / "output").exists())
+
+    def test_bad_pages_require_explicit_selection_and_do_not_shift_later_pages(self):
+        pages = [BROKEN, BROKEN, QA, BROKEN, QA, QA]
+        with fail_marked_pages():
+            response = self.upload(pages)
+            self.assertEqual(response.status_code, 422)
+            data = response.get_json()
+            self.assertIn("第 1-2,4 页提取文字失败", data["error"])
+            self.assertNotIn("内部错误", str(data))
+            self.assertEqual(data["page_retry"], {"pages": "3,5-6", "previous": False})
+            failed = self.upload(pages, pages="1,4").get_json()
+            self.assertIn("选中页全部无法读取", failed["error"])
+            self.assertNotIn("page_retry", failed)
+            self.assertFalse((self.root / "output").exists())
+            retried = self.upload(pages, pages=data["page_retry"]["pages"]).get_json()
+        self.assertEqual(retried["stats"]["selected_pages"], 3)
+        self.assertEqual(retried["preview"][0]["source"], "第3页")
+        self.assertEqual(retried["stats"]["files"][0]["duplicate_notes"], 2)
+
+    def test_retry_preserves_other_ranges_and_separates_current_from_reference_files(self):
+        for previous in (True, False):
+            docs = [(io.BytesIO(synthetic_pdf([QA, QA])), "同名.pdf"),
+                    (io.BytesIO(b"Q: Number? A: One"), "表.txt"),
+                    (io.BytesIO(synthetic_pdf([BROKEN, QA, BROKEN, QA])), "同名.pdf")]
+            options = {"previous_pdf": docs, "previous_pages": "2|2-4", "text": "问：新题？答：甲"} if previous else {
+                "file": docs, "pages": "2|2-4"}
+            with fail_marked_pages():
+                result = self.client.post("/upload", data=options)
+            self.assertEqual(result.status_code, 422)
+            data = result.get_json()
+            self.assertIn("第 3 份材料", data["error"])
+            self.assertIn("第 3 页提取文字失败", data["error"])
+            self.assertEqual(data["page_retry"], {"pages": "2|2,4", "previous": previous})
+            self.assertFalse(list((self.root / "uploads").iterdir()))
+
+    def test_cli_prints_matching_retry_argument_and_never_exports_incomplete_batch(self):
+        pdf, text = self.root / "混合.pdf", self.root / "其他.txt"
+        pdf.write_bytes(synthetic_pdf([QA, BROKEN, QA]))
+        text.write_text("问：测试？答：甲", encoding="utf-8")
+        for args, flag in [([pdf], "--pages"), ([text, "--previous-file", pdf], "--previous-pages")]:
+            output = io.StringIO()
+            cmd = ["anki_gen.py", *map(str, args), "--output-dir", str(self.root / "output")]
+            with patch.object(sys, "argv", cmd), fail_marked_pages(), redirect_stdout(output):
+                self.assertEqual(main(), 1)
+            self.assertIn(f'{flag} "1,3"', output.getvalue())
+            self.assertNotIn("内部错误", output.getvalue())
+            self.assertFalse((self.root / "output").exists())

@@ -223,6 +223,8 @@ def upload(editing):
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
+        if error.page_retry:
+            return jsonify(error=str(error), page_retry=error.page_retry), 422
         return jsonify(error=str(error)), 422
 
     report = stats.pop('issue_report', None)
