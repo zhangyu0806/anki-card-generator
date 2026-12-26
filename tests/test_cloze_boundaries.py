@@ -4,13 +4,24 @@ import unittest
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
-from core.cloze import reveal_cloze
+from core.cloze import cloze_warning, reveal_cloze
 from core.note_editor import NoteEditError, apply_edits, review_side
 from core.pasted_table import parse_pasted_table
 from web.app import preview_note
 
 
 class ClozeBoundaryTests(unittest.TestCase):
+    def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
+        for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
+                     "{{c2::甲::乙}}和{{c5::乙}}"]:
+            self.assertEqual(cloze_warning(text), "")
+        text = "{{c1::Paris}}和{{c3:: PARIS ::首都}}以及{{c3::首都}}"
+        message = cloze_warning(text)
+        self.assertIn("不同编号", message)
+        self.assertIn("提示与同号", message)
+        self.assertNotIn("paris", message.lower())
+        self.assertNotIn("首都", message)
+
     def marked_note(self, text):
         [card] = AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"])
         self.assertEqual(card.card_type, "cloze")

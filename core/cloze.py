@@ -76,6 +76,25 @@ def mask_cloze(text: str) -> str:
     return _CLOZE.sub("［…］", text)
 
 
+def cloze_warning(text: str) -> str:
+    """找出复习时会直接显示的同一答案。只返回原因，不改写用户的填空编号。"""
+    answers, hints = set(), set()
+    unique = set()
+    for match in _CLOZE.finditer(text):
+        value, _, hint = match[2].partition("::")
+        value = value.strip().casefold()
+        unique.add(value)
+        answers.add((match[1], value))
+        if hint.strip():
+            hints.add((match[1], hint.strip().casefold()))
+    warnings = []
+    if len(answers) > len(unique):
+        warnings.append("不同编号有相同答案，复习时会互相提示。")
+    if hints & answers:
+        warnings.append("提示与同号的填空答案相同。")
+    return "".join(warnings)
+
+
 def review_cloze(text: str, number: int) -> str:
     """试看单张卡时，同号一起隐藏，其他编号作为上下文显示。"""
     def render(match):

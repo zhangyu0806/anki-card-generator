@@ -5,6 +5,7 @@ function createQuestionPreview(openAt, studyAt) {
     const type = byId('questionType');
     const sameFront = byId('sameFrontOnly');
     const revisions = byId('revisionOnly');
+    const warnings = byId('clozeWarningOnly');
     const batchEdit = byId('batchEdit');
     const list = byId('previewCards');
     const previous = byId('prevPage');
@@ -64,7 +65,14 @@ function createQuestionPreview(openAt, studyAt) {
             }
             actions.append(edit);
             footer.append(source, actions);
-            row.append(badge, question, footer);
+            row.append(badge, question);
+            if (data.files.apkg && card.cloze_warning) {
+                const issue = document.createElement('small');
+                issue.className = 'cloze-warning';
+                issue.textContent = card.cloze_warning + '请检查原文或编辑笔记。';
+                row.append(issue);
+            }
+            row.append(footer);
             list.appendChild(row);
         }
         byId('previewPages').hidden = pages < 2;
@@ -78,8 +86,10 @@ function createQuestionPreview(openAt, studyAt) {
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
             && (!revisions.checked || card.answer_status)
+            && (!warnings.checked || card.cloze_warning)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
-        byId('filterActions').hidden = !term && !type.value && !sameFront.checked && !revisions.checked;
+        byId('filterActions').hidden = !term && !type.value && !sameFront.checked
+            && !revisions.checked && !warnings.checked;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
         render();
@@ -102,6 +112,10 @@ function createQuestionPreview(openAt, studyAt) {
         const hasRevisions = data.preview.some(card => card.answer_status);
         byId('revisionFilter').hidden = !hasRevisions;
         if (!edited || !hasRevisions) revisions.checked = false;
+        const risky = data.files.apkg ? data.preview.filter(card => card.cloze_warning).length : 0;
+        byId('clozeFilter').hidden = !risky;
+        byId('clozeWarningCount').textContent = '只看可能提示答案的填空（' + risky + ' 条，已保留原编号）';
+        if (!edited || !risky) warnings.checked = false;
         if (!edited) {
             search.value = type.value = '';
             page = 0;
@@ -119,12 +133,12 @@ function createQuestionPreview(openAt, studyAt) {
     batchEdit.onclick = () => openAt(matches[0].index, matchedIndices());
     byId('clearFilter').onclick = () => {
         search.value = type.value = '';
-        sameFront.checked = revisions.checked = false;
+        sameFront.checked = revisions.checked = warnings.checked = false;
         page = 0;
         filter();
         search.focus();
     };
-    search.oninput = type.onchange = sameFront.onchange = revisions.onchange = () => {
+    search.oninput = type.onchange = sameFront.onchange = revisions.onchange = warnings.onchange = () => {
         page = 0;
         filter();
     };

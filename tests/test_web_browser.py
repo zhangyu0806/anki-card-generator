@@ -1281,6 +1281,30 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn("原始答案", report)
         self.assertEqual(len(list((self.root / "output").iterdir())), 1)
 
+    def test_cloze_warnings_filter_all_pages_and_clear_after_corrections(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        rows = ["问：前题？答：甲", "城市{{c1::巴黎}}和{{c3::巴黎}}", "保留{{c2::柏林}}和{{c2::柏林}}",
+                "问：中间？答：乙", "问：后题？答：丙", "城市{{c2::东京::东京}}"]
+        page.locator("#sourceText").fill("\n".join(rows))
+        page.locator("#generateBtn").click()
+        page.locator("#clozeWarningOnly").check()
+        self.assertIn("2 条", page.locator("#clozeWarningCount").inner_text())
+        self.assertEqual(page.locator(".preview-card").count(), 2)
+        self.assertNotIn("巴黎", page.locator("#result").inner_text())
+        self.assertNotIn("东京", page.locator("#result").inner_text())
+        self.assertEqual(page.locator("#statCards").inner_text(), "7")
+        page.get_by_label("查看与编辑第 2 条笔记").click()
+        page.locator("#noteFront").fill("城市{{c1::巴黎}}和{{c3::伦敦}}")
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "6")
+        page.locator("#noteFront").fill("城市{{c2::东京::日本首都}}")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertTrue(page.locator("#clozeFilter").is_hidden())
+        self.assertEqual(page.locator(".preview-card").count(), 5)
+        self.assertEqual(page.locator("#statCards").inner_text(), "7")
+
     def test_study_from_preview_steps_through_filtered_cards_without_opening_answers(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

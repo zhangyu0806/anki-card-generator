@@ -35,6 +35,19 @@ class CliBatchTests(unittest.TestCase):
                 status = exc.code
         return status, buf.getvalue()
 
+    def test_suspicious_clozes_report_note_numbers_without_changing_the_deck(self):
+        path = self.root / "复习.txt"
+        rows = ["问：开头？答：甲"] + [str(i) + "次{{c1::隐答}}和{{c2::隐答}}" for i in range(6)]
+        path.write_text("\n".join(rows), encoding="utf-8")
+        for args, count in [((), 5), (("--all-issues",), 6)]:
+            code, output = self.run_cli(path, *args)
+            self.assertEqual(code, 0, output)
+            self.assertIn("6 条填空可能直接提示答案", output)
+            self.assertEqual(output.count("不同编号有相同答案"), count)
+            self.assertIn("第 2 条笔记", output)
+            self.assertNotIn("隐答", output)
+            self.assertIn("Anki 卡片 13 张", output)
+
     def test_all_issues_prints_every_location_even_when_no_cards_are_valid(self):
         path = self.root / "错题.txt"
         path.write_text("{{c0::隐藏答案}}\n" * 8, encoding="utf-8")

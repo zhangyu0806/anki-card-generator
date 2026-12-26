@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
+from core.cloze import cloze_warning
 
 
 def parse_args():
@@ -197,6 +198,15 @@ def main():
         return 1
 
     print(f"   ✅ 生成笔记 {len(cards)} 条")
+    if args.format in ("apkg", "all"):
+        warnings = [(i, reason) for i, card in enumerate(cards, 1)
+                    if card.card_type == "cloze" and (reason := cloze_warning(card.front))]
+        if warnings:
+            print(f"   ⚠️ {len(warnings)} 条填空可能直接提示答案，已保留原编号，请核对。")
+            for i, reason in (warnings if args.all_issues else warnings[:5]):
+                print(f"      第 {i} 条笔记，{reason}")
+            if not args.all_issues and len(warnings) > 5:
+                print("      仅列出前 5 条，使用 --all-issues 查看全部。")
     print("\n   📋 题面预览（最多 3 条）")
     for i, card in enumerate(cards[:3], 1):
         front, _ = card.plain_sides()

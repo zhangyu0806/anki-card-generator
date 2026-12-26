@@ -25,7 +25,7 @@ from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, load_previous_package,
                         match_package_edits, reuse_package_ids, reuse_previous_ids)
-from core.cloze import cloze_numbers, mask_cloze
+from core.cloze import cloze_numbers, cloze_warning, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
 from web.study import study_side
@@ -63,6 +63,8 @@ def preview_note(card, bidirectional, index, full, updates=None):
         'bidirectional': reverse,
         'card_count': len(cloze_numbers(card.front)) if cloze else (2 if reverse else 1),
     }
+    if cloze and (warning := cloze_warning(card.front)):
+        note['cloze_warning'] = warning
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
