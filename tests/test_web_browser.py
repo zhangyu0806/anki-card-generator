@@ -150,6 +150,29 @@ class BrowserTests(unittest.TestCase):
         page.locator("#clearPrevious").click()
         self.assertFalse(page.locator("#previousNames").inner_text())
 
+    def test_reference_files_can_be_appended_and_reordered_independently(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 640})
+        pdf = (Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf").read_bytes()
+        book = {"name": "课本.pdf", "buffer": pdf, "mimeType": "application/pdf"}
+        table = {"name": "词表.tsv", "buffer": "原题？\t甲\n旧版专属\t乙".encode(), "mimeType": "text/plain"}
+        page.locator("#fileInput").set_input_files(book)
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(book)
+        page.locator("#previousFiles").set_input_files(table)
+        page.get_by_label("上移旧版第 2 份 词表.tsv").press("Enter")
+        self.assertIn("1. 词表.tsv", page.locator("#previousNames .file-name").first.inner_text())
+        self.assertTrue(page.locator("#previousNames").evaluate("el => el.scrollWidth === el.clientWidth"))
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：原题？答：甲"):
+            page.locator("#generateBtn").click()
+            page.locator("#previousSummary").wait_for()
+        self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
+        self.assertNotIn("旧版专属", page.locator("#result").inner_text())
+        page.get_by_label("移除旧版 课本.pdf").click()
+        self.assertIn("新选项尚未应用", page.locator(".result-title").inner_text())
+        self.assertEqual(page.locator("#fileList .file-name").inner_text(), "1. 课本.pdf")
+        self.assertNotIn("课本.pdf", page.locator("#previousNames").inner_text())
+
     def test_same_front_review_preserves_distinct_answers_and_rechecks_after_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -101,10 +101,8 @@ def upload(editing):
         return jsonify(error='请选择文件或粘贴文本。'), 400
     if len(text) > TEXT_LIMIT:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
-    if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in uploads):
+    if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in uploads + references):
         return jsonify(error='请选择 PDF、TXT、CSV 或 TSV 文件。'), 400
-    if any(os.path.splitext(file.filename)[1].lower() != '.pdf' for file in references):
-        return jsonify(error='旧版对照只支持 PDF。'), 400
 
     deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
     card_types = request.form.get('card_types', 'qa,cloze,concept').split(',')
@@ -114,7 +112,7 @@ def upload(editing):
     if output_format not in {'apkg', 'quizlet', 'flashcards', 'all'}:
         return jsonify(error='请选择有效的输出格式。'), 400
     if references and output_format not in {'apkg', 'all'}:
-        return jsonify(error='旧版 PDF 对照仅适用于 Anki 或全部格式。'), 400
+        return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
         if card_limit < 0:
@@ -135,7 +133,7 @@ def upload(editing):
                                           max_text_chars=TEXT_LIMIT)
             if cards and references and not editing:
                 previous = save_materials(references, folder, 'previous-')
-                matched = reuse_previous_ids(cards, previous, card_types, bidirectional)
+                matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT)
     except BatchReadError as error:
         return jsonify(error=str(error)), 422
 

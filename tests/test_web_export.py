@@ -164,6 +164,19 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(records[0]["back"], "修订")
         self.assertFalse(any(self.uploads.glob("*")))
 
+    def test_previous_text_is_validated_separately_and_does_not_disclose_the_old_answer(self):
+        for content, message in [(b"\xff", "UTF-8"), (b"x" * 100001, "10 万"),
+                                 ("问：缺答保密".encode(), "第 1 行")]:
+            data = {"text": "问：当前题？答：保密", "previous_pdf": (io.BytesIO(content), "旧题.txt")}
+            response = self.client.post("/upload", data=data)
+            self.assertEqual(response.status_code, 422)
+            error = response.get_json()["error"]
+            self.assertIn("旧题.txt", error)
+            self.assertIn(message, error)
+            self.assertNotIn("保密", error)
+            self.assertFalse(any(self.uploads.glob("*")))
+        self.assertFalse((self.root / "output").exists())
+
     def test_previous_pdf_must_be_readable_and_never_serves_as_current_input(self):
         for data, code in [
                 ({}, 400), ({"text": "Q: One? A: 1", "format": "flashcards"}, 400),

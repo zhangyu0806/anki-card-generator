@@ -120,6 +120,48 @@ class CliBatchTests(unittest.TestCase):
                 self.assertIn("UTF-8", output.upper())
                 self.assertFalse(list(self.output.glob("*")))
 
+    def export_notes(self, folder, *args):
+        self.output = self.root / folder
+        status, output = self.run_cli(*args)
+        self.assertEqual(status, 0, output)
+        [package] = self.output.glob("*.apkg")
+        with ZipFile(package) as archive:
+            db = archive.extract("collection.anki2", self.output)
+        with closing(sqlite3.connect(db)) as conn:
+            rows = conn.execute("SELECT guid, flds FROM notes").fetchall()
+        notes = {}
+        for guid, fields in rows:
+            front, back, _, source = fields.split("\x1f")
+            self.assertNotIn(front, notes)
+            notes[front] = guid, back, source
+        return notes
+
+    def test_mixed_previous_file_flags_preserve_first_source_identity(self):
+        old_tsv, old_pdf = self.root / "旧版.tsv", self.root / "旧版.pdf"
+        new_tsv, new_pdf = self.root / "新版.tsv", self.root / "新版.pdf"
+        old_tsv.write_text("同题？\t甲\n已删除？\t旧版独有\n", encoding="utf-8")
+        new_tsv.write_text("同题？\t甲\n", encoding="utf-8")
+        for path in (old_pdf, new_pdf):
+            path.write_bytes(DEMO.read_bytes())
+
+        def extract_text(page):
+            number = 2 if Path(page.pdf.stream.name) == old_pdf else 5
+            return "问：同题？答：甲\n问：纸质题？答：乙" if page.page_number == number else ""
+
+        with patch("pdfplumber.page.Page.extract_text", extract_text):
+            old = self.export_notes("before", old_tsv, old_pdf)
+            new = self.export_notes("after", new_pdf, new_tsv,
+                                    "--previous-file", old_tsv, "--previous-pdf", old_pdf)
+            swapped = self.export_notes("swapped", new_pdf, new_tsv,
+                                        "--previous-pdf", old_pdf, "--previous-file", old_tsv)
+        self.assertEqual(old["同题？"][2], old_tsv.name)
+        self.assertIn("已删除？", old)
+        self.assertEqual(set(new), {"同题？", "纸质题？"})
+        self.assertNotEqual(swapped["同题？"][0], new["同题？"][0])
+        for front in new:
+            self.assertEqual(new[front][0], old[front][0])
+            self.assertEqual(new[front][2], f"{new_pdf.name} · 第5页")
+
     def test_previous_pdfs_reuse_only_unchanged_notes_after_repagination(self):
         first, second, latest = [self.root / name for name in ("旧版上.pdf", "旧版下.pdf", "新版.pdf")]
         cloze = "四季包括{{c1::春}}和{{c2::夏}}"
@@ -134,25 +176,9 @@ class CliBatchTests(unittest.TestCase):
         def extract_text(page):
             return pages[Path(page.pdf.stream.name)].get(page.page_number, "")
 
-        def export_notes(folder, *args):
-            self.output = self.root / folder
-            status, output = self.run_cli(*args)
-            self.assertEqual(status, 0, output)
-            [package] = self.output.glob("*.apkg")
-            with ZipFile(package) as archive:
-                db = archive.extract("collection.anki2", self.output)
-            with closing(sqlite3.connect(db)) as conn:
-                rows = conn.execute("SELECT guid, flds FROM notes").fetchall()
-            notes = {}
-            for guid, fields in rows:
-                front, back, _, source = fields.split("\x1f")
-                self.assertNotIn(front, notes)
-                notes[front] = guid, back, source
-            return notes
-
         with patch("pdfplumber.page.Page.extract_text", extract_text):
-            old = export_notes("before", first, second)
-            new = export_notes("after", latest, "--previous-pdf", first, "--previous-pdf", second)
+            old = self.export_notes("before", first, second)
+            new = self.export_notes("after", latest, "--previous-pdf", first, "--previous-pdf", second)
         self.assertEqual(set(old), {"首题？", "已删除？", "修订题？", cloze})
         self.assertEqual(set(new), {"首题？", "修订题？", cloze})
         for front in ("首题？", cloze):

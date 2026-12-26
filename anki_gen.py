@@ -14,7 +14,7 @@ Options:
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
-    --previous-pdf PDF   对照首次导入的旧版 PDF，复用相同笔记的标识，可多次指定
+    --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
     --help               显示帮助
 """
 
@@ -80,16 +80,14 @@ def parse_args():
     )
     
     parser.add_argument(
-        "--previous-pdf", type=Path, action="append", default=[], metavar="PDF",
-        help="对照首次导入的旧版 PDF，复用相同笔记的 Anki 标识，可多次指定"
+        "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
+        help="按原顺序对照旧版 PDF、TXT、CSV 或 TSV，复用相同笔记的 Anki 标识，可多次指定"
     )
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit 不能为负数")
-    if args.previous_pdf and args.format not in ("apkg", "all"):
-        parser.error("--previous-pdf 仅适用于 apkg 或 all 格式")
-    if any(path.suffix.lower() != ".pdf" for path in args.previous_pdf):
-        parser.error("--previous-pdf 仅接受 PDF 文件")
+    if args.previous_file and args.format not in ("apkg", "all"):
+        parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
     return args
 
 
@@ -98,7 +96,7 @@ def main():
     args = parse_args()
     
     paths = args.files
-    for path in paths + args.previous_pdf:
+    for path in paths + args.previous_file:
         if not path.is_file():
             print(f"❌ 找不到输入文件 {path}")
             return 1
@@ -124,8 +122,8 @@ def main():
     try:
         cards, stats = generate_batch([(str(path), path.name) for path in paths],
                                       card_types, limit=args.limit)
-        if cards and args.previous_pdf:
-            previous = [(str(path), path.name) for path in args.previous_pdf]
+        if cards and args.previous_file:
+            previous = [(str(path), path.name) for path in args.previous_file]
             matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional)
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
     except BatchReadError as error:

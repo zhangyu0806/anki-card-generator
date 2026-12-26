@@ -155,14 +155,16 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
     return cards, stats
 
 
-def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False):
-    """从旧版 PDF 还原标识，仅匹配编辑前题型和正反面均一致的笔记。"""
+def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None):
+    """按旧材料原有顺序还原标识，仅匹配编辑前题型和正反面均一致的笔记。"""
     try:
-        previous, _ = generate_batch(previous_documents, card_types)
-    except PDFReadError as exc:
-        raise PDFReadError(f"旧版对照失败。{exc}") from exc
+        previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars)
+    except BatchReadError as exc:
+        raise BatchReadError(f"旧版对照失败。{exc}") from exc
     if not previous:
-        raise PDFReadError("旧版 PDF 没有匹配所选题型的笔记，请检查材料或移除旧版对照。")
+        reasons = [f"{row['name']} · {reason}" for row in stats["files"]
+                   for reason in (row["issues"] + row["warnings"])[:1]]
+        raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]))
     identities = assign_note_ids(previous, bidirectional)
     by_note = {(c.card_type, c.note_key): identities[c.note_key] for c in previous}
     matched = set()

@@ -127,9 +127,9 @@
             gap: 8px;
             padding: 5px 0;
         }
-        #fileList { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
+        #fileList, #previousNames { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
         #fileOrderHint { font-size: 0.9rem; color: #475569; line-height: 1.6; }
-        #fileList .file-row + .file-row { border-top: 1px solid #dbeafe; }
+        #fileList .file-row + .file-row, #previousNames .file-row + .file-row { border-top: 1px solid #dbeafe; }
         .file-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
         .file-actions .file-remove { margin-left: 0; }
         .file-actions button { min-height: 34px; }
@@ -660,14 +660,14 @@
             </div>
             
             <details class="paste-area" id="previousTools">
-                <summary id="previousLabel">新版教材重导 · 对照旧版 PDF（可选）</summary>
-                <small>若同一教材换了页码或章节，选择首次生成牌组用的 PDF，保持原题型和复习方向。仅原题与答案都相同的笔记沿用旧标识。旧版不加入新牌组。</small>
+                <summary id="previousLabel">换页或重排后重导 · 对照旧版材料（可选）</summary>
+                <small>按首次生成时的顺序添加旧版 PDF、TXT、CSV 或 TSV，保持原题型和复习方向。原题与答案都相同的笔记沿用旧标识。旧版内容不会加入新牌组。</small>
                 <div class="file-row">
-                    <input id="previousFiles" type="file" accept=".pdf" multiple hidden>
-                    <button type="button" class="editor-button" id="pickPrevious">选择旧版 PDF</button>
+                    <input id="previousFiles" type="file" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
+                    <button type="button" class="editor-button" id="pickPrevious">添加旧版文件</button>
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
-                <small id="previousNames" role="status"></small>
+                <div id="previousNames" aria-live="polite"></div>
             </details>
             <button class="btn btn-primary" id="generateBtn" disabled>
                 🚀 生成学习卡片
@@ -852,7 +852,8 @@
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
         const previousInput = document.getElementById('previousFiles');
-        const previousFiles = () => previousInput.disabled ? [] : Array.from(previousInput.files);
+        let references = [];
+        const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
@@ -934,18 +935,29 @@
         });
         
         // 选择文件
-        function selectFiles(files) {
+        function selectFiles(files, previous = false) {
             if (files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
                 return showError('请选择 PDF、TXT、CSV 或 TSV 文件。');
             }
             const bytes = files.reduce((sum, file) => sum + file.size, 0);
             if (bytes >= 50 * 1024 * 1024) return showError('这批文件太大，请分批上传，每批小于 50 MB。');
-            selectedFiles = files;
-            materialsChanged();
-            const list = document.getElementById('fileList');
+            const list = document.getElementById(previous ? 'previousNames' : 'fileList');
+            const prefix = previous ? '旧版' : '';
+            if (previous) {
+                references = files;
+                document.getElementById('previousLabel').textContent = files.length
+                    ? '重导时对照 ' + files.length + ' 份旧版材料' : '换页或重排后重导 · 对照旧版材料（可选）';
+                document.getElementById('clearPrevious').hidden = !files.length;
+                error.classList.remove('show');
+                updateAction();
+            } else {
+                selectedFiles = files;
+                materialsChanged();
+                fileInfo.classList.toggle('show', !!files.length);
+                document.getElementById('fileOrderHint').hidden = files.length < 2;
+                document.getElementById('fileSummary').textContent = `已选 ${files.length} 份 · ${(bytes / 1048576).toFixed(2)} MB`;
+            }
             list.replaceChildren();
-            document.getElementById('fileOrderHint').hidden = files.length < 2;
-            document.getElementById('fileSummary').textContent = `已选 ${files.length} 份 · ${(bytes / 1048576).toFixed(2)} MB`;
             files.forEach((file, i) => {
                 const row = document.createElement('div');
                 row.className = 'file-row';
@@ -956,8 +968,8 @@
                 remove.type = 'button';
                 remove.className = 'file-remove';
                 remove.textContent = '移除';
-                remove.setAttribute('aria-label', '移除 ' + file.name);
-                remove.onclick = () => selectFiles(files.filter((_, index) => i !== index));
+                remove.setAttribute('aria-label', '移除' + prefix + ' ' + file.name);
+                remove.onclick = () => selectFiles(files.filter((_, index) => i !== index), previous);
                 const actions = document.createElement('div');
                 actions.className = 'file-actions';
                 if (files.length > 1) {
@@ -968,12 +980,12 @@
                         move.type = 'button';
                         move.className = 'editor-button';
                         move.textContent = label;
-                        move.setAttribute('aria-label', label + '第 ' + (i + 1) + ' 份 ' + file.name);
+                        move.setAttribute('aria-label', label + prefix + '第 ' + (i + 1) + ' 份 ' + file.name);
                         move.disabled = target < 0 || target >= files.length;
                         move.onclick = () => {
                             const ordered = files.slice();
                             [ordered[i], ordered[target]] = [ordered[target], ordered[i]];
-                            selectFiles(ordered);
+                            selectFiles(ordered, previous);
                             const moved = list.children[target];
                             const button = moved.querySelectorAll('.editor-button')[delta < 0 ? 0 : 1];
                             if (button.disabled) {
@@ -988,24 +1000,16 @@
                 row.append(name, actions);
                 list.appendChild(row);
             });
-            fileInfo.classList.toggle('show', !!files.length);
         }
         
         // 移除文件
         fileRemove.addEventListener('click', () => selectFiles([]));
 
         document.getElementById('pickPrevious').onclick = () => previousInput.click();
-        document.getElementById('clearPrevious').onclick = () => {
-            previousInput.value = '';
-            previousInput.dispatchEvent(new Event('change'));
-        };
+        document.getElementById('clearPrevious').onclick = () => selectFiles([], true);
         previousInput.onchange = () => {
-            const files = previousFiles();
-            document.getElementById('previousLabel').textContent = files.length
-                ? '重导时对照 ' + files.length + ' 份旧版 PDF' : '新版教材重导 · 对照旧版 PDF（可选）';
-            document.getElementById('previousNames').textContent = files.map(file => file.name).join('、');
-            document.getElementById('clearPrevious').hidden = !files.length;
-            updateAction();
+            if (previousInput.files.length) selectFiles([...references, ...previousInput.files], true);
+            previousInput.value = '';
         };
         
         function selectedOptions() {
@@ -1079,7 +1083,6 @@
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
-            if (previous.some(file => !file.name.toLowerCase().endsWith('.pdf'))) return showError('旧版对照只支持 PDF。');
             if ([...selectedFiles, ...previous].reduce((size, file) => size + file.size, 0) >= 50 * 1024 * 1024) {
                 return showError('所有文件合计需小于 50 MB，请减少文件数量。');
             }
