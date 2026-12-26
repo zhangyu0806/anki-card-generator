@@ -39,6 +39,15 @@ def mask_cloze(text: str) -> str:
     return _CLOZE.sub("［…］", text)
 
 
+def review_cloze(text: str, number: int) -> str:
+    """试看单张卡时，同号一起隐藏，其他编号作为上下文显示。"""
+    def render(match):
+        answer, _, hint = match[2].partition("::")
+        return f"[{hint or '...'}]" if int(match[1]) == number else answer
+
+    return _CLOZE.sub(render, text)
+
+
 def split_sentences(text: str):
     """填空答案或提示内部的句号不作为分隔符。"""
     if "。" not in text or not CLOZE_START.search(text):

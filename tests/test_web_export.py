@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 import sqlite3
 import unittest
 from contextlib import closing
@@ -221,6 +222,47 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual([card["index"] for card in full], [1, 2, 4, 5, 6, 7])
         self.assertTrue(full[-1]["front"].endswith("［…］结束"))
         self.assertNotIn("答案", str(full))
+
+    def test_review_uses_unsaved_changes_without_generating_files(self):
+        data = {"type": "qa", "original_front": "原题", "bidirectional": True,
+                "edit": {"front": "修正问题", "back": "修正答案"}}
+        for pos, (question, answer) in enumerate([("修正问题", "修正答案"), ("修正答案", "修正问题")]):
+            response = self.client.post("/review", json=dict(data, position=pos))
+            side = response.get_json()
+            self.assertTrue(response.cache_control.no_store)
+            self.assertEqual((side["count"], side["question"]), (2, question))
+            self.assertNotIn(answer, str(side))
+            revealed = self.client.post("/review", json=dict(data, position=pos, reveal=True)).get_json()
+            self.assertEqual(revealed["answer"], answer)
+        for change in ({"position": 2}, {"type": "other"}, {"edit": {"front": "题", "back": ""}},
+                       {"type": "cloze", "original_front": "{{c1::甲}}"}):
+            self.assertEqual(self.client.post("/review", json=dict(data, **change)).status_code, 400)
+        self.assertFalse((self.root / "output").exists())
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_review_questions_match_native_cloze_rendering_in_order(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        text = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
+        result = self.client.post("/upload", data={"text": text}).get_json()
+        path = self.root / result["files"]["apkg"]
+        path.write_bytes(self.download(result, "apkg"))
+        with closing(Collection(str(self.root / "render.anki2"))) as collection:
+            collection.import_anki_package(ImportAnkiPackageRequest(
+                package_path=str(path), options=ImportAnkiPackageOptions()))
+            cards = sorted((collection.get_card(cid) for cid in collection.find_cards("")), key=lambda c: c.ord)
+            self.assertEqual([card.ord for card in cards], [1, 2])
+            for i, card in enumerate(cards):
+                data = {"type": "cloze", "original_front": text, "position": i,
+                        "edit": {"front": text, "back": "补充说明"}, "bidirectional": True}
+                side = self.client.post("/review", json=data).get_json()
+                question = re.sub(r"<[^>]*>", "", card.question().split("</style>")[-1]).strip()
+                self.assertEqual(side["question"], question)
+                self.assertEqual(side["count"], len(cards))
+                self.assertNotIn("answer", side)
+                self.assertNotIn("补充说明", str(side))
+                answer = self.client.post("/review", json=dict(data, reveal=True)).get_json()["answer"]
+                self.assertEqual(answer, "元素包括甲、乙和丙\n补充说明")
 
     def test_numbered_clozes_are_single_notes_with_masked_previews(self):
         marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"

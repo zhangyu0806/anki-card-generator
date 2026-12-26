@@ -2,7 +2,8 @@
 
 from dataclasses import replace
 
-from .cloze import CLOZE_START, cloze_numbers, reveal_cloze
+from .card_generator import AnkiCard
+from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
 
 
 def editable_note(card):
@@ -12,20 +13,49 @@ def editable_note(card):
     return {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
 
 
-def _revise(card, edit, number):
+def _revise(card, edit, number=None):
+    label = f"第 {number} 条" if number is not None else "当前"
     if (not isinstance(edit, dict) or set(edit) != {"front", "back"}
             or not all(isinstance(value, str) for value in edit.values())):
-        raise ValueError(f"第 {number} 条笔记的编辑格式无效。")
+        raise ValueError(f"{label}笔记的编辑格式无效。")
     front, back = edit["front"].strip(), edit["back"].strip()
     if not front or (card.card_type != "cloze" and not back):
-        raise ValueError(f"第 {number} 条笔记的题面和答案不能为空。")
+        raise ValueError(f"{label}笔记的题面和答案不能为空。")
     if CLOZE_START.search(back) or (card.card_type != "cloze" and CLOZE_START.search(front)):
-        raise ValueError(f"第 {number} 条笔记只能在填空题面使用填空标记。")
+        raise ValueError(f"{label}笔记只能在填空题面使用填空标记。")
     if card.card_type == "cloze":
-        if cloze_numbers(front) != cloze_numbers(card.front):
-            raise ValueError(f"第 {number} 条请保留原填空编号并填写完整答案，避免重导产生空卡。")
+        numbers = cloze_numbers(front)
+        if not numbers or numbers != cloze_numbers(card.front):
+            raise ValueError(f"{label}笔记请保留原填空编号并填写完整答案，避免重导产生空卡。")
         back = back or reveal_cloze(front)
     return replace(card, front=front, back=back, original_sides=card.original_sides or card.note_key)
+
+
+def review_side(data):
+    """按当前草稿试看一张卡片。只在主动翻面时返回答案。"""
+    if not isinstance(data, dict) or data.get("type") not in ("qa", "concept", "cloze"):
+        raise ValueError("请选择要试看的笔记。")
+    position = data.get("position", 0)
+    original = data.get("original_front")
+    if type(position) is not int or not isinstance(original, str):
+        raise ValueError("请检查笔记和复习序号。")
+    card = _revise(AnkiCard(original, "", data["type"], [], ""), data.get("edit"))
+    cloze = card.card_type == "cloze"
+    numbers = sorted(cloze_numbers(card.front)) if cloze else []
+    count = len(numbers) if cloze else (2 if data.get("bidirectional") is True else 1)
+    if not 0 <= position < count:
+        raise ValueError("复习序号超出范围。")
+    if cloze:
+        number = numbers[position]
+        label = f"填空 c{number}"
+        question = review_cloze(card.front, number)
+    else:
+        label = "反向" if position else "正向"
+        question = card.back if position else card.front
+    result = {"count": count, "label": label, "question": question}
+    if data.get("reveal") is True:
+        result["answer"] = card.front if position and not cloze else card.plain_sides()[1]
+    return result
 
 
 def apply_edits(cards, edits):

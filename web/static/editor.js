@@ -10,6 +10,9 @@ function createNoteEditor(showResult) {
     const save = byId('saveNotes');
     const error = byId('editorError');
     const status = byId('draftStatus');
+    const review = byId('review');
+    const tryNote = byId('tryNote');
+    let reviewPosition = 0;
     let source, modified, notes, saved, draft, index;
 
     function reset() {
@@ -58,7 +61,10 @@ function createNoteEditor(showResult) {
     }
 
     async function send(path, body) {
-        const response = await fetch(path, { method: 'POST', body });
+        const options = body instanceof FormData ? {body} : {
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        };
+        const response = await fetch(path, { method: 'POST', ...options });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success) throw new Error(data?.error || '处理失败，请重试。');
         return data;
@@ -68,6 +74,8 @@ function createNoteEditor(showResult) {
         const count = draft.filter(note => note.include).length;
         byId('editorCount').textContent = `本次导出 ${count} 条笔记，排除 ${draft.length - count} 条。`;
         front.disabled = back.disabled = !include.checked;
+        tryNote.disabled = !include.checked;
+        tryNote.hidden = !['apkg', 'all'].includes(source.get('format'));
         save.disabled = !count;
     }
 
@@ -116,6 +124,46 @@ function createNoteEditor(showResult) {
         }
     }
     open.onclick = () => openAt(index);
+
+    async function showReview(position, reveal = false) {
+        const active = review.open ? review : dialog;
+        active.inert = true;
+        error.textContent = '';
+        try {
+            const side = await send('/review', {
+                type: notes[index].type,
+                original_front: notes[index].front,
+                edit: {front: front.value, back: back.value},
+                bidirectional: source.get('bidirectional') === 'true',
+                position, reveal
+            });
+            reviewPosition = position;
+            byId('reviewTitle').textContent = `${side.label} · ${position + 1} / ${side.count}`;
+            byId('reviewQuestion').textContent = side.question;
+            byId('reviewAnswer').textContent = side.answer ?? '';
+            byId('reviewAnswer').hidden = !reveal;
+            byId('showAnswer').textContent = reveal ? '隐藏答案' : '显示答案';
+            byId('prevReview').disabled = position === 0;
+            byId('nextReview').disabled = position + 1 === side.count;
+            if (!review.open) review.showModal();
+            byId('reviewText').scrollTop = reveal ? byId('reviewText').scrollHeight : 0;
+        } catch (err) {
+            review.close();
+            error.textContent = err.message;
+        } finally {
+            active.inert = false;
+        }
+    }
+    tryNote.onclick = () => showReview(0);
+    byId('showAnswer').onclick = () => showReview(reviewPosition, byId('reviewAnswer').hidden);
+    byId('prevReview').onclick = () => showReview(reviewPosition - 1);
+    byId('nextReview').onclick = () => showReview(reviewPosition + 1);
+    byId('closeReview').onclick = () => review.close();
+    review.oncancel = event => { if (review.inert) event.preventDefault(); };
+    review.onclose = () => {
+        byId('reviewAnswer').textContent = '';
+        byId('reviewQuestion').textContent = '';
+    };
 
     byId('previousNote').onclick = () => display(index - 1);
     byId('nextNote').onclick = () => display(index + 1);

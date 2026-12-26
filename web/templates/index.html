@@ -434,6 +434,13 @@
         .editor-nav label { display: flex; align-items: center; gap: 4px; }
         .editor-actions { flex-shrink: 0; justify-content: flex-end; border-top: 1px solid #e2e8f0; padding-top: 12px; }
         .editor::backdrop { background: rgba(20, 24, 48, 0.55); }
+        #review::backdrop { background: #252943; }
+        #reviewText { overflow: auto; padding: 16px 2px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+        #reviewQuestion { font-size: 1.15rem; }
+        #reviewAnswer { margin-top: 16px; border-top: 1px solid #d7daeb; padding-top: 14px; color: #166534; }
+        #review .editor-nav { flex-shrink: 0; }
+        #reviewTitle { font-size: 1.15rem; color: #4338ca; }
+        .note-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
         .editor-row {
             display: flex;
             align-items: center;
@@ -701,7 +708,10 @@
     </div>
     
     <dialog class="editor" id="editor" aria-labelledby="editorTitle">
-        <h2 id="editorTitle">编辑笔记</h2>
+        <div class="note-heading">
+            <h2 id="editorTitle">编辑笔记</h2>
+            <button type="button" class="editor-button" id="tryNote">试看 Anki 卡片</button>
+        </div>
         <div class="editor-nav">
             <button type="button" class="editor-button" id="previousNote">上一条</button>
             <label><input id="noteIndex" type="number" min="1" aria-label="笔记序号"> / <span id="noteTotal"></span></label>
@@ -735,6 +745,21 @@
         <div class="editor-row editor-actions">
             <button type="button" class="editor-button" id="cancelEdit">取消</button>
             <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
+        </div>
+    </dialog>
+    <dialog class="editor" id="review" aria-labelledby="reviewTitle">
+        <div class="note-heading">
+            <h2 id="reviewTitle" aria-live="polite"></h2>
+            <button type="button" class="editor-button" id="closeReview">返回编辑</button>
+        </div>
+        <div id="reviewText" aria-live="polite">
+            <div id="reviewQuestion"></div>
+            <div id="reviewAnswer" hidden></div>
+        </div>
+        <div class="editor-nav">
+            <button type="button" class="editor-button" id="prevReview">上一张</button>
+            <button type="button" class="editor-button primary" id="showAnswer">显示答案</button>
+            <button type="button" class="editor-button" id="nextReview">下一张</button>
         </div>
     </dialog>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>

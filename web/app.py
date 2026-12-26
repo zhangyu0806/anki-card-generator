@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import export_cards
 from core.batch import PDFReadError, generate_batch
 from core.cloze import cloze_numbers, mask_cloze
-from core.note_editor import apply_edits, editable_note
+from core.note_editor import apply_edits, editable_note, review_side
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -59,6 +59,17 @@ def preview_note(card, bidirectional, index, full):
 def index():
     """首页"""
     return render_template('index.html')
+
+
+@app.post('/review')
+def review():
+    """只试看当前一条草稿，不重新解析 PDF 或写入下载目录。"""
+    try:
+        response = jsonify(success=True, **review_side(request.get_json(silent=True)))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    response.cache_control.no_store = True
+    return response
 
 
 @app.errorhandler(RequestEntityTooLarge)
