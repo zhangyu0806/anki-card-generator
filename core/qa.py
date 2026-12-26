@@ -36,7 +36,8 @@ _KEY = re.compile(r"(" + _VERDICT + r")(?=$|[\s。.!！,，、;；（(])")
 _ALIAS = (r"[ \t]*(?!(?:\d+年?|正确|错误|第[一二三四五六七八九十\d]+题)[ \t]*[)）])"
           r"\w[\w .+#/&，、,-]{0,62}[\w+#][ \t]*")
 _TERM_ALIAS = rf"[ \t]*(?:（{_ALIAS}）|\({_ALIAS}\))"
-TERM = rf"(\w[\w .+#/-]{{0,38}}?[\w+#](?:{_TERM_ALIAS})?)"
+_TERM_NAME = rf"\w[\w .+#/-]{{0,38}}?[\w+#](?:{_TERM_ALIAS})?"
+TERM = "(" + _TERM_NAME + ")"
 SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 # 别名后也可能有「并不」「不再」等否定词，判断时保留紧随其后的修饰语。
@@ -52,10 +53,15 @@ _PROCESS = (
     r"了?(?P<target>[^，,；;。]{2,48})(?:[，,].+)?"
     r"|允许(?P<actor>\w{2,12}?)在(?P<when>[^，,；;。]{2,32}?(?:时|前|后))[，,]?\s*(?P<action>.+)"
 )
+_ATTRIBUTE = (r"的(?:定义|化学式|结构特点|(?:主要|基本|核心)?(?:功能|特点|作用|用途|特征|成分|目的|要素)"
+              r"|(?:[二两三四五六七八九十]|[2-9])(?:大|个|项|种)(?:要素|状态|特点|特征|类型|功能|作用|原则))")
 _RELATION = re.compile(
     # 「路由器由…组成」中，前一个「由」是术语的一部分。
-    r"(?!因为|由于)" + TERM + r"\s*(?:(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
-    r"|(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的(?:用途|优势)是)\s*(?P<detail>.+)"
+    r"(?!因为|由于)(" + _TERM_NAME + r"|[\u4e00-\u9fff](?=的化学式))\s*(?:"
+    r"(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
+    r"|(?:(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的优势是)"
+    # 只在「的定义是指」中吞掉「指」，保留「主要功能是指导…」里的完整动词。
+    r"|(?P<attribute>" + _ATTRIBUTE + r")\s*(?:(?<=的定义)是指|[是为]\s*[:：]?|[:：]))\s*(?P<detail>.+)"
     r"|(?:(?P<reason>的(?:主要|直接|根本)?原因是|是因为)|(?P<effect>(?:可能|通常)?会?导致)"
     r"|(?P<contrast>的(?:主要|本质)?(?:区别|差异|不同))(?:是|在于))\s*(?P<description>.+)"
     r"|" + _PROCESS +
@@ -116,6 +122,12 @@ def study_relation(text):
             or detail.startswith(("什么", "哪", "如何", "怎样"))
             or term.endswith(("适", "被", "而"))):
         return None
+    if match["attribute"]:
+        if (not re.search(r"\w", detail) or detail.startswith(("否", "不是", "指什么", "谁"))
+                or term.startswith(("该", "请", "当", "能否"))):
+            return None
+        if match["attribute"] == "的定义" and re.match(re.escape(term) + r"\s*是", detail):
+            return None  # 「X的定义：X是…」已有专门的定义规则和对应的重导标识。
     if match["description"] and (len(detail.strip()) < 2 or detail.startswith(("的", "否", "不是"))
                                  or term.endswith(("未必", "不见得")) or term == "原因"):
         return None

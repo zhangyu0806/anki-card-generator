@@ -379,6 +379,9 @@ class AnkiCardGenerator:
         elif match["composition"]:
             question = term + match["composition"] + "什么" + match["ending"] + "？"
             label, field = term + "的组成", "parts"
+        elif match["attribute"]:
+            label, field = term + match["attribute"], "detail"
+            question = term + "有什么特点？" if match["attribute"] == "的特点" else label + "是什么？"
         elif match["usage"]:
             usage = match["usage"]
             question = term + usage + "什么？"

@@ -257,6 +257,32 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(concept.front, "📖 " + label)
             self.assertEqual(qa.back, cloze.plain_sides()[1])
 
+    def test_explicit_attributes_keep_the_question_and_hide_the_stated_value(self):
+        examples = [
+            ("细胞膜的主要功能是", "控制物质进出细胞", "细胞膜的主要功能"),
+            ("叶绿体的功能：", "进行光合作用", "叶绿体的功能"),
+            ("人工智能的三大要素是", "数据、算法和算力", "人工智能的三大要素"),
+            ("信号的基本特征为：", "振幅、频率和相位", "信号的基本特征"),
+            ("神经网络（NN）的主要作用是", "提取复杂特征", "神经网络（NN）的主要作用"),
+            ("软件的定义是指", "程序和相关的文档", "软件的定义"),
+            ("计划的作用是", "指导工作", "计划的作用"),
+            ("水的化学式为", "H2O", "水的化学式"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。\n".join(prefix + value for prefix, value, _ in examples)])
+        self.assertEqual(len(parser.key_points), len(examples))
+        for point, (prefix, value, label) in zip(parser.key_points, examples):
+            qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(qa.note_key, (label + "是什么？", prefix + value))
+            self.assertEqual(cloze.front, prefix + "{{c1::" + value + "}}")
+            self.assertEqual(concept.front, "📖 " + label)
+        first = AnkiCardGenerator().generate_from_keypoints([vars(parser.key_points[0])])
+        self.assertEqual(first[0].original_sides[0], "什么是细胞膜的主要功能？")
+        self.assertEqual(first[1].original_sides[0], "{{c1::细胞膜的主要功能}}是控制物质进出细胞")
+        for text in ("软件的功能是什么", "光合作用的主要功能是否需要阳光", "数据库的主要功能不是播放音乐",
+                     "水的化学式是？", "系统的功能：……"):
+            self.assertFalse(AnkiCardGenerator().generate_from_text(text), text)
+
     def test_usage_in_a_definition_and_usage_on_the_following_line_are_distinct(self):
         first = "数据库系统是一种用于管理和组织数据并且保证数据完整性的软件系统"
         second = "损失函数用于衡量预测误差"
