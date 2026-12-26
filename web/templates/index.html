@@ -443,7 +443,7 @@
         .mark-note:has(input:checked) { color: #4338ca; font-weight: 600; }
         .preview-heading { margin-bottom: 6px; }
         .preview-heading .preview-card-type { margin-bottom: 0; }
-        #markedFilter:not([hidden]) { display: flex; margin: 10px 0; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+        #markedFilter:not([hidden]), #editedFilter:not([hidden]) { display: flex; margin: 10px 0; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
         #markedFilter small { color: #596579; }
         #reviewMeta:not([hidden]) { margin-top: 8px; }
         #reviewMeta .preview-actions { gap: 12px; }
@@ -857,6 +857,11 @@
                             <input type="checkbox" id="markedOnly"> <span id="markedCount"></span>
                         </label>
                         <small>仅在当前页面保留，不写入卡包或草稿。</small>
+                    </div>
+                    <div id="editedFilter" hidden>
+                        <label class="mark-note">
+                            <input type="checkbox" id="editedOnly"> <span id="editedCount"></span>
+                        </label>
                     </div>
                     <label id="reviewFilter" hidden>
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>

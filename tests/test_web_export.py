@@ -1107,6 +1107,19 @@ class WebExportTests(unittest.TestCase):
         self.assertTrue(full[-1]["front"].endswith("［…］结束"))
         self.assertNotIn("答案", str(full))
 
+    def test_manual_edit_flags_only_changed_exported_notes_after_normalization_and_selection(self):
+        data = {"text": "问：排除？答：略\n问：原文？答：Café\n问：新版？答：自动\n四季有{{c1::春}}和{{c3::夏}}",
+                "previous_pdf": (io.BytesIO("问：新版？答：旧版".encode()), "old.txt"),
+                "update_answers": "true", "full_preview": "1", "export_indices": "[3,1,2]",
+                "edits": json.dumps({"0": None, "1": {"front": " 原文？", "back": "Cafe\u0301 "},
+                                     "3": {"front": "四季有{{c1::春}}和{{c3::夏}}", "back": "隐藏补充"}})}
+        preview = self.client.post("/upload", data=data).get_json()["preview"]
+        self.assertEqual([r["index"] for r in preview], [1, 2, 3])
+        self.assertEqual(preview[1]["answer_status"], "revised")
+        self.assertEqual([r["index"] for r in preview if r.get("manual_edit")], [3])
+        for secret in ["自动", "春", "夏", "隐藏补充"]:
+            self.assertNotIn(secret, str(preview))
+
     def test_fill_repeats_preserves_original_markers_and_skips_conflicting_numbers(self):
         raw = ("Paris 和{{c2::PARIS::city}}与 paris，{{c5::C++}}和C++，"
                "{{c3::巴黎::Paris}}与{{c1::巴黎}}和巴黎。{{c1::cat}} in category")

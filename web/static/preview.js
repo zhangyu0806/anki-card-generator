@@ -22,8 +22,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const revisions = byId('revisionOnly');
     const warnings = byId('clozeWarningOnly');
     const markedOnly = byId('markedOnly');
+    const editedOnly = byId('editedOnly');
     const menus = [sourceFilter, comparison, type];
-    const toggles = [sameFront, revisions, warnings, markedOnly];
+    const toggles = [sameFront, revisions, warnings, markedOnly, editedOnly];
     const batchEdit = byId('batchEdit');
     const saveSelection = byId('saveSelection');
     const status = byId('selectionStatus');
@@ -32,7 +33,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
-    let data, matches, filtered, hasRevisions, risky, matchingCards, page = 0;
+    let data, matches, filtered, hasRevisions, risky, editCount, matchingCards, page = 0;
     let repeated = [];
     let pending;
 
@@ -82,6 +83,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         const keepEmpty = active > 1 || matches?.length === 0;
         const states = [
             [markedOnly, 'markedFilter', count],
+            [editedOnly, 'editedFilter', editCount],
             [sameFront, 'reviewFilter', repeated.length],
             [revisions, 'revisionFilter', hasRevisions],
             [warnings, 'clozeFilter', risky && (data.files.apkg || warnings.checked)]
@@ -123,7 +125,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
-            else if (card.previous_changed) badge.textContent += ' · 内容已改动';
+            if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · 同题多答未合并';
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
             if (card.repeated) {
@@ -156,6 +158,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             source.textContent = `第 ${card.index + 1} 条 · ${number}${card.source}`;
             if (card.previous_match !== undefined) {
                 source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
+                if (card.previous_changed && card.answer_status !== 'revised') source.textContent += ' · 内容已改动';
             }
             const edit = document.createElement('button');
             edit.className = 'editor-button';
@@ -212,6 +215,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!markedOnly.checked || card.marked)
+            && (!editedOnly.checked || card.manual_edit)
             && (!term || card.front.toLowerCase().includes(term) || card.source.normalize('NFC').toLowerCase().includes(term)));
         matchingCards = matches.reduce((total, card) => total + card.card_count, 0);
         filtered = Boolean(term || menus.some(menu => menu.value) || toggles.some(toggle => toggle.checked));
@@ -264,6 +268,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         byId('reviewCount').textContent = `只看相同题面（${repeated.length} 条，已保留供核对）`;
         if (data.stats.answers_revised === undefined) revisions.checked = false;
         hasRevisions = data.preview.some(card => card.answer_status);
+        editCount = data.preview.filter(card => card.manual_edit).length;
+        byId('editedCount').textContent = '只看手动修改（' + editCount + ' 条）';
         risky = data.preview.filter(card => card.cloze_warning).length;
         byId('clozeWarningCount').textContent = '只看可能提示答案的填空（' + risky + ' 条，已保留原编号）';
         if (!edited) {

@@ -49,7 +49,7 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
-def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=()):
+def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -65,6 +65,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
     }
     if warning:
         note['cloze_warning'] = warning
+    if manual:
+        note['manual_edit'] = True
     if matched is not None:
         note['previous_match'] = index in matched
         if index in changed:
@@ -253,11 +255,13 @@ def upload(editing):
         return response
 
     indices = range(len(cards))
+    # 手动修改与本次生成的内容比较。旧版标识和自动修订不计入。
+    originals = cards
     changed = set(updates.revised) if updates else set()
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
-            cards = apply_edits(cards, edits, bidirectional=bidirectional)
+            cards = apply_edits(originals, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:
                 changed = match_package_edits(cards, indices, matched, previous_index, updates)
@@ -317,7 +321,8 @@ def upload(editing):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[preview_note(card, bidirectional, index, full, updates, matched, changed)
+        preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
+                              manual=card.note_key != originals[index].note_key)
                  for index, card in zip(indices, preview_cards)],
     )
 
