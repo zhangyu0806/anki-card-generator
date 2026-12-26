@@ -935,6 +935,34 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statCards").inner_text(), "3")
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_preview_counts_filtered_cards_across_pages_without_searching_cloze_answers(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 570})
+        rows = [f"问：Café 第{i}题？答：答案{i}" for i in range(6)]
+        rows += ["Café {{c1::甲}}、{{c2::乙}}、{{c2::丙}}和{{c5::丁}}", "另一题{{c1::隐藏词}}"]
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("\n".join(rows))
+        page.locator("#bidirectional").check()
+        page.locator("#generateBtn").click()
+        title = page.locator("#previewTitle")
+        title.filter(has_text="8 条笔记 · 16 张 Anki 卡片").wait_for()
+        search = page.locator("#questionSearch")
+        search.fill("隐藏词")
+        self.assertIn("0 条笔记 · 0 张", title.inner_text())
+        search.fill("CAFE\u0301")
+        self.assertIn("7 条笔记 · 15 张", title.inner_text())
+        page.locator("#nextPage").click()
+        self.assertIn("7 条笔记 · 15 张", title.inner_text())
+        self.assertEqual(page.locator("#statCards").inner_text(), "16")
+        page.locator("#saveSelection").click()
+        page.locator("#selectionStatus").filter(has_text="7 条笔记 · 15 张").wait_for()
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.locator("#outputFormat").select_option("quizlet")
+        page.locator("#generateBtn").click()
+        page.get_by_text("下载 Quizlet CSV", exact=True).wait_for()
+        self.assertIn("7 条笔记", title.inner_text())
+        self.assertNotIn("张", title.inner_text())
+
     def test_format_switch_keeps_filtered_page_and_subset_before_opening_editor(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -32,7 +32,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
-    let data, matches, filtered, hasRevisions, risky, page = 0;
+    let data, matches, filtered, hasRevisions, risky, matchingCards, page = 0;
     let repeated = [];
     let pending;
 
@@ -111,7 +111,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         const pages = Math.ceil(matches.length / size);
         let focus;
         page = Math.max(0, Math.min(page, pages - 1));
-        byId('previewTitle').textContent = `题面预览 · ${matches.length} 条笔记`;
+        const count = data.files.apkg ? ` · ${matchingCards} 张 Anki 卡片` : '';
+        byId('previewTitle').textContent = `题面预览 · ${matches.length} 条笔记` + count;
         list.replaceChildren();
         if (!matches.length) list.textContent = '没有匹配的题面，请调整或清除筛选。';
         for (const card of matches.slice(page * size, (page + 1) * size)) {
@@ -201,7 +202,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
 
     function filter(focusCard, cursor, focusMark = false) {
         updateToggles();
-        const term = search.value.trim().toLowerCase();
+        const term = search.value.trim().normalize('NFC').toLowerCase();
         const file = sourceFilter.value;
         const matchStatus = comparison.value;
         const candidates = sameFront.checked ? repeated : data.preview;
@@ -211,7 +212,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!markedOnly.checked || card.marked)
-            && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
+            && (!term || card.front.toLowerCase().includes(term) || card.source.normalize('NFC').toLowerCase().includes(term)));
+        matchingCards = matches.reduce((total, card) => total + card.card_count, 0);
         filtered = Boolean(term || menus.some(menu => menu.value) || toggles.some(toggle => toggle.checked));
         byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
