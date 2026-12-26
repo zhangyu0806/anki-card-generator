@@ -1,4 +1,4 @@
-"""显式问答标记。只配对同一行或相邻两行，避免把正文当成答案。"""
+"""从页面文本区分完整问答和普通教材段落。"""
 
 import re
 
@@ -8,6 +8,16 @@ from .cloze import CLOZE_START
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 ANSWER = re.compile(r"(?:答案?|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
 _DIVIDER = re.compile(r"(?:\s+|(?<=[?？]))" + ANSWER.pattern, re.IGNORECASE)
+
+
+def _continues_definition(line, following):
+    """仅拼回较长的中文定义末尾，不跨页、不合并下一道题或独立陈述。"""
+    return (
+        len(line) >= 24 and "是" in line and not re.search(r"[。！？?!]$", line)
+        and following.endswith("。") and "。" not in following[:-1]
+        and not re.search(r"是|包括|分为|[：:]", following)
+        and not CLOZE_START.search(line + following)
+    )
 
 
 def split_qa(text):
@@ -36,6 +46,9 @@ def page_entries(text):
             if split_qa(line) or CLOZE_START.search(line):
                 yield line
         elif not ANSWER.match(line) or CLOZE_START.search(line):
+            if i < len(lines) and _continues_definition(line, lines[i]):
+                line += lines[i]
+                i += 1
             for sentence in line.split("。"):
                 if sentence.strip():
                     yield sentence.strip()

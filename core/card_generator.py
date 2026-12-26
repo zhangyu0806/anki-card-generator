@@ -318,6 +318,8 @@ class AnkiCardGenerator:
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
 
+        # 教材常用「术语的定义：术语是……」，复用同一条定义规则。
+        text = re.sub(r"^(\w{2,20})的定义[：:]\s*(?=\1是)", "定义：", text)
         cards = []
         for kind in card_types:
             if kind in self.generators:

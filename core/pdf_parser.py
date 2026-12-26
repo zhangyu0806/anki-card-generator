@@ -6,7 +6,7 @@ PDF解析器 - 从PDF中提取文本内容
 """
 
 import re
-from typing import List, Dict, Tuple
+from typing import List, Dict
 from dataclasses import dataclass
 import pdfplumber
 
@@ -46,57 +46,63 @@ class PDFParser:
         print(f"📖 开始解析PDF: {self.pdf_path}")
         
         with pdfplumber.open(self.pdf_path) as pdf:
-            total_pages = len(pdf.pages)
-            print(f"   总页数: {total_pages}")
-            
-            # 提取所有文本
-            all_text = ""
-            for i, page in enumerate(pdf.pages, 1):
-                text = page.extract_text() or ""
-                all_text += f"\n--- 第{i}页 ---\n{text}"
-            
-            # 识别章节结构
-            self._extract_sections(pdf)
-            
-            # 提取知识点
-            self._extract_key_points(pdf)
-            
-            return {
-                "total_pages": total_pages,
-                "sections": len(self.sections),
-                "key_points": len(self.key_points),
-                "full_text": all_text[:2000] + "..." if len(all_text) > 2000 else all_text
-            }
+            pages = []
+            for page in pdf.pages:
+                pages.append(page.extract_text() or "")
+                page.close()
+        print(f"   总页数: {len(pages)}")
+        return self.parse_pages(pages)
+
+    def parse_pages(self, pages: List[str]) -> Dict:
+        """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""
+        self._extract_sections(pages)
+        self._extract_key_points(pages)
+        preview = ""
+        for i, text in enumerate(pages, 1):
+            preview += f"\n--- 第{i}页 ---\n{text[:2001]}"
+            if len(preview) > 2000:
+                preview = preview[:2000] + "..."
+                break
+        return {
+            "total_pages": len(pages),
+            "sections": len(self.sections),
+            "key_points": len(self.key_points),
+            "full_text": preview,
+        }
     
-    def _extract_sections(self, pdf) -> None:
+    def _extract_sections(self, pages) -> None:
         """提取章节结构"""
         self.sections = []
         
-        chapter_pattern = re.compile(r'^第[一二三四五六七八九十\d]+[章讲课]|^Chapter\s+\d+|^[\d]+\s+', re.MULTILINE)
-        section_pattern = re.compile(r'^[\d]+\.[\d]+\s+|^[\u4e00-\u9fa5]+、', re.MULTILINE)
+        chapter_pattern = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
+        section_pattern = re.compile(r'^(?:\d+\.\d+\s+|[一二三四五六七八九十百零]+、)')
         
         current_chapter = None
         current_section = None
         
-        for i, page in enumerate(pdf.pages, 1):
-            text = page.extract_text() or ""
+        for i, text in enumerate(pages, 1):
             lines = text.split('\n')
+            if any(re.fullmatch(r"目\s*录|(?:Table of )?Contents", s.strip(), re.I)
+                   for s in lines[:4]):
+                continue
             
             for line in lines:
                 line = line.strip()
-                if not line or CLOZE_START.search(line):
+                if not line or CLOZE_START.search(line) or line.endswith(("。", "！", "？")):
                     continue
                 
                 # 检测章标题
                 if chapter_pattern.match(line):
                     if current_chapter:
-                        current_chapter.page_end = i - 1
+                        current_chapter.page_end = max(current_chapter.page_start, i - 1)
+                    if current_section:
+                        current_section.page_end = max(current_section.page_start, i - 1)
                     current_chapter = Section(
                         title=line,
                         level=1,
                         content="",
                         page_start=i,
-                        page_end=i
+                        page_end=len(pages)
                     )
                     self.sections.append(current_chapter)
                     current_section = None
@@ -104,23 +110,21 @@ class PDFParser:
                 # 检测节标题
                 elif section_pattern.match(line) and current_chapter:
                     if current_section:
-                        current_section.page_end = i - 1
+                        current_section.page_end = max(current_section.page_start, i - 1)
                     current_section = Section(
                         title=line,
                         level=2,
                         content="",
                         page_start=i,
-                        page_end=i
+                        page_end=len(pages)
                     )
                     self.sections.append(current_section)
     
-    def _extract_key_points(self, pdf) -> None:
+    def _extract_key_points(self, pages) -> None:
         """提取知识点（基于完整句子）"""
         self.key_points = []
         
-        for i, page in enumerate(pdf.pages, 1):
-            text = page.extract_text() or ""
-            
+        for i, text in enumerate(pages, 1):
             section_name = self._find_section_for_page(i)
             
             for sent in page_entries(text):
@@ -146,6 +150,7 @@ class PDFParser:
                 for pattern in [
                     r'定义[：:]',
                     r'是指',
+                    r'^(?!这|那|它|其|本)\w{2,20}是(?!否).{5,}$',
                     r'的特点是',
                     r'包括',
                     r'分为',
@@ -172,7 +177,7 @@ class PDFParser:
         
         # 如果基于规则提取的知识点太少，使用句子级提取作为补充
         if len(self.key_points) < 5:
-            self._extract_key_sentences(pdf)
+            self._extract_key_sentences(pages)
         
         # 去重
         seen = set()
@@ -184,10 +189,9 @@ class PDFParser:
         
         self.key_points = unique_points
     
-    def _extract_key_sentences(self, pdf) -> None:
+    def _extract_key_sentences(self, pages) -> None:
         """基于句子的知识点提取（当规则匹配不足时的补充方案）"""
-        for i, page in enumerate(pdf.pages, 1):
-            text = page.extract_text() or ""
+        for i, text in enumerate(pages, 1):
             # 按句号、分号、换行分割
             # 已标注的整题不能再按分号拆成重复的半句。
             sentences = (part for line in page_entries(text)

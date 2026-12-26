@@ -1,0 +1,44 @@
+"""离线教材的取文、章节边界和定义提取回归。"""
+
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from pdfplumber.page import Page
+
+from core import AnkiCardGenerator, PDFParser
+
+
+DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+
+
+class ParserTests(unittest.TestCase):
+    def test_demo_reads_each_page_once_and_preserves_complete_definitions(self):
+        parser = PDFParser(str(DEMO))
+        with patch.object(Page, "extract_text", autospec=True, side_effect=Page.extract_text) as read:
+            stats = parser.parse()
+        self.assertEqual(read.call_count, stats["total_pages"])
+        self.assertEqual(stats["sections"], 21)  # 5 章、15 节和总结
+        self.assertTrue(all(3 <= s.page_start <= s.page_end <= 11 for s in parser.sections))
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points], ["qa"])
+        self.assertTrue(any(c.front == "什么是F1分数？" for c in cards))
+        self.assertTrue(any(c.back.endswith("做出反应的智能机器") for c in cards))
+        self.assertTrue(any(c.back.endswith("一门新的技术科学") for c in cards))
+
+    def test_same_page_headings_and_last_chapter_have_valid_ranges(self):
+        parser = PDFParser("")
+        parser.parse_pages(["目录\n第一章 标题\n第二章 标题",
+                            "第一章 标题\n一、概述\n二、方法\n要点包括输入、处理、输出。",
+                            "第二章 标题\n2.1 内容", "常见方法包括甲、乙和丙。"])
+        self.assertEqual([(s.title, s.page_start, s.page_end) for s in parser.sections], [
+            ("第一章 标题", 2, 2), ("一、概述", 2, 2), ("二、方法", 2, 2),
+            ("第二章 标题", 3, 4), ("2.1 内容", 3, 4),
+        ])
+        self.assertEqual(parser.key_points[-1].section, "第二章 标题")
+
+    def test_wrapping_does_not_consume_next_definition_or_explicit_question(self):
+        parser = PDFParser("")
+        first = "第一术语是用来检查一条长句后面是否还存在另一条独立定义的句子"
+        parser.parse_pages([first + "\n第二术语是另一个独立定义。\n问：紧跟的问题？答：独立答案"])
+        self.assertEqual([kp.text for kp in parser.get_key_points()],
+                         [first, "第二术语是另一个独立定义", "问：紧跟的问题？答：独立答案"])
