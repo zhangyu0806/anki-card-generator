@@ -158,7 +158,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         sources.append((None, "粘贴文本"))
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     generator = AnkiCardGenerator()
-    cards, seen = [], set()
+    cards, seen = [], {}
     report = []
     stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
@@ -226,9 +226,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         for card, occurrences in generated:
             row["duplicate_notes"] += occurrences - 1
             if card.note_key in seen:
+                # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
+                first = seen[card.note_key]
+                if first.card_type == "qa" and card.card_type == "concept":
+                    first.card_type = "concept"
                 row["duplicate_notes"] += 1
                 continue
-            seen.add(card.note_key)
+            seen[card.note_key] = card
             if answer_updates is not None and card.card_type != "cloze":
                 answer_updates.questions[len(cards)] = card.front
             card.source_index = index

@@ -345,6 +345,26 @@ class CliBatchTests(unittest.TestCase):
                 self.assertIn("本次未写入文件", log)
                 self.assertFalse(self.output.exists())
 
+    def test_concept_copied_into_a_table_never_becomes_an_automatic_revision_by_file_order(self):
+        book, table, changed = (self.root / name for name in ("书.txt", "表.tsv", "修订.tsv"))
+        term, sentence = "📖 光合作用", "光合作用是植物制造有机物的过程"
+        book.write_text(sentence + "。", encoding="utf-8")
+        table.write_text(term + "\t" + sentence, encoding="utf-8")
+        changed.write_text(term + "\t新解释", encoding="utf-8")
+        opts = ("--changes-only", "--update-answers", "--bidirectional")
+        for i, (first, second) in enumerate(((book, table), (table, book))):
+            with patch("core.anki_exporter.time", return_value=1750000000):
+                old = self.export_notes(f"mixed{i}", first, second, "--bidirectional")
+            [package] = self.output.glob("*.apkg")
+            for j, ref in enumerate((("--previous-file", first, "--previous-file", second),
+                                     ("--previous-file", package))):
+                delta = self.export_notes(f"changed{i}{j}", changed, *opts, *ref, "--limit", 1)
+                self.assertNotEqual(delta[term][0], old[term][0])
+                self.assertEqual(delta[term][1], "新解释")
+            mixed = self.export_notes(f"reverse{i}", first, second, *opts, "--previous-file", changed)
+            self.assertEqual(mixed[term], old[term])
+            self.assertIn(first.name, mixed[term][2])
+
     def test_limit_and_changes_only_agree_when_two_questions_share_the_legacy_first_option(self):
         old, new = self.root / "old.txt", self.root / "new.txt"
         old.write_text("问：另一题？答：旧值", encoding="utf-8")
