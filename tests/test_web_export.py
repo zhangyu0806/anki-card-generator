@@ -447,6 +447,29 @@ class WebExportTests(unittest.TestCase):
         [note] = self.client.post("/editor", data={"text": table}).get_json()["notes"]
         self.assertEqual((note["front"], note["back"]), ("Q: City? A: ［…］", "Q: City? A: Rome"))
 
+    def test_exported_choices_and_multiple_masked_clozes_round_trip_as_plain_csv_sides(self):
+        text = ("问：___是___。\nA. 行星\nB. 恒星\n答案：A\n问：半径___？\nA. 1\nB. 2\n答案：B\n"
+                "Q: Two? A: {{c1::Rome}} and {{c2::London}}\n问：首都？答：{{c1::北京}}和{{c2::巴黎}}")
+        first = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual((first["stats"]["notes_generated"], first["stats"]["cards_generated"]), (4, 6))
+        exported = self.download(first, "quizlet")
+        for source in ({"text": exported.decode()}, {"file": (io.BytesIO(exported), "回贴.csv")}):
+            result = self.client.post("/upload", data=dict(source, format="all")).get_json()
+            self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (4, 4))
+            self.assertEqual(self.download(result, "quizlet"), exported)
+            self.assertEqual([r["type"] for r in result["preview"]], ["qa"] * 4)
+            for hidden in ("Rome", "London", "北京", "巴黎"):
+                self.assertNotIn(hidden, str(result))
+
+    def test_underscores_and_mask_symbols_do_not_disable_embedded_answer_checks(self):
+        text = ("Term,Definition\n问：哪个___？ A: 甲 B: 乙 答案：B,补充说明\n"
+                "问：首都？答：北京和［…］,补充\n问：另一题？答：［…］和［…］【答案】保密,说明")
+        data = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual([r["front"] for r in data["preview"]], ["哪个___？\nA. 甲\nB. 乙", "首都？", "另一题？"])
+        records = json.loads(self.download(data, "flashcards"))
+        self.assertEqual([r["back"] for r in records],
+                         ["B. 乙\n补充说明", "北京和［…］\n补充", "［…］和［…］【答案】保密\n说明"])
+
     def test_repeat_count_includes_equivalent_questions_but_not_other_answers(self):
         text = "问：第一题？答：甲\n问：第一题？答：乙\n问：第一题？答：乙\nQ: 第一题？ A: 甲"
         result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()

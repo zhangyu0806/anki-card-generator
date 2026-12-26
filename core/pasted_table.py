@@ -47,13 +47,27 @@ def _unprefixed_pair(front):
     return pair
 
 
-def _plain_note(front, back):
+def _matches_masked_front(front, back):
+    """导出的填空背面是展开后的题面。保留其上下文，不能只凭一个遮盖符信任整行。"""
+    prefix, *parts = front.split("［…］")
+    if not parts or not back.startswith(prefix):
+        return False
+    end = len(prefix)
+    for part in parts:
+        pos = back.find(part, end + 1)  # 每处遮盖必须对应非空答案。
+        if pos < 0:
+            return False
+        end = pos + len(part)
+    return True
+
+
+def _plain_note(front, back, *, choice=None):
     marked = CLOZE_START.search(front)
     if not front or (not back and not marked):
         raise ValueError("请填写题面和答案。")
     if marked and CLOZE_START.search(back):
         raise ValueError("题面和答案都含填空，请将标记放在其中一侧。")
-    filled = blank_sides(front, back)
+    filled = None if choice else blank_sides(front, back)
     if filled:
         question, answer, original = filled
         return AnkiCard(question, answer, "cloze", ["未知章节"], "", original_sides=original)
@@ -83,9 +97,13 @@ def _note(front, back, *, was_text=False, literal=False):
     """显式的题标、答标按普通问答处理，左列带出的答案不能留在题面上。"""
     prefix = QUESTION.match(front)
     choice = choice_block(front.splitlines())
+    blanks = BLANK.search(front) and not CLOZE_START.search(front)
+    if blanks and not choice and "\n" in front and not prefix:
+        # 导出的选择题已经去掉问标，题干也可能没有问号。下划线仍属于题干。
+        choice = choice_block(("问：" + front).splitlines())
     if choice and choice.key is not None and not choice.sides:
         raise ValueError("左列的选择题答案无效，请核对选项和答标。")
-    if BLANK.search(front) and not CLOZE_START.search(front):
+    if blanks and not choice:
         return _plain_note(front, back)
     if choice:
         pair = choice.sides
@@ -95,8 +113,8 @@ def _note(front, back, *, was_text=False, literal=False):
         pair = _unprefixed_pair(front)
         if not pair:
             return _plain_note(front, back)
-    if literal and (not pair or pair[1] == "［…］"):
-        return _plain_note(front, back)
+    if literal and (not pair or pair[1] == "［…］" or (not choice and _matches_masked_front(front, back))):
+        return _plain_note(front, back, choice=choice)
     question = front[prefix.end():].strip() if prefix else front
     label = ANSWER.match(back)
     answer = back[label.end():].strip() if label else back
@@ -113,13 +131,13 @@ def _note(front, back, *, was_text=False, literal=False):
                 raise ValueError("请只在右列保留填空答案，移除左列的答标和答案。")
         elif answer != embedded:
             answer = embedded + "\n" + answer if answer else embedded
-    note = _plain_note(question, answer)
+    note = _plain_note(question, answer, choice=choice)
     # 旧版把以 Q: 开头的无表头粘贴内容交给普通文本解析，其余表格原样入库。
     if was_text:
         old = AnkiCardGenerator().generate_from_text(front + "\t" + back, [note.card_type])
         previous = old[0] if len(old) == 1 else None
     elif back or CLOZE_START.search(front):
-        previous = _plain_note(front, back)
+        previous = _plain_note(front, back, choice=choice)
     else:
         previous = None
     if previous and previous.card_type == note.card_type and previous.note_key != note.note_key:
