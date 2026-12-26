@@ -13,6 +13,10 @@ function createQuestionPreview(openAt) {
     let data, matches, page = 0;
     let repeated = [];
 
+    function matchedIndices() {
+        return new Set(matches.map(card => card.index));
+    }
+
     function render() {
         const pages = Math.ceil(matches.length / size);
         page = Math.max(0, Math.min(page, pages - 1));
@@ -44,7 +48,8 @@ function createQuestionPreview(openAt) {
             edit.className = 'editor-button';
             edit.textContent = '查看与编辑';
             edit.setAttribute('aria-label', `查看与编辑第 ${card.index + 1} 条笔记`);
-            edit.onclick = () => openAt(card.index);
+            edit.onclick = () => openAt(card.index,
+                matches.length > 1 && matches.length < data.preview.length ? matchedIndices() : null);
             footer.append(source, edit);
             row.append(badge, question, footer);
             list.appendChild(row);
@@ -97,7 +102,7 @@ function createQuestionPreview(openAt) {
     }
     previous.onclick = () => go(-1);
     next.onclick = () => go(1);
-    batchEdit.onclick = () => openAt(matches[0].index, new Set(matches.map(card => card.index)));
+    batchEdit.onclick = () => openAt(matches[0].index, matchedIndices());
     byId('clearFilter').onclick = () => {
         search.value = type.value = '';
         sameFront.checked = revisions.checked = false;

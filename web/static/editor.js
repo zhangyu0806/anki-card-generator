@@ -8,6 +8,7 @@ function createNoteEditor(showResult) {
     const back = byId('noteBack');
     const include = byId('includeNote');
     const indexField = byId('noteIndex');
+    const matchesOnly = byId('matchesOnly');
     const save = byId('saveNotes');
     const error = byId('editorError');
     const status = byId('draftStatus');
@@ -15,6 +16,7 @@ function createNoteEditor(showResult) {
     const tryNote = byId('tryNote');
     let reviewPosition = 0;
     let source, modified, notes, saved, draft, index, group;
+    let order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
     let edited = false;
@@ -34,7 +36,7 @@ function createNoteEditor(showResult) {
     function reset() {
         cancelRead();
         source = modified = candidate = null;
-        notes = saved = draft = group = null;
+        notes = saved = draft = group = order = null;
         previousAnswers = {};
         edited = false;
         front.value = back.value = '';
@@ -160,8 +162,17 @@ function createNoteEditor(showResult) {
         indexField.max = draft.length;
         indexField.value = index + 1;
         byId('noteTotal').textContent = draft.length;
-        byId('previousNote').disabled = index === 0;
-        byId('nextNote').disabled = index === draft.length - 1;
+        const positionInGroup = order.indexOf(index);
+        // 手动跳转、恢复草稿或校验报错都可能需要查看筛选范围外的原题。
+        if (positionInGroup < 0) matchesOnly.checked = false;
+        previousIndex = matchesOnly.checked ? order[positionInGroup - 1] : index - 1;
+        nextIndex = matchesOnly.checked ? order[positionInGroup + 1] : index + 1;
+        byId('previousNote').disabled = !draft[previousIndex];
+        byId('nextNote').disabled = !draft[nextIndex];
+        if (group) {
+            byId('bulkInfo').textContent = positionInGroup < 0
+                ? '筛选结果共 ' + group.size + ' 条' : '匹配项 ' + (positionInGroup + 1) + ' / ' + group.size;
+        }
         const type = {qa: '问答', concept: '概念', cloze: '填空'}[note.type];
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = type + ' · ' + note.source + match;
@@ -180,9 +191,11 @@ function createNoteEditor(showResult) {
 
     function showDraft(position, matches, message = '') {
         group = matches;
+        order = group ? [...group] : [];
         byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
         byId('bulkTools').hidden = !group;
-        if (group) byId('bulkInfo').textContent = `匹配 ${group.size} 条笔记（所有预览页）`;
+        byId('matchNavigation').hidden = order.length < 2;
+        matchesOnly.checked = order.length > 1;
         status.textContent = message;
         byId('draftTools').open = false;
         byId('matchDraft').checked = false;
@@ -266,8 +279,9 @@ function createNoteEditor(showResult) {
         byId('reviewQuestion').textContent = '';
     };
 
-    byId('previousNote').onclick = () => display(index - 1);
-    byId('nextNote').onclick = () => display(index + 1);
+    matchesOnly.onchange = () => display(matchesOnly.checked && !group.has(index) ? order[0] : index);
+    byId('previousNote').onclick = () => display(previousIndex);
+    byId('nextNote').onclick = () => display(nextIndex);
     indexField.onchange = () => {
         const next = indexField.valueAsNumber - 1;
         display(Number.isInteger(next) && next >= 0 && next < draft.length ? next : index);

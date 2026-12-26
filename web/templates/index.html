@@ -432,6 +432,7 @@
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
         #bulkTools { padding: 10px; border-radius: 8px; background: #f1f5ff; }
+        #matchNavigation:not([hidden]) { display: block; margin-top: 8px; font-size: 0.94rem; }
         #editorCount { font-weight: 600; }
         
         .editor {
@@ -816,6 +817,7 @@
         <div class="editor-body" id="editorBody">
             <div id="bulkTools" hidden>
                 <strong id="bulkInfo"></strong>
+                <label id="matchNavigation"><input type="checkbox" id="matchesOnly"> 仅在匹配项间切换</label>
                 <small>按打开编辑器时的筛选结果重设勾选，保留之前已应用的排除项。</small>
                 <div class="editor-row">
                     <button type="button" class="editor-button" id="excludeMatches">排除匹配项</button>
