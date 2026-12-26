@@ -141,6 +141,33 @@ class ParserTests(unittest.TestCase):
                      "由于天气变化，是否会导致交通延误", "两者的区别在于元素存储方式不同"):
             self.assertFalse(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]), text)
 
+    def test_process_cards_hide_the_method_or_action_and_keep_the_complete_statement(self):
+        examples = [
+            ("反向传播算法通过链式法则计算梯度，更新网络参数", "反向传播算法如何计算梯度？", "链式法则"),
+            ("ResNet通过引入残差连接，解决了梯度消失问题", "ResNet如何解决梯度消失问题？", "引入残差连接"),
+            ("注意力机制允许模型在处理序列数据时，动态地关注不同位置的信息",
+             "注意力机制允许模型在处理序列数据时做什么？", "动态地关注不同位置的信息"),
+            ("梯度下降通过不断更新参数来降低误差", "梯度下降如何降低误差？", "不断更新参数"),
+            ("模型通过交叉验证来判断是否存在过拟合", "模型如何判断是否存在过拟合？", "交叉验证"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。".join(text for text, _, _ in examples)])
+        self.assertEqual(len(parser.key_points), len(examples))
+        for point, (text, question, answer) in zip(parser.key_points, examples):
+            qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(qa.front, question)
+            self.assertEqual(cloze.front, text.replace(answer, "{{c1::" + answer + "}}"))
+            for card in (qa, cloze, concept):
+                front, back = card.plain_sides()
+                self.assertNotIn(answer, front)
+                self.assertEqual(back, text)
+
+    def test_process_cards_skip_passage_denials_and_questions(self):
+        for text in ("公交车通过隧道后降低行驶速度", "代码通过测试后更新系统配置",
+                     "算法通过调整参数无法降低误差", "模型未通过调整参数提高准确率",
+                     "系统不允许用户在登录前修改设置", "如何通过调整参数降低误差"):
+            self.assertFalse(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]), text)
+
     def test_named_equations_keep_the_original_expression_off_both_fronts(self):
         parser = PDFParser("")
         formulas = [("牛顿第二定律", "：", "F=ma"), ("勾股定理", ": ", "a²+b²=c²"),

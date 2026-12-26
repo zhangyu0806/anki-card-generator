@@ -368,6 +368,12 @@ class AnkiCardGenerator:
         elif match["contrast"]:
             label = term + match["contrast"]
             question, field = label + "是什么？", "description"
+        elif match["method"]:
+            question = term + "如何" + match["verb"] + match["target"] + "？"
+            label, field = term + "的工作原理", "method"
+        elif match["action"]:
+            question = term + "允许" + match["actor"] + "在" + match["when"] + "做什么？"
+            label, field = term + "的作用", "action"
         elif match["composition"]:
             question = term + match["composition"] + "什么" + match["ending"] + "？"
             label, field = term + "的组成", "parts"

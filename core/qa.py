@@ -33,12 +33,22 @@ SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 _FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|包括|分为)")
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
+_ACTION_VERB = r"(?:计算|解决|降低|减少|提高|提升|实现|提取|获取|吸收|生成|识别|更新|预测|优化|控制|判断|保护)"
+_PROCESS = (
+    # 仅在方法之后还有明确的动作和目标时提问。「通过审核」「通过隧道」不单独出题。
+    r"通过\s*(?P<method>[^，,；;。]{2,48}?)(?:[，,]\s*|来|以|从而)?"
+    # 「通过不断更新参数来降低误差」中，更新参数是方法，降低误差才是目标。
+    r"(?P<verb>" + _ACTION_VERB + r")(?![^，,；;。]*(?:来|以|从而)" + _ACTION_VERB + r")"
+    r"了?(?P<target>[^，,；;。]{2,48})(?:[，,].+)?"
+    r"|允许(?P<actor>\w{2,12}?)在(?P<when>[^，,；;。]{2,32}?(?:时|前|后))[，,]?\s*(?P<action>.+)"
+)
 _RELATION = re.compile(
     # 「路由器由…组成」中，前一个「由」是术语的一部分。
     r"(?!因为|由于)" + TERM + r"\s*(?:(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
     r"|(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的(?:用途|优势)是)\s*(?P<detail>.+)"
     r"|(?:(?P<reason>的(?:主要|直接|根本)?原因是|是因为)|(?P<effect>(?:可能|通常)?会?导致)"
     r"|(?P<contrast>的(?:主要|本质)?(?:区别|差异|不同))(?:是|在于))\s*(?P<description>.+)"
+    r"|" + _PROCESS +
     r"|(?:(?:主要|通常|一般|大致|大体)(?:可以?)?|可以?)(?:包括|分为).+)"
     r"|(?:因为|由于)\s*(?P<cause>[^，,；;。]{2,80})[，,]\s*(?:所以|因此)?(?P<result>[^，,；;。]{2,48})"
 )
@@ -85,6 +95,17 @@ def study_relation(text):
         return None
     if match["contrast"] and not re.search(r".(?:与|和|跟|及|vs\.?).", term, re.I):
         return None
+    method = match["method"]
+    if method or match["action"]:
+        if (term.startswith(("该", "请", "当", "能否")) or term.endswith(("已经", "成功", "通过", "无法", "需要", "未必"))
+                or re.search(r"[?？]|什么|如何|怎样|哪些|是否", term + (method or match["action"]))):
+            return None
+        if method and (method.startswith(("后", "时", "了", "审核", "考试")) or _NEGATION.search(method)
+                       or method.endswith(("后", "前", "时", "无法", "难以", "没有", "没能", "可能", "未必"))
+                       or match["target"].startswith(("的", "了", "什么", "哪些"))):
+            return None
+        if match["action"] and len(match["action"].strip()) < 3:
+            return None
     return match
 
 
@@ -95,7 +116,11 @@ def ambiguous_statement(text):
         return False
     if _NEGATION.search(match[1].rstrip()):
         return True
-    return match[2] == "是" and text[match.end():].lstrip().startswith(("否", "不是"))
+    if match[2] == "是" and text[match.end():].lstrip().startswith(("否", "不是")):
+        # 「通过…判断是否…」针对判断依据提问，原句没有断言结果。
+        relation = study_relation(text)
+        return not (relation and relation["verb"] == "判断")
+    return False
 
 
 def _continues_definition(line, following):
