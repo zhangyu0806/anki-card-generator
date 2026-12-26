@@ -22,6 +22,12 @@ SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
 _FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|包括|分为)")
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
+_RELATION = re.compile(
+    # 「路由器由…组成」中，前一个「由」是术语的一部分。
+    TERM + r"\s*(?:(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
+    r"|(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的(?:用途|优势)是)\s*(?P<detail>.+)"
+    r"|(?:(?:主要|通常|一般|大致|大体)(?:可以?)?|可以?)(?:包括|分为).+)"
+)
 _FORMULA = re.compile(
     r"([\w .+#/-]{1,40}?(?:公式|定律|定理|方程式?|恒等式|关系式))\s*(?:[：:]|[是为]\s*[：:]?)\s*"
     r"([^，,；;。！？!?：:{}\n]{3,200})"
@@ -41,6 +47,23 @@ def named_formula(text):
     return None
 
 
+def study_relation(text):
+    """仅在主语后直接说明组成、用途或分类时匹配，不拆开已有定义。"""
+    if not 5 <= len(text) <= 300 or text.endswith(("?", "？")):
+        return None
+    match = _RELATION.fullmatch(text)
+    if not match:
+        return None
+    term = match[1].strip()
+    detail = match["parts"] or match["detail"] or ""
+    if (re.search(r"是|包括|分为|用于", term) or _NEGATION.search(term)
+            or term.startswith(("这", "那", "它", "其", "本", "什么", "如何", "为什么"))
+            or detail.startswith(("什么", "哪", "如何", "怎样"))
+            or term.endswith(("适", "被", "而"))):
+        return None
+    return match
+
+
 def ambiguous_statement(text):
     """只看首个关系，保留「集合是指不包括重复元素的…」等肯定定义。"""
     match = _FIRST_RELATION.match(text)
@@ -58,6 +81,7 @@ def _continues_definition(line, following):
         and following.endswith("。") and "。" not in following[:-1]
         and not re.search(r"是|包括|分为|[：:]", following)
         and not CLOZE_START.search(line + following)
+        and not study_relation(following[:-1]) and not named_formula(following[:-1])
     )
 
 

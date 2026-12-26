@@ -63,6 +63,34 @@ class ParserTests(unittest.TestCase):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])
 
+    def test_composition_usage_and_advantage_sentences_are_standalone_questions(self):
+        examples = [
+            ("卷积神经网络由", "卷积层、池化层和全连接层", "组成", "卷积神经网络的组成"),
+            ("网络路由器主要由", "处理器和缓冲区", "构成", "网络路由器的组成"),
+            ("损失函数用于", "衡量模型预测值与真实值之间的差距", "", "损失函数的用途"),
+            ("太阳能主要用于", "发电", "", "太阳能的用途"),
+            ("卷积神经网络的优势是", "局部连接和权重共享", "", "卷积神经网络的优势"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。\n".join(a + b + c for a, b, c, _ in examples)])
+        self.assertEqual(len(parser.key_points), len(examples))
+        for point, (prefix, value, suffix, label) in zip(parser.key_points, examples):
+            qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(qa.front, prefix + "什么" + suffix + "？")
+            self.assertEqual(cloze.front, prefix + "{{c1::" + value + "}}" + suffix)
+            self.assertEqual(concept.front, "📖 " + label)
+            self.assertEqual(qa.back, cloze.plain_sides()[1])
+
+    def test_usage_in_a_definition_and_usage_on_the_following_line_are_distinct(self):
+        first = "数据库系统是一种用于管理和组织数据并且保证数据完整性的软件系统"
+        second = "损失函数用于衡量预测误差"
+        parser = PDFParser("")
+        parser.parse_pages([first + "\n" + second + "。"])
+        qa = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points], ["qa"])
+        self.assertEqual([c.plain_sides() for c in qa], [("什么是数据库系统？", first), ("损失函数用于什么？", second)])
+        for text in ("系统由什么组成", "模型用于什么", "工具不能用于代替人工检查"):
+            self.assertFalse(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]))
+
     def test_named_equations_keep_the_original_expression_off_both_fronts(self):
         parser = PDFParser("")
         formulas = [("牛顿第二定律", "：", "F=ma"), ("勾股定理", ": ", "a²+b²=c²"),

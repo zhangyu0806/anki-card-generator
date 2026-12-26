@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
-from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment, named_formula, split_qa
+from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment,
+                 named_formula, split_qa, study_relation)
 
 
 @dataclass
@@ -333,6 +334,41 @@ class AnkiCardGenerator:
                 cards.extend(old)
         return cards
 
+    def _specialized(self, text, context, metadata, card_types, sides):
+        """改进特定句式的题面，同时沿用旧规则的标识和未调整的题型。"""
+        cards = []
+        for kind in card_types:
+            if kind not in self.generators:
+                continue
+            old = self.generators[kind].generate(text, context, metadata)
+            if kind not in sides:
+                cards.extend(old)
+                continue
+            front, back = sides[kind]
+            if kind == "cloze" and (not cloze_numbers(front) or reveal_cloze(front) != text):
+                cards.extend(old)
+                continue
+            original = old[0].note_key if old else None
+            cards.append(AnkiCard(front, back, kind, original_sides=original, **metadata))
+        return cards
+
+    @staticmethod
+    def _relation_sides(match):
+        text, term = match[0], match[1].strip()
+        if match["composition"]:
+            question = term + match["composition"] + "什么" + match["ending"] + "？"
+            label, field = term + "的组成", "parts"
+        elif match["usage"]:
+            usage = match["usage"]
+            question = term + usage + "什么？"
+            label, field = term + ("的优势" if usage == "的优势是" else "的用途"), "detail"
+        else:
+            # 「可分为」「主要包括」的副词不能当作术语的一部分。
+            return {"concept": ("📖 " + term, text)}
+        start, end = match.span(field)
+        cloze = text[:start] + "{{c1::" + text[start:end] + "}}" + text[end:]
+        return {"qa": (question, text), "cloze": (cloze, text), "concept": ("📖 " + label, text)}
+
     def _generate(self, text, context, metadata, card_types):
         pair = split_qa(text)
         if not pair and is_judgment(text):
@@ -351,23 +387,15 @@ class AnkiCardGenerator:
 
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
+        relation = study_relation(text.rstrip("。"))
+        if relation:
+            return self._specialized(relation[0], context, metadata, card_types, self._relation_sides(relation))
         formula = named_formula(text.rstrip("。"))
         if formula:
             name, expression = formula.groups()
             front = text[:formula.start(2)] + "{{c1::" + expression + "}}"
             sides = {"qa": (name + "？", expression), "cloze": (front, formula[0])}
-            cards = []
-            for kind in card_types:
-                if kind not in self.generators:
-                    continue
-                # 「公式是……」原来按普通定义出题，保留已有标识与概念卡。
-                old = self.generators[kind].generate(formula[0], context, metadata)
-                if kind in sides:
-                    original = old[0].note_key if old else None
-                    cards.append(AnkiCard(*sides[kind], kind, original_sides=original, **metadata))
-                else:
-                    cards.extend(old)
-            return cards
+            return self._specialized(formula[0], context, metadata, card_types, sides)
         if (text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么"))
                 or ambiguous_statement(text)):
             return []

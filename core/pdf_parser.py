@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import pdfplumber
 
 from .cloze import CLOZE_START
-from .qa import DEFINITION, QUESTION, is_judgment, named_formula, page_entries
+from .qa import DEFINITION, QUESTION, is_judgment, named_formula, page_entries, study_relation
 
 
 @dataclass
@@ -134,7 +134,8 @@ class PDFParser:
                 self.issues.append({"page": i, "line": line, "message": message})
 
             for sent in page_entries(text, report):
-                if QUESTION.match(sent) or CLOZE_START.search(sent) or is_judgment(sent) or named_formula(sent):
+                if (QUESTION.match(sent) or CLOZE_START.search(sent) or is_judgment(sent)
+                        or named_formula(sent) or study_relation(sent)):
                     self.key_points.append(KeyPoint(sent, sent, i, section_name))
                     continue
                 if len(sent) < 8 or len(sent) > 300:

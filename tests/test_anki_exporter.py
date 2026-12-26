@@ -127,6 +127,19 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual([n.guid for n in original.deck.notes], [n.guid for n in current.deck.notes])
         self.assertEqual(current.deck.notes[1].fields[:2], ["圆面积公式是 {{c1::S = πr²}}", ""])
 
+    def test_qualified_enumeration_keeps_previous_concept_identity_without_the_adverb(self):
+        for term, modifier, detail in [
+                ("行星", "主要", "包括水星、金星、地球和火星"),
+                ("计算机", "可", "分为台式机和笔记本电脑两类")]:
+            text = term + modifier + detail
+            original = AnkiExporter()
+            original.add_cards([AnkiCard("📖 " + term + modifier, text, "concept", [], "手动输入")])
+            current = AnkiExporter()
+            [note] = AnkiCardGenerator().generate_from_text(text, ["concept"])
+            self.assertEqual(note.front, "📖 " + term)
+            current.add_cards([note])
+            self.assertEqual(current.deck.notes[0].guid, original.deck.notes[0].guid)
+
     def test_distinct_questions_keep_stable_ids_across_order_and_repeated_adds(self):
         cards = [AnkiCard("left", "middle__right", "qa", [], ""),
                  AnkiCard("left__middle", "right", "qa", [], "")]
