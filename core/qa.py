@@ -11,6 +11,11 @@ ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[:：]\s
 # 中文答标可紧接题面，避开「请回答：」「请简答：」等提示语。
 _DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + ANSWER.pattern +
                       r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
+_JUDGMENT = re.compile(r"^判断(?:题|正误|对错)?\s*[:：]\s*")
+_VERDICT = r"正确|错误|[对错√✓×✗]"
+_MARK = re.compile(r"[（(]\s*(" + _VERDICT + r"|对\s*[/／]\s*错|正确\s*[/／]\s*错误)?\s*[)）]\s*[。.]*$")
+_EMBEDDED_VERDICT = re.compile(r"[（(]\s*(?:" + _VERDICT + r")\s*[)）]")
+_KEY = re.compile(r"(" + _VERDICT + r")(?=$|[\s。.!！,，、;；（(])")
 # 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
 TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
 SUBJECT = "^" + TERM + r"[ \t]*"
@@ -56,7 +61,42 @@ def _continues_definition(line, following):
     )
 
 
+def is_judgment(text):
+    if _JUDGMENT.match(text):
+        return True
+    if not (")" in text or "）" in text) or QUESTION.match(text) or ANSWER.match(text):
+        return False
+    visible = outside_cloze(text)
+    divider = _DIVIDER.search(visible)
+    mark = _MARK.search(visible[:divider.start()].strip() if divider else visible)
+    return bool(mark and (mark[1] or divider))
+
+
+def _judgment_pair(text):
+    """只用教材明示的判断结果，绝不从陈述本身推断正误。"""
+    statement = _JUDGMENT.sub("", text, count=1)
+    divider = _DIVIDER.search(outside_cloze(statement))
+    answer = ""
+    if divider:
+        answer = statement[divider.end():].strip()
+        statement = statement[:divider.start()].strip()
+    mark = _MARK.search(statement)
+    if mark:
+        statement = statement[:mark.start()].strip()
+        if mark[1] and _KEY.fullmatch(mark[1]):
+            if answer and answer != mark[1]:
+                return None
+            answer = mark[1]
+    statement = statement.rstrip("。").strip()
+    visible = outside_cloze(statement)
+    if not statement or not _KEY.match(answer) or "。" in visible or _EMBEDDED_VERDICT.search(visible):
+        return None
+    return "判断正误：" + statement, answer
+
+
 def split_qa(text):
+    if is_judgment(text):
+        return _judgment_pair(text)
     start = QUESTION.match(text)
     blank = CLOZE_START.search(text)
     if not start and not blank:
@@ -85,7 +125,15 @@ def page_entries(text, report=None):
         line = lines[i]
         i += 1
         number = i
+        judgment = is_judgment(line)
+        if judgment and i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(outside_cloze(line)):
+            line = "判断：" + _JUDGMENT.sub("", line) + "\n" + lines[i]
+            i += 1
         pair = split_qa(line)
+        if judgment and not pair:
+            if report:
+                report(number, "请每行写一道判断题并标明结果，例如「判断：题干（对）」或在下一行写「答案：错」。")
+            continue
         if pair or QUESTION.match(line):
             if not pair and i < len(lines) and ANSWER.match(lines[i]):
                 line += "\n" + lines[i]

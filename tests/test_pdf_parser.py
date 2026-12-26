@@ -96,6 +96,26 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(qa.plain_sides(), ("水是不是有机化合物？", "不是"))
         self.assertEqual(cloze.plain_sides(), ("水［…］有机化合物", "水不是有机化合物"))
 
+    def test_answered_judgments_are_questions_even_if_the_statement_looks_like_a_definition(self):
+        parser = PDFParser("")
+        parser.parse_pages(["地球是太阳系的一颗行星（正确）。\n判断：水不是有机化合物。（对）\n"
+                            "机器学习等于AI（对/错）\n答案：错\n判断题：水星是恒星。答案：错误。解析：水星是行星。"])
+        self.assertFalse(parser.issues)
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points])
+        self.assertEqual([c.card_type for c in cards], ["qa"] * 4)
+        self.assertEqual([c.plain_sides() for c in cards], [
+            ("判断正误：地球是太阳系的一颗行星", "正确"), ("判断正误：水不是有机化合物", "对"),
+            ("判断正误：机器学习等于AI", "错"), ("判断正误：水星是恒星", "错误。解析：水星是行星。"),
+        ])
+
+    def test_missing_or_ambiguous_judgment_keys_are_reported_without_guessing(self):
+        parser = PDFParser("")
+        parser.parse_pages(["机器学习等于AI（对/错）\n判断：一加一等于二（对）。判断：二加二等于五（错）\n"
+                            "判断：第一题（对）答案：错\n判断：仅有题面", "答案：对"])
+        self.assertFalse(parser.key_points)
+        self.assertEqual([(i["page"], i["line"]) for i in parser.issues], [(1, 1), (1, 2), (1, 3), (1, 4), (2, 1)])
+        self.assertEqual(AnkiCardGenerator().generate_from_text("机器学习等于AI（对/错）"), [])
+
     def test_negatives_in_the_term_or_explanation_do_not_discard_a_definition(self):
         parser = PDFParser("")
         parser.parse_pages(["不等式是数学中的一种关系。集合是指不包括重复元素的无序容器。"])

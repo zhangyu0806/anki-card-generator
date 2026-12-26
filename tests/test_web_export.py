@@ -418,6 +418,20 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(fronts, ["{{c1::北京}}是中国首都", "{{c2::巴黎}}是法国首都",
                                   "{{c1::罗马}}是意大利首都", "英国首都"])
 
+    def test_judgment_answers_and_explanations_stay_out_of_previews_and_plain_fronts(self):
+        text = ("判断：水星是恒星。答案：错误。解析：水星是行星。\n地球是太阳系的一颗行星（正确）\n"
+                "判断题：{{c1::太阳}}是恒星（正确）\n机器学习等于AI（对/错）答案：错")
+        result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual(result["stats"]["cards_generated"], 4)
+        self.assertEqual(result["preview"][2]["front"], "判断正误：［…］是恒星")
+        fronts = [note["front"] for note in result["preview"]]
+        for answer in ("错误", "正确", "解析", "水星是行星", "（对/错）"):
+            self.assertNotIn(answer, str(result))
+        self.check_deck(result, "学习卡片")
+        rows = list(csv.reader(io.StringIO(self.download(result, "quizlet").decode("utf-8-sig"))))[1:]
+        self.assertEqual([r[0] for r in rows], fronts)
+        self.assertEqual([r[1] for r in rows], ["错误。解析：水星是行星。", "正确", "判断正误：太阳是恒星\n正确", "错"])
+
     def test_bad_uploads_return_actionable_errors_without_leaving_files(self):
         for opts in ({"card_types": ""}, {"card_limit": "-1"}, {"card_limit": "x"},
                      {"format": "unknown"}):

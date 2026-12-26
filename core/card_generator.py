@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
-from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, named_formula, split_qa
+from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment, named_formula, split_qa
 
 
 @dataclass
@@ -335,6 +335,8 @@ class AnkiCardGenerator:
 
     def _generate(self, text, context, metadata, card_types):
         pair = split_qa(text)
+        if not pair and is_judgment(text):
+            return []
         # 已标注的原句只对应一条填空笔记。再次按定义等规则处理会嵌套挖空，
         # 还会把含答案的标记放到反向问答卡的正面。
         if CLOZE_START.search(text):
