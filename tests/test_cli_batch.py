@@ -70,6 +70,56 @@ class CliBatchTests(unittest.TestCase):
         notes = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([item["back"] for item in notes], ["首题隐藏甲与隐藏乙", "第二题隐藏丙"])
 
+    def test_previous_pdfs_reuse_only_unchanged_notes_after_repagination(self):
+        first, second, latest = [self.root / name for name in ("旧版上.pdf", "旧版下.pdf", "新版.pdf")]
+        cloze = "四季包括{{c1::春}}和{{c2::夏}}"
+        pages = {
+            first: {1: "问：首题？答：甲\n问：已删除？答：旧版独有"},
+            second: {2: cloze + "\n问：修订题？答：旧答案"},
+            latest: {5: "问：修订题？答：新答案\n" + cloze + "\n问：首题？答：甲"},
+        }
+        for path in pages:
+            path.write_bytes(DEMO.read_bytes())
+
+        def extract_text(page):
+            return pages[Path(page.pdf.stream.name)].get(page.page_number, "")
+
+        def export_notes(folder, *args):
+            self.output = self.root / folder
+            status, output = self.run_cli(*args)
+            self.assertEqual(status, 0, output)
+            [package] = self.output.glob("*.apkg")
+            with ZipFile(package) as archive:
+                db = archive.extract("collection.anki2", self.output)
+            with closing(sqlite3.connect(db)) as conn:
+                rows = conn.execute("SELECT guid, flds FROM notes").fetchall()
+            notes = {}
+            for guid, fields in rows:
+                front, back, _, source = fields.split("\x1f")
+                self.assertNotIn(front, notes)
+                notes[front] = guid, back, source
+            return notes
+
+        with patch("pdfplumber.page.Page.extract_text", extract_text):
+            old = export_notes("before", first, second)
+            new = export_notes("after", latest, "--previous-pdf", first, "--previous-pdf", second)
+        self.assertEqual(set(old), {"首题？", "已删除？", "修订题？", cloze})
+        self.assertEqual(set(new), {"首题？", "修订题？", cloze})
+        for front in ("首题？", cloze):
+            self.assertEqual(new[front][0], old[front][0])
+        self.assertNotEqual(new["修订题？"][0], old["修订题？"][0])
+        self.assertEqual(new["修订题？"][1], "新答案")
+        self.assertEqual({source for _, _, source in new.values()}, {"第5页"})
+
+    def test_previous_pdf_requires_anki_output(self):
+        old = self.root / "旧版.pdf"
+        old.write_bytes(DEMO.read_bytes())
+        for kind in ("quizlet", "flashcards"):
+            with self.subTest(kind=kind):
+                status, _ = self.run_cli(DEMO, "--previous-pdf", old, "--format", kind)
+                self.assertNotEqual(status, 0)
+                self.assertFalse(list(self.output.glob("*")))
+
     def test_invalid_or_empty_batch_never_exports_partial_files(self):
         invalid = self.root / "损坏.pdf"
         invalid.write_bytes(b"not a PDF")

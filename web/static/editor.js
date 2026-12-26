@@ -29,8 +29,10 @@ function createNoteEditor(showResult) {
         return source && source.get('card_types') === types && source.get('card_limit') === limit;
     }
 
-    function matchesOptions(options) {
-        return source && Object.entries(options).every(([key, value]) => source.get(key) === value);
+    function matchesOptions(options, previous) {
+        if (!source || !Object.entries(options).every(([key, value]) => source.get(key) === value)) return false;
+        const reference = source.getAll('previous_pdf');
+        return reference.length === previous.length && reference.every((file, i) => file === previous[i]);
     }
 
     function materials() {

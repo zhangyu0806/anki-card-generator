@@ -128,6 +128,54 @@ class WebExportTests(unittest.TestCase):
                 self.assertIn(name, response.get_json()["error"])
         self.assertFalse((self.root / "output").exists())
 
+    def test_previous_pdf_must_be_readable_and_never_serves_as_current_input(self):
+        for data, code in [
+                ({}, 400), ({"text": "Q: One? A: 1", "format": "flashcards"}, 400),
+                ({"text": "Q: One? A: 1"}, 422)]:
+            response = self.client.post("/upload", data=dict(data, previous_pdf=(io.BytesIO(b"bad"), "旧版.pdf")))
+            self.assertEqual(response.status_code, code)
+            if code == 422:
+                self.assertIn("旧版.pdf", response.get_json()["error"])
+            self.assertFalse(any(self.uploads.glob("*")))
+        self.assertFalse((self.root / "output").exists())
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_previous_pdf_matches_before_edits_across_pages_without_exporting_old_notes(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        old = "问：原题？答：原答\n问：同题？答：旧答案\n{{c1::春}}和{{c3::秋}}\n问：待排除？答：相同\n问：仅旧版？答：不带入"
+        new = old.replace("旧答案", "新答案").replace("仅旧版？答：不带入", "仅新版？答：新增")
+        opts = {"bidirectional": "true", "format": "all"}
+        with patch("pdfplumber.page.Page.extract_text", lambda page: old if page.page_number == 1 else ""), \
+                patch("core.anki_exporter.time", return_value=1750000000):
+            first = self.upload(**opts).get_json()
+
+        def shifted(page):
+            if Path(page.pdf.stream.name).name.startswith("previous-"):
+                return old if page.page_number == 1 else ""
+            return new if page.page_number == 2 else ""
+
+        edits = {"0": {"front": "修订题", "back": "修订答"}, "3": None}
+        with patch("pdfplumber.page.Page.extract_text", shifted), patch("core.anki_exporter.time", return_value=1750000010):
+            updated = self.upload(previous_pdf=(io.BytesIO(DEMO.read_bytes()), "旧版.pdf"),
+                                  edits=json.dumps(edits), **opts).get_json()
+        stats = updated["stats"]
+        self.assertEqual((stats["previous_matches"], stats["notes_generated"], stats["cards_generated"]), (2, 4, 8))
+        self.assertEqual((len(stats["files"]), stats["total_pages"]), (1, 11))
+        self.assertNotIn("不带入", self.download(updated, "flashcards").decode())
+        self.assertNotIn("旧答案", str(updated))
+        with closing(Collection(str(self.root / "shifted.anki2"))) as collection:
+            for result, count in [(first, 5), (updated, 7), (updated, 7)]:
+                path = self.root / result["files"]["apkg"]
+                path.write_bytes(self.download(result, "apkg"))
+                collection.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((collection.note_count(), collection.card_count()), (count, 2 * count))
+            fields = [s.split("\x1f") for s in collection.db.list("SELECT flds FROM notes")]
+            self.assertEqual([row[1] for row in fields if row[0] == "修订题"], ["修订答"])
+            self.assertCountEqual([row[1] for row in fields if row[0] == "同题？"], ["旧答案", "新答案"])
+            self.assertEqual([row[3] for row in fields if row[0].startswith("{{c")], ["第2页"])
+
     def test_pasted_questions_can_be_edited_without_a_pdf(self):
         data = {"text": "问：最近的行星？答：水星\nQ: Capital of Italy?\nA: Rome.\n{{c1::春}}与{{c3::秋}}",
                 "format": "all", "bidirectional": "on"}

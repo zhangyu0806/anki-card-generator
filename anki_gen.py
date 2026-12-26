@@ -14,6 +14,7 @@ Options:
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
+    --previous-pdf PDF   对照首次导入的旧版 PDF，复用相同笔记的标识，可多次指定
     --help               显示帮助
 """
 
@@ -26,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
-from core.batch import PDFReadError, generate_batch
+from core.batch import PDFReadError, generate_batch, reuse_previous_ids
 
 
 def parse_args():
@@ -78,9 +79,15 @@ def parse_args():
         help="为 Anki 问答卡和概念卡同时生成反向卡，填空卡保持原方向"
     )
     
+    parser.add_argument(
+        "--previous-pdf", type=Path, action="append", default=[], metavar="PDF",
+        help="对照首次导入的旧版 PDF，复用相同笔记的 Anki 标识，可多次指定"
+    )
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit 不能为负数")
+    if args.previous_pdf and args.format not in ("apkg", "all"):
+        parser.error("--previous-pdf 仅适用于 apkg 或 all 格式")
     return args
 
 
@@ -89,7 +96,7 @@ def main():
     args = parse_args()
     
     paths = args.pdf_files
-    for path in paths:
+    for path in paths + args.previous_pdf:
         if not path.is_file():
             print(f"❌ 找不到输入文件 {path}")
             return 1
@@ -115,6 +122,10 @@ def main():
     try:
         cards, stats = generate_batch([(str(path), path.name) for path in paths],
                                       card_types, limit=args.limit)
+        if cards and args.previous_pdf:
+            previous = [(str(path), path.name) for path in args.previous_pdf]
+            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional)
+            print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
     except PDFReadError as error:
         print(f"❌ {error}")
         return 1

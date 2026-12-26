@@ -2,6 +2,7 @@
 
 from pdfplumber.utils.exceptions import PdfminerException
 
+from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .pdf_parser import PDFParser
 
@@ -61,3 +62,22 @@ def generate_batch(documents, card_types, limit=0, *, text=""):
                 row["notes_generated"] += 1
         stats["files"].append(row)
     return cards, stats
+
+
+def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False):
+    """从旧版 PDF 还原标识，仅匹配编辑前题型和正反面均一致的笔记。"""
+    try:
+        previous, _ = generate_batch(previous_documents, card_types)
+    except PDFReadError as exc:
+        raise PDFReadError(f"旧版对照失败。{exc}") from exc
+    if not previous:
+        raise PDFReadError("旧版 PDF 没有匹配所选题型的笔记，请检查材料或移除旧版对照。")
+    identities = assign_note_ids(previous, bidirectional)
+    by_note = {(c.card_type, c.note_key): identities[c.note_key] for c in previous}
+    matched = set()
+    for i, card in enumerate(cards):
+        identity = by_note.get((card.card_type, card.note_key))
+        if identity is not None:
+            card.anki_identity = identity
+            matched.add(i)
+    return matched

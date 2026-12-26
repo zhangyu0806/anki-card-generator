@@ -91,6 +91,9 @@
         .paste-area summary { color: #4338ca; font-weight: 500; cursor: pointer; }
         .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
         .paste-area small { color: #475569; line-height: 1.6; }
+        #previousTools .file-row { flex-wrap: wrap; }
+        #previousNames { overflow-wrap: anywhere; }
+        #previousSummary:not([hidden]) { margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; }
         #materialChange {
             margin: 0 0 20px;
             padding: 14px;
@@ -647,6 +650,16 @@
                 </div>
             </div>
             
+            <details class="paste-area" id="previousTools">
+                <summary id="previousLabel">新版教材重导 · 对照旧版 PDF（可选）</summary>
+                <small>若同一教材换了页码或章节，选择首次生成牌组用的 PDF，保持原题型和复习方向。仅原题与答案都相同的笔记沿用旧标识。旧版不加入新牌组。</small>
+                <div class="file-row">
+                    <input id="previousFiles" type="file" accept=".pdf" multiple hidden>
+                    <button type="button" class="editor-button" id="pickPrevious">选择旧版 PDF</button>
+                    <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
+                </div>
+                <small id="previousNames" role="status"></small>
+            </details>
             <button class="btn btn-primary" id="generateBtn" disabled>
                 🚀 生成学习卡片
             </button>
@@ -680,6 +693,7 @@
                         <div class="stat-label">Anki 卡片数</div>
                     </div>
                 </div>
+                <p id="previousSummary" hidden></p>
                 <details id="inputIssues" hidden>
                     <summary id="issuesSummary"></summary>
                     <div id="issuesDetails"></div>
@@ -807,6 +821,8 @@
         const bidirectional = document.getElementById('bidirectional');
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
+        const previousInput = document.getElementById('previousFiles');
+        const previousFiles = () => previousInput.disabled ? [] : Array.from(previousInput.files);
         const cardLimit = document.getElementById('cardLimit');
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
@@ -947,6 +963,20 @@
         
         // 移除文件
         fileRemove.addEventListener('click', () => selectFiles([]));
+
+        document.getElementById('pickPrevious').onclick = () => previousInput.click();
+        document.getElementById('clearPrevious').onclick = () => {
+            previousInput.value = '';
+            previousInput.dispatchEvent(new Event('change'));
+        };
+        previousInput.onchange = () => {
+            const files = previousFiles();
+            document.getElementById('previousLabel').textContent = files.length
+                ? '重导时对照 ' + files.length + ' 份旧版 PDF' : '新版教材重导 · 对照旧版 PDF（可选）';
+            document.getElementById('previousNames').textContent = files.map(file => file.name).join('、');
+            document.getElementById('clearPrevious').hidden = !files.length;
+            updateAction();
+        };
         
         function selectedOptions() {
             return {
@@ -963,6 +993,8 @@
         bidirectional.onchange = () => { reversePreference = bidirectional.checked; };
         function updateOptions() {
             const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
+            previousInput.disabled = !hasAnki;
+            document.getElementById('previousTools').hidden = !hasAnki;
             const canReverse = cardTypes().some(type => type !== 'cloze');
             bidirectional.disabled = !hasAnki || !canReverse;
             bidirectional.checked = !bidirectional.disabled && reversePreference;
@@ -982,7 +1014,7 @@
             if (lastTitle) {
                 let title = lastTitle;
                 if (changed) title = '上次的结果（使用更改前的材料）';
-                else if (!editor.matchesOptions(selectedOptions())) title = '上次的结果（新选项尚未应用）';
+                else if (!editor.matchesOptions(selectedOptions(), previousFiles())) title = '上次的结果（新选项尚未应用）';
                 result.querySelector('.result-title').textContent = title;
             }
             if (!editor.hasEdits()) {
@@ -1005,6 +1037,11 @@
         async function generateCards() {
             const text = sourceText.value.trimEnd();
             if (!selectedFiles.length && !text) return;
+            const previous = previousFiles();
+            if (previous.some(file => !file.name.toLowerCase().endsWith('.pdf'))) return showError('旧版对照只支持 PDF。');
+            if ([...selectedFiles, ...previous].reduce((size, file) => size + file.size, 0) >= 50 * 1024 * 1024) {
+                return showError('新旧 PDF 合计需小于 50 MB，请减少文件数量。');
+            }
             if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
@@ -1039,6 +1076,7 @@
             // 准备表单数据
             const formData = new FormData();
             selectedFiles.forEach(file => formData.append('file', file));
+            previous.forEach(file => formData.append('previous_pdf', file));
             if (text) formData.append('text', text);
             for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
             formData.append('full_preview', '1');
@@ -1089,6 +1127,11 @@
             document.getElementById('statNotes').textContent = data.stats.notes_generated;
             document.getElementById('ankiCount').hidden = !data.files.apkg;
             document.getElementById('statCards').textContent = data.stats.cards_generated;
+            const matched = data.stats.previous_matches;
+            const summary = document.getElementById('previousSummary');
+            summary.hidden = matched === undefined;
+            summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
+                + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
             const batch = data.stats.files;
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
             document.getElementById('inputIssues').hidden = !skipped;

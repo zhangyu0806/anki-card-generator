@@ -128,6 +128,28 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
 
+    def test_previous_pdf_can_be_used_for_anki_only_and_removed(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：相同题？答：相同答案\n问：新题？答：新答案")
+        page.locator("#previousLabel").click()
+        demo = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#previousFiles").set_input_files(demo)
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：相同题？答：相同答案\n问：旧题？答：不带入"):
+            page.locator("#generateBtn").click()
+            page.locator("#previousSummary").wait_for()
+        self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
+        self.assertNotIn("旧题", page.locator("#result").inner_text())
+        page.locator("#outputFormat").select_option("quizlet")
+        self.assertTrue(page.locator("#previousTools").is_hidden())
+        page.locator("#generateBtn").click()
+        page.get_by_text("下载 Quizlet CSV").wait_for()
+        self.assertTrue(page.locator("#previousSummary").is_hidden())
+        page.locator("#outputFormat").select_option("apkg")
+        self.assertIn(demo.name, page.locator("#previousNames").inner_text())
+        page.locator("#clearPrevious").click()
+        self.assertFalse(page.locator("#previousNames").inner_text())
+
     def test_same_front_review_preserves_distinct_answers_and_rechecks_after_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()

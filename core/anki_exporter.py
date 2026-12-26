@@ -38,7 +38,10 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
     used = set(reserved)
     basic_id = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     # 旧版生成过的题优先沿用原标识。相同材料换序后仍由同一条笔记沿用。
-    for card in sorted(cards, key=lambda c: (c.original_sides is None, c.note_key)):
+    def priority(card):
+        return (not getattr(card, "anki_identity", None), card.original_sides is None, card.note_key)
+
+    for card in sorted(cards, key=priority):
         model_id = CLOZE_MODEL_ID if card.card_type == "cloze" else basic_id
         identity = [*(card.original_sides or card.note_key), ", ".join(card.tags), card.source]
         if model_id != MODEL_ID:

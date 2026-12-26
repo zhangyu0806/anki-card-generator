@@ -21,7 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.batch import PDFReadError, generate_batch
+from core.batch import PDFReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 
@@ -38,6 +38,16 @@ ALLOWED_EXTENSIONS = {'pdf'}
 def allowed_file(filename):
     """检查文件类型"""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def save_pdfs(files, folder, prefix=''):
+    documents = []
+    for index, file in enumerate(files):
+        path = os.path.join(folder, f'{prefix}{index}.pdf')
+        file.save(path)
+        name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
+        documents.append((path, name))
+    return documents
 
 
 def preview_note(card, bidirectional, index, full):
@@ -88,12 +98,13 @@ def upload_too_large(_error):
 def upload(editing):
     """处理 PDF 和粘贴文本，返回笔记预览和实际导出数量。"""
     uploads = request.files.getlist('file')
+    references = request.files.getlist('previous_pdf')
     text = request.form.get('text', '').rstrip()
     if not uploads and not text:
         return jsonify(error='请选择 PDF 文件或粘贴文本。'), 400
     if len(text) > 100000:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
-    if any(not allowed_file(file.filename) for file in uploads):
+    if any(not allowed_file(file.filename) for file in uploads + references):
         return jsonify(error='只支持 PDF 格式。'), 400
 
     deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
@@ -103,6 +114,8 @@ def upload(editing):
     output_format = request.form.get('format', 'apkg')
     if output_format not in {'apkg', 'quizlet', 'flashcards', 'all'}:
         return jsonify(error='请选择有效的输出格式。'), 400
+    if references and output_format not in {'apkg', 'all'}:
+        return jsonify(error='旧版 PDF 对照仅适用于 Anki 或全部格式。'), 400
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
         if card_limit < 0:
@@ -118,13 +131,11 @@ def upload(editing):
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
-            documents = []
-            for index, file in enumerate(uploads):
-                path = os.path.join(folder, f'{index}.pdf')
-                file.save(path)
-                name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
-                documents.append((path, name))
+            documents = save_pdfs(uploads, folder)
             cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text)
+            if cards and references and not editing:
+                previous = save_pdfs(references, folder, 'previous-')
+                matched = reuse_previous_ids(cards, previous, card_types, bidirectional)
     except PDFReadError as error:
         return jsonify(error=str(error)), 422
 
@@ -156,6 +167,8 @@ def upload(editing):
         if output_format in {'apkg', 'all'} and request.form.get('previous_mod') == str(int(now)):
             sleep(int(now) + 1 - now)
 
+    if references:
+        stats['previous_matches'] = len(matched.intersection(indices))
     counts = Counter(card.source_index for card in cards)
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
