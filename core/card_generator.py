@@ -355,8 +355,20 @@ class AnkiCardGenerator:
 
     @staticmethod
     def _relation_sides(match):
-        text, term = match[0], match[1].strip()
-        if match["composition"]:
+        text, term = match[0], (match[1] or match["result"]).strip()
+        if match["cause"]:
+            question, label, field = "为什么" + term + "？", term + "的原因", "cause"
+        elif match["reason"]:
+            label = term + ("的原因" if match["reason"] == "是因为" else match["reason"][:-1])
+            question, field = label + "是什么？", "description"
+        elif match["effect"]:
+            question = term + match["effect"] + "什么结果？"
+            label = term + ("可能的影响" if "可能" in match["effect"] else "的影响")
+            field = "description"
+        elif match["contrast"]:
+            label = term + match["contrast"]
+            question, field = label + "是什么？", "description"
+        elif match["composition"]:
             question = term + match["composition"] + "什么" + match["ending"] + "？"
             label, field = term + "的组成", "parts"
         elif match["usage"]:

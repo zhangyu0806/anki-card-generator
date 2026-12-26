@@ -114,6 +114,33 @@ class ParserTests(unittest.TestCase):
         for text in ("系统由什么组成", "模型用于什么", "工具不能用于代替人工检查"):
             self.assertFalse(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]))
 
+    def test_causal_statements_and_comparisons_preserve_explicit_qualifiers(self):
+        examples = [
+            ("昼夜交替的原因是地球自转", "昼夜交替的原因是什么？", "地球自转"),
+            ("冰融化是因为吸收了热量", "冰融化的原因是什么？", "吸收了热量"),
+            ("过度训练可能会导致模型过拟合", "过度训练可能会导致什么结果？", "模型过拟合"),
+            ("因为水分蒸发，所以地面逐渐变干", "为什么地面逐渐变干？", "水分蒸发"),
+            ("由于地球自转，出现了昼夜交替现象", "为什么出现了昼夜交替现象？", "地球自转"),
+            ("数组和链表的区别在于元素存储方式不同", "数组和链表的区别是什么？", "元素存储方式不同"),
+            ("栈与队列的主要区别是出入顺序不同", "栈与队列的主要区别是什么？", "出入顺序不同"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。".join(text for text, _, _ in examples)])
+        self.assertEqual(len(parser.key_points), len(examples))
+        for point, (text, question, answer) in zip(parser.key_points, examples):
+            qa, cloze, concept = AnkiCardGenerator().generate_from_keypoints([vars(point)])
+            self.assertEqual(qa.front, question)
+            self.assertEqual(cloze.front, text.replace(answer, "{{c1::" + answer + "}}"))
+            self.assertNotIn(answer, concept.front)
+            for card in (qa, cloze, concept):
+                self.assertEqual(card.plain_sides()[1], text)
+
+    def test_cause_questions_and_denials_do_not_imply_an_effect(self):
+        for text in ("训练时间增加不一定导致过拟合", "训练时间增加未必会导致过拟合",
+                     "训练时间增加会导致过拟合吗", "训练时间增加可能导致哪些结果",
+                     "由于天气变化，是否会导致交通延误", "两者的区别在于元素存储方式不同"):
+            self.assertFalse(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]), text)
+
     def test_named_equations_keep_the_original_expression_off_both_fronts(self):
         parser = PDFParser("")
         formulas = [("牛顿第二定律", "：", "F=ma"), ("勾股定理", ": ", "a²+b²=c²"),

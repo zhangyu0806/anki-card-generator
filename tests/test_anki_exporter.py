@@ -127,6 +127,16 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual([n.guid for n in original.deck.notes], [n.guid for n in current.deck.notes])
         self.assertEqual(current.deck.notes[1].fields[:2], ["圆面积公式是 {{c1::S = πr²}}", ""])
 
+    def test_rephrased_causal_questions_update_the_original_definition(self):
+        text = "冰融化是因为吸收了热量"
+        previous = AnkiExporter()
+        previous.add_cards([AnkiCard(front, text, kind, [], "手动输入") for kind, front in [
+            ("qa", "什么是冰融化？"), ("cloze", "{{c1::冰融化}}是因为吸收了热量"), ("concept", "📖 冰融化")]])
+        current = AnkiExporter()
+        current.add_cards(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]))
+        self.assertEqual([n.guid for n in current.deck.notes], [n.guid for n in previous.deck.notes])
+        self.assertEqual(current.deck.notes[1].fields[0], "冰融化是因为{{c1::吸收了热量}}")
+
     def test_qualified_enumeration_keeps_previous_concept_identity_without_the_adverb(self):
         for term, modifier, detail in [
                 ("行星", "主要", "包括水星、金星、地球和火星"),

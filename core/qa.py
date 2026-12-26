@@ -35,9 +35,12 @@ _FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|�
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
 _RELATION = re.compile(
     # 「路由器由…组成」中，前一个「由」是术语的一部分。
-    TERM + r"\s*(?:(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
+    r"(?!因为|由于)" + TERM + r"\s*(?:(?P<composition>(?:主要)?由)(?![器表]\s*(?:主要)?由)\s*(?P<parts>.+?)\s*(?P<ending>组成|构成)"
     r"|(?P<usage>(?:主要|通常|一般|常|可以?)?用于|的(?:用途|优势)是)\s*(?P<detail>.+)"
+    r"|(?:(?P<reason>的(?:主要|直接|根本)?原因是|是因为)|(?P<effect>(?:可能|通常)?会?导致)"
+    r"|(?P<contrast>的(?:主要|本质)?(?:区别|差异|不同))(?:是|在于))\s*(?P<description>.+)"
     r"|(?:(?:主要|通常|一般|大致|大体)(?:可以?)?|可以?)(?:包括|分为).+)"
+    r"|(?:因为|由于)\s*(?P<cause>[^，,；;。]{2,80})[，,]\s*(?:所以|因此)?(?P<result>[^，,；;。]{2,48})"
 )
 _FORMULA = re.compile(
     r"([\w .+#/-]{1,40}?(?:公式|定律|定理|方程式?|恒等式|关系式))\s*(?:[：:]|[是为]\s*[：:]?)\s*"
@@ -59,18 +62,28 @@ def named_formula(text):
 
 
 def study_relation(text):
-    """仅在主语后直接说明组成、用途或分类时匹配，不拆开已有定义。"""
-    if not 5 <= len(text) <= 300 or text.endswith(("?", "？")):
+    """按教材明示的关系出题，保留原文中的条件和可能性。"""
+    if not 5 <= len(text) <= 300 or text.endswith(("?", "？", "吗", "呢")):
         return None
     match = _RELATION.fullmatch(text)
     if not match:
         return None
+    if match["cause"]:
+        if (match["cause"].startswith(("什么", "哪", "何")) or
+                match["result"].startswith(("如果", "是否", "为什么", "如何", "什么"))):
+            return None
+        return match
     term = match[1].strip()
-    detail = match["parts"] or match["detail"] or ""
+    detail = match["parts"] or match["detail"] or match["description"] or ""
     if (re.search(r"是|包括|分为|用于", term) or _NEGATION.search(term)
-            or term.startswith(("这", "那", "它", "其", "本", "什么", "如何", "为什么"))
+            or term.startswith(("这", "那", "它", "其", "本", "什么", "如何", "为什么", "是否", "如果", "若"))
             or detail.startswith(("什么", "哪", "如何", "怎样"))
             or term.endswith(("适", "被", "而"))):
+        return None
+    if match["description"] and (len(detail.strip()) < 2 or detail.startswith(("的", "否", "不是"))
+                                 or term.endswith(("未必", "不见得")) or term == "原因"):
+        return None
+    if match["contrast"] and not re.search(r".(?:与|和|跟|及|vs\.?).", term, re.I):
         return None
     return match
 
