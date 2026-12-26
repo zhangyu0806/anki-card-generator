@@ -160,6 +160,8 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(notes[5].back, "第一行\n第二行")
 
     def test_question_first_detection_preserves_prose_and_indentation(self):
+        for text in ("太阳是恒星，恒星会发光。", "第一章 天文\n问：有几颗？答：两颗", "目录\n第一章\t1"):
+            self.assertIsNone(parse_pasted_table(text + "\n题目\t答案\n中国首都\t北京"))
         for row in ["光合作用是植物制造有机物的过程。\n太阳\tSun", "第一章 地理\t12",
                     "目录\t1", "\t缩进行", "词汇\t答案\t注解", "太阳,Sun", "第二题？\n\t答：乙"]:
             with self.subTest(row=row):

@@ -817,6 +817,24 @@ class WebExportTests(unittest.TestCase):
                 ("sky?", "blue"), ("太阳", "Sun"), ("水的化学式［…］", "水的化学式H2O"),
                 ("甲［…］\n乙［…］", "甲一\n乙二\n补充"), ("收尾？", "秘密")])
 
+    def test_numbered_and_choice_exercises_before_a_table_preserve_all_rows_and_issue_locations(self):
+        text = ("1. 日本首都是哪里？\n答案：东京\n\n下列属于质数的是（ ）\nA. 4\tB. 5\n答案：B\n"
+                "判断：地球自转（对）\n题目\t答案\n中国首都\t北京\n"
+                '"季节{{c1::春}}\n和{{c3::秋}}"\t补充\n多列\t原值\t不导出\n缺列\n问：尾题？答：终点')
+        for source in ({"text": text}, {"file": (io.BytesIO(text.encode()), "题库.txt")}):
+            result = self.client.post("/upload", data={**source, "format": "all", "bidirectional": "true",
+                                                         "full_preview": "1"}).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["text_lines"], stats["notes_generated"], stats["cards_generated"]), (14, 6, 12))
+            self.assertEqual(stats["files"][0]["issue_count"], 2)
+            if "text" in source:
+                self.assertEqual(stats["paste_issue_lines"], [12, 13])
+                self.assertTrue(stats["paste_is_table"])
+            rows = json.loads(self.download(result, "flashcards"))
+            self.assertEqual([r["back"] for r in rows], ["东京", "B. 5", "对", "北京", "季节春\n和秋\n补充", "终点"])
+            for hidden in ("北京", "东京", "春", "秋", "终点", "不导出"):
+                self.assertNotIn(hidden, str(result))
+
     def test_explicit_table_imports_stay_two_column_even_with_question_labels(self):
         text = "Q: Word?\tone\nQ: Second?\nA: yes\nlast\ttwo"
         for data in [{"file": (io.BytesIO(text.encode()), "题库.tsv")}, {"text": "题面\t答案\n" + text}]:

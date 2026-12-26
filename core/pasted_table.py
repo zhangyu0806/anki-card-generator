@@ -196,44 +196,61 @@ def _after_question(front, back, raw):
     return note
 
 
+def _exercises_before_header(lines):
+    """表头前整段必须是可独立解析的练习题。先整题读取，保留选项之间的制表符。"""
+    for i, raw in enumerate(lines):
+        if "\t" not in raw:
+            continue
+        if tuple(field.strip().strip('"').lower() for field in raw.split("\t")) in HEADERS:
+            notes, issues = [], []
+            if _aligned_questions(lines[:i], 1, notes, issues) and notes and not issues:
+                return notes, i + 1
+            break
+    return [], 0
+
+
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = text.lstrip("\ufeff")
     first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
     detect = delimiter is None
     quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
-    # 先有明确问答、后接两列时才尝试混排。正文、章节和缩进仍走原文解析。
-    question_first = detect and "\t" in text and "\t" not in first and bool(QUESTION.match(first.strip()))
+    notes, issues = [], []
+    offset = 0
+    question_first = False
+    if detect and not quoted and "\t" in text and "\t" not in first:
+        physical = list(StringIO(text, newline=None))
+        notes, offset = _exercises_before_header(physical)
+        # 没有明确表头时仍要求以问标开头，避免将正文、目录和缩进当作表格。
+        question_first = bool(offset or QUESTION.match(first.strip()))
     if detect:
         delimiter = "\t" if quoted or question_first or "\t" in first else ","
     columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
     header = columns in HEADERS
     if detect and not (header or quoted or question_first or "\t" in first.strip()):
         return None
-    if question_first:
-        physical = list(StringIO(text, newline=None))
-        first_pair = True
+    first_pair = not offset
     aligned = detect and not header and delimiter == "\t"
     was_text = aligned and not question_first and bool(QUESTION.match(first.strip()))
     literal = columns in {("term", "definition"), ("术语", "定义")}
 
-    reader = csv.reader(StringIO(text, newline=None), delimiter=delimiter, strict=True)
-    notes, issues = [], []
+    rows = physical[offset:] if question_first else StringIO(text, newline=None)
+    reader = csv.reader(rows, delimiter=delimiter, strict=True)
     pending = []
     legacy_text = False
     multiline = {}
     try:
         while True:
-            line = reader.line_num + 1
+            line = offset + reader.line_num + 1
             row = next(reader, None)
-            if aligned and row and len(row) == 1 and row[0].strip() and line == reader.line_num:
+            if aligned and row and len(row) == 1 and row[0].strip() and line == offset + reader.line_num:
                 pending.append(row[0])
                 if was_text and (QUESTION.match(row[0].strip()) or ANSWER.match(row[0].strip())):
                     legacy_text = True
                 continue
             if pending:
                 exercises_only = _aligned_questions(pending, line - len(pending), notes, issues)
-                if question_first and not exercises_only:
+                if question_first and not offset and not exercises_only:
                     return None
                 pending.clear()
             if row is None:
@@ -245,8 +262,8 @@ def parse_pasted_table(text, *, delimiter=None):
                 continue
             if question_first:
                 raw = physical[line - 1].strip()
-                if (len(row) != 2 or not row[0].strip() or CHAPTER.match(raw)
-                        or re.fullmatch(r"目\s*录|(?:Table of )?Contents", row[0].strip(), re.I)):
+                if not offset and (len(row) != 2 or not row[0].strip() or CHAPTER.match(raw)
+                                   or re.fullmatch(r"目\s*录|(?:Table of )?Contents", row[0].strip(), re.I)):
                     return None
                 if first_pair:
                     if not notes or issues or not (row[1].strip() or CLOZE_START.search(row[0])):

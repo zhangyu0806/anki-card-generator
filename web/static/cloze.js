@@ -1,11 +1,14 @@
 // 与 parse_pasted_table 共用表头。双引号内的换行和分隔符属于同一单元格。
 function pasteClozeScope(text, start, end, headers) {
     let offset = text.match(/^\ufeff*/)[0].length;
-    const first = text.slice(offset).split('\n').find(row => row.trim()) || '';
-    const header = first.split(',').map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(',');
-    const csv = !first.includes('\t') && headers.has(header);
+    const lines = text.slice(offset).split('\n');
+    const first = lines.find(row => row.trim()) || '';
+    const isHeader = (row, separator) => headers.has(row.split(separator)
+        .map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(','));
+    const csv = !first.includes('\t') && isHeader(first, ',');
     const questionFirst = /^(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(first.trim()) && !first.includes('\t');
-    const tsv = first.trim().includes('\t') || ((first.startsWith('"') || questionFirst) && text.includes('\t'));
+    const tsv = first.trim().includes('\t') || (text.includes('\t') && (first.startsWith('"') || questionFirst
+        || lines.some(row => row.includes('\t') && isHeader(row, '\t'))));
     if (!csv && !tsv) {
         offset = start;
         while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;
