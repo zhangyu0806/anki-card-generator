@@ -9,7 +9,7 @@ from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text
-from .qa import ANSWER, QUESTION, blank_sides, is_exercise, numbered_rows, split_qa
+from .qa import ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_rows, split_qa
 
 
 HEADERS = {
@@ -100,6 +100,19 @@ def _plain_note(front, back, *, choice=None):
 
 
 def _note(front, back, *, was_text=False, literal=False):
+    current = indexed_columns(front, back)
+    note = _read_columns(*current, was_text=was_text, literal=literal)
+    if current != (front, back):
+        try:
+            old = _read_columns(front, back, was_text=was_text, literal=literal)
+        except ValueError:
+            return note
+        if old.card_type == note.card_type and cloze_numbers(old.front) == cloze_numbers(note.front):
+            note.original_sides = old.original_sides or old.note_key
+    return note
+
+
+def _read_columns(front, back, *, was_text=False, literal=False):
     """显式的题标、答标按普通问答处理，左列带出的答案不能留在题面上。"""
     prefix = QUESTION.match(front)
     choice = choice_block(front.splitlines())

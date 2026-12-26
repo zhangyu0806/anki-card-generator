@@ -23,6 +23,11 @@ _QUESTION_NUMBER = re.compile(
 )
 _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
+INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
+_INDEXED_ANSWER = re.compile(
+    r"(?:(?<![a-z0-9_])A(?:ns(?:wers?)?)?|(?<![回解作问抢简应对])(?:答|(?:参考|正确|标准)?答案))"
+    r"[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
+_CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
     _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
@@ -276,6 +281,100 @@ def label_question(text, next_answer=False):
     return text
 
 
+def _indexed_key(visible, start):
+    stop = re.search(r"[?？]", visible[start:])
+    if stop and (key := _INDEXED_ANSWER.search(visible, start + stop.end())):
+        return key
+    blank = visible.find("}")
+    for key in _INDEXED_ANSWER.finditer(visible, start):
+        # 跳过题干中的单元格范围，例如 A1:B2。
+        if _CELL_RANGE.match(visible, key.start()) and (blank < 0 or blank > key.start()):
+            continue
+        return key
+
+
+def indexed_pair(text):
+    """仅在有编号问标的题内解释 A1: 一类标记。保留原题中的普通数字。"""
+    prefix = INDEXED_QUESTION.match(text)
+    if not prefix:
+        return text
+    visible = outside_cloze(text)
+    key = _indexed_key(visible, prefix.end())
+    if not key:
+        if _QUESTION_ANSWER.search(visible):
+            return "问：" + text[prefix.end():]
+        return text
+    if int(prefix[1]) != int(key[1]):
+        raise ValueError("问题和答案的编号不一致，请核对同号的问答标记。")
+    prompt = text[prefix.end():key.start()].strip()
+    if not prompt:
+        raise ValueError("请在编号问标后填写题面。")
+    return "问：" + prompt + " 答案：" + text[key.end():].strip()
+
+
+def indexed_columns(front, back):
+    """左右列各有编号时一并核对。左列本身是一道完整题时仍按普通问答处理。"""
+    prefix = INDEXED_QUESTION.match(front)
+    if not prefix:
+        return front, back
+    key = _INDEXED_ANSWER.match(back)
+    if not key:
+        return indexed_pair(front), back
+    if int(prefix[1]) != int(key[1]):
+        raise ValueError("问题和答案的编号不一致，请核对同号的问答标记。")
+    if _indexed_key(outside_cloze(front), prefix.end()):
+        raise ValueError("请只在右列保留带编号的答案。")
+    return front[prefix.end():].strip(), back[key.end():].strip()
+
+
+def _indexed_parts(rows):
+    for number, raw in enumerate(rows, 1):
+        line = raw.strip()
+        start = 0
+        if INDEXED_QUESTION.match(line) or _INDEXED_ANSWER.match(line):
+            visible = outside_cloze(line)
+            key = _INDEXED_ANSWER.search(visible)
+            for marker in INDEXED_QUESTION.finditer(visible):
+                if not key:
+                    break
+                if marker.start() >= key.end():
+                    yield line[start:marker.start()].strip(), number
+                    start = marker.start()
+                    key = _INDEXED_ANSWER.search(visible, marker.end())
+        yield line[start:], number
+
+
+def _indexed_rows(rows, report):
+    """配对同一行或紧接下一行的编号问答。错号时保留空行边界，不把答案接到上一题。"""
+    parts = list(_indexed_parts(rows))
+    i = 0
+    while i < len(parts):
+        part, number = parts[i]
+        i += 1
+        if not INDEXED_QUESTION.match(part):
+            yield part, "", number
+            continue
+        visible = outside_cloze(part)
+        original = label_question(part)
+        if i < len(parts) and not (_indexed_key(visible, 0) or _QUESTION_ANSWER.search(visible)):
+            following = parts[i][0]
+            if _INDEXED_ANSWER.match(following):
+                part += "\n" + following
+                i += 1
+            elif ANSWER.match(following) and part.endswith(("?", "？")) and not CLOZE_START.search(part):
+                original = label_question(part, True) + "\n" + following
+                part += "\n" + following
+                i += 1
+        try:
+            normalized = indexed_pair(part)
+        except ValueError as error:
+            if report:
+                report(number, str(error))
+            yield "", "", number
+        else:
+            yield normalized, original if normalized != part else "", number
+
+
 def split_qa(text):
     if is_judgment(text):
         return _judgment_pair(text)
@@ -501,9 +600,10 @@ def numbered_entries(text, report=None, *, with_previous=False):
 def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
-    for number, raw in enumerate(rows, 1):
-        line = raw.strip()
+    for line, indexed_original, number in _indexed_rows(rows, report):
         parts = inline_questions(line)
+        if with_previous and indexed_original:
+            previous[len(lines)] = indexed_original
         if with_previous and len(parts) > 1:
             # 旧版整行最多生成一条笔记。优先给同类型的第一条沿用旧标识。
             original, offset = line, len(lines)

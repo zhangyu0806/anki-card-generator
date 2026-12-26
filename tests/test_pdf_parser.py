@@ -221,6 +221,32 @@ class ParserTests(unittest.TestCase):
         parser.parse_pages(["第六题：同页缺答？", "答案：跨页\n2. 未作答？\n\n答：跨空行\n问：正常？答：保留"])
         self.assertEqual([p.text for p in parser.key_points], ["问：正常？答：保留"])
 
+    def test_numbered_labels_pair_before_parsing_choices_blanks_and_inline_questions(self):
+        text = ("Q1: Capital?\nA1: Rome Q2: Weather? A2: Sunny\n问题３：作者？答案3：甲\n"
+                "问 4：下一题？\n答 4：乙\nQuestion 5: Which? A. Blue B. Red\nAnswer 5: B\n"
+                "问6：___和___。答案6：春、夏\nQ7: Range A1:B2? A7: four cells\nQ8: Country? Answer: Italy")
+        expected = [("Capital?", "Rome"), ("Weather?", "Sunny"), ("作者？", "甲"), ("下一题？", "乙"),
+                    ("Which?\nA. Blue\nB. Red", "B. Red"), ("{{c1::春}}和{{c2::夏}}。", "春和夏。"),
+                    ("Range A1:B2?", "four cells"), ("Country?", "Italy")]
+        parser = PDFParser("")
+        parser.parse_pages([text])
+        self.assertFalse(parser.issues)
+        generator = AnkiCardGenerator()
+        notes = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.note_key for c in notes], expected)
+        self.assertEqual(notes[-1].original_sides, ("Q8: Country?", "Italy"))
+        direct = generator.generate_from_text(text, ["qa", "cloze"])
+        self.assertEqual([c.note_key for c in direct], expected)
+
+    def test_mismatched_numbered_questions_report_the_original_line_and_do_not_cross_pages(self):
+        parser = PDFParser("")
+        parser.parse_pages(["Q1: Capital?\nA2: Rome\n问题3：甲？答4：错\n问5：正确？答5：是\nQ6: Next?",
+                            "A6: Never paired\nQ1: A1:B2\nQ7: One? A7: 1 Q8: Two? A9: incorrect"])
+        notes = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([n.note_key for n in notes], [("正确？", "是"), ("One?", "1")])
+        self.assertEqual([(i["page"], i["line"]) for i in parser.issues], [(1, 1), (1, 3), (2, 3)])
+        self.assertTrue(all("编号不一致" in i["message"] for i in parser.issues))
+
     def test_next_line_explanations_stay_on_back_without_changing_original_identity(self):
         generator = AnkiCardGenerator()
         for stem in ["问：最大行星？答：木星", "Which planet?\nAnswer: Jupiter", "木星是恒星（错）",

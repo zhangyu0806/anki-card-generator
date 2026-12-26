@@ -200,6 +200,28 @@ class ClozeBoundaryTests(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertIsNone(parse_pasted_table("问：首都？答：北京\n" + row))
 
+    def test_numbered_keys_are_not_exposed_in_cloze_previews_tables_or_edits(self):
+        raw = "Q8: City {{c2::Paris::A2: clue}}? A8: secret"
+        for source, extra in [(raw, "secret"), ("题面\t答案\n" + raw + "\tmore", "secret\nmore"),
+                              ("Q8: City {{c2::Paris::A2: clue}}?\tA8: secret", "secret")]:
+            [card], stats = generate_batch([], ["qa", "cloze"], text=source)
+            self.assertFalse(stats["files"][0]["issues"])
+            self.assertEqual(card.note_key, ("City {{c2::Paris::A2: clue}}?", extra))
+            self.assertNotIn("secret", str(preview_note(card, True, 0, True)))
+            self.assertNotIn("secret", review_side({"type": "cloze", "original_front": card.front,
+                                                    "edit": {"front": card.front, "back": extra}})["question"])
+            with self.assertRaisesRegex(NoteEditError, "补充说明"):
+                apply_edits([card], {"0": {"front": raw, "back": ""}})
+        [legacy], _ = generate_batch([], ["cloze"], text=raw)
+        self.assertEqual(legacy.original_sides, (raw, reveal_cloze(raw)))
+        for text in ("Q1: {{c1::Paris}} A1: Where?", "Q1: {{c1::Paris}} A1: CO2"):
+            [note], _ = generate_batch([], ["cloze"], text=text)
+            self.assertEqual(note.front, "{{c1::Paris}}")
+        text = "题目\t答案\nQ1: Capital?\tA1: Rome\nQ2: City?\tA3: wrong\nQ4: Title? A4: one\tA4: two"
+        [note], stats = generate_batch([], ["qa"], text=text)
+        self.assertEqual(note.note_key, ("Capital?", "Rome"))
+        self.assertEqual(stats["paste_issue_lines"], [3, 4])
+
     def test_answer_labels_inside_a_prompt_or_blank_are_not_dividers(self):
         question = "请回答：{{c1::A 答：甲::提示 答：乙}}是代号？"
         card, note, preview = self.marked_note(f"问：{question}\n参考答案：额外说明")

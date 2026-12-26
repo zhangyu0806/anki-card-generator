@@ -13,9 +13,9 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
-from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment,
+from .qa import (DEFINITION, INDEXED_QUESTION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment,
                  join_answer_lines, label_question, labelled_definition, list_statement, method_effect, named_formula,
-                 previous_cloze_sides, split_explanation, split_qa, study_relation)
+                 page_entries, previous_cloze_sides, split_explanation, split_qa, study_relation)
 
 
 @dataclass
@@ -566,6 +566,14 @@ class AnkiCardGenerator:
             "source": "手动输入"
         }
         
+        if INDEXED_QUESTION.match(text.strip()):
+            cards = []
+            for part, previous in page_entries(text, with_previous=True):
+                generated = self._generate(part, "", metadata, card_types)
+                if previous:
+                    self._reuse_inline_identity(generated, previous, "", metadata, card_types)
+                cards.extend(generated)
+            return unique_cards(cards)
         parts = inline_questions(text)
         cards = [card for part in parts for card in self._generate(part, "", metadata, card_types)]
         if cards and len(parts) > 1:
