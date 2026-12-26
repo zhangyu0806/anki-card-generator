@@ -6,6 +6,38 @@ import re
 # 单括号和全角标记也需要进入校验，不能把打错的答案当作普通题面。
 CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s*[:：]{2}", re.IGNORECASE)
 _CLOZE = re.compile(r"(?<!{){{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}(?!})", re.DOTALL)
+BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![a-zA-Z_＿])")
+_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
+
+
+def fill_blanks(prompt, key):
+    """只把逐一对应的显式答案写入下划线。同一个答案用同号，避免互相提示。"""
+    prompt = prompt.strip()
+    segments = BLANK.split(prompt)
+    size = len(segments) - 1
+    explanation = _EXTRA.search(key)
+    extra = key[explanation.start():].strip() if explanation else ""
+    answers = key[:explanation.start()] if explanation else key
+    answers = answers.strip().rstrip("。")
+    if not answers or not "".join(segments).strip():
+        raise ValueError("下划线填空需要题干和明确答案，请在题后标明「答案：…」。")
+    values = [answers]
+    if size > 1:
+        delimiter = next((sep for sep in ("、", "；", ";", "，", ",") if sep in answers), None)
+        if delimiter:
+            values = [part.strip() for part in answers.split(delimiter)]
+    if len(values) != size or not all(values):
+        raise ValueError(f"这道题有 {size} 处下划线，请按顺序用顿号分隔同样数量的答案。")
+    numbers = {}
+    parts = [segments[0]]
+    for value, tail in zip(values, segments[1:]):
+        number = numbers.setdefault(value, len(numbers) + 1)
+        parts.extend(("{{c" + str(number) + "::" + value + "}}", tail))
+    front = "".join(parts)
+    if ("::" in answers or not cloze_numbers(front) or CLOZE_START.search(extra)
+            or BLANK.search(answers)):
+        raise ValueError("请检查下划线答案，避免混用填空标记或双冒号，编号不能超过 500。")
+    return front, extra or reveal_cloze(front)
 
 
 def cloze_numbers(text: str) -> set:

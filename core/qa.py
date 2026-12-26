@@ -3,7 +3,7 @@
 import re
 
 from .choices import QUESTION, choice_block
-from .cloze import (CLOZE_START, cloze_back, cloze_numbers, outside_cloze,
+from .cloze import (BLANK, CLOZE_START, cloze_back, cloze_numbers, fill_blanks, outside_cloze,
                     reveal_cloze, split_sentences)
 
 
@@ -160,6 +160,25 @@ def split_qa(text):
     return (question, answer) if question and answer else None
 
 
+def blank_sides(text, answer=None):
+    """解析带答案的下划线题。显式编号填空和答案中的代码沿用原格式。"""
+    blank = BLANK.search(text)
+    if not blank or CLOZE_START.search(text):
+        return None
+    prefix = QUESTION.match(text)
+    start = prefix.end() if prefix else 0
+    divider = _DIVIDER.search(text, start)
+    if divider and divider.start() < blank.start():
+        return None
+    if divider:
+        if answer is not None:
+            raise ValueError("下划线填空请只在表格右列填写答案。")
+        answer = text[divider.end():]
+        text = text[:divider.start()].rstrip(" ，,")
+    prompt = re.sub(r"^填空题?\s*[:：]\s*", "", text[start:])
+    return fill_blanks(prompt, answer or "")
+
+
 def previous_cloze_sides(text, question, back):
     """对照旧版未拆出的答案标签，让重新生成的填空更新原笔记。"""
     if is_judgment(text):
@@ -251,6 +270,18 @@ def page_entries(text, report=None):
             continue
         i += 1
         number = i
+        if BLANK.search(line) and not CLOZE_START.search(line):
+            if i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(line):
+                line += "\n" + lines[i]
+                i += 1
+            try:
+                if blank_sides(line):
+                    yield line
+                    continue
+            except ValueError as error:
+                if report:
+                    report(number, str(error))
+                continue
         judgment = is_judgment(line)
         if judgment and i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(outside_cloze(line)):
             line = "判断：" + _JUDGMENT.sub("", line) + "\n" + lines[i]

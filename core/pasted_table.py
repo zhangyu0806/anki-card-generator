@@ -5,7 +5,7 @@ from io import StringIO
 
 from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
-from .qa import QUESTION, split_qa
+from .qa import QUESTION, blank_sides, split_qa
 
 
 HEADERS = {
@@ -24,6 +24,9 @@ def _note(front, back):
         raise ValueError("请填写题面和答案。")
     if marked and CLOZE_START.search(back):
         raise ValueError("题面和答案都含填空，请将标记放在其中一侧。")
+    filled = blank_sides(front, back)
+    if filled:
+        return AnkiCard(*filled, "cloze", ["未知章节"], "")
     kind = "qa"
     original = None
     if marked or CLOZE_START.search(back):

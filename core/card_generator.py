@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
-from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment, join_answer_lines,
+from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, is_judgment, join_answer_lines,
                  named_formula, previous_cloze_sides, split_qa, study_relation)
 
 
@@ -379,6 +379,12 @@ class AnkiCardGenerator:
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
             old = split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
             return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
+        try:
+            filled = blank_sides(text)
+        except ValueError:
+            return []
+        if filled:
+            return [AnkiCard(*filled, "cloze", **metadata)] if "cloze" in card_types else []
         joined, previous = join_answer_lines(text, lines)
         cards = self._from_statement(joined, context, metadata, card_types)
         if previous and len(cards) == 1:

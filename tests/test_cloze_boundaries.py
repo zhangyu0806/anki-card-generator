@@ -157,6 +157,37 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(card.plain_sides(), ("问：过渡季节？\n答案：［…］和［…］", "问：过渡季节？\n答案：春季和秋季"))
         self.assertEqual(preview_note(card, True, 0, True)["card_count"], 2)
 
+    def test_answered_underscores_become_one_numbered_note_without_answer_labels(self):
+        text = ("人工智能的三大要素是___、___、___。\n参考答案：数据、算法、算力\n"
+                "填空：人工智能的三大要素是＿＿＿、＿＿＿、＿＿＿。【答案】数据、算法、算力")
+        cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)
+        [card] = cards
+        self.assertEqual(stats["files"][0]["duplicate_notes"], 1)
+        self.assertEqual(card.front, "人工智能的三大要素是{{c1::数据}}、{{c2::算法}}、{{c3::算力}}。")
+        self.assertEqual(card.plain_sides(), ("人工智能的三大要素是［…］、［…］、［…］。", "人工智能的三大要素是数据、算法、算力。"))
+        self.assertEqual(preview_note(card, True, 0, True)["card_count"], 3)
+        self.assertFalse(generate_batch([], ["qa"], text=text)[0])
+
+    def test_table_underscores_share_numbers_and_preserve_explanations(self):
+        source = "题面\t答案\n___与___或___\t春、春、秋。解析：季节\n地名___\tParis, France"
+        cards, _ = generate_batch([], ["qa", "cloze"], text=source)
+        first, second = cards
+        self.assertEqual(first.front, "{{c1::春}}与{{c1::春}}或{{c2::秋}}")
+        self.assertEqual(first.plain_sides()[1], "春与春或秋\n解析：季节")
+        self.assertEqual(second.front, "地名{{c1::Paris, France}}")
+        editor = {"type": "cloze", "original_front": first.front, "edit": {"front": first.front, "back": first.back}}
+        self.assertEqual(review_side(editor)["question"], "[...]与[...]或秋")
+        self.assertEqual(review_side(dict(editor, position=1))["question"], "春与春或[...]")
+
+    def test_underscores_without_matching_keys_never_fall_back_to_definitions(self):
+        source = ("人工智能的三大要素是___、___、___\n问：成分___和___？答：保密\n"
+                  "示例___ 与 ___，答案：甲、、乙\n容器___，答案：std::vector\n"
+                  "Q: What is __init__? A: Initializer\n问：x___y？答：变量")
+        cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=source)
+        self.assertEqual([c.back for c in cards], ["Initializer", "变量"])
+        self.assertEqual(stats["files"][0]["issue_count"], 4)
+        self.assertNotIn("保密", str(stats))
+
     def test_cloze_in_answer_keeps_question_context_and_explicit_hint(self):
         card, note, preview = self.marked_note("问：法国首都？答：{{c1::巴黎::城市}}")
         self.assertIn("法国首都", preview["front"])

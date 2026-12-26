@@ -10,7 +10,7 @@ from typing import List, Dict
 from dataclasses import dataclass
 import pdfplumber
 
-from .cloze import CLOZE_START
+from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
 from .qa import DEFINITION, QUESTION, is_judgment, named_formula, page_entries, study_relation
 
@@ -97,7 +97,7 @@ class PDFParser:
             
             for line in lines:
                 line = line.strip()
-                if not line or CLOZE_START.search(line) or line.endswith(("。", "！", "？")):
+                if not line or CLOZE_START.search(line) or BLANK.search(line) or line.endswith(("。", "！", "？")):
                     continue
                 
                 # 检测章标题
@@ -141,7 +141,7 @@ class PDFParser:
                 self.issues.append({"page": i, "line": line, "message": message})
 
             for sent in page_entries(text, report):
-                if (QUESTION.match(sent) or CLOZE_START.search(sent) or is_judgment(sent)
+                if (QUESTION.match(sent) or CLOZE_START.search(sent) or BLANK.search(sent) or is_judgment(sent)
                         or named_formula(sent) or study_relation(sent) or choice_block(sent.splitlines())):
                     self.key_points.append(KeyPoint(sent, sent, i, section_name))
                     continue
