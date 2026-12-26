@@ -116,6 +116,22 @@ class AnkiExportTests(unittest.TestCase):
         self.assertIn("{{Front}}", reverse["afmt"])
         self.assertNotIn("{{Front}}", reverse["qfmt"])
 
+    def test_distinct_questions_keep_stable_ids_across_order_and_repeated_adds(self):
+        cards = [AnkiCard("left", "middle__right", "qa", [], ""),
+                 AnkiCard("left__middle", "right", "qa", [], "")]
+        for reverse in (False, True):
+            def ids(*batches):
+                exporter = AnkiExporter(bidirectional=reverse)
+                for batch in batches:
+                    exporter.add_cards(batch)
+                return {n.fields[0]: n.guid for n in exporter.deck.notes}
+
+            original = ids(cards)
+            self.assertEqual(len(set(original.values())), 2)
+            self.assertEqual(original, ids(cards[::-1]))
+            self.assertEqual(original, ids(cards[:1], cards))
+            self.assertEqual(len(set(ids(cards[1:], cards).values())), 2)
+
     def test_plain_text_keeps_fields_separate_and_csv_json_unchanged(self):
         card = AnkiCard("a < b & c\n<code>", "甲\x1f乙", "qa", ["第一 章", "a\tb"], "第1页")
         paths = export_cards([card], output_dir=str(self.folder), output_format="all")

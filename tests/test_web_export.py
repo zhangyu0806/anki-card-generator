@@ -357,6 +357,35 @@ class WebExportTests(unittest.TestCase):
         self.assertFalse((self.root / "output").exists())
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_edits_update_only_the_intended_note_even_with_ambiguous_legacy_ids(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        sentence = "机器学习的优点是速度快，缺点是较昂贵"
+        text = f"{sentence}\n问：机器学习的优点是什么？答：{sentence}\nQ: left A: middle__right\nQ: left__middle A: right"
+        data = {"text": text, "card_types": "qa", "bidirectional": "on"}
+        with closing(Collection(str(self.root / "identity.anki2"))) as collection:
+            def import_edits(timestamp, edits):
+                with patch("core.anki_exporter.time", return_value=timestamp):
+                    result = self.client.post("/upload", data=dict(data, edits=json.dumps(edits))).get_json()
+                path = self.root / result["files"]["apkg"]
+                path.write_bytes(self.download(result, "apkg"))
+                for _ in range(2):
+                    collection.import_anki_package(ImportAnkiPackageRequest(
+                        package_path=str(path), options=ImportAnkiPackageOptions()))
+                    self.assertEqual((collection.note_count(), collection.card_count()), (5, 10))
+                return {guid: fields.split("\x1f")[1] for guid, fields in collection.db.all("select guid, flds from notes")}
+
+            initial = import_edits(1750000000, {})
+            self.assertEqual(len(initial), 5)
+            self.assertCountEqual(initial.values(), ["速度快", "较昂贵", sentence, "middle__right", "right"])
+            for i, (target, excluded, old_answer) in enumerate([
+                    (0, 2, "速度快"), (2, 0, sentence), (3, 4, "middle__right"), (4, 3, "right")]):
+                edits = {str(target): {"front": "修订题面", "back": "修订答案"}, str(excluded): None}
+                expected = {guid: "修订答案" if answer == old_answer else answer for guid, answer in initial.items()}
+                self.assertEqual(import_edits(1750000010 + i * 10, edits), expected)
+                self.assertEqual(import_edits(1750000015 + i * 10, {}), initial)
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_edited_download_updates_original_notes_in_a_temporary_collection(self):
         from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
 

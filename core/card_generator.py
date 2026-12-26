@@ -26,6 +26,7 @@ class AnkiCard:
     original_sides: Optional[Tuple[str, str]] = None
     source_file: str = ""
     source_index: int = 0
+    anki_identity: Optional[Tuple[int, str]] = None  # 编辑或排除前确定的模型 ID 和 GUID
 
     @property
     def display_source(self):

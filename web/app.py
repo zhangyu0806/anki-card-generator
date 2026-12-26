@@ -138,7 +138,7 @@ def upload(editing):
     if 'edits' in request.form:
         try:
             edits = json.loads(request.form['edits'])
-            cards = apply_edits(cards, edits)
+            cards = apply_edits(cards, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400

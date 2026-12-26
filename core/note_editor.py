@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
 
@@ -58,12 +59,14 @@ def review_side(data):
     return result
 
 
-def apply_edits(cards, edits):
+def apply_edits(cards, edits, *, bidirectional=False):
     """按最初生成的顺序应用变更，null 代表本次不导出。"""
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in range(len(cards))}:
         raise ValueError("笔记序号无效，请重新生成。")
     result, seen = [], {}
+    identities = assign_note_ids(cards, bidirectional)
     for i, card in enumerate(cards):
+        identity = identities[card.note_key]
         key = str(i)
         if key in edits:
             if edits[key] is None:
@@ -72,7 +75,7 @@ def apply_edits(cards, edits):
         if card.note_key in seen:
             raise ValueError(f"第 {i + 1} 条与第 {seen[card.note_key]} 条重复，请修改或排除一条。")
         seen[card.note_key] = i + 1
-        result.append(card)
+        result.append(replace(card, anki_identity=identity))
     if not result:
         raise ValueError("请至少保留一条笔记。")
     return result

@@ -5,6 +5,7 @@ Anki导出器
 生成Anki .apkg文件
 """
 
+import json
 import re
 import sqlite3
 from contextlib import closing
@@ -26,7 +27,36 @@ from .cloze import cloze_numbers, reveal_cloze
 
 # Anki模型ID (固定值，保证每次导入不会创建重复模型)
 MODEL_ID = 1607392319
+CLOZE_MODEL_ID = MODEL_ID + 1
+REVERSE_MODEL_ID = MODEL_ID + 2
 DECK_ID = 2059400110
+
+
+def assign_note_ids(cards, bidirectional=False, reserved=()):
+    """在编辑和排除前确定每条笔记的身份，兼容既有牌组的 GUID。"""
+    assigned = {}
+    used = set(reserved)
+    basic_id = REVERSE_MODEL_ID if bidirectional else MODEL_ID
+    # 旧版生成过的题优先沿用原标识。相同材料换序后仍由同一条笔记沿用。
+    for card in sorted(cards, key=lambda c: (c.original_sides is None, c.note_key)):
+        model_id = CLOZE_MODEL_ID if card.card_type == "cloze" else basic_id
+        identity = [*(card.original_sides or card.note_key), ", ".join(card.tags), card.source]
+        if model_id != MODEL_ID:
+            identity.insert(0, str(model_id))
+        saved = getattr(card, "anki_identity", None)
+        if saved and saved[0] == model_id:
+            guid = saved[1]
+        else:
+            guid = genanki.guid_for(*identity)
+        # 兼容旧题面时可能与另一条显式问答同名。genanki 以双下划线拼字段，
+        # 题面或答案本身含双下划线时也可能同名。仅为冲突项编码完整字段边界。
+        if guid in used:
+            guid = genanki.guid_for(json.dumps([model_id, identity, card.note_key], ensure_ascii=False))
+            if guid in used:
+                raise ValueError("笔记标识重复，请检查题面和答案。")
+        used.add(guid)
+        assigned[card.note_key] = (model_id, guid)
+    return assigned
 
 
 def _anki_field(text: str) -> str:
@@ -42,7 +72,7 @@ class AnkiModel:
     def get_basic_model(bidirectional: bool = False):
         """基础问答模型"""
         model = genanki.Model(
-            MODEL_ID + 2 if bidirectional else MODEL_ID,
+            REVERSE_MODEL_ID if bidirectional else MODEL_ID,
             "AnkiCardGenerator Reversed" if bidirectional else "AnkiCardGenerator Model",
             fields=[
                 {"name": "Front"},
@@ -96,7 +126,7 @@ class AnkiModel:
     def get_cloze_model():
         """填空题模型"""
         return genanki.Model(
-            MODEL_ID + 1,
+            CLOZE_MODEL_ID,
             "Cloze Model",
             fields=[
                 {"name": "Text"},
@@ -127,6 +157,7 @@ class AnkiExporter:
     
     def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False):
         self.deck_name = deck_name
+        self.bidirectional = bidirectional
         self.model = AnkiModel.get_basic_model(bidirectional)
         self.cloze_model = AnkiModel.get_cloze_model()
         self.deck = genanki.Deck(DECK_ID, deck_name)
@@ -135,17 +166,12 @@ class AnkiExporter:
         
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
-        for card in cards:
-            if card.note_key in self._seen:
-                continue
+        pending = [c for c in unique_cards(cards) if c.note_key not in self._seen]
+        identities = assign_note_ids(pending, self.bidirectional, (n.guid for n in self.deck.notes))
+        for card in pending:
             model = self.cloze_model if card.card_type == "cloze" else self.model
-            fields = [card.front, card.back, ", ".join(card.tags), card.source]
-            # 保留旧问答笔记的 GUID。不同模型不能用同一 GUID 覆盖已导入的笔记。
-            identity = [*(card.original_sides or card.note_key), *fields[2:]]
-            if model.model_id != MODEL_ID:
-                identity.insert(0, str(model.model_id))
             # 单独导出与合并导出的同一页使用相同 GUID，文件名只用于展示。
-            fields[3] = card.display_source
+            fields = [card.front, card.back, ", ".join(card.tags), card.display_source]
             if card.card_type == "cloze":
                 # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
                 if not cloze_numbers(card.front):
@@ -156,7 +182,7 @@ class AnkiExporter:
                 model=model,
                 fields=[_anki_field(value) for value in fields],
                 tags=["_".join(t.split()) for t in card.tags if t.strip()],
-                guid=genanki.guid_for(*identity),
+                guid=identities[card.note_key][1],
             )
             self.deck.add_note(note)
             self._seen.add(card.note_key)
@@ -212,8 +238,6 @@ class FlashcardsExporter:
     @staticmethod
     def export(cards: List[AnkiCard], output_path: str) -> str:
         """导出为通用JSON格式"""
-        import json
-        
         data = []
         for card in cards:
             front, back = card.plain_sides()
