@@ -86,6 +86,77 @@ class BrowserTests(unittest.TestCase):
         [note] = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(note["source"], "优先.pdf · 第1页")
 
+    def test_page_groups_follow_same_named_pdfs_through_reorder_and_restore_for_both_lists(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 620})
+        pdf = (Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf").read_bytes()
+        book = {"name": "课本.pdf", "mimeType": "application/pdf", "buffer": pdf}
+        glossary = {"name": "术语.tsv", "mimeType": "text/plain", "buffer": "术语甲\t释义乙".encode()}
+        page.locator("#fileInput").set_input_files([book, glossary, book])
+        page.locator("#pageRange").fill("9")
+        page.locator("#perFilePages").check()
+        first = page.get_by_label("第 1 份 课本.pdf 页码", exact=True)
+        second = page.get_by_label("第 2 份 课本.pdf 页码", exact=True)
+        self.assertEqual(first.input_value(), "9")
+        page.get_by_label("第 3 份 课本.pdf 页码", exact=True).fill("4")
+        page.get_by_label("上移第 3 份 课本.pdf").press("Enter")
+        page.keyboard.press("Enter")
+        self.assertEqual([first.input_value(), second.input_value()], ["4", "9"])
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files([book, book])
+        page.locator("#perPreviousPages").check()
+        page.get_by_label("旧版第 1 份 课本.pdf 页码", exact=True).fill("6")
+        page.get_by_label("旧版第 2 份 课本.pdf 页码", exact=True).fill("7")
+        page.get_by_label("上移旧版第 2 份 课本.pdf").click()
+        page.locator("#outputFormat").select_option("quizlet")
+        page.locator("#outputFormat").select_option("all")
+
+        def extract(source):
+            name = Path(source.pdf.stream.name).stem.removeprefix("previous-")
+            return "问：书" + name + "？答：固定值"
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertIn("与旧版匹配 2 条", page.locator("#previousSummary").inner_text())
+            self.assertIn("7|6", page.locator("#previousSummary").inner_text())
+            self.assertEqual(page.locator("#statPages").inner_text(), "2")
+            self.assertIn("第4页", page.locator(".preview-card").nth(0).inner_text())
+            self.assertIn("第9页", page.locator(".preview-card").nth(1).inner_text())
+            page.locator("#openEditor").click()
+            page.locator("#noteBack").fill("修改第一页组")
+            page.locator("#saveNotes").click()
+            page.locator("#editor").wait_for(state="hidden")
+        first.fill("")
+        self.assertTrue(page.locator("#matchEdits").is_visible())
+        page.locator("#restoreMaterials").click()
+        self.assertEqual([first.input_value(), second.input_value()], ["4", "9"])
+        page.locator("#perFilePages").uncheck()
+        page.locator("#pageRange").fill("3,5-7|*")
+        page.locator("#addFiles").set_input_files(book)
+        self.assertTrue(page.locator("#perFilePages").is_checked())
+        self.assertEqual([first.input_value(), second.input_value()], ["3,5-7", ""])
+        self.assertEqual(page.get_by_label("第 4 份 课本.pdf 页码", exact=True).input_value(), "")
+        page.locator("#restoreMaterials").click()
+        self.assertEqual([first.input_value(), second.input_value()], ["4", "9"])
+        self.assertTrue(page.locator("#matchEdits").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.get_by_label("移除 课本.pdf", exact=True).first.click()
+        self.assertTrue(page.locator("#perFilePages").is_hidden())
+        self.assertEqual(page.locator("#pageRange").input_value(), "9")
+        page.locator("#restoreMaterials").click()
+        self.assertEqual([first.input_value(), second.input_value()], ["4", "9"])
+
+    def test_pasting_grouped_ranges_does_not_move_the_generate_button_on_blur(self):
+        page = self.page
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files([pdf, pdf])
+        page.locator("#pageRange").fill("9|4")
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：测试？答：固定值"):
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+        self.assertEqual(page.locator("#statPages").inner_text(), "2")
+
     def test_changing_pdf_pages_never_replays_edits_at_shifted_indices(self):
         page = self.page
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
