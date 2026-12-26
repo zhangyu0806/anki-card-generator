@@ -40,8 +40,18 @@ _TERM_NAME = rf"\w[\w .+#/-]{{0,38}}?[\w+#](?:{_TERM_ALIAS})?"
 TERM = "(" + _TERM_NAME + ")"
 SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
+_DEFINITION_LABEL = r"(?:定义|名词解释|概念|术语)"
+_DEFINITION_PREFIX = re.compile(
+    rf"^(?:{_DEFINITION_LABEL}\s*[:：]|(?:【{_DEFINITION_LABEL}】|\[{_DEFINITION_LABEL}\])\s*[:：]?)\s*"
+)
+_DEFINED = re.compile(
+    rf"(?P<term>[\u4e00-\u9fff]|{_TERM_NAME})\s*[,，]?\s*"
+    # 「是指令的集合」中的「指」属于解释，不能按「是指」拆开。
+    r"(?:指的是|是?指(?![令针标导数南向定示是])|是|[:：])\s*"
+    r"(?P<detail>.+)"
+)
 # 别名后也可能有「并不」「不再」等否定词，判断时保留紧随其后的修饰语。
-_FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?(?:" + _TERM_ALIAS
+_FIRST_RELATION = re.compile(r"^([\w .+#/\t-]{1,45}?(?:" + _TERM_ALIAS
                              + r"[\w \t]{0,12}?)?)(是|包括|分为)")
 _NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
 _ACTION_VERB = r"(?:计算|解决|降低|减少|提高|提升|实现|提取|获取|吸收|生成|识别|更新|预测|优化|控制|判断|保护)"
@@ -103,6 +113,20 @@ def named_formula(text):
     return None
 
 
+def labelled_definition(text):
+    """显式定义允许单字术语和简短解释，保留原文中两个字段的位置。"""
+    prefix = _DEFINITION_PREFIX.match(text)
+    if not prefix or len(text) > 300 or ambiguous_statement(text):
+        return None
+    match = _DEFINED.fullmatch(text, prefix.end())
+    if (not match or _NEGATION.search(match["term"])
+            or match["term"].startswith(("什么", "是否", "请问", "如何"))
+            or match["detail"].startswith(("否", "不是", "什么", "如何", "哪些"))
+            or not re.search(r"\w", match["detail"])):
+        return None
+    return match
+
+
 def study_relation(text):
     """按教材明示的关系出题，保留原文中的条件和可能性。"""
     if not 5 <= len(text) <= 300 or text.endswith(("?", "？", "吗", "呢")):
@@ -149,6 +173,11 @@ def study_relation(text):
 
 def ambiguous_statement(text):
     """只看首个关系，保留「集合是指不包括重复元素的…」等肯定定义。"""
+    if prefix := _DEFINITION_PREFIX.match(text):
+        text = text[prefix.end():]
+        if text.endswith(("?", "？", "吗", "呢")) or text.startswith(("如果", "假如", "请解释", "什么是", "是否")):
+            return True
+        text = re.sub(r"[,，]\s*(?=(?:并)?不?是)", "", text, count=1)
     match = _FIRST_RELATION.match(text)
     if not match:
         return False

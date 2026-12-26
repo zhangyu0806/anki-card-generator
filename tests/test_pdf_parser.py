@@ -257,6 +257,44 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(concept.front, "📖 " + label)
             self.assertEqual(qa.back, cloze.plain_sides()[1])
 
+    def test_labelled_definitions_include_single_character_terms_and_mask_only_the_explanation(self):
+        cases = [
+            ("定义：光年是长度单位", "光年", "长度单位"),
+            ("定义：栈是后进先出的数据结构", "栈", "后进先出的数据结构"),
+            ("定义：水是液体", "水", "液体"),
+            ("名词解释：深度学习，是机器学习的一个分支", "深度学习", "机器学习的一个分支"),
+            ("概念：热量是指在热传递过程中转移的能量", "热量", "在热传递过程中转移的能量"),
+            ("【定义】信息熵是刻画信息不确定性的度量", "信息熵", "刻画信息不确定性的度量"),
+            ("[定义] 贝叶斯网络是有向无环图", "贝叶斯网络", "有向无环图"),
+            ("名词解释：人工智能（AI）是计算机科学的一个分支", "人工智能（AI）", "计算机科学的一个分支"),
+            ("名词解释：指令系统是指令的集合", "指令系统", "指令的集合"),
+            ("术语：地壳指地球表面的固体外壳", "地壳", "地球表面的固体外壳"),
+            ("【概念】先入先出：最先入队的元素最先移出", "先入先出", "最先入队的元素最先移出"),
+        ]
+        parser = PDFParser("")
+        parser.parse_pages(["。\n".join(text for text, _, _ in cases)])
+        self.assertEqual(len(parser.key_points), len(cases))
+        generator = AnkiCardGenerator()
+        for point, (text, term, detail) in zip(parser.key_points, cases):
+            with self.subTest(text=text):
+                qa, cloze, concept = generator.generate_from_keypoints([vars(point)])
+                self.assertEqual(qa.note_key, (term + "的定义是什么？", text))
+                self.assertEqual(concept.note_key, ("📖 " + term, text))
+                self.assertEqual(cloze.front, text.removesuffix(detail) + "{{c1::" + detail + "}}")
+                self.assertEqual(cloze.plain_sides()[1], text)
+                if term == "光年":
+                    self.assertEqual(cloze.original_sides[0], "定义：{{c1::光年是长度单位}}")
+
+    def test_definition_labels_never_convert_negations_or_open_questions_into_facts(self):
+        texts = ["名词解释：算法不是指某种编程语言", "定义：鱼类，不是哺乳动物", "【概念】地壳是什么？",
+                 "术语：如果温度是常数", "定义：熵是指什么", "[定义] 算法不包括在线推断"]
+        parser = PDFParser("")
+        parser.parse_pages(["\n".join(texts)])
+        self.assertFalse(parser.key_points)
+        self.assertEqual([issue["line"] for issue in parser.issues], list(range(1, len(texts) + 1)))
+        for text in texts:
+            self.assertEqual(AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"]), [])
+
     def test_explicit_attributes_keep_the_question_and_hide_the_stated_value(self):
         examples = [
             ("细胞膜的主要功能是", "控制物质进出细胞", "细胞膜的主要功能"),

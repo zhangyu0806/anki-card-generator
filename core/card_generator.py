@@ -13,9 +13,9 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
-from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment, join_answer_lines,
-                 label_question, method_effect, named_formula, previous_cloze_sides, split_explanation, split_qa,
-                 study_relation)
+from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment,
+                 join_answer_lines, label_question, labelled_definition, method_effect, named_formula,
+                 previous_cloze_sides, split_explanation, split_qa, study_relation)
 
 
 @dataclass
@@ -479,6 +479,13 @@ class AnkiCardGenerator:
 
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
+        definition = labelled_definition(text)
+        if definition:
+            term = definition["term"]
+            start, end = definition.span("term" if "::" in definition["detail"] else "detail")
+            cloze = text[:start] + "{{c1::" + text[start:end] + "}}" + text[end:]
+            sides = {"qa": (term + "的定义是什么？", text), "concept": ("📖 " + term, text), "cloze": (cloze, text)}
+            return self._specialized(text, context, metadata, card_types, sides)
         relation = study_relation(text.rstrip("。"))
         if relation:
             return self._relation_cards(relation, context, metadata, card_types)
