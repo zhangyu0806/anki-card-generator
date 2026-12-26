@@ -27,6 +27,7 @@ from core.batch import INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_b
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
+from web.study import study_side
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -88,6 +89,18 @@ def review():
         response = jsonify(success=True, **review_side(request.get_json(silent=True)))
     except ValueError as error:
         return edit_error(error)
+    response.cache_control.no_store = True
+    return response
+
+
+@app.post('/study')
+def study():
+    """自测只返回当前卡片的指定一面。"""
+    try:
+        side = study_side(app.config['OUTPUT_FOLDER'], request.get_json(silent=True))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    response = jsonify(success=True, **side)
     response.cache_control.no_store = True
     return response
 

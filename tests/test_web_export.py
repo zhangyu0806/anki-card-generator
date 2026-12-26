@@ -53,6 +53,51 @@ class WebExportTests(unittest.TestCase):
             runpy.run_path(str(script), run_name="__main__")
         run.assert_called_once_with(host="127.0.0.1", port=5000, debug=False, use_reloader=False)
 
+    def test_study_uses_the_exported_package_order_and_only_discloses_one_side(self):
+        result = self.client.post("/upload", data={
+            "file": [(io.BytesIO(text.encode()), "同名.txt") for text in (
+                "问：排除？答：不可见", "问：原题？答：原答")],
+            "text": "{{c2::甲::提示}}与{{c2::乙}}、{{c5::丙}}",
+            "subdecks": "true", "bidirectional": "true",
+            "edits": json.dumps({"0": None, "1": {"front": "改题 <br> & [sound:test]", "back": "新答案\n换行"}}),
+        }).get_json()
+        self.assertEqual([note["index"] for note in result["preview"]], [1, 2])
+        package = result["files"]["apkg"]
+
+        def study(index, position, reveal=False):
+            response = self.client.post("/study", json={"index": index, "filename": package,
+                                                         "position": position, "reveal": reveal})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.cache_control.no_store)
+            return response.get_json()
+
+        self.assertEqual(study(0, 0), {"success": True, "label": "正向", "count": 2,
+                                       "question": "改题 <br> & [sound:test]"})
+        self.assertEqual(study(0, 0, True)["answer"], "新答案\n换行")
+        self.assertEqual(study(0, 1)["question"], "新答案\n换行")
+        self.assertEqual(study(1, 0, "false"), {"success": True, "label": "填空 c2", "count": 2,
+                                                "question": "[提示]与[...]、丙"})
+        self.assertEqual(study(1, 1)["question"], "甲与乙、[...]")
+        with patch("web.study.MEMORY_LIMIT", 0):
+            self.assertEqual(study(1, 1, True)["answer"], "甲与乙、丙")
+        self.assertEqual([p.name for p in (self.root / "output").iterdir()], [package])
+        self.assertFalse(any(self.uploads.iterdir()))
+
+    def test_study_rejects_invalid_package_names_indices_and_missing_output(self):
+        result = self.client.post("/upload", data={"text": "问：原题？答：保密"}).get_json()
+        filename = result["files"]["apkg"]
+        for changes in [{"filename": "../" + filename}, {"filename": "个人.apkg"}, {"filename": None},
+                        {"index": True}, {"index": 2 ** 80}, {"index": -1}, {"index": 1},
+                        {"position": 1}, {"position": -1}, {"position": False}]:
+            data = {"index": 0, "filename": filename, **changes}
+            response = self.client.post("/study", json=data)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn("保密", str(response.get_json()))
+        with patch.dict(app.config, OUTPUT_FOLDER=self.root / "empty"):
+            response = self.client.post("/study", json={"filename": filename, "index": 0})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("重新生成", response.get_json()["error"])
+
     def check_deck(self, result, deck_name):
         with ZipFile(io.BytesIO(self.download(result, "apkg"))) as archive:
             db = archive.extract("collection.anki2", self.root)

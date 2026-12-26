@@ -63,9 +63,14 @@ def review_side(data):
     if type(position) is not int or not isinstance(original, str):
         raise ValueError("请检查笔记和复习序号。")
     card = _revise(AnkiCard(original, "", data["type"], [], ""), data.get("edit"))
+    return card_side(card, position, data.get("bidirectional") is True, data.get("reveal") is True)
+
+
+def card_side(card, position, bidirectional, reveal):
+    """编辑器草稿和成品包共用同一套翻面规则。"""
     cloze = card.card_type == "cloze"
     numbers = sorted(cloze_numbers(card.front)) if cloze else []
-    count = len(numbers) if cloze else (2 if data.get("bidirectional") is True else 1)
+    count = len(numbers) if cloze else (2 if bidirectional else 1)
     if not 0 <= position < count:
         raise ValueError("复习序号超出范围。")
     if cloze:
@@ -76,7 +81,7 @@ def review_side(data):
         label = "反向" if position else "正向"
         question = card.back if position else card.front
     result = {"count": count, "label": label, "question": question}
-    if data.get("reveal") is True:
+    if reveal:
         result["answer"] = card.front if position and not cloze else card.plain_sides()[1]
     return result
 

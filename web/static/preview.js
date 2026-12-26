@@ -1,5 +1,5 @@
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
-function createQuestionPreview(openAt) {
+function createQuestionPreview(openAt, studyAt) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
@@ -51,7 +51,19 @@ function createQuestionPreview(openAt) {
             // 所有题面都重复时，预览条数没变，顺序仍可能按题面重排。
             edit.onclick = () => openAt(card.index,
                 sameFront.checked || matches.length < data.preview.length ? matchedIndices() : null);
-            footer.append(source, edit);
+            const actions = document.createElement('div');
+            actions.className = 'preview-actions';
+            if (data.files.apkg) {
+                const study = document.createElement('button');
+                study.type = 'button';
+                study.className = 'editor-button';
+                study.textContent = '自测';
+                study.setAttribute('aria-label', '从第 ' + (card.index + 1) + ' 条笔记开始自测');
+                study.onclick = () => studyAt(data.files.apkg, matches, matches.indexOf(card));
+                actions.append(study);
+            }
+            actions.append(edit);
+            footer.append(source, actions);
             row.append(badge, question, footer);
             list.appendChild(row);
         }
@@ -76,7 +88,8 @@ function createQuestionPreview(openAt) {
     function update(result, edited) {
         data = result;
         const groups = new Map();
-        for (const card of data.preview) {
+        for (const [position, card] of data.preview.entries()) {
+            card.packageIndex = position;  // 排除笔记后与编辑器的原始序号不同。
             const key = card.type + ':' + card.front;
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(card);

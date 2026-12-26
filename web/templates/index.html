@@ -427,9 +427,9 @@
         #questionSearch { flex: 1 1 180px; min-width: 0; }
         #reviewFilter:not([hidden]), #revisionFilter:not([hidden]) { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
         .preview-card-type.repeated { background: #fef3c7; color: #854d0e; }
-        .preview-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
-        .preview-footer small { color: #596579; }
-        .preview-footer button { flex-shrink: 0; }
+        .preview-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+        .preview-footer small { color: #596579; margin-right: auto; overflow-wrap: anywhere; }
+        .preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
         #bulkTools { padding: 10px; border-radius: 8px; background: #f1f5ff; }
@@ -472,11 +472,13 @@
         .editor-actions { flex-shrink: 0; justify-content: flex-end; border-top: 1px solid #e2e8f0; padding-top: 12px; }
         .editor::backdrop { background: rgba(20, 24, 48, 0.55); }
         #review::backdrop { background: #252943; }
-        #reviewText { overflow: auto; padding: 16px 2px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+        #reviewText { overflow: auto; padding: 16px 2px; line-height: 1.7; overflow-wrap: anywhere; }
+        #reviewQuestion, #reviewAnswer { white-space: pre-wrap; }
         #reviewQuestion { font-size: 1.15rem; }
         #reviewAnswer { margin-top: 16px; border-top: 1px solid #d7daeb; padding-top: 14px; color: #166534; }
         #review .editor-nav { flex-shrink: 0; }
         #reviewTitle { font-size: 1.15rem; color: #4338ca; }
+        #closeReview { flex-shrink: 0; }
         .note-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
         .editor-row {
             display: flex;
@@ -900,6 +902,7 @@
             <h2 id="reviewTitle" aria-live="polite"></h2>
             <button type="button" class="editor-button" id="closeReview">返回编辑</button>
         </div>
+        <small id="reviewProgress" hidden></small>
         <div id="reviewText" aria-live="polite">
             <div id="reviewQuestion"></div>
             <div id="reviewAnswer" hidden></div>
@@ -912,6 +915,7 @@
     </dialog>
     <script src="{{ url_for('static', filename='paste.js') }}"></script>
     <script src="{{ url_for('static', filename='cloze.js') }}"></script>
+    <script src="{{ url_for('static', filename='review.js') }}"></script>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script>
@@ -951,7 +955,7 @@
         let pendingUpload = null;
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
-        const preview = createQuestionPreview(editor.openAt);
+        const preview = createQuestionPreview(editor.openAt, editor.studyAt);
 
         function materialsChanged() {
             error.classList.remove('show');
