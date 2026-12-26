@@ -8,7 +8,10 @@ CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s
 _CLOZE = re.compile(r"(?<!{){{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}(?!})", re.DOTALL)
 BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![a-zA-Z_＿])")
 _OLD_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
-_EXTRA = re.compile(r"【解析】|\[解析\]|(?:^|(?<=[\s。;；.,，]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
+CLOZE_EXPLANATION = re.compile(
+    r"(?:【解析】|\[解析\])\s*[:：]?|(?:^|(?<=[\s?？。.!！;；,，}]))(?:解析|解释|Explanation)\s*[:：]",
+    re.IGNORECASE,
+)
 
 
 def fill_blanks(prompt, key, *, previous=False):
@@ -16,7 +19,7 @@ def fill_blanks(prompt, key, *, previous=False):
     prompt = prompt.strip()
     segments = BLANK.split(prompt)
     size = len(segments) - 1
-    explanation = (_OLD_EXTRA if previous else _EXTRA).search(key)
+    explanation = (_OLD_EXTRA if previous else CLOZE_EXPLANATION).search(key)
     extra = key[explanation.start():].strip() if explanation else ""
     answers = key[:explanation.start()] if explanation else key
     answers = answers.strip().rstrip("，,；;。" if explanation and not previous else "。")

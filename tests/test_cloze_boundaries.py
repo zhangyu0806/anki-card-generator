@@ -159,6 +159,26 @@ class ClozeBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(NoteEditError, "补充说明"):
             apply_edits(cards, {"0": edit})
 
+    def test_inline_explanations_cannot_reveal_cloze_answers_in_source_edits_or_review(self):
+        prompt = "中国首都是{{c1::北京::城市}}"
+        for label in ("[解析]", "[解析]：", "【解析】", "解释：", "Explanation: ", "EXPLANATION："):
+            raw = prompt + "，" + label + "北京是中国首都"
+            for text in (raw, "题面\t答案\n" + raw + "\t额外说明", "问：首都？答：" + raw):
+                with self.subTest(label=label, source=text[:2]):
+                    [card], stats = generate_batch([], ["cloze"], text=text)
+                    self.assertFalse(stats["files"][0]["issues"])
+                    self.assertNotIn("北京", str(preview_note(card, False, 0, True)))
+                    self.assertNotIn("北京", card.plain_sides()[0])
+                    self.assertIn("北京是中国首都", card.plain_sides()[1])
+                    edit = {"front": raw, "back": ""}
+                    with self.assertRaisesRegex(NoteEditError, "补充说明"):
+                        apply_edits([card], {"0": edit})
+                    with self.assertRaisesRegex(NoteEditError, "补充说明"):
+                        review_side({"type": "cloze", "original_front": card.front, "edit": edit})
+        for text in ("{{c1::词义::Explanation: hint}}", "{{c1::词义}}的解释：需查词典"):
+            [card], _ = generate_batch([], ["cloze"], text=text)
+            self.assertEqual(card.front, text)
+
     def test_wrapped_numbered_answers_share_one_note_with_a_guid_based_on_both_numbers(self):
         first = "问：过渡季节？\n答案：{{c1::春季}}和"
         second = "{{c2::秋季}}"

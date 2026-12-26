@@ -3,8 +3,8 @@
 import re
 
 from .choices import EXPLANATION, QUESTION, QUESTION_LABEL, choice_block
-from .cloze import (BLANK, CLOZE_START, cloze_back, cloze_numbers, fill_blanks, outside_cloze,
-                    reveal_cloze, split_sentences)
+from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
+                    outside_cloze, reveal_cloze, split_sentences)
 
 
 _CHINESE_ANSWER = r"(?:答案?|(?:参考|正确)答案)"
@@ -25,7 +25,7 @@ _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
     _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
-    r"|【解析】\s*[:：]?\s*|(?<=[\s?？。.!！;；,，}])解析\s*[:：]\s*", re.IGNORECASE
+    r"|(?:" + CLOZE_EXPLANATION.pattern + r")\s*", re.IGNORECASE
 )
 _JUDGMENT = re.compile(r"^判断(?:题|正误|对错)?\s*[:：]\s*")
 _VERDICT = r"正确|错误|[对错√✓×✗]"
