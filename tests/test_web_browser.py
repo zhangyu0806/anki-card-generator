@@ -439,6 +439,47 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statNotes").inner_text(), "8")
         self.assertEqual(page.locator("#statCards").inner_text(), "16")
 
+    def test_per_source_subdecks_follow_edits_and_survive_format_changes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.locator("#fileInput").set_input_files([
+            {"name": "词汇.tsv", "mimeType": "text/plain", "buffer": row.encode()}
+            for row in ("太阳\tSun", "月亮\tMoon")])
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("季节有{{c1::春}}、{{c3::秋}}")
+        toggle = page.locator("#subdecks")
+        self.assertFalse(toggle.is_checked())
+        toggle.check()
+        self.assertEqual(page.locator("#deckLabel").inner_text(), "父牌组名称")
+        page.locator("#deckName").fill("期末")
+        page.locator("#generateBtn").click()
+        page.locator("#batchSummary").filter(has_text="3 个子牌组").wait_for()
+        page.locator("#openEditor").click()
+        page.locator("#editor").wait_for()
+        page.locator("#includeNote").uncheck()
+        page.locator("#nextNote").click()
+        page.locator("#noteBack").fill("The Moon")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#batchSummary").filter(has_text="2 个子牌组").click()
+        details = page.locator("#batchDetails").inner_text()
+        self.assertIn("期末::词汇 (2)", details)
+        self.assertIn("期末::粘贴文本", details)
+        self.assertEqual(details.count("期末::"), 2)
+        self.assertNotIn("The Moon", details)
+        page.locator("#outputFormat").select_option("quizlet")
+        self.assertTrue(toggle.is_disabled())
+        self.assertFalse(toggle.is_checked())
+        page.locator("#outputFormat").select_option("all")
+        self.assertTrue(toggle.is_checked())
+        toggle.uncheck()
+        self.assertIn("保留编辑", page.locator("#generateBtn").inner_text())
+        page.locator("#generateBtn").click()
+        page.locator("#ankiCount").wait_for()
+        self.assertNotIn("子牌组", page.locator("#batchSummary").inner_text())
+        self.assertEqual(page.locator("#statCards").inner_text(), "3")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_format_switch_preserves_corrections_and_excluded_notes(self):
         page = self.page
         page.locator("#pasteSummary").click()

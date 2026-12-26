@@ -209,6 +209,7 @@ def upload(editing):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
         row['notes_generated'] = counts[index]
     anki_stats = {}
+    subdecks = output_format in {'apkg', 'all'} and request.form.get('subdecks', '').lower() in {'1', 'true', 'on'}
     output_paths = export_cards(
         cards,
         deck_name=deck_name,
@@ -217,7 +218,10 @@ def upload(editing):
         bidirectional=bidirectional,
         filename_prefix=f"anki-{uuid.uuid4().hex}",
         anki_stats=anki_stats,
+        source_names=[row['name'] for row in stats['files']] if subdecks else None,
     )
+    for index, name in anki_stats.get('subdecks', {}).items():
+        stats['files'][index]['subdeck'] = name
     files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
     full = request.form.get('full_preview') == '1'
     preview_cards = cards if full else cards[:5]

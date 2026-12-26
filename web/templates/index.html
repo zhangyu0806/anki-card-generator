@@ -239,7 +239,6 @@
         }
 
         .review-option {
-            grid-column: span 2;
             align-items: flex-start;
         }
 
@@ -256,7 +255,6 @@
 
         @media (max-width: 560px) {
             .options { grid-template-columns: minmax(0, 1fr); }
-            .review-option { grid-column: auto; }
         }
         
         .btn {
@@ -652,7 +650,7 @@
             
             <div class="options">
                 <div class="option-group">
-                    <label class="option-label" for="deckName">牌组名称</label>
+                    <label class="option-label" for="deckName" id="deckLabel">牌组名称</label>
                     <input type="text" class="option-input" id="deckName" placeholder="例如 语言::法语" value="学习卡片">
                 </div>
                 
@@ -691,6 +689,13 @@
                         <input type="checkbox" id="bidirectional" aria-describedby="directionHint"> 双向复习
                     </label>
                     <small id="directionHint" aria-live="polite"></small>
+                </div>
+                <div class="option-group review-option">
+                    <span class="option-label">Anki 牌组结构</span>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="subdecks" aria-describedby="subdeckHint"> 按来源分子牌组
+                    </label>
+                    <small id="subdeckHint" aria-live="polite"></small>
                 </div>
             </div>
             
@@ -917,6 +922,7 @@
         const error = document.getElementById('error');
         const result = document.getElementById('result');
         const bidirectional = document.getElementById('bidirectional');
+        const subdecks = document.getElementById('subdecks');
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
         const previousInput = document.getElementById('previousFiles');
@@ -1098,6 +1104,7 @@
                 card_limit: cardLimit.value,
                 pages: selectedPages(),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
+                subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
             };
         }
@@ -1105,8 +1112,16 @@
         // CSV、JSON 和纯填空临时禁用双向选项，回到问答卡时恢复本页的选择。
         let reversePreference = bidirectional.checked;
         bidirectional.onchange = () => { reversePreference = bidirectional.checked; };
+        let subdeckPreference = subdecks.checked;
+        subdecks.onchange = () => { subdeckPreference = subdecks.checked; };
         function updateOptions() {
             const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
+            subdecks.disabled = !hasAnki;
+            subdecks.checked = hasAnki && subdeckPreference;
+            document.getElementById('deckLabel').textContent = subdecks.checked ? '父牌组名称' : '牌组名称';
+            document.getElementById('subdeckHint').textContent = hasAnki
+                ? '同一个卡包内按文件名分组，粘贴内容单列。重导不会移动已有卡片。'
+                : '选择 Anki 或全部格式后可以按来源分组。';
             previousInput.disabled = !hasAnki;
             document.getElementById('previousTools').hidden = !hasAnki;
             updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
@@ -1313,9 +1328,11 @@
             offerPasteLocations(issues, data.stats, pasteArea, sourceText);
             offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
-            document.getElementById('batchStats').hidden = batch.length < 2 && !duplicates
+            const groups = batch.filter(row => row.subdeck).length;
+            document.getElementById('batchStats').hidden = !groups && batch.length < 2 && !duplicates
                 && !batch[0].limited_notes && !batch[0].excluded_notes;
-            document.getElementById('batchSummary').textContent = `${batch.length} 份材料 · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
+            const groupCount = groups ? ' · ' + groups + ' 个子牌组' : '';
+            document.getElementById('batchSummary').textContent = `${batch.length} 份材料${groupCount} · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
             const details = document.getElementById('batchDetails');
             details.replaceChildren();
             batch.forEach((row, i) => {
@@ -1329,6 +1346,7 @@
                 if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
                     text += ' · 请查看上方提示';
                 }
+                if (row.subdeck) text += ' · 子牌组 ' + row.subdeck;
                 item.textContent = text;
                 details.appendChild(item);
             });

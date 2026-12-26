@@ -63,6 +63,36 @@ class WebExportTests(unittest.TestCase):
                 count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                 self.assertEqual(count, result["stats"][table + "_generated"])
 
+    def test_subdecks_use_original_sources_after_excluding_a_file_and_keep_edited_guids(self):
+        def submit(**extra):
+            data = {"file": [(io.BytesIO(source.encode()), "同名.txt")
+                             for source in ("问：甲？答：一", "问：乙？答：二\n问：甲？答：一")],
+                    "text": "季节\t{{c1::春}}与{{c3::秋}}", "bidirectional": "true", **extra}
+            return self.client.post("/upload", data=data).get_json()
+
+        def rows(data):
+            with ZipFile(io.BytesIO(self.download(data, "apkg"))) as archive:
+                db = archive.extract("collection.anki2", self.root)
+            with closing(sqlite3.connect(db)) as conn:
+                decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
+                return [(guid, fields.split("\x1f")[1], decks[str(did)]["name"], ordinal)
+                        for guid, fields, did, ordinal in conn.execute(
+                            "SELECT guid, flds, did, ord FROM notes JOIN cards ON notes.id=cards.nid ORDER BY notes.id, ord")]
+
+        flat = rows(submit())
+        edits = json.dumps({"0": None, "1": {"front": "乙？", "back": "修订答案"}})
+        data = submit(subdecks="on", format="all", deck_name="课程::测试", edits=edits)
+        self.assertEqual([row.get("subdeck") for row in data["stats"]["files"]],
+                         [None, "课程::测试::同名 (2)", "课程::测试::粘贴表格"])
+        grouped = rows(data)
+        self.assertEqual([r[0] for r in grouped], [r[0] for r in flat[2:]])
+        self.assertEqual([r[2] for r in grouped], ["课程::测试::同名 (2)"] * 2 + ["课程::测试::粘贴表格"] * 2)
+        self.assertEqual([r[3] for r in grouped], [0, 1, 0, 2])
+        self.assertEqual(grouped[0][1], "修订答案")
+        self.assertNotIn("修订答案", str(data))
+        self.assertNotIn("春", str(data))
+        self.assertFalse(any("subdeck" in row for row in submit(subdecks="on", format="quizlet")["stats"]["files"]))
+
     def test_page_ranges_filter_only_current_pdfs_keep_sources_and_reject_partial_batches(self):
         def files():
             return [(io.BytesIO(DEMO.read_bytes()), "课本.pdf"), (io.BytesIO("问：文本？答：秘密".encode()), "追加.txt")]
