@@ -148,6 +148,42 @@ class BrowserTests(unittest.TestCase):
         page.locator("#cardLimit").fill("1")
         self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
 
+    def test_invalid_changes_focus_the_original_field_and_keep_other_drafts(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：首题？答：首答\n问：次题？答：次答\n元素{{c2::乙}}\n问：尾题？答：尾答")
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").clear()
+        page.locator("#nextNote").click()
+        page.locator("#includeNote").uncheck()
+        page.locator("#nextNote").click()
+        page.locator("#noteFront").fill("元素{{c1::甲}}")
+        page.locator("#nextNote").click()
+        page.locator("#noteBack").fill("尾答已修改")
+
+        for position, field, message, correction in [
+                ("1", "noteBack", "答案不能为空", "已补全"),
+                ("3", "noteFront", "保留原填空编号", "元素{{c2::甲}}")]:
+            page.locator("#saveNotes").click()
+            page.locator("#editorError").filter(has_text=message).wait_for()
+            page.locator(f"#{field}:focus[aria-invalid=true]").wait_for()
+            self.assertEqual(page.locator("#noteIndex").input_value(), position)
+            page.locator("#" + field).fill(correction)
+            self.assertTrue(page.locator("#editorError").is_hidden())
+            self.assertEqual(len(list((self.root / "output").iterdir())), 3)
+
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statNotes").inner_text(), "3")
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "fixed.json"
+        download.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([record["back"] for record in records], ["已补全", "元素甲", "尾答已修改"])
+
     def test_local_draft_round_trip_checks_all_originals_before_restore(self):
         page = self.page
         source = "问：第一题？答：原始答案\n问：第二题？答：待排除\n问：第三题？答：保持不变"

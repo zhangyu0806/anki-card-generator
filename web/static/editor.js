@@ -66,8 +66,30 @@ function createNoteEditor(showResult) {
         };
         const response = await fetch(path, { method: 'POST', ...options });
         const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.success) throw new Error(data?.error || '处理失败，请重试。');
+        if (!response.ok || !data?.success) {
+            const failure = new Error(data?.error || '处理失败，请重试。');
+            failure.noteIndex = data?.note_index;
+            failure.field = data?.field;
+            throw failure;
+        }
         return data;
+    }
+
+    function clearError() {
+        error.textContent = '';
+        front.removeAttribute('aria-invalid');
+        back.removeAttribute('aria-invalid');
+    }
+
+    function showEditError(err) {
+        if (Number.isInteger(err.noteIndex) && draft[err.noteIndex]) display(err.noteIndex);
+        error.textContent = err.message;
+        const field = err.field === 'front' ? front : err.field === 'back' ? back : null;
+        if (field) {
+            field.setAttribute('aria-invalid', 'true');
+            // 在请求结束、对话框解除 inert 后把光标放回出错的输入框。
+            queueMicrotask(() => field.focus());
+        }
     }
 
     function refreshCount() {
@@ -80,6 +102,7 @@ function createNoteEditor(showResult) {
     }
 
     function display(position) {
+        clearError();
         index = position;
         byId('editorBody').scrollTop = 0;
         const note = draft[index];
@@ -111,7 +134,6 @@ function createNoteEditor(showResult) {
                 saved = notes;
             }
             draft = saved.map(note => ({...note}));
-            error.textContent = '';
             status.textContent = '';
             byId('draftTools').open = false;
             display(position);
@@ -128,7 +150,7 @@ function createNoteEditor(showResult) {
     async function showReview(position, reveal = false) {
         const active = review.open ? review : dialog;
         active.inert = true;
-        error.textContent = '';
+        clearError();
         try {
             const side = await send('/review', {
                 type: notes[index].type,
@@ -149,7 +171,7 @@ function createNoteEditor(showResult) {
             byId('reviewText').scrollTop = reveal ? byId('reviewText').scrollHeight : 0;
         } catch (err) {
             review.close();
-            error.textContent = err.message;
+            showEditError(err);
         } finally {
             active.inert = false;
         }
@@ -171,9 +193,10 @@ function createNoteEditor(showResult) {
         const next = indexField.valueAsNumber - 1;
         display(Number.isInteger(next) && next >= 0 && next < draft.length ? next : index);
     };
-    front.oninput = () => { draft[index].front = front.value; };
-    back.oninput = () => { draft[index].back = back.value; };
+    front.oninput = () => { clearError(); draft[index].front = front.value; };
+    back.oninput = () => { clearError(); draft[index].back = back.value; };
     include.onchange = () => {
+        clearError();
         draft[index].include = include.checked;
         refreshCount();
     };
@@ -186,7 +209,8 @@ function createNoteEditor(showResult) {
     const draftFormat = 'anki-card-generator/edits-v1';
     const maxDraftBytes = 8 * 1024 * 1024;
     byId('exportDraft').onclick = () => {
-        error.textContent = status.textContent = '';
+        clearError();
+        status.textContent = '';
         const entries = Object.keys(changes(draft)).map(key => {
             const {front, back, include} = draft[key];
             return {index: Number(key), original: notes[key], front, back, include};
@@ -241,7 +265,8 @@ function createNoteEditor(showResult) {
         const [file] = draftFile.files;
         draftFile.value = '';
         if (!file) return;
-        error.textContent = status.textContent = '';
+        clearError();
+        status.textContent = '';
         dialog.inert = true;
         try {
             if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
@@ -258,7 +283,7 @@ function createNoteEditor(showResult) {
         const body = new FormData();
         for (const [key, value] of source) body.append(key, value);
         appendEdits(body, draft);
-        error.textContent = '';
+        clearError();
         save.textContent = '正在更新…';
         dialog.inert = true;
         try {
@@ -269,7 +294,7 @@ function createNoteEditor(showResult) {
             showResult(data, true);
             byId('downloadButtons').scrollIntoView({block: 'center'});
         } catch (err) {
-            error.textContent = err.message;
+            showEditError(err);
         } finally {
             dialog.inert = false;
             save.textContent = '应用并更新下载';

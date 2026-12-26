@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import export_cards
 from core.batch import PDFReadError, generate_batch
 from core.cloze import cloze_numbers, mask_cloze
-from core.note_editor import apply_edits, editable_note, review_side
+from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -61,13 +61,19 @@ def index():
     return render_template('index.html')
 
 
+def edit_error(error):
+    if isinstance(error, NoteEditError):
+        return jsonify(error=str(error), note_index=error.index, field=error.field), 400
+    return jsonify(error=str(error)), 400
+
+
 @app.post('/review')
 def review():
     """只试看当前一条草稿，不重新解析 PDF 或写入下载目录。"""
     try:
         response = jsonify(success=True, **review_side(request.get_json(silent=True)))
     except ValueError as error:
-        return jsonify(error=str(error)), 400
+        return edit_error(error)
     response.cache_control.no_store = True
     return response
 
@@ -143,7 +149,7 @@ def upload(editing):
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
-            return jsonify(error=str(error)), 400
+            return edit_error(error)
 
         # Anki 只接受修改时间严格更新的字段。快速保存时最多等到下一秒。
         now = time()

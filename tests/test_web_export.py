@@ -372,6 +372,20 @@ class WebExportTests(unittest.TestCase):
                     self.assertEqual(self.upload(edits=json.dumps(edits)).status_code, 400)
         self.assertFalse((self.root / "output").exists())
 
+    def test_edit_errors_target_the_modified_note_and_omit_its_contents(self):
+        data = {"text": "问：甲？答：秘密一\n问：乙？答：秘密二"}
+        for index, change, field in [
+                (0, {"front": "乙？", "back": "秘密二"}, "front"),
+                (1, {"front": "甲？", "back": "秘密一"}, "front"),
+                (1, {"front": "乙？", "back": "{{c1::秘密}}"}, "back")]:
+            request = dict(data, edits=json.dumps({str(index): change}))
+            result = self.client.post("/upload", data=request)
+            self.assertEqual(result.status_code, 400)
+            error = result.get_json()
+            self.assertNotIn("秘密", str(error))
+            self.assertEqual((error["note_index"], error["field"]), (index, field))
+        self.assertFalse((self.root / "output").exists())
+
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_edits_update_only_the_intended_note_even_with_ambiguous_legacy_ids(self):
         from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions

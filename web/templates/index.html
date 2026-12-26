@@ -468,6 +468,7 @@
         #draftTools summary { cursor: pointer; color: #4338ca; }
         #draftStatus { color: #166534; }
         #noteIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
+        #editor [aria-invalid="true"] { border-color: #b91c1c; }
         #editorError:not(:empty) { color: #b91c1c; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #editorError:empty, #draftStatus:empty { display: none; }
         #openEditor { margin-top: 14px; }
@@ -720,10 +721,10 @@
         <div class="editor-body" id="editorBody">
             <small id="noteInfo" aria-live="polite"></small>
             <label class="option-label" for="noteFront">题面</label>
-            <textarea class="option-input" id="noteFront" rows="4"></textarea>
+            <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
             <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
             <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
-            <textarea class="option-input" id="noteBack" rows="3"></textarea>
+            <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
             <div class="editor-row">
                 <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
                 <button type="button" class="editor-button" id="resetNote">还原本条</button>

@@ -7,6 +7,14 @@ from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
 
 
+class NoteEditError(ValueError):
+    """标明原始笔记下标和需要修正的输入框。"""
+    def __init__(self, message, index, field="front"):
+        super().__init__(message)
+        self.index = index
+        self.field = field
+
+
 def editable_note(card):
     back = card.back
     if card.card_type == "cloze" and back == reveal_cloze(card.front):
@@ -14,20 +22,24 @@ def editable_note(card):
     return {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
 
 
-def _revise(card, edit, number=None):
-    label = f"第 {number} 条" if number is not None else "当前"
+def _revise(card, edit, index=None):
+    label = f"第 {index + 1} 条" if index is not None else "当前"
     if (not isinstance(edit, dict) or set(edit) != {"front", "back"}
             or not all(isinstance(value, str) for value in edit.values())):
-        raise ValueError(f"{label}笔记的编辑格式无效。")
+        raise NoteEditError(f"{label}笔记的编辑格式无效。", index)
     front, back = edit["front"].strip(), edit["back"].strip()
-    if not front or (card.card_type != "cloze" and not back):
-        raise ValueError(f"{label}笔记的题面和答案不能为空。")
-    if CLOZE_START.search(back) or (card.card_type != "cloze" and CLOZE_START.search(front)):
-        raise ValueError(f"{label}笔记只能在填空题面使用填空标记。")
+    if not front:
+        raise NoteEditError(f"{label}笔记的题面不能为空。", index)
+    if card.card_type != "cloze" and not back:
+        raise NoteEditError(f"{label}笔记的答案不能为空。", index, "back")
+    if card.card_type != "cloze" and CLOZE_START.search(front):
+        raise NoteEditError(f"{label}笔记只能在填空题面使用填空标记。", index)
+    if CLOZE_START.search(back):
+        raise NoteEditError(f"{label}笔记只能在填空题面使用填空标记。", index, "back")
     if card.card_type == "cloze":
         numbers = cloze_numbers(front)
         if not numbers or numbers != cloze_numbers(card.front):
-            raise ValueError(f"{label}笔记请保留原填空编号并填写完整答案，避免重导产生空卡。")
+            raise NoteEditError(f"{label}笔记请保留原填空编号并填写完整答案，避免重导产生空卡。", index)
         back = back or reveal_cloze(front)
     return replace(card, front=front, back=back, original_sides=card.original_sides or card.note_key)
 
@@ -71,10 +83,13 @@ def apply_edits(cards, edits, *, bidirectional=False):
         if key in edits:
             if edits[key] is None:
                 continue
-            card = _revise(card, edits[key], i + 1)
+            card = _revise(card, edits[key], i)
         if card.note_key in seen:
-            raise ValueError(f"第 {i + 1} 条与第 {seen[card.note_key]} 条重复，请修改或排除一条。")
-        seen[card.note_key] = i + 1
+            first = seen[card.note_key]
+            # 若较早的一条被改成了原本就有的题，回到被修改的那一条。
+            target = i if key in edits else first
+            raise NoteEditError(f"第 {i + 1} 条与第 {first + 1} 条重复，请修改或排除一条。", target)
+        seen[card.note_key] = i
         result.append(replace(card, anki_identity=identity))
     if not result:
         raise ValueError("请至少保留一条笔记。")
