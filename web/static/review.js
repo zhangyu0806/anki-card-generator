@@ -33,14 +33,25 @@ function createCardReview(send) {
         show(position, false, cursor);
     }
 
+    function hideAnswer() {
+        answer.hidden = true;
+        answer.textContent = '';
+        flip.textContent = '显示答案';
+        pane.scrollTop = 0;
+    }
+
     async function show(position, reveal = false, cursor = session.cursor) {
         const current = session;
         const {items, controller} = current;
         const item = items?.[cursor];
         const focused = document.activeElement;
         previous.disabled = next.disabled = flip.disabled = edit.disabled = mark.disabled = true;
-        answer.hidden = true;
-        answer.textContent = '';
+        if (!reveal || current.retry) {
+            title.textContent = '正在读取卡片…';
+            progress.textContent = question.textContent = '';
+            hideAnswer();
+        }
+        current.retry = null;
         try {
             const side = item ? await send('/study', {
                 filename: current.filename, index: item.packageIndex, position, reveal
@@ -75,7 +86,13 @@ function createCardReview(send) {
             } else {
                 title.textContent = '无法自测';
                 meta.hidden = true;
+                progress.textContent = '';
                 question.textContent = err.message;
+                // 重试目标与最后成功展示的笔记分开，退出时仍返回后者。
+                current.retry = {position, reveal, cursor};
+                flip.textContent = reveal ? '重试翻面' : '重试读题';
+                flip.disabled = false;
+                if (document.activeElement !== back) flip.focus({preventScroll: true});
             }
         }
     }
@@ -88,7 +105,12 @@ function createCardReview(send) {
         session.marksChanged = true;
     };
     modal.oncancel = event => { event.preventDefault(); close(); };
-    flip.onclick = () => show(session.position, answer.hidden);
+    flip.onclick = () => {
+        const retry = session.retry;
+        if (retry) show(retry.position, retry.reveal, retry.cursor);
+        else if (answer.hidden) show(session.position, true);
+        else hideAnswer();
+    };
     previous.onclick = () => step(-1);
     next.onclick = () => step(1);
     modal.onkeydown = event => {
@@ -102,8 +124,6 @@ function createCardReview(send) {
     function start(options) {
         session = {...options, controller: new AbortController()};
         back.textContent = options.note ? '返回编辑' : '返回预览';
-        title.textContent = '正在读取卡片…';
-        flip.textContent = '显示答案';
         // 先打开可取消的模态框。浏览器会暂停下层编辑，关闭后自动恢复焦点。
         modal.showModal();
         show(0);
