@@ -203,13 +203,14 @@ function createNoteEditor(showResult) {
         scope.replaceChildren();
         scope.hidden = true;
         scope.onchange = null;
-        if (candidate) return;
-        const files = source.getAll('file');
-        const multiple = files.length + Number(source.has('text')) > 1;
-        const indices = matches ? [...matches] : saved.flatMap((note, i) => note.include ? [i] : []);
+        // 在打开时固定范围，换批时使用新材料及按原题恢复后的勾选状态。
+        const body = activeSource();
+        const files = body.getAll('file');
+        const multiple = files.length + Number(body.has('text')) > 1;
+        const indices = matches ? [...matches] : draft.flatMap((note, i) => note.include ? [i] : []);
         const scopes = new Map();
         for (const i of indices) {
-            const note = saved[i];
+            const note = draft[i];
             const file = note.source_index;
             const names = multiple ? [(file + 1) + '. ' + (files[file]?.name ?? note.source)] : [];
             const path = names.concat(note.headings ?? []);

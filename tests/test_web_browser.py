@@ -315,6 +315,23 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#reviewFilter").is_hidden())
         self.assertEqual(page.locator(".preview-card").count(), 3)
 
+    def test_same_front_order_applies_even_when_every_note_has_a_match(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：题A？答：甲\n问：题B？答：甲\n问：题A？答：乙\n问：题B？答：乙")
+        page.locator("#generateBtn").click()
+        page.locator("#sameFrontOnly").check()
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["题A？", "题A？", "题B？", "题B？"])
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "3")
+        self.assertEqual(page.locator("#noteBack").input_value(), "乙")
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "2")
+        page.locator("#matchesOnly").uncheck()
+        page.locator("#previousNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "1")
+
     def test_choose_one_section_within_the_filter_without_mixing_same_named_files(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})
@@ -838,6 +855,55 @@ class BrowserTests(unittest.TestCase):
         page.locator("#editor").wait_for()
         self.assertIn("跳过 2 条", page.locator("#draftStatus").inner_text())
         self.assertEqual(page.locator("#noteBack").input_value(), "修订甲")
+
+    def test_matched_batch_uses_new_chapters_and_respects_restored_exclusions(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        text = "第一章 甲\n问：甲题？答：甲\n第二章 乙\n问：乙题？答：乙\n问：尾题？答：尾"
+        page.locator("#sourceText").fill(text)
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("改过的甲")
+        page.locator("#nextNote").click()
+        page.locator("#includeNote").uncheck()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#pasteSummary").click()
+        updated = "问：新增题？答：新\n" + text.replace("第二章 乙", "第三章 丙")
+        page.locator("#sourceText").fill(updated)
+        page.locator("#matchEdits").click()
+        page.locator("#editor").wait_for()
+        scope = page.locator("#materialScope")
+        self.assertTrue(scope.is_visible())
+        self.assertEqual(page.locator("#noteIndex").input_value(), "2")
+        self.assertIn("第三章 丙（1 条）", scope.locator("option").all_text_contents())
+        scope.select_option(label="第三章 丙（1 条）")
+        self.assertEqual(page.locator("#noteIndex").input_value(), "4")
+        page.locator("#excludeMatches").click()
+        scope.select_option(label="第一章 甲（1 条）")
+        self.assertEqual(page.locator("#noteBack").input_value(), "改过的甲")
+        page.locator("#draftTools summary").click()
+        with page.expect_download() as draft:
+            page.locator("#exportDraft").click()
+        saved = self.root / "new-batch.json"
+        draft.value.save_as(str(saved))
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        with page.expect_download() as event:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "updated-chapters.json"
+        event.value.save_as(str(path))
+        self.assertEqual([n["back"] for n in json.loads(path.read_text("utf-8"))], ["新", "改过的甲"])
+        page.reload()
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(updated)
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#draftTools summary").click()
+        page.locator("#draftFile").set_input_files(saved)
+        page.locator("#draftStatus").filter(has_text="已恢复 3 条").wait_for()
+        self.assertIn("导出 2 条笔记", page.locator("#editorCount").inner_text())
 
     def test_no_matching_original_keeps_the_previous_edits_available(self):
         page = self.page
