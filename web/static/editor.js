@@ -452,10 +452,14 @@ function createNoteEditor(showResult) {
     const maxDraftBytes = 8 * 1024 * 1024;
     function draftData(items) {
         const initial = originals();
-        const entries = Object.keys(changes(items)).map(key => {
-            const {front, back, include} = items[key];
-            const {headings, source_index, ...original} = initial[key];
-            return {index: Number(key), original, front, back, include};
+        const before = baseline();
+        const entries = [];
+        items.forEach((note, index) => {
+            // 还原到原题或重新勾选，也可能是在撤销本轮打开前已应用的修改。
+            if (sameNote(note, initial[index]) && sameNote(note, before[index])) return;
+            const {front, back, include} = note;
+            const {headings, source_index, ...original} = initial[index];
+            entries.push({index, original, front, back, include});
         });
         return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
     }
