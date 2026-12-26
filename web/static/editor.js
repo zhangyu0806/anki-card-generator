@@ -18,7 +18,7 @@ function createNoteEditor(showResult) {
     const review = createCardReview(send);
     const tryNote = byId('tryNote');
     let source, modified, notes, batchKey, saved, draft, index, group;
-    let order, previousIndex, nextIndex;
+    let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
     let edited = false;
@@ -39,7 +39,7 @@ function createNoteEditor(showResult) {
     function reset() {
         cancelRead();
         source = modified = candidate = batchKey = null;
-        notes = saved = draft = group = order = null;
+        notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
         edited = false;
         front.value = back.value = '';
@@ -203,31 +203,41 @@ function createNoteEditor(showResult) {
     }
 
     // 只缩小当前筛选范围。使用材料序号区分同名文件，章节名不参与笔记匹配。
-    function prepareScopes(matches) {
+    function prepareScopes() {
+        const matches = previewMatches;
+        setGroup(matches);
         scope.replaceChildren();
         scope.hidden = true;
         scope.onchange = null;
-        // 在打开时固定范围，换批时使用新材料及按原题恢复后的勾选状态。
+        // 打开或成功读取草稿时固定范围，核对中重新勾选不会改变上下条的位置。
         const body = activeSource();
         const files = body.getAll('file');
         const multiple = files.length + Number(body.has('text')) > 1;
-        const indices = matches ? [...matches] : draft.flatMap((note, i) => note.include ? [i] : []);
+        const initial = originals();
         const scopes = new Map();
-        for (const i of indices) {
+        function add(key, label, i) {
+            if (!scopes.has(key)) scopes.set(key, {label, items: new Set()});
+            scopes.get(key).items.add(i);
+        }
+        let included = 0;
+        for (const i of matches ?? draft.keys()) {
             const note = draft[i];
+            if (note.front !== initial[i].front || note.back !== initial[i].back) add('edited', '已修改内容', i);
+            if (note.include) included++;
+            else add('excluded', '已排除', i);
             const file = note.source_index;
             const names = multiple ? [(file + 1) + '. ' + (files[file]?.name ?? note.source)] : [];
             const path = names.concat(note.headings ?? []);
             for (let depth = 1; depth <= path.length; depth++) {
                 const parts = path.slice(0, depth);
-                const key = JSON.stringify(parts);
-                if (!scopes.has(key)) scopes.set(key, {label: parts.join(' · '), items: new Set()});
-                scopes.get(key).items.add(i);
+                const prefix = note.include ? 'included:' : 'excluded:';
+                add(prefix + JSON.stringify(parts), (note.include ? '' : '已排除 · ') + parts.join(' · '), i);
             }
         }
-        scope.add(new Option(matches ? '全部筛选结果' : '按材料或章节核对', ''));
+        scope.add(new Option(matches ? '全部筛选结果' : '按材料、章节或编辑状态核对', ''));
         for (const [key, {label, items}] of scopes) {
-            if (items.size < indices.length) scope.add(new Option(label + '（' + items.size + ' 条）', key));
+            if (key.startsWith('included:') && items.size === included) continue;
+            scope.add(new Option(label + '（' + items.size + ' 条）', key));
         }
         scope.hidden = scope.options.length < 2;
         scope.onchange = () => {
@@ -238,8 +248,8 @@ function createNoteEditor(showResult) {
 
     function showDraft(position, matches, message = '') {
         previousSelection.clear();
-        setGroup(matches);
-        prepareScopes(matches);
+        previewMatches = matches;
+        prepareScopes();
         byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
         status.textContent = message;
         byId('draftTools').open = false;
@@ -453,6 +463,7 @@ function createNoteEditor(showResult) {
             const merged = mergeDraft(JSON.parse(await file.text()), originals(), draft, byId('matchDraft').checked);
             previousSelection.clear();
             draft = merged.next;
+            prepareScopes();
             display(merged.first);
             status.textContent = merged.message;
         } catch (err) {

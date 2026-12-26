@@ -11,7 +11,7 @@ function createQuestionPreview(openAt, studyAt) {
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
-    let data, matches, page = 0;
+    let data, matches, filtered, page = 0;
     let repeated = [];
 
     function matchedIndices() {
@@ -49,9 +49,8 @@ function createQuestionPreview(openAt, studyAt) {
             edit.className = 'editor-button';
             edit.textContent = '查看与编辑';
             edit.setAttribute('aria-label', `查看与编辑第 ${card.index + 1} 条笔记`);
-            // 所有题面都重复时，预览条数没变，顺序仍可能按题面重排。
-            edit.onclick = () => openAt(card.index,
-                sameFront.checked || matches.length < data.preview.length ? matchedIndices() : null);
+            // 即使全部可见题面都命中，筛选顺序也可能跳过已排除项或按相同题面重排。
+            edit.onclick = () => openAt(card.index, filtered ? matchedIndices() : null);
             const actions = document.createElement('div');
             actions.className = 'preview-actions';
             if (data.files.apkg) {
@@ -88,8 +87,8 @@ function createQuestionPreview(openAt, studyAt) {
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
-        byId('filterActions').hidden = !term && !type.value && !sameFront.checked
-            && !revisions.checked && !warnings.checked;
+        filtered = Boolean(term || type.value || sameFront.checked || revisions.checked || warnings.checked);
+        byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
         render();

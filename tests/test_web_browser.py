@@ -489,6 +489,56 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual([(r["front"], r["back"]) for r in records], [("城市乙？", "已修改"), ("城市丙？", "东京")])
         self.assertEqual(records[0]["tags"], ["第一章 词汇", "第一节 城市"])
 
+    def test_all_visible_filter_skips_exclusions_and_editor_can_restore_one_section(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 580})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(
+            "第一章 甲\n问：练习一？答：甲\n第二章 乙\n问：练习二？答：乙\n问：练习三？答：丙\n"
+            "第三章 丁\n问：练习四？答：丁\n问：练习五？答：戊"
+        )
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        scope = page.locator("#materialScope")
+        scope.select_option(label="第二章 乙（2 条）")
+        page.locator("#noteBack").fill("校订过的乙")
+        page.locator("#excludeMatches").click()
+        scope.select_option(label="第三章 丁（2 条）")
+        page.locator("#nextNote").click()
+        page.locator("#includeNote").uncheck()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#questionType").select_option("qa")
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "4")
+        self.assertTrue(page.locator("#nextNote").is_disabled())
+        self.assertNotIn("已排除", scope.text_content())
+        page.locator("#cancelEdit").click()
+
+        page.locator("#openEditor").click()
+        scope.select_option(label="已修改内容（1 条）")
+        self.assertEqual(page.locator("#noteBack").input_value(), "校订过的乙")
+        self.assertFalse(page.locator("#includeNote").is_checked())
+        scope.select_option(label="已排除（3 条）")
+        page.locator("#includeNote").check()
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "3")
+        scope.select_option(label="已排除 · 第二章 乙（2 条）")
+        page.locator("#includeMatches").click()
+        self.assertIn("导出 4 条笔记", page.locator("#editorCount").inner_text())
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertNotIn("校订过的乙", page.locator("#preview").inner_text())
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "restored-chapter.json"
+        download.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([r["back"] for r in records], ["甲", "校订过的乙", "丙", "丁"])
+
     def test_chapter_inclusion_and_exclusion_accumulate_until_apply(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 600})
@@ -879,6 +929,10 @@ class BrowserTests(unittest.TestCase):
         open_editor(source)
         page.locator("#draftFile").set_input_files(draft)
         page.locator("#draftStatus").filter(has_text="已恢复 2 条").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "本地修订")
+        page.locator("#materialScope").select_option(label="已排除（1 条）")
+        self.assertEqual(page.locator("#noteIndex").input_value(), "2")
+        page.locator("#materialScope").select_option(label="已修改内容（1 条）")
         self.assertEqual(page.locator("#noteBack").input_value(), "本地修订")
         page.locator("#saveNotes").click()
         page.locator("#editor").wait_for(state="hidden")
