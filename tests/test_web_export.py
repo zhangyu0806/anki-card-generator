@@ -545,6 +545,7 @@ class WebExportTests(unittest.TestCase):
         result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
         [row] = result["stats"]["files"]
         self.assertEqual(row["issue_count"], 3)
+        self.assertEqual(result["stats"]["paste_issue_lines"], [2, 3, 4])
         for line, warning in enumerate(row["issues"], 2):
             self.assertIn(f"第 {line} 行", warning)
         self.assertNotIn("保密", str(result))
@@ -563,6 +564,7 @@ class WebExportTests(unittest.TestCase):
             result = self.upload(all_issues="1", text="问：秘密问题？", format="flashcards").get_json()
         pdf, pasted = result["stats"]["files"]
         self.assertEqual((pdf["issue_count"], len(pdf["issues"]), pasted["issue_count"]), (7, 5, 1))
+        self.assertEqual(result["stats"]["paste_issue_lines"], [1])
         report = result["issue_report"]
         self.assertIn("1. 示例.PDF", report)
         self.assertIn("第 1 页第 8 行", report)
@@ -575,6 +577,7 @@ class WebExportTests(unittest.TestCase):
     def test_all_invalid_markers_give_an_actionable_error_and_no_export(self):
         response = self.client.post("/upload", data={"text": "\n{{c501::保密}}"})
         self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.get_json()["paste_issue_lines"], [2])
         message = response.get_json()["error"]
         self.assertIn("第 2 行", message)
         self.assertIn("500", message)

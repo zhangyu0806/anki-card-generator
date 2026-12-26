@@ -144,6 +144,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
+        if path is None and source_issues:
+            # 只提供粘贴区可定位的行号。同一行拆出的多道题可能分别报错。
+            stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in source_issues[:5]))
         for card, occurrences in generated:
             row["duplicate_notes"] += occurrences - 1
             if card.note_key in seen:

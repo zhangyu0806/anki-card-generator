@@ -1,3 +1,46 @@
+// setSelectionRange 不保证滚到选区。用同宽文本框测量前文软换行后的高度，
+// 不改动原文，也不清除原输入框的撤销记录。
+function scrollToPasteLine(field, start) {
+    if (field.scrollHeight <= field.clientHeight) return;
+    const measure = field.cloneNode(false);
+    measure.removeAttribute('id');
+    measure.style.cssText = 'position:absolute;visibility:hidden;height:0;min-height:0;overflow-y:scroll';
+    measure.style.width = field.offsetWidth + 'px';
+    measure.value = field.value.slice(0, start) + ' ';
+    field.after(measure);
+    const top = measure.scrollHeight - field.clientHeight / 2;
+    measure.remove();
+    field.scrollTop = top;
+}
+
+// 提示区只展示位置。用户主动查看时才打开原文，选中问题所在的物理行。
+function offerPasteLocations(container, lines, area, field) {
+    if (!lines?.length) return;
+    const nav = document.createElement('div');
+    nav.className = 'paste-locations';
+    nav.append('查看粘贴原文');
+    for (const line of lines) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'editor-button';
+        button.textContent = '第 ' + line + ' 行';
+        button.setAttribute('aria-label', '查看粘贴原文' + button.textContent);
+        button.onclick = () => {
+            const rows = field.value.split('\n');
+            if (line < 1 || line > rows.length) return;
+            let start = 0;
+            for (let i = 0; i < line - 1; i++) start += rows[i].length + 1;
+            area.open = true;
+            field.setSelectionRange(start, start + rows[line - 1].length);
+            field.focus({preventScroll: true});
+            scrollToPasteLine(field, start);
+            field.scrollIntoView({block: 'center'});
+        };
+        nav.appendChild(button);
+    }
+    container.appendChild(nav);
+}
+
 // Chromium 在文本框逐行插入数千行时可能长时间卡住。仅接管可取消的大段纯文本输入。
 function attachBatchPaste(field, undo) {
     field.addEventListener('input', () => {

@@ -157,7 +157,8 @@ def upload(editing):
             messages.append(f"{row['name']} · {' '.join(reasons)}")
         if len(stats['files']) > 5:
             messages.append('仅列出前 5 份材料。')
-        return jsonify(error='\n'.join(messages), issue_report=report), 422
+        return jsonify(error='\n'.join(messages), issue_report=report,
+                       paste_issue_lines=stats.get('paste_issue_lines', [])), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:

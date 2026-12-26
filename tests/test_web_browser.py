@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import threading
 import unittest
 from contextlib import ExitStack
@@ -767,6 +768,49 @@ class BrowserTests(unittest.TestCase):
         page.locator("#result").wait_for()
         self.assertEqual(page.locator("#statNotes").inner_text(), "1")
         self.assertIn("499", page.locator("#batchSummary").inner_text())
+
+    def test_paste_issue_locations_select_the_original_line_and_expire_after_changes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        bad = "{{c0::隐藏答案}}"
+        field.fill("\n" + bad)
+        page.locator("#generateBtn").click()
+        page.locator("#error").get_by_role("button", name="查看粘贴原文第 2 行").click()
+        selection = "t => t.value.slice(t.selectionStart, t.selectionEnd)"
+        self.assertEqual(field.evaluate(selection), bad)
+        self.assertTrue(field.evaluate("t => document.activeElement === t"))
+
+        # 额外的文件也有问题行，不应给它生成粘贴区的定位按钮。
+        page.locator("#fileInput").set_input_files({
+            "name": "附加.txt", "mimeType": "text/plain", "buffer": bad.encode()})
+        text = "问：🌍所在的星系？答：银河系\n" * 55 + bad + "\n问：末题？答：末答"
+        field.fill(text)
+        field.evaluate("t => t.scrollTop = 0")
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("已修改")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#issuesSummary").click()
+        issues = page.locator("#issuesDetails")
+        self.assertNotIn("隐藏答案", issues.inner_text())
+        self.assertFalse(page.locator("#pasteArea").evaluate("e => e.open"))
+        jump = issues.get_by_role("button", name="查看粘贴原文第 56 行")
+        self.assertEqual(issues.get_by_role("button", name=re.compile("查看粘贴原文")).count(), 1)
+        jump.click()
+        self.assertEqual(field.evaluate(selection), bad)
+        self.assertLess(field.evaluate("t => t.scrollHeight - t.clientHeight - t.scrollTop"), 70)
+        self.assertEqual(field.input_value(), text)
+        page.keyboard.insert_text("{{c1::已更正}}")
+        self.assertTrue(jump.is_hidden())
+        self.assertTrue(page.locator("#materialChange").is_visible())
+        page.locator("#restoreMaterials").click()
+        self.assertTrue(jump.is_visible())
+        self.assertEqual(field.input_value(), text)
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
     def test_issue_download_includes_skipped_rows_with_or_without_valid_notes(self):
         page = self.page

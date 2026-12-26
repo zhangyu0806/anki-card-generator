@@ -151,6 +151,13 @@
         }
         #inputIssues summary { font-weight: 600; cursor: pointer; }
         .issue-download { display: block; margin-top: 10px; }
+        .paste-locations:not([hidden]) {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-top: 10px;
+        }
         
         .file-name {
             font-weight: 500;
@@ -1104,6 +1111,8 @@
             document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
                 || (!selectedFiles.length && !pastedText());
             document.getElementById('materialChange').hidden = !changed;
+            const locations = document.querySelector('#issuesDetails .paste-locations');
+            if (locations) locations.hidden = changed;
             if (lastTitle) {
                 let title = lastTitle;
                 if (changed) title = '上次的结果（使用更改前的材料）';
@@ -1184,6 +1193,7 @@
                 if (!response.ok || !data?.success) {
                     const failure = new Error(data?.error || '生成失败，请检查材料后重试。');
                     failure.report = data?.issue_report;
+                    failure.lines = data?.paste_issue_lines;
                     throw failure;
                 }
                 if (matching) {
@@ -1204,7 +1214,7 @@
                     lastTitle = '上次生成的结果（本次未更新）';
                     updateAction();
                 }
-                showError(err.message, err.report);
+                showError(err.message, err.report, err.lines);
             } finally {
                 if (pendingUpload === controller) {
                     pendingUpload = null;
@@ -1272,6 +1282,7 @@
                     issues.appendChild(more);
                 }
             }
+            offerPasteLocations(issues, data.stats.paste_issue_lines, pasteArea, sourceText);
             offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             document.getElementById('batchStats').hidden = batch.length < 2 && !duplicates
@@ -1313,8 +1324,9 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
-        function showError(message, report) {
+        function showError(message, report, lines) {
             error.textContent = message;
+            offerPasteLocations(error, lines, pasteArea, sourceText);
             offerIssueReport(error, report);
             error.classList.add('show');
         }
