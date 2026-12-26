@@ -6,6 +6,7 @@ from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
 from core.cloze import reveal_cloze
 from core.note_editor import NoteEditError, apply_edits, review_side
+from core.pasted_table import parse_pasted_table
 from web.app import preview_note
 
 
@@ -113,6 +114,25 @@ class ClozeBoundaryTests(unittest.TestCase):
         cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)
         self.assertFalse(cards)
         self.assertEqual(stats["files"][0]["issue_count"], 1)
+
+    def test_questions_before_tab_rows_retain_old_raw_text_identities(self):
+        text = ('问：首都？答：北京\n太阳\tSun\n问：月亮？\t"Moon"\n城市\t{{c1::Paris}}\n'
+                '法国首都？\t答：巴黎\n问：跨行？\t"第一行\n第二行"\n问：尾题？答：尾答')
+        notes, stats = generate_batch([], ["qa", "cloze"], text=text)
+        self.assertEqual(stats["files"][0]["issue_count"], 0)
+        self.assertEqual([c.front for c in notes],
+                         ["首都？", "太阳", "月亮？", "城市\n{{c1::Paris}}", "法国首都？", "跨行？", "尾题？"])
+        self.assertEqual(notes[2].original_sides, ("月亮？", '"Moon"'))
+        self.assertEqual(notes[3].original_sides, ("城市\t{{c1::Paris}}", "城市\tParis"))
+        self.assertEqual(notes[4].back, "巴黎")
+        self.assertEqual(notes[5].original_sides, ("跨行？", '"第一行'))
+        self.assertEqual(notes[5].back, "第一行\n第二行")
+
+    def test_question_first_detection_preserves_prose_and_indentation(self):
+        for row in ["光合作用是植物制造有机物的过程。\n太阳\tSun", "第一章 地理\t12",
+                    "目录\t1", "\t缩进行", "词汇\t答案\t注解", "太阳,Sun", "第二题？\n\t答：乙"]:
+            with self.subTest(row=row):
+                self.assertIsNone(parse_pasted_table("问：首都？答：北京\n" + row))
 
     def test_answer_labels_inside_a_prompt_or_blank_are_not_dividers(self):
         question = "请回答：{{c1::A 答：甲::提示 答：乙}}是代号？"

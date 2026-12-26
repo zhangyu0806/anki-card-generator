@@ -1057,7 +1057,8 @@ class BrowserTests(unittest.TestCase):
             mark(selection)
             self.assertEqual(field.input_value(), csv)
             self.assertIn("单元格", tools.inner_text())
-        for header, sep in [("", "\t"), ("Front\tBack\n", "\t"), ('"题面","答案"\n', ",")]:
+        for header, sep in [("", "\t"), ("Front\tBack\n", "\t"), ("问：导入？答：可以\n", "\t"),
+                            ('"题面","答案"\n', ",")]:
             with self.subTest(header=header):
                 text = header + front + sep + "Extra\nBerlin" + sep + "Details"
                 field.fill(text)

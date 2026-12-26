@@ -7,6 +7,7 @@ from io import StringIO
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
+from .pdf_parser import CHAPTER
 from .qa import ANSWER, QUESTION, blank_sides, is_exercise, numbered_rows, split_qa
 
 
@@ -155,14 +156,32 @@ def _aligned_questions(rows, start, notes, issues):
         issues.append({"line": start + line - 1, "message": message})
 
     generator = AnkiCardGenerator()
+    exercises_only = True
     for entry, previous, number in numbered_rows(rows, report, with_previous=True):
         if not is_exercise(entry):
+            exercises_only = False
             report(number, "请保留两列，左列为题面，右列为答案。")
             continue
         point = {"text": entry, "previous_text": previous, "section": "未知章节"}
         for note in generator.generate_from_keypoints([point]):
             note.source = ""
             notes.append(note)
+    return exercises_only
+
+
+def _after_question(front, back, raw):
+    """旧版问答开头的文本按物理行解析，原标识可能含制表符、引号或只含首行答案。"""
+    label = ANSWER.match(back)
+    if label and front.endswith(("?", "？")):
+        back = back[label.end():].strip()
+    note = _note(front, back)
+    if is_exercise(raw) or label:
+        old = []
+        _aligned_questions([raw], 1, old, [])
+        if len(old) == 1 and old[0].card_type == note.card_type:
+            if note.card_type != "cloze" or cloze_numbers(old[0].front) == cloze_numbers(note.front):
+                note.original_sides = old[0].original_sides or old[0].note_key
+    return note
 
 
 def parse_pasted_table(text, *, delimiter=None):
@@ -171,14 +190,19 @@ def parse_pasted_table(text, *, delimiter=None):
     first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
     detect = delimiter is None
     quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
+    # 先有明确问答、后接两列时才尝试混排。正文、章节和缩进仍走原文解析。
+    question_first = detect and "\t" in text and "\t" not in first and bool(QUESTION.match(first.strip()))
     if detect:
-        delimiter = "\t" if quoted or "\t" in first else ","
+        delimiter = "\t" if quoted or question_first or "\t" in first else ","
     columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
     header = columns in HEADERS
-    if detect and not header and not quoted and (delimiter == "," or "\t" not in first.strip()):
+    if detect and not (header or quoted or question_first or "\t" in first.strip()):
         return None
+    if question_first:
+        physical = list(StringIO(text, newline=None))
+        first_pair = True
     aligned = detect and not header and delimiter == "\t"
-    was_text = aligned and bool(QUESTION.match(first.strip()))
+    was_text = aligned and not question_first and bool(QUESTION.match(first.strip()))
     literal = columns in {("term", "definition"), ("术语", "定义")}
 
     reader = csv.reader(StringIO(text, newline=None), delimiter=delimiter, strict=True)
@@ -196,7 +220,9 @@ def parse_pasted_table(text, *, delimiter=None):
                     legacy_text = True
                 continue
             if pending:
-                _aligned_questions(pending, line - len(pending), notes, issues)
+                exercises_only = _aligned_questions(pending, line - len(pending), notes, issues)
+                if question_first and not exercises_only:
+                    return None
                 pending.clear()
             if row is None:
                 break
@@ -205,10 +231,25 @@ def parse_pasted_table(text, *, delimiter=None):
             if header:
                 header = False
                 continue
+            if question_first:
+                raw = physical[line - 1].strip()
+                if (len(row) != 2 or not row[0].strip() or CHAPTER.match(raw)
+                        or re.fullmatch(r"目\s*录|(?:Table of )?Contents", row[0].strip(), re.I)):
+                    return None
+                if first_pair:
+                    if not notes or issues or not (row[1].strip() or CLOZE_START.search(row[0])):
+                        return None
+                    first_pair = False
+                    if tuple(s.strip().lower() for s in row) in HEADERS:
+                        continue
             try:
                 if len(row) != 2:
                     raise ValueError("请保留两列，左列为题面，右列为答案。")
-                note = _note(*(value.strip() for value in row), was_text=was_text, literal=literal)
+                front, back = (value.strip() for value in row)
+                if question_first:
+                    note = _after_question(front, back, raw)
+                else:
+                    note = _note(front, back, was_text=was_text, literal=literal)
                 if was_text and note.card_type == "qa" and "\n" in row[1] and QUESTION.match(row[0]):
                     multiline[line] = note
                 notes.append(note)

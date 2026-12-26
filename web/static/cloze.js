@@ -4,7 +4,8 @@ function pasteClozeScope(text, start, end, headers) {
     const first = text.slice(offset).split('\n').find(row => row.trim()) || '';
     const header = first.split(',').map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(',');
     const csv = !first.includes('\t') && headers.has(header);
-    const tsv = first.trim().includes('\t') || (first.startsWith('"') && text.includes('\t'));
+    const questionFirst = /^(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(first.trim()) && !first.includes('\t');
+    const tsv = first.trim().includes('\t') || ((first.startsWith('"') || questionFirst) && text.includes('\t'));
     if (!csv && !tsv) {
         offset = start;
         while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;

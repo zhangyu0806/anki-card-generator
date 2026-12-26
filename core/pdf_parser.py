@@ -16,6 +16,8 @@ from .choices import choice_block
 from .qa import (ANSWER, DEFINITION, QUESTION, is_exercise, is_judgment, named_formula,
                  numbered_entries, study_relation)
 
+CHAPTER = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
+
 
 class PageRangeError(ValueError):
     """页码表达式无效或超出当前材料。"""
@@ -137,7 +139,6 @@ class PDFParser:
         self._headings = [("未知章节", "")]
         self._legacy_chapters = {}
         
-        chapter_pattern = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
         section_pattern = re.compile(r'^(?:\d+\.\d+\s+|[一二三四五六七八九十百零]+、|第[一二三四五六七八九十百零\d]+节)')
         
         current_chapter = None
@@ -161,7 +162,7 @@ class PDFParser:
                 if not line or CLOZE_START.search(line) or BLANK.search(line) or line.endswith(("。", "！", "？")):
                     continue
                 
-                chapter = chapter_pattern.match(line)
+                chapter = CHAPTER.match(line)
                 if chapter:
                     legacy_chapter = line
                     if first_chapter:

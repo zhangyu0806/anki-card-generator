@@ -578,6 +578,21 @@ class WebExportTests(unittest.TestCase):
             ("Word?", "first line\nnext line"), ("first", "1"), ("Second?", "yes"), ("下题？", "乙"),
             ("跨行\n问题\n［…］和［…］", "跨行\n问题\n甲和丙")])
 
+    def test_question_first_and_then_two_columns_in_paste_and_text_files(self):
+        text = ('Q: sky?\nA: blue\n\n题面\t答案\n太阳\tSun\n水的化学式____\tH2O\n'
+                '"甲{{c1::一}}\n乙{{c2::二}}"\t补充\n太阳\tSun\n问：收尾？答：秘密')
+        for source in [{"text": text}, {"file": (io.BytesIO(text.encode()), "中英.txt")}]:
+            result = self.client.post("/upload", data={**source, "format": "all", "bidirectional": "true"}).get_json()
+            [row] = result["stats"]["files"]
+            self.assertEqual((row["notes_generated"], row["duplicate_notes"], row["issue_count"]), (5, 1, 0))
+            self.assertEqual(result["stats"]["cards_generated"], 9)
+            self.assertNotIn("H2O", str(result))
+            self.assertNotIn("补充", str(result))
+            records = json.loads(self.download(result, "flashcards"))
+            self.assertEqual([(r["front"], r["back"]) for r in records], [
+                ("sky?", "blue"), ("太阳", "Sun"), ("水的化学式［…］", "水的化学式H2O"),
+                ("甲［…］\n乙［…］", "甲一\n乙二\n补充"), ("收尾？", "秘密")])
+
     def test_explicit_table_imports_stay_two_column_even_with_question_labels(self):
         text = "Q: Word?\tone\nQ: Second?\nA: yes\nlast\ttwo"
         for data in [{"file": (io.BytesIO(text.encode()), "题库.tsv")}, {"text": "题面\t答案\n" + text}]:
