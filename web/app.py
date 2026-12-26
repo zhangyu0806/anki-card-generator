@@ -38,13 +38,15 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def preview_note(card, bidirectional):
+def preview_note(card, bidirectional, index, full):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
     front = mask_cloze(card.front) if cloze else card.front
     return {
-        'front': front[:100],
+        'index': index,
+        'source': card.display_source,
+        'front': front if full else front[:100],
         'type': card.card_type,
         'bidirectional': reverse,
         'card_count': len(cloze_numbers(card.front)) if cloze else (2 if reverse else 1),
@@ -116,9 +118,12 @@ def upload(editing):
         response.cache_control.no_store = True
         return response
 
+    indices = range(len(cards))
     if 'edits' in request.form:
         try:
-            cards = apply_edits(cards, json.loads(request.form['edits']))
+            edits = json.loads(request.form['edits'])
+            cards = apply_edits(cards, edits)
+            indices = [i for i in indices if edits.get(str(i), True) is not None]
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
@@ -144,6 +149,8 @@ def upload(editing):
         anki_stats=anki_stats,
     )
     files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
+    full = request.form.get('full_preview') == '1'
+    preview_cards = cards if full else cards[:5]
     return jsonify(
         success=True,
         modified=anki_stats.get('modified'),
@@ -151,7 +158,8 @@ def upload(editing):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[preview_note(card, bidirectional) for card in cards[:5]],
+        preview=[preview_note(card, bidirectional, index, full)
+                 for index, card in zip(indices, preview_cards)],
     )
 
 

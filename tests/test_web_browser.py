@@ -1,0 +1,81 @@
+"""用本机已有的 Playwright Chromium 做可选的离线界面回归。"""
+
+import json
+import os
+import threading
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from werkzeug.serving import make_server
+
+from web.app import app
+
+
+@unittest.skipUnless(os.environ.get("ANKI_BROWSER_TESTS") == "1", "设置 ANKI_BROWSER_TESTS=1 启用浏览器测试")
+class BrowserTests(unittest.TestCase):
+    def setUp(self):
+        from playwright.sync_api import sync_playwright
+
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        config = patch.dict(app.config, TESTING=True, UPLOAD_FOLDER=self.root / "uploads",
+                            OUTPUT_FOLDER=self.root / "output")
+        config.start()
+        self.addCleanup(config.stop)
+        server = make_server("127.0.0.1", 0, app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}/"
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(headless=True)
+        self.addCleanup(browser.close)
+        self.page = browser.new_page(viewport={"width": 390, "height": 844})
+        self.page.set_default_timeout(6000)
+        self.page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
+        self.page.goto(base)
+
+    def test_search_exclude_then_edit_another_note_and_download(self):
+        page = self.page
+        lines = [f"问：第{i}题？答：第{i}个答案" for i in range(1, 8)]
+        lines.append("双空{{c1::隐藏甲}}与{{c3::隐藏乙}}")
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("\n".join(lines))
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#nextPage").click()
+        self.assertEqual(page.locator(".preview-card").count(), 3)
+        self.assertNotIn("隐藏甲", page.locator("#preview").inner_text())
+        page.locator("#questionSearch").fill("隐藏甲")
+        self.assertEqual(page.locator(".preview-card").count(), 0)
+        page.locator("#questionSearch").clear()
+
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        page.locator("#editor").wait_for()
+        page.locator("#includeNote").uncheck()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statNotes").inner_text(), "7")
+        page.locator("#questionType").select_option("cloze")
+        page.get_by_label("查看与编辑第 8 条笔记").click()
+        page.locator("#editor").wait_for()
+        self.assertEqual(page.locator("#noteFront").input_value(), lines[-1])
+        page.locator("#noteFront").fill("双空{{c1::修改甲}}与{{c3::修改乙}}")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator(".preview-card").count(), 1)
+        self.assertNotIn("修改甲", page.locator("#preview").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "edited.json"
+        download.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(records[0]["front"], "第2题？")
+        self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")

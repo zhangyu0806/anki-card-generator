@@ -52,7 +52,8 @@ function createNoteEditor(showResult) {
         refreshCount();
     }
 
-    open.onclick = async () => {
+    async function openAt(position) {
+        if (open.disabled) return;
         const current = source;
         open.disabled = true;
         open.textContent = '正在读取笔记…';
@@ -65,7 +66,7 @@ function createNoteEditor(showResult) {
             }
             draft = saved.map(note => ({...note}));
             error.textContent = '';
-            display(index);
+            display(position);
             dialog.showModal();
         } catch (err) {
             if (current === source) showError(err.message);
@@ -73,7 +74,8 @@ function createNoteEditor(showResult) {
             open.disabled = false;
             open.textContent = '查看答案与编辑笔记';
         }
-    };
+    }
+    open.onclick = () => openAt(index);
 
     byId('previousNote').onclick = () => display(index - 1);
     byId('nextNote').onclick = () => display(index + 1);
@@ -111,7 +113,7 @@ function createNoteEditor(showResult) {
             modified = data.modified;
             saved = draft;
             dialog.close();
-            showResult(data);
+            showResult(data, true);
             byId('downloadButtons').scrollIntoView({block: 'center'});
         } catch (err) {
             error.textContent = err.message;
@@ -120,5 +122,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset};
+    return {reset, openAt};
 }

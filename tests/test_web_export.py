@@ -153,6 +153,18 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse((self.root / "output").exists())
 
+    def test_full_preview_keeps_original_positions_after_exclusions(self):
+        lines = [f"问：第{i}题？答：保密答案{i}" for i in range(7)]
+        lines.append("前缀" * 60 + "{{c1::末尾答案}}结束")
+        data = {"text": "\n".join(lines)}
+        limited = self.client.post("/upload", data=data).get_json()
+        self.assertEqual(len(limited["preview"]), 5)
+        data.update(full_preview="1", edits='{"0":null,"3":null}')
+        full = self.client.post("/upload", data=data).get_json()["preview"]
+        self.assertEqual([card["index"] for card in full], [1, 2, 4, 5, 6, 7])
+        self.assertTrue(full[-1]["front"].endswith("［…］结束"))
+        self.assertNotIn("答案", str(full))
+
     def test_numbered_clozes_are_single_notes_with_masked_previews(self):
         marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
         long_answer = "不可提前显示" * 25

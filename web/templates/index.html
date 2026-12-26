@@ -371,8 +371,16 @@
         .preview-card-front {
             font-weight: 500;
             color: #333;
-            margin-bottom: 5px;
+            white-space: pre-wrap;
+            line-height: 1.55;
         }
+
+        .preview-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+        #questionSearch { flex: 1 1 180px; min-width: 0; }
+        .preview-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+        .preview-footer small { color: #596579; }
+        .preview-footer button { flex-shrink: 0; }
+        #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         
         .editor {
             margin: auto;
@@ -588,7 +596,24 @@
                     <div id="batchDetails"></div>
                 </details>
                 <div class="download-buttons" id="downloadButtons"></div>
-                <div class="preview" id="preview"></div>
+                <section class="preview" id="preview" aria-labelledby="previewTitle">
+                    <div class="preview-title" id="previewTitle" aria-live="polite">题面预览</div>
+                    <div class="preview-filters">
+                        <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
+                        <select id="questionType" class="option-input" aria-label="筛选题型">
+                            <option value="">全部题型</option>
+                            <option value="qa">问答</option>
+                            <option value="concept">概念</option>
+                            <option value="cloze">填空</option>
+                        </select>
+                    </div>
+                    <div class="preview-cards" id="previewCards"></div>
+                    <div id="previewPages" hidden>
+                        <button type="button" class="editor-button" id="prevPage">上一页</button>
+                        <span id="pageInfo"></span>
+                        <button type="button" class="editor-button" id="nextPage">下一页</button>
+                    </div>
+                </section>
                 <button type="button" id="openEditor" class="editor-button">查看答案与编辑笔记</button>
             </div>
         </div>
@@ -638,6 +663,7 @@
         </div>
     </dialog>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
+    <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -662,6 +688,7 @@
         let selectedFiles = [];
         let pendingUpload = null;
         const editor = createNoteEditor(showResult);
+        const preview = createQuestionPreview(editor.openAt);
 
         function clearResult() {
             pendingUpload?.abort();
@@ -809,6 +836,7 @@
             formData.append('deck_name', document.getElementById('deckName').value || '学习卡片');
             formData.append('card_types', cardTypes().join(','));
             formData.append('format', outputFormat.value);
+            formData.append('full_preview', '1');
             formData.append('card_limit', cardLimit.value);
             formData.append('bidirectional', String(bidirectional.checked && !bidirectional.disabled));
             
@@ -840,7 +868,7 @@
             }
         }
         
-        function showResult(data) {
+        function showResult(data, edited = false) {
             progress.classList.remove('show');
             
             // 更新统计
@@ -884,33 +912,7 @@
                 downloadButtons.appendChild(btn);
             }
             
-            // 显示预览
-            if (data.preview && data.preview.length > 0) {
-                const preview = document.getElementById('preview');
-                const title = document.createElement('div');
-                title.className = 'preview-title';
-                title.textContent = `题面预览（前 ${data.preview.length} 条笔记）`;
-                preview.replaceChildren(title);
-                const previewCards = document.createElement('div');
-                previewCards.className = 'preview-cards';
-                
-                data.preview.forEach(card => {
-                    const cardDiv = document.createElement('div');
-                    cardDiv.className = 'preview-card';
-                    const kind = { qa: '问答', concept: '概念', cloze: '填空' }[card.type];
-                    let label = card.bidirectional ? kind + ' · 双向' : kind;
-                    if (data.files.apkg) label += ` · ${card.card_count} 张卡`;
-                    for (const [name, text] of [['type', label], ['front', card.front]]) {
-                        const el = document.createElement(name === 'type' ? 'span' : 'div');
-                        el.className = 'preview-card-' + name;
-                        el.textContent = text;
-                        cardDiv.appendChild(el);
-                    }
-                    previewCards.appendChild(cardDiv);
-                });
-                
-                preview.appendChild(previewCards);
-            }
+            preview.update(data, edited);
             
             result.classList.add('show');
             generateBtn.disabled = false;
