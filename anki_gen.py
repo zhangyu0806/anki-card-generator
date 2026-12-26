@@ -15,6 +15,8 @@ Options:
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
+    --update-answers     修订新旧版中均唯一的同题问答
+    --all-issues         列出全部跳过位置和提示
     --help               显示帮助
 """
 
@@ -27,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
-from core.batch import BatchReadError, generate_batch, reuse_previous_ids
+from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
 
 
 def parse_args():
@@ -83,12 +85,18 @@ def parse_args():
         "--all-issues", action="store_true", help="列出每份材料全部跳过位置和提示，不省略行号或页码"
     )
     parser.add_argument(
+        "--update-answers", action="store_true",
+        help="配合 --previous-file，复用新旧材料中题面完全相同、各只有一个答案的问答笔记标识"
+    )
+    parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
         help="按原顺序对照旧版 PDF、TXT、CSV 或 TSV，复用相同笔记的 Anki 标识，可多次指定"
     )
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit 不能为负数")
+    if args.update_answers and not args.previous_file:
+        parser.error("--update-answers 需要 --previous-file 指定旧版材料")
     if args.previous_file and args.format not in ("apkg", "all"):
         parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
     return args
@@ -109,6 +117,9 @@ def main():
     if not set(card_types) <= {"qa", "cloze", "concept"}:
         print("❌ --types 请选择 qa、cloze、concept 或 all")
         return 1
+    if args.update_answers and "qa" not in card_types:
+        print("❌ --update-answers 需要选择问答卡")
+        return 1
     deck_name = args.deck_name or (paths[0].stem if len(paths) == 1 else "学习卡片")
     
     print("="*60)
@@ -123,12 +134,15 @@ def main():
     
     print("\n📖 [1/2] 解析材料并生成笔记...")
     try:
-        cards, stats = generate_batch([(str(path), path.name) for path in paths],
-                                      card_types, limit=args.limit, full_issues=args.all_issues)
+        updates = AnswerUpdates() if args.update_answers else None
+        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types, limit=args.limit,
+                                      full_issues=args.all_issues, answer_updates=updates)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
-            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional)
+            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates)
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
+            if updates is not None:
+                print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
     except BatchReadError as error:
         print(f"❌ {error}")
         return 1
@@ -159,6 +173,8 @@ def main():
 
     print(f"\n📦 [2/2] 导出卡片 ({args.format})...")
     anki_stats = {}
+    if updates is not None:
+        updates.wait_for_newer_timestamp()
     output_paths = export_cards(
         cards,
         deck_name=deck_name,

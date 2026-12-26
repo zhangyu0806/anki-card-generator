@@ -4,6 +4,7 @@ function createQuestionPreview(openAt) {
     const search = byId('questionSearch');
     const type = byId('questionType');
     const sameFront = byId('sameFrontOnly');
+    const revisions = byId('revisionOnly');
     const batchEdit = byId('batchEdit');
     const list = byId('previewCards');
     const previous = byId('prevPage');
@@ -25,6 +26,8 @@ function createQuestionPreview(openAt) {
             badge.className = 'preview-card-type';
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
+            if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
+            if (card.answer_status === 'ambiguous') badge.textContent += ' · 同题多答未合并';
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
             if (card.repeated) {
                 badge.classList.add('repeated');
@@ -56,8 +59,9 @@ function createQuestionPreview(openAt) {
         const term = search.value.trim().toLowerCase();
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
+            && (!revisions.checked || card.answer_status)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
-        byId('filterActions').hidden = !term && !type.value && !sameFront.checked;
+        byId('filterActions').hidden = !term && !type.value && !sameFront.checked && !revisions.checked;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
         render();
@@ -76,6 +80,9 @@ function createQuestionPreview(openAt) {
         byId('reviewFilter').hidden = !repeated.length;
         byId('reviewCount').textContent = `只看相同题面（${repeated.length} 条，已保留供核对）`;
         if (!repeated.length || !edited) sameFront.checked = false;
+        const hasRevisions = data.preview.some(card => card.answer_status);
+        byId('revisionFilter').hidden = !hasRevisions;
+        if (!edited || !hasRevisions) revisions.checked = false;
         if (!edited) {
             search.value = type.value = '';
             page = 0;
@@ -93,12 +100,12 @@ function createQuestionPreview(openAt) {
     batchEdit.onclick = () => openAt(matches[0].index, new Set(matches.map(card => card.index)));
     byId('clearFilter').onclick = () => {
         search.value = type.value = '';
-        sameFront.checked = false;
+        sameFront.checked = revisions.checked = false;
         page = 0;
         filter();
         search.focus();
     };
-    search.oninput = type.onchange = sameFront.onchange = () => {
+    search.oninput = type.onchange = sameFront.onchange = revisions.onchange = () => {
         page = 0;
         filter();
     };

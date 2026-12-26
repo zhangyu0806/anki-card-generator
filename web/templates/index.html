@@ -417,7 +417,7 @@
 
         .preview-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
         #questionSearch { flex: 1 1 180px; min-width: 0; }
-        #reviewFilter:not([hidden]) { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
+        #reviewFilter:not([hidden]), #revisionFilter:not([hidden]) { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
         .preview-card-type.repeated { background: #fef3c7; color: #854d0e; }
         .preview-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
         .preview-footer small { color: #596579; }
@@ -684,6 +684,13 @@
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
                 <div id="previousNames" aria-live="polite"></div>
+                <div id="answerUpdateTools" hidden>
+                    <label class="editor-row">
+                        <input type="checkbox" id="updateAnswers" aria-describedby="answerUpdateHint">
+                        按原题修订问答卡答案
+                    </label>
+                    <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。导入时可能覆盖旧答案和手工修改。同题多答、概念和填空仍按原规则匹配。</small>
+                </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
                 <small>材料、题型或上限有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
@@ -749,6 +756,9 @@
                     </div>
                     <label id="reviewFilter" hidden>
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
+                    </label>
+                    <label id="revisionFilter" hidden>
+                        <input type="checkbox" id="revisionOnly"> 只看修订答案或同题多答未合并的问答题
                     </label>
                     <div id="filterActions" hidden>
                         <button type="button" class="editor-button" id="batchEdit"></button>
@@ -885,6 +895,8 @@
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
         const previousInput = document.getElementById('previousFiles');
+        const updateAnswers = document.getElementById('updateAnswers');
+        updateAnswers.onchange = updateAction;
         let references = [];
         const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
@@ -982,8 +994,9 @@
                 document.getElementById('previousLabel').textContent = files.length
                     ? '重导时对照 ' + files.length + ' 份旧版材料' : '换页或重排后重导 · 对照旧版材料（可选）';
                 document.getElementById('clearPrevious').hidden = !files.length;
+                if (!files.length) updateAnswers.checked = false;
                 error.classList.remove('show');
-                updateAction();
+                updateOptions();
             } else {
                 selectedFiles = files;
                 materialsChanged();
@@ -1052,7 +1065,8 @@
                 card_types: cardTypes().join(','),
                 format: outputFormat.value,
                 card_limit: cardLimit.value,
-                bidirectional: String(bidirectional.checked && !bidirectional.disabled)
+                bidirectional: String(bidirectional.checked && !bidirectional.disabled),
+                update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
             };
         }
 
@@ -1063,6 +1077,8 @@
             const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
             previousInput.disabled = !hasAnki;
             document.getElementById('previousTools').hidden = !hasAnki;
+            updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
+            document.getElementById('answerUpdateTools').hidden = updateAnswers.disabled;
             const canReverse = cardTypes().some(type => type !== 'cloze');
             bidirectional.disabled = !hasAnki || !canReverse;
             bidirectional.checked = !bidirectional.disabled && reversePreference;
@@ -1226,6 +1242,10 @@
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
+            if (data.stats.answers_revised !== undefined) {
+                summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised
+                    + ' 条，另有 ' + data.stats.answers_ambiguous + ' 条同题多答未合并。';
+            }
             const batch = data.stats.files;
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
             const warnings = batch.filter(row => row.warnings.length).length;

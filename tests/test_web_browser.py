@@ -128,6 +128,34 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
 
+    def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：修改？答：新答案\n问：保留？答：原答\n问：多义？答：新义")
+        page.locator("#previousLabel").click()
+        old = {"name": "首次.txt", "mimeType": "text/plain",
+               "buffer": "问：修改？答：旧答案\n问：保留？答：原答\n问：多义？答：甲\n问：多义？答：乙".encode()}
+        page.locator("#previousFiles").set_input_files(old)
+        revise = page.locator("#updateAnswers")
+        self.assertFalse(revise.is_checked())
+        page.locator("#generateBtn").click()
+        page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+        self.assertTrue(page.locator("#revisionFilter").is_hidden())
+        revise.check()
+        self.assertIn("新选项尚未应用", page.locator(".result-title").inner_text())
+        page.locator("#generateBtn").click()
+        page.locator("#previousSummary").filter(has_text="修订答案 1 条").wait_for()
+        self.assertIn("1 条同题多答未合并", page.locator("#previousSummary").inner_text())
+        page.locator("#revisionOnly").check()
+        self.assertEqual(page.locator("#previewCards article").count(), 2)
+        self.assertNotIn("保留？", page.locator("#previewCards").inner_text())
+        self.assertNotIn("新答案", page.locator("#result").inner_text())
+        page.locator("#clearFilter").click()
+        self.assertEqual(page.locator("#previewCards article").count(), 3)
+        page.locator("#clearPrevious").click()
+        self.assertTrue(revise.is_hidden())
+        self.assertFalse(revise.is_checked())
+
     def test_previous_pdf_can_be_used_for_anki_only_and_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()

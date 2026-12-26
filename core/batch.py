@@ -1,6 +1,8 @@
 """按输入顺序合并 PDF、文本和两列表格，共用去重规则与笔记上限。"""
 
+from collections import Counter, defaultdict
 from pathlib import Path
+from time import sleep, time
 
 from pdfplumber.utils.exceptions import PdfminerException
 
@@ -72,7 +74,24 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
-def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False):
+class AnswerUpdates:
+    """本次自选的问答修订。歧义判断在去重后、限量和手工排除前完成。"""
+
+    def __init__(self):
+        self.started = int(time())
+        self.current = Counter()
+        self.revised = set()
+        self.ambiguous = set()
+
+    def wait_for_newer_timestamp(self):
+        # 旧包可能刚在本次处理开始前导出。Anki 默认忽略同一秒的字段更新。
+        now = time()
+        if self.revised and self.started == int(now):
+            sleep(self.started + 1 - now)
+
+
+def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False,
+                   answer_updates=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if text:
@@ -131,6 +150,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 row["duplicate_notes"] += 1
                 continue
             seen.add(card.note_key)
+            if answer_updates is not None and card.card_type == "qa":
+                answer_updates.current[card.front] += 1
             if limit and len(cards) >= limit:
                 row["limited_notes"] += 1
                 continue
@@ -169,8 +190,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
     return cards, stats
 
 
-def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None):
-    """按旧材料原有顺序还原标识，仅匹配编辑前题型和正反面均一致的笔记。"""
+def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
+                       answer_updates=None):
+    """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars)
     except BatchReadError as exc:
@@ -181,9 +203,21 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
         raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]))
     identities = assign_note_ids(previous, bidirectional)
     by_note = {(c.card_type, c.note_key): identities[c.note_key] for c in previous}
+    by_question = defaultdict(list)
+    if answer_updates is not None:
+        for card in previous:
+            if card.card_type == "qa":
+                by_question[card.front].append(identities[card.note_key])
     matched = set()
     for i, card in enumerate(cards):
         identity = by_note.get((card.card_type, card.note_key))
+        if identity is None and card.card_type == "qa" and card.front in by_question:
+            candidates = by_question[card.front]
+            if len(candidates) == 1 and answer_updates.current[card.front] == 1:
+                identity = candidates[0]
+                answer_updates.revised.add(i)
+            else:
+                answer_updates.ambiguous.add(i)
         if identity is not None:
             card.anki_identity = identity
             matched.add(i)

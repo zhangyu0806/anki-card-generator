@@ -21,7 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.batch import INPUT_SUFFIXES, BatchReadError, generate_batch, reuse_previous_ids
+from core.batch import INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 
@@ -45,12 +45,12 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
-def preview_note(card, bidirectional, index, full):
+def preview_note(card, bidirectional, index, full, updates=None):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
     front = mask_cloze(card.front) if cloze else card.front
-    return {
+    note = {
         'index': index,
         'source': card.display_source,
         'front': front if full else front[:100],
@@ -58,6 +58,12 @@ def preview_note(card, bidirectional, index, full):
         'bidirectional': reverse,
         'card_count': len(cloze_numbers(card.front)) if cloze else (2 if reverse else 1),
     }
+    if updates is not None:
+        if index in updates.revised:
+            note['answer_status'] = 'revised'
+        elif index in updates.ambiguous:
+            note['answer_status'] = 'ambiguous'
+    return note
 
 
 @app.route('/')
@@ -113,6 +119,10 @@ def upload(editing):
         return jsonify(error='请选择有效的输出格式。'), 400
     if references and output_format not in {'apkg', 'all'}:
         return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
+    update_answers = request.form.get('update_answers', '').lower() in {'1', 'true', 'on'}
+    if update_answers and (not references or 'qa' not in card_types):
+        return jsonify(error='按原题修订答案需要添加旧版材料并选择问答卡。'), 400
+    updates = AnswerUpdates() if update_answers else None
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
         if card_limit < 0:
@@ -130,10 +140,12 @@ def upload(editing):
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
             cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
-                                          max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1')
+                                          max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
+                                          answer_updates=updates)
             if cards and references and not editing:
                 previous = save_materials(references, folder, 'previous-')
-                matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT)
+                matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
+                                              answer_updates=updates)
     except BatchReadError as error:
         return jsonify(error=str(error)), 422
 
@@ -171,6 +183,11 @@ def upload(editing):
 
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
+        if updates is not None:
+            stats['answers_revised'] = len(updates.revised.intersection(indices))
+            stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
+            if stats['answers_revised']:
+                updates.wait_for_newer_timestamp()
     counts = Counter(card.source_index for card in cards)
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
@@ -196,7 +213,7 @@ def upload(editing):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[preview_note(card, bidirectional, index, full)
+        preview=[preview_note(card, bidirectional, index, full, updates)
                  for index, card in zip(indices, preview_cards)],
     )
 

@@ -202,6 +202,19 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(new["修订题？"][1], "新答案")
         self.assertEqual({source for _, _, source in new.values()}, {"第5页"})
 
+    def test_optional_answer_revision_requires_unique_prompts_before_applying_the_limit(self):
+        old, new = self.root / "old.tsv", self.root / "new.tsv"
+        old.write_text("可更正\t旧答\n多义\t原义\n", encoding="utf-8")
+        new.write_text("可更正\t新答\n多义\t新义一\n多义\t新义二\n", encoding="utf-8")
+        before = self.export_notes("before", old)
+        after = self.export_notes("after", new, "--previous-file", old, "--update-answers", "--limit", 2)
+        self.assertEqual(after["可更正"][:2], (before["可更正"][0], "新答"))
+        self.assertNotEqual(after["多义"][0], before["多义"][0])
+        for args in [(), ("--previous-file", old, "--types", "cloze")]:
+            status, message = self.run_cli(new, "--update-answers", *args)
+            self.assertNotEqual(status, 0)
+            self.assertIn("--update-answers", message)
+
     def test_previous_pdf_requires_anki_output(self):
         old = self.root / "旧版.pdf"
         old.write_bytes(DEMO.read_bytes())

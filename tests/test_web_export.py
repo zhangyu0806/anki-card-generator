@@ -226,6 +226,49 @@ class WebExportTests(unittest.TestCase):
             self.assertCountEqual([row[1] for row in fields if row[0] == "同题？"], ["旧答案", "新答案"])
             self.assertEqual([row[3] for row in fields if row[0].startswith("{{c")], ["第2页"])
 
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_opt_in_answer_correction_updates_one_note_and_keeps_ambiguous_answers(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        old = "问：三加四？答：旧错答\n问：多义？答：甲\n问：多义？答：乙\n问：待排除？答：丙"
+        new = "问：三加四？答：更正答案\n问：多义？答：新义\n问：待排除？答：丁"
+        data = {"text": new, "previous_pdf": (io.BytesIO(old.encode()), "原始题库.txt"),
+                "bidirectional": "true", "update_answers": "true", "edits": '{"2":null}'}
+        now = 1750000000.25
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        with patch("core.anki_exporter.time", lambda: now), patch("core.batch.time", lambda: now), \
+                patch("core.batch.sleep", advance):
+            before = self.client.post("/upload", data={"text": old, "bidirectional": "true"}).get_json()
+            after = self.client.post("/upload", data=data).get_json()
+        self.assertEqual(after["modified"], before["modified"] + 1)
+        stats = after["stats"]
+        self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["answers_ambiguous"]), (1, 1, 1))
+        self.assertEqual([row["answer_status"] for row in after["preview"]], ["revised", "ambiguous"])
+        for secret in ("旧错答", "更正答案", "新义"):
+            self.assertNotIn(secret, str(after))
+        with closing(Collection(str(self.root / "revised.anki2"))) as collection:
+            for result, count in [(before, 4), (after, 5), (after, 5)]:
+                path = self.root / result["files"]["apkg"]
+                path.write_bytes(self.download(result, "apkg"))
+                collection.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((collection.note_count(), collection.card_count()), (count, count * 2))
+            answers = [s.split("\x1f")[1] for s in collection.db.list("SELECT flds FROM notes")]
+            self.assertCountEqual(answers, ["更正答案", "甲", "乙", "新义", "丙"])
+
+    def test_answer_correction_does_not_infer_uniqueness_from_exclusions(self):
+        opts = {"text": "问：同题？答：甲\n问：同题？答：乙", "update_answers": "true", "edits": '{"0":null}'}
+        self.assertEqual(self.client.post("/upload", data=opts).status_code, 400)
+        opts["previous_pdf"] = (io.BytesIO("问：同题？答：原答".encode()), "旧题.txt")
+        after = self.client.post("/upload", data=opts).get_json()
+        self.assertEqual(after["stats"]["previous_matches"], 0)
+        self.assertEqual(after["stats"]["answers_ambiguous"], 1)
+        self.assertEqual(after["preview"][0]["answer_status"], "ambiguous")
+
     def test_pasted_questions_can_be_edited_without_a_pdf(self):
         data = {"text": "问：最近的行星？答：水星\nQ: Capital of Italy?\nA: Rome.\n{{c1::春}}与{{c3::秋}}",
                 "format": "all", "bidirectional": "on"}
