@@ -25,7 +25,7 @@ from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, load_previous_package,
                         match_package_edits, reuse_package_ids, reuse_previous_ids)
-from core.cloze import cloze_numbers, cloze_preview
+from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
 from web.study import study_side
@@ -83,6 +83,19 @@ def edit_error(error):
     if isinstance(error, NoteEditError):
         return jsonify(error=str(error), note_index=error.index, field=error.field), 400
     return jsonify(error=str(error)), 400
+
+
+@app.post('/editor/fill-repeats')
+def fill_repeats():
+    """只处理编辑器里当前题面的未标记文字。"""
+    data = request.get_json(silent=True)
+    try:
+        front, count, skipped = fill_repeated_clozes(data.get('front') if isinstance(data, dict) else None)
+    except ValueError as error:
+        return edit_error(error)
+    response = jsonify(success=True, front=front, count=count, skipped=skipped)
+    response.cache_control.no_store = True
+    return response
 
 
 @app.post('/review')

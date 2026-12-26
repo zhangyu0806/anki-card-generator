@@ -82,37 +82,74 @@ def _repeat_pattern(value):
     return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
 
 
-def cloze_preview(text: str):
-    """遮盖普通题面中的答案和漏标的重复词。原生 Anki 仍按原编号出题。"""
-    answers, hints = set(), set()
+def _cloze_parts(text):
+    """预览和编辑共用相同的词边界。只查找标记外的文字。"""
+    blanks = list(_CLOZE.finditer(text))
     values = set()
     parts = []
     offset = 0
-    for match in _CLOZE.finditer(text):
+    for match in blanks:
         parts.append(text[offset:match.start()])
         offset = match.end()
-        value, _, hint = match[2].partition("::")
-        value = value.strip()
+        value = match[2].partition("::")[0].strip()
         if value:
             values.add(value)
-            answers.add((match[1], value.casefold()))
+    parts.append(text[offset:])
+    visible = " ".join(parts).casefold()
+    repeats = [v for v in values if v.casefold() in visible]
+    pattern = None
+    if repeats:
+        pattern = re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
+    return parts, blanks, pattern
+
+
+def cloze_preview(text: str):
+    """遮盖普通题面中的答案和漏标的重复词。原生 Anki 仍按原编号出题。"""
+    parts, blanks, pattern = _cloze_parts(text)
+    answers, hints = set(), set()
+    for match in blanks:
+        value, _, hint = match[2].partition("::")
+        answers.add((match[1], value.strip().casefold()))
         if hint.strip():
             hints.add((match[1], hint.strip().casefold()))
-    parts.append(text[offset:])
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
     if hints & answers:
         warnings.append("提示与同号的填空答案相同。")
-    # 先排除没有重复词的常见情况。对空白之间的原文逐段处理，避免匹配到遮罩符本身。
-    visible = " ".join(parts).casefold()
-    repeats = [v for v in values if v.casefold() in visible]
-    if repeats:
-        pattern = re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
-        if any(pattern.search(part) for part in parts):
-            warnings.append("题干中另有未挖空的相同答案，Anki 会直接显示。")
-            parts = [pattern.sub("［…］", part) for part in parts]
+    if pattern and any(pattern.search(part) for part in parts):
+        warnings.append("题干中另有未挖空的相同答案，Anki 会直接显示。")
+        parts = [pattern.sub("［…］", part) for part in parts]
     return "［…］".join(parts), "".join(warnings)
+
+
+def fill_repeated_clozes(text):
+    """用户主动补空。保留原标记、提示、大小写与编号，无法确定编号的词留给用户处理。"""
+    if not isinstance(text, str) or not (numbers := cloze_numbers(text)):
+        raise ValueError("请先检查题面的填空标记。")
+    parts, blanks, pattern = _cloze_parts(text)
+    if not pattern:
+        return text, 0, 0
+    by_answer = {}
+    for blank in blanks:
+        key = blank[2].partition("::")[0].strip().casefold()
+        by_answer.setdefault(key, set()).add(blank[1])
+    count = skipped = 0
+
+    def fill(match):
+        nonlocal count, skipped
+        choices = by_answer.get(match[0].casefold(), set())
+        if len(choices) != 1:
+            skipped += 1
+            return match[0]
+        count += 1
+        return "{{c" + next(iter(choices)) + "::" + match[0] + "}}"
+
+    updated = "".join(pattern.sub(fill, part) + blank[0] for part, blank in zip(parts, blanks))
+    updated += pattern.sub(fill, parts[-1])
+    if cloze_numbers(updated) != numbers or reveal_cloze(updated) != reveal_cloze(text):
+        raise ValueError("补空会影响原标记，请手动选词挖空。")
+    return updated, count, skipped
 
 
 def mask_cloze(text: str) -> str:

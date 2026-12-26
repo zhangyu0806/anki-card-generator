@@ -1460,6 +1460,44 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn("原始答案", report)
         self.assertEqual(len(list((self.root / "output").iterdir())), 1)
 
+    def test_fill_cloze_repeats_is_undoable_and_late_results_cannot_edit_another_note(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        first = "巴黎又称{{c3::巴黎::城市}}，巴黎在法国"
+        other = "柏林又称{{c2::柏林}}"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(first + "\n" + other)
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        tools = page.locator("#noteCloze")
+        fill = tools.locator("[data-fill]")
+        front = page.locator("#noteFront")
+        fill.click()
+        tools.filter(has_text="补挖 2 处").wait_for()
+        self.assertEqual(front.input_value(), "{{c3::巴黎}}又称{{c3::巴黎::城市}}，{{c3::巴黎}}在法国")
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        tools.locator("[data-undo]").click()
+        self.assertEqual(front.input_value(), first)
+        delayed = []
+        page.route("**/editor/fill-repeats", lambda route: delayed.append(route), times=1)
+        with page.expect_request("**/editor/fill-repeats"):
+            fill.click()
+        with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/fill-repeats")):
+            page.locator("#nextNote").click()
+            delayed[0].fulfill(json={"success": True, "front": "迟到的题面", "count": 1})
+        self.assertEqual(front.input_value(), other)
+        self.assertTrue(tools.locator("[data-undo]").is_hidden())
+        page.locator("#previousNote").click()
+        fill.click()
+        tools.filter(has_text="补挖 2 处").wait_for()
+        page.locator("#tryNote").click()
+        page.locator("#reviewQuestion").filter(has_text="[...]又称[城市]，[...]在法国").wait_for()
+        page.locator("#closeReview").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertIn("1 条", page.locator("#clozeWarningCount").inner_text())
+        self.assertEqual(page.locator("#statCards").inner_text(), "2")
+
     def test_cloze_warnings_filter_all_pages_and_clear_after_corrections(self):
         page = self.page
         page.locator("#pasteSummary").click()

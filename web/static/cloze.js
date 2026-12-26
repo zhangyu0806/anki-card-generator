@@ -36,15 +36,20 @@ function pasteClozeScope(text, start, end, headers) {
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
-function attachClozeTools(field, tools) {
+function attachClozeTools(field, tools, send) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
+    const fill = tools.querySelector('[data-fill]');
     const status = tools.querySelector('[role=status]');
+    let pending;
     const marker = /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 
     function reset() {
+        pending?.abort();
+        pending = null;
+        if (fill) fill.disabled = false;
         status.textContent = '';
         undo.hidden = true;
         undo.onclick = null;
@@ -105,6 +110,40 @@ function attachClozeTools(field, tools) {
 
     tools.querySelector('[data-mark]').onclick = () => { status.textContent = mark(false); };
     if (same) same.onclick = () => { status.textContent = mark(true); };
+    if (fill) fill.onclick = async () => {
+        const original = field.value;
+        const controller = new AbortController();
+        pending = controller;
+        fill.disabled = true;
+        status.textContent = '正在检查重复词…';
+        try {
+            const result = await send('/editor/fill-repeats', {front: original}, controller.signal);
+            const dialog = field.closest('dialog');
+            if (controller.signal.aborted) return;
+            if (!dialog.open || dialog.inert || field.disabled) {
+                status.textContent = '';
+                return;
+            }
+            let message = '没有需要补挖的重复词。';
+            if (result.count) {
+                replace(0, original.length, result.front, 'start');
+                undo.hidden = false;
+                undo.onclick = () => replace(0, result.front.length, original, 'start');
+                message = '已按原编号补挖 ' + result.count + ' 处，请核对后应用。';
+            }
+            if (result.skipped) {
+                message = (result.count ? message : '') + result.skipped + ' 处编号不明确，请手动选词挖空。';
+            }
+            status.textContent = message;
+        } catch (error) {
+            if (!controller.signal.aborted) status.textContent = error.message;
+        } finally {
+            if (pending === controller) {
+                pending = null;
+                fill.disabled = false;
+            }
+        }
+    };
     // 切换笔记后，撤销不能修改下一条。编辑已有笔记只可沿用原始编号。
     return note => {
         reset();

@@ -871,6 +871,22 @@ class WebExportTests(unittest.TestCase):
         self.assertTrue(full[-1]["front"].endswith("［…］结束"))
         self.assertNotIn("答案", str(full))
 
+    def test_fill_repeats_preserves_original_markers_and_skips_conflicting_numbers(self):
+        raw = ("Paris 和{{c2::PARIS::city}}与 paris，{{c5::C++}}和C++，"
+               "{{c3::巴黎::Paris}}与{{c1::巴黎}}和巴黎。{{c1::cat}} in category")
+        response = self.client.post("/editor/fill-repeats", json={"front": raw})
+        self.assertTrue(response.cache_control.no_store)
+        data = response.get_json()
+        self.assertEqual((data["count"], data["skipped"]), (3, 1))
+        self.assertEqual(data["front"], "{{c2::Paris}} 和{{c2::PARIS::city}}与 {{c2::paris}}，"
+                         "{{c5::C++}}和{{c5::C++}}，{{c3::巴黎::Paris}}与{{c1::巴黎}}和巴黎。{{c1::cat}} in category")
+        for bad in [[], {}, {"front": None}, {"front": "无空"}, {"front": "{{c0::隐答}}隐答"},
+                    {"front": "{{c2::隐答}}{隐答}"}]:
+            error = self.client.post("/editor/fill-repeats", json=bad)
+            self.assertEqual(error.status_code, 400)
+            self.assertNotIn("隐答", error.get_json()["error"])
+        self.assertFalse((self.root / "output").exists())
+
     def test_review_uses_unsaved_changes_without_generating_files(self):
         data = {"type": "qa", "original_front": "原题", "bidirectional": True,
                 "edit": {"front": "修正问题", "back": "修正答案"}}

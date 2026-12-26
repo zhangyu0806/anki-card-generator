@@ -4,7 +4,7 @@ function createNoteEditor(showResult) {
     const dialog = byId('editor');
     const open = byId('openEditor');
     const front = byId('noteFront');
-    const showClozeTools = attachClozeTools(front, byId('noteCloze'));
+    const showClozeTools = attachClozeTools(front, byId('noteCloze'), send);
     const back = byId('noteBack');
     const include = byId('includeNote');
     const undoSelection = byId('undoSelection');
