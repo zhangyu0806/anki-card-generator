@@ -987,6 +987,15 @@
             <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
         </div>
     </dialog>
+    <dialog class="editor" id="savingNotes" aria-labelledby="savingTitle" aria-describedby="savingHint">
+        <div class="editor-body">
+            <h2 id="savingTitle">正在更新下载…</h2>
+            <p id="savingHint">停止等待会保留当前草稿和原下载链接。服务器可能仍会完成这次处理。</p>
+            <div class="editor-row">
+                <button type="button" class="editor-button" id="stopSaving" autofocus>停止等待，返回编辑</button>
+            </div>
+        </div>
+    </dialog>
     <dialog class="editor" id="discardReview" aria-labelledby="discardTitle" aria-describedby="discardImpact">
         <form method="dialog" class="editor-body">
             <h2 id="discardTitle">要放弃本次修改吗？</h2>

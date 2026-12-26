@@ -1328,6 +1328,49 @@ class BrowserTests(unittest.TestCase):
         page.locator("#nextNote").click()
         self.assertTrue(page.locator("#includeNote").is_checked())
 
+    def test_cancel_pending_save_keeps_draft_and_old_download_until_successful_retry(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：首题？答：原答\n问：尾题？答：排除")
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        link = page.locator("#downloadButtons a")
+        old = link.get_attribute("href")
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("草稿")
+        page.locator("#nextNote").click()
+        page.locator("#includeNote").uncheck()
+        page.locator("#previousNote").click()
+        pending = []
+        for escape in (True, False):
+            page.route("**/upload", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/upload"):
+                page.locator("#saveNotes").click()
+            modal = page.locator("#savingNotes")
+            modal.wait_for()
+            self.assertTrue(modal.evaluate("d => d.scrollWidth <= d.clientWidth"))
+            with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/upload")):
+                if escape:
+                    page.keyboard.press("Escape")
+                else:
+                    page.locator("#stopSaving").click()
+                pending[-1].fulfill(status=422, json={"error": "迟到的错误"})
+            modal.wait_for(state="hidden")
+            self.assertEqual(page.evaluate("document.activeElement.id"), "saveNotes")
+            self.assertEqual(page.locator("#noteBack").input_value(), "草稿")
+            self.assertEqual(page.locator("#editorError").text_content(), "")
+            self.assertEqual(link.get_attribute("href"), old)
+            self.assertTrue(page.locator("#discardReview").is_hidden())
+        page.locator("#noteBack").fill("重试后")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertNotEqual(link.get_attribute("href"), old)
+        with page.expect_download() as download:
+            link.click()
+        notes = json.loads(download.value.path().read_text("utf-8"))
+        self.assertEqual([n["back"] for n in notes], ["重试后"])
+
     def test_slow_editor_and_cancelled_generation_cannot_replace_active_work(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -653,34 +653,40 @@ function createNoteEditor(showResult) {
         byId('oldAnswer').replaceChildren();
         byId('oldAnswerSource').replaceChildren();
     };
+    const saving = byId('savingNotes');
     save.onclick = async () => {
         const body = copySource(activeSource());
         appendEdits(body, draft);
         clearError();
-        save.textContent = '正在更新…';
-        dialog.inert = true;
+        const controller = new AbortController();
+        byId('stopSaving').onclick = () => controller.abort();
+        saving.oncancel = event => { event.preventDefault(); controller.abort(); };
+        saving.showModal();
+        let data;
         try {
-            const data = await send('/upload', body);
-            const replacing = !!candidate;
-            if (candidate) {
-                source = candidate.source;
-                notes = candidate.notes;
-                batchKey = candidate.batchKey;
-                previousAnswers = candidate.previousAnswers;
-                candidate = null;
-            }
-            modified = data.modified ?? modified;
-            saved = draft;
-            edited = Object.keys(changes(saved)).length > 0;
-            dialog.close();
-            showResult(data, true, replacing);
-            byId('downloadButtons').scrollIntoView({block: 'center'});
+            data = await send('/upload', body, controller.signal);
         } catch (err) {
-            showEditError(err);
+            if (!controller.signal.aborted) showEditError(err);
+            return;
         } finally {
-            dialog.inert = false;
-            save.textContent = '应用并更新下载';
+            saving.close();
+            byId('stopSaving').onclick = saving.oncancel = null;
         }
+        if (controller.signal.aborted) return;
+        const replacing = !!candidate;
+        if (candidate) {
+            source = candidate.source;
+            notes = candidate.notes;
+            batchKey = candidate.batchKey;
+            previousAnswers = candidate.previousAnswers;
+            candidate = null;
+        }
+        modified = data.modified ?? modified;
+        saved = draft;
+        edited = Object.keys(changes(saved)).length > 0;
+        dialog.close();
+        showResult(data, true, replacing);
+        byId('downloadButtons').scrollIntoView({block: 'center'});
     };
     return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, matchBatch,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
