@@ -44,17 +44,22 @@ def _read_text(path, name, max_chars):
     return content
 
 
+def _page_issues(summary):
+    groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", [])}
+    return {kind: pages for kind, pages in groups.items() if pages}
+
+
 def _page_warnings(summary, *, full=False):
     descriptions = {
         "images": "有图片但未提取到文字。如为扫描件，请先做文字识别（OCR）。",
         "other": "未提取到文字，请检查原页或改用可复制文字的 PDF。",
         "blank": "未检测到页面内容，可能是空白页。",
+        "sparse": "大图覆盖至少半页，只提取到少量文字。请核对图片中的正文，必要时做文字识别（OCR）。",
     }
-    for kind, pages in summary.get("pages_without_text", {}).items():
-        if pages:
-            positions = "、".join(map(str, pages if full else pages[:5]))
-            suffix = f"等 {len(pages)} 页" if not full and len(pages) > 5 else ""
-            yield f"第 {positions} 页{suffix}，{descriptions[kind]}"
+    for kind, pages in _page_issues(summary).items():
+        positions = "、".join(map(str, pages if full else pages[:5]))
+        suffix = f"等 {len(pages)} 页" if not full and len(pages) > 5 else ""
+        yield f"第 {positions} 页{suffix}，{descriptions[kind]}"
 
 
 def _empty_reason(summary, is_pdf, table, content, available):
@@ -209,6 +214,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
+        if is_pdf and (groups := _page_issues(summary)):
+            row["page_issues"] = groups
         if path is None and source_issues:
             # 同一行拆出的多道题可能分别报错。完整报告按原因归组，避免逐行重复长提示。
             located = source_issues if full_issues else source_issues[:5]

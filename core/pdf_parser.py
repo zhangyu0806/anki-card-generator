@@ -43,6 +43,20 @@ def page_numbers(spec, total):
     return selected
 
 
+def _large_image(page):
+    """只看图像在页内实际覆盖的部分，排除页眉图标和小插图。"""
+    left, top, right, bottom = page.bbox
+    area = (right - left) * (bottom - top)
+    if area <= 0:
+        return False
+    for image in page.objects.get("image", []):
+        width = min(right, image["x1"]) - max(left, image["x0"])
+        height = min(bottom, image["bottom"]) - max(top, image["top"])
+        if width > 0 and height > 0 and width * height >= area / 2:
+            return True
+    return False
+
+
 def _non_heading(line, lines, index):
     """编号习题、页脚和目录条目不能成为后续所有笔记的标签。"""
     return (
@@ -97,16 +111,23 @@ class PDFParser:
             last = max(selected) if selected else total
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
+            sparse = []
             for number, page in enumerate(pdf.pages[:last], 1):
                 text = page.extract_text() or ""
                 pages.append(text)
-                if not text.strip() and (selected is None or number in selected):
-                    objects = page.objects
-                    kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
-                    no_text[kind].append(number)
+                if selected is None or number in selected:
+                    compact = "".join(material_text(text).split())
+                    if not compact:
+                        objects = page.objects
+                        kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
+                        no_text[kind].append(number)
+                    elif len(compact) < 80 and _large_image(page):
+                        # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
+                        sparse.append(number)
                 page.close()
         print(f"   总页数: {total}")
-        return dict(self.parse_pages(pages, selected=selected), total_pages=total, pages_without_text=no_text)
+        return dict(self.parse_pages(pages, selected=selected), total_pages=total,
+                    pages_without_text=no_text, sparse_image_pages=sparse)
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""
