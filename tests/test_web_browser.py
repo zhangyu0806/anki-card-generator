@@ -2354,6 +2354,41 @@ class BrowserTests(unittest.TestCase):
             pending[-1].fulfill(json={"success": True, "question": "首题？"})
         self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-label')"), "从第 2 条笔记开始自测")
 
+    def test_cancel_initial_draft_review_keeps_edits_and_ignores_late_results(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：原题？答：原答案")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("手动修改")
+        pending = []
+        for escape in (True, False):
+            page.route("**/review", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/review"):
+                page.locator("#tryNote").click()
+            self.assertTrue(page.locator("#review").is_visible())
+            self.assertTrue(page.locator("#showAnswer").is_disabled())
+            self.assertNotIn("手动修改", page.locator("#review").text_content())
+            with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/review")):
+                if escape:
+                    page.keyboard.press("Escape")
+                else:
+                    page.locator("#closeReview").click()
+                pending[-1].fulfill(json={"success": True, "question": "迟到题面"})
+            self.assertEqual(page.evaluate("document.activeElement.id"), "tryNote")
+            self.assertTrue(page.locator("#noteBack").is_editable())
+            self.assertEqual(page.locator("#noteBack").input_value(), "手动修改")
+        page.locator("#noteFront").clear()
+        page.locator("#tryNote").click()
+        page.locator("#noteFront:focus[aria-invalid=true]").wait_for()
+        page.locator("#noteFront").fill("新题？")
+        page.locator("#tryNote").click()
+        page.locator("#reviewQuestion").filter(has_text="新题？").wait_for()
+        page.locator("#showAnswer").click()
+        page.locator("#reviewAnswer").filter(has_text="手动修改").wait_for()
+        self.assertNotIn("迟到题面", page.locator("#review").text_content())
+
     def test_try_note_shows_each_cloze_and_returns_to_the_unsaved_draft(self):
         page = self.page
         page.locator("#pasteSummary").click()
@@ -2362,7 +2397,7 @@ class BrowserTests(unittest.TestCase):
         page.locator("#openEditor").click()
         page.locator("#noteBack").fill("新补充")
         page.locator("#tryNote").click()
-        page.locator("#review").wait_for()
+        page.locator("#reviewQuestion").wait_for()
         self.assertTrue(page.locator("#editReview").is_hidden())
         self.assertEqual(page.locator("#reviewQuestion").inner_text(), "[...]、[...]与丙")
         self.assertNotIn("新补充", page.locator("#review").inner_text())

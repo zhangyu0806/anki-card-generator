@@ -409,17 +409,13 @@ function createNoteEditor(showResult) {
     }
 
     tryNote.onclick = () => {
-        dialog.inert = true;
         clearError();
         review.draft({
             type: originals()[index].type,
             original_front: originals()[index].front,
             edit: {front: front.value, back: back.value},
             bidirectional: activeSource().get('bidirectional') === 'true'
-        }, err => {
-            dialog.inert = false;
-            showEditError(err);
-        }).finally(() => { dialog.inert = false; });
+        }, showEditError);
     };
 
     matchesOnly.onchange = () => display(matchesOnly.checked && !group.has(index) ? order[0] : index);

@@ -62,7 +62,6 @@ function createCardReview(send) {
             flip.disabled = false;
             previous.disabled = position === 0 && (!items || cursor === 0);
             next.disabled = position + 1 === side.count && (!items || cursor + 1 === items.length);
-            if (!modal.open) modal.showModal();
             pane.scrollTop = reveal ? answer.offsetTop - pane.offsetTop : 0;
             // 等待时临时禁用按钮会让浏览器丢失焦点。保留用户主动移到返回按钮的焦点。
             if (![back, edit].includes(document.activeElement) && [flip, previous, next].includes(focused)) {
@@ -100,19 +99,22 @@ function createCardReview(send) {
         }
     };
 
-    function study(filename, items, cursor, onReturn) {
-        session = {filename, items, cursor, onReturn, controller: new AbortController()};
-        back.textContent = '返回预览';
+    function start(options) {
+        session = {...options, controller: new AbortController()};
+        back.textContent = options.note ? '返回编辑' : '返回预览';
         title.textContent = '正在读取卡片…';
         flip.textContent = '显示答案';
+        // 先打开可取消的模态框。浏览器会暂停下层编辑，关闭后自动恢复焦点。
         modal.showModal();
         show(0);
     }
 
+    function study(filename, items, cursor, onReturn) {
+        start({filename, items, cursor, onReturn});
+    }
+
     function draft(note, onError) {
-        session = {note, onError, controller: new AbortController()};
-        back.textContent = '返回编辑';
-        return show(0);
+        start({note, onError});
     }
     return {study, draft};
 }
