@@ -451,6 +451,7 @@
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
         #selectionStatus:not(:empty), #selectionDownloads:not(:empty) { margin-bottom: 10px; overflow-wrap: anywhere; }
         #bulkTools { padding: 10px; border-radius: 8px; background: #f1f5ff; }
+        #bulkCount { display: block; color: #4338ca; font-weight: 600; text-wrap: balance; }
         #materialScope { width: 100%; margin-bottom: 8px; text-overflow: ellipsis; }
         #matchNavigation:not([hidden]) { display: block; margin-top: 8px; font-size: 0.94rem; }
         #editorCount { font-weight: 600; }
@@ -924,7 +925,8 @@
             <div id="bulkTools" hidden>
                 <strong id="bulkInfo"></strong>
                 <label id="matchNavigation"><input type="checkbox" id="matchesOnly"> 仅在匹配项间切换</label>
-                <small>加入或排除只改动匹配项。仅保留会取消其他勾选。</small>
+                <small id="bulkCount" aria-live="polite"></small>
+                <small>加入或排除只改动匹配项。仅保留会选中全部匹配项，取消其他勾选。</small>
                 <div class="editor-row">
                     <button type="button" class="editor-button" id="includeMatches">加入匹配项</button>
                     <button type="button" class="editor-button" id="excludeMatches">排除匹配项</button>

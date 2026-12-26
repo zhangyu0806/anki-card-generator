@@ -227,16 +227,29 @@ function createNoteEditor(showResult) {
     function refreshCount() {
         const basicCount = activeSource().get('bidirectional') === 'true' ? 2 : 1;
         let count = 0, cards = 0;
-        for (const note of draft) {
+        let selected = 0, selectedCards = 0, groupCards = 0;
+        for (const [i, note] of draft.entries()) {
+            const size = note.cloze_count ?? basicCount;
+            if (group?.has(i)) {
+                groupCards += size;
+                if (note.include) {
+                    selected++;
+                    selectedCards += size;
+                }
+            }
             if (!note.include) continue;
             count++;
-            cards += note.cloze_count ?? basicCount;
+            cards += size;
         }
         front.disabled = back.disabled = !include.checked;
         refreshComparison();
         byId('noteCloze').hidden = !include.checked || draft[index].type !== 'cloze';
         tryNote.disabled = !include.checked;
         tryNote.hidden = !['apkg', 'all'].includes(activeSource().get('format'));
+        if (group) {
+            const estimate = tryNote.hidden ? '' : `，预计 ${selectedCards} / ${groupCards} 张卡`;
+            byId('bulkCount').textContent = `范围内已选 ${selected} / ${group.size} 条${estimate}`;
+        }
         const estimate = tryNote.hidden ? '' : `，预计 ${cards} 张 Anki 卡`;
         byId('editorCount').textContent = count
             ? `导出 ${count} 条笔记${estimate}，排除 ${draft.length - count} 条。`

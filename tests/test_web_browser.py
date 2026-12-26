@@ -679,6 +679,37 @@ class BrowserTests(unittest.TestCase):
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([r["back"] for r in records], ["甲", "校订过的乙", "丙", "丁"])
 
+    def test_bulk_counts_follow_included_notes_per_scope_and_whole_batch(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("第一章 甲\n问：首题？答：一\n{{c1::春}}和{{c2::夏}}、{{c2::秋}}与{{c4::冬}}\n"
+                                         "第二章 乙\n问：尾题？答：二")
+        page.locator("#bidirectional").check()
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        scope = page.locator("#materialScope")
+        scope.select_option(label="第一章 甲（2 条）")
+        count = page.locator("#bulkCount")
+        self.assertEqual(count.inner_text(), "范围内已选 2 / 2 条，预计 5 / 5 张卡")
+        page.locator("#includeNote").uncheck()
+        self.assertIn("1 / 2 条，预计 3 / 5 张卡", count.inner_text())
+        self.assertIn("预计 5 张 Anki 卡", page.locator("#editorCount").inner_text())
+        page.locator("#keepMatches").click()
+        self.assertIn("2 / 2 条，预计 5 / 5 张卡", count.inner_text())
+        scope.select_option(label="第二章 乙（1 条）")
+        self.assertIn("0 / 1 条，预计 0 / 2 张卡", count.inner_text())
+        page.locator("#undoSelection").click()
+        self.assertIn("1 / 1 条，预计 2 / 2 张卡", count.inner_text())
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        page.locator("#cancelEdit").click()
+        page.locator("#outputFormat").select_option("quizlet")
+        page.locator("#generateBtn").click()
+        page.get_by_text("下载 Quizlet CSV").wait_for()
+        page.locator("#openEditor").click()
+        scope.select_option(label="第一章 甲（2 条）")
+        self.assertEqual(count.inner_text(), "范围内已选 2 / 2 条")
+
     def test_chapter_inclusion_and_exclusion_accumulate_until_apply(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 600})
