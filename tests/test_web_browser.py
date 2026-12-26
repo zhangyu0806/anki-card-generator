@@ -351,6 +351,46 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statNotes").inner_text(), "2")
         self.assertNotIn("本地修订", page.locator("#preview").inner_text())
 
+    def test_slow_editor_and_cancelled_generation_cannot_replace_active_work(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：首题？答：原答")
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        download = page.locator("a.download-btn")
+        previous = download.get_attribute("href")
+
+        pending = {}
+        page.route("**/editor", lambda r: pending.update(editor=r), times=1)
+        page.route("**/upload", lambda r: pending.update(upload=r), times=1)
+        page.locator("#openEditor").click()
+        page.locator("#openEditor:disabled").wait_for()
+        with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith("/editor")):
+            page.locator("#generateBtn").click()
+            pending["editor"].fulfill(json={"success": True, "notes": [
+                {"type": "qa", "front": "首题？", "back": "原答", "source": "粘贴文本"}]})
+        page.locator("#stopWaiting").click()
+        pending["upload"].abort()
+        self.assertTrue(page.locator("#editor").is_hidden())
+        self.assertEqual(download.get_attribute("href"), previous)
+        self.assertTrue(page.locator("#generateBtn:focus").is_visible())
+        page.locator("#openEditor").click()
+        page.locator("#noteBack").fill("修订答案")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        revised = download.get_attribute("href")
+        self.assertNotEqual(revised, previous)
+
+        page.route("**/upload", lambda r: pending.update(upload=r), times=1)
+        page.locator("#generateBtn").click()
+        page.locator("#stopWaiting").click()
+        pending["upload"].fulfill(status=422, json={"error": "旧请求失败"})
+        page.locator("#openEditor").click()
+        self.assertEqual(page.locator("#noteBack").input_value(), "修订答案")
+        self.assertEqual(download.get_attribute("href"), revised)
+        self.assertTrue(page.locator("#error").is_hidden())
+
     def test_previous_changes_survive_source_undo_or_failure_but_never_transfer_to_new_text(self):
         page = self.page
         source = "问：最初题目？答：最初答案"

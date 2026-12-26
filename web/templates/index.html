@@ -282,6 +282,8 @@
         .progress.show {
             display: block;
         }
+
+        #stopWaiting { flex-shrink: 0; white-space: nowrap; }
         
         .progress-bar {
             height: 8px;
@@ -293,15 +295,17 @@
         .progress-fill {
             height: 100%;
             background: linear-gradient(90deg, #667eea, #764ba2);
-            width: 0%;
-            transition: width 0.3s;
-            animation: progress 2s ease-in-out infinite;
+            width: 40%;
+            animation: progress 1.4s ease-in-out infinite alternate;
         }
         
         @keyframes progress {
-            0% { width: 0%; }
-            50% { width: 70%; }
-            100% { width: 90%; }
+            from { transform: translateX(0); }
+            to { transform: translateX(150%); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .progress-fill { animation: none; width: 100%; }
         }
         
         .progress-text {
@@ -668,10 +672,14 @@
             </button>
             
             <div class="progress" id="progress">
-                <div class="progress-bar">
-                    <div class="progress-fill" id="progressFill"></div>
+                <div class="progress-bar" aria-hidden="true">
+                    <div class="progress-fill"></div>
                 </div>
-                <div class="progress-text" id="progressText">正在读取材料...</div>
+                <div class="progress-text" role="status">正在处理材料并生成文件…</div>
+                <div class="file-row">
+                    <small>停止等待后保留原结果。服务器可能仍会完成本次处理。</small>
+                    <button type="button" class="editor-button" id="stopWaiting">停止等待</button>
+                </div>
             </div>
             
             <div class="error" id="error" role="alert"></div>
@@ -836,8 +844,6 @@
         const pasteArea = document.getElementById('pasteArea');
         const generateBtn = document.getElementById('generateBtn');
         const progress = document.getElementById('progress');
-        const progressFill = document.getElementById('progressFill');
-        const progressText = document.getElementById('progressText');
         const error = document.getElementById('error');
         const result = document.getElementById('result');
         const bidirectional = document.getElementById('bidirectional');
@@ -1055,6 +1061,17 @@
         
         // 生成按钮
         generateBtn.addEventListener('click', generateCards);
+        document.getElementById('stopWaiting').onclick = () => {
+            if (!pendingUpload) return;
+            pendingUpload.abort();
+            pendingUpload = null;
+            progress.classList.remove('show');
+            result.classList.toggle('show', !!lastTitle);
+            if (lastTitle) lastTitle = '上次生成的结果（已停止等待新结果）';
+            updateAction();
+            generateBtn.disabled = false;
+            generateBtn.focus();
+        };
         
         async function generateCards() {
             const text = pastedText();
@@ -1067,6 +1084,8 @@
             if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
+            // 旧版笔记若稍后才读完，不能再弹出会被新结果关闭的编辑器。
+            editor.cancelRead();
             const controller = new AbortController();
             pendingUpload = controller;
             
@@ -1076,24 +1095,6 @@
             result.classList.remove('show');
             progress.classList.add('show');
             generateBtn.disabled = true;
-            
-            // 更新进度
-            const progressSteps = [
-                '正在读取材料...',
-                '正在解析文本...',
-                '正在提取知识点...',
-                '正在生成卡片...',
-                '正在导出文件...'
-            ];
-            let stepIndex = 0;
-            progressText.textContent = progressSteps[0];
-            const progressInterval = setInterval(() => {
-                if (stepIndex < progressSteps.length) {
-                    progressText.textContent = progressSteps[stepIndex];
-                    progressFill.style.width = `${(stepIndex + 1) * 20}%`;
-                    stepIndex++;
-                }
-            }, 500);
             
             // 准备表单数据
             const formData = new FormData();
@@ -1112,8 +1113,6 @@
                 });
                 const data = await response.json().catch(() => null);
                 if (controller.signal.aborted) return;
-                progressFill.style.width = '100%';
-                progressText.textContent = '处理完成！';
                 if (!response.ok || !data?.success) {
                     throw new Error(data?.error || '生成失败，请检查材料后重试。');
                 }
@@ -1132,7 +1131,6 @@
                 showError(err.message);
                 generateBtn.disabled = false;
             } finally {
-                clearInterval(progressInterval);
                 if (pendingUpload === controller) pendingUpload = null;
             }
         }

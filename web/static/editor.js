@@ -15,8 +15,17 @@ function createNoteEditor(showResult) {
     let reviewPosition = 0;
     let source, modified, notes, saved, draft, index, group;
     let edited = false;
+    let pendingRead = null;
+
+    function cancelRead() {
+        pendingRead?.abort();
+        pendingRead = null;
+        open.disabled = false;
+        open.textContent = '查看答案与编辑笔记';
+    }
 
     function reset() {
+        cancelRead();
         source = modified = null;
         notes = saved = draft = group = null;
         edited = false;
@@ -80,11 +89,11 @@ function createNoteEditor(showResult) {
         return edited;
     }
 
-    async function send(path, body) {
+    async function send(path, body, signal) {
         const options = body instanceof FormData ? {body} : {
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         };
-        const response = await fetch(path, { method: 'POST', ...options });
+        const response = await fetch(path, { method: 'POST', signal, ...options });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success) {
             const failure = new Error(data?.error || '处理失败，请重试。');
@@ -153,14 +162,15 @@ function createNoteEditor(showResult) {
     }
 
     async function openAt(position, matches = null) {
-        if (open.disabled) return;
-        const current = source;
+        if (open.disabled || !source) return;
+        const controller = new AbortController();
+        pendingRead = controller;
         open.disabled = true;
         open.textContent = '正在读取笔记…';
         try {
             if (!notes) {
-                const data = await send('/editor', current);
-                if (source !== current) return;
+                const data = await send('/editor', source, controller.signal);
+                if (controller.signal.aborted) return;
                 notes = data.notes.map(note => ({...note, include: true}));
                 saved = notes;
             }
@@ -174,10 +184,9 @@ function createNoteEditor(showResult) {
             display(position);
             dialog.showModal();
         } catch (err) {
-            if (current === source) showError(err.message);
+            if (!controller.signal.aborted) showError(err.message);
         } finally {
-            open.disabled = false;
-            open.textContent = '查看答案与编辑笔记';
+            if (pendingRead === controller) cancelRead();
         }
     }
     open.onclick = () => openAt(index);
@@ -376,5 +385,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, openAt, prepare, accept, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
+    return {reset, cancelRead, openAt, prepare, accept, matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
 }
