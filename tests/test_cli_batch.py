@@ -93,6 +93,42 @@ class CliBatchTests(unittest.TestCase):
             self.assertIn(DEMO.stem, [deck["name"] for deck in decks.values()])
             self.assertEqual(conn.execute("SELECT count(*) FROM cards").fetchone()[0], 10)
 
+    def test_source_subdecks_share_one_package_and_preserve_global_ids_and_limits(self):
+        a, b, c = (self.root / name for name in ("A.txt", "a.tsv", "C.txt"))
+        a.write_text("问：A__B 答：C\n问：共用？答：甲", encoding="utf-8")
+        b.write_text("A\tB__C\n共用？\t甲\n季节\t{{c1::春}}和{{c3::秋}}", encoding="utf-8")
+        c.write_text("问：超限？答：乙", encoding="utf-8")
+
+        def export(name, *extra):
+            self.output = self.root / name
+            code, log = self.run_cli(a, b, c, "--deck-name", "课程::复习", "--format", "all",
+                                     "--limit", "4", "--bidirectional", *extra)
+            self.assertEqual(code, 0, log)
+            self.assertIn("Anki 卡片 8 张", log)
+            [package] = self.output.glob("*.apkg")
+            with ZipFile(package) as archive:
+                db = archive.extract("collection.anki2", self.output)
+            with closing(sqlite3.connect(db)) as conn:
+                decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
+                rows = conn.execute("SELECT guid, flds, did, ord FROM notes JOIN cards ON notes.id=cards.nid "
+                                    "ORDER BY notes.id, ord").fetchall()
+            return log, [(guid, fields, decks[str(did)]["name"], ordinal) for guid, fields, did, ordinal in rows]
+
+        _, flat = export("flat")
+        log, grouped = export("grouped", "--subdecks")
+        self.assertIn("课程::复习::a (2)", log)
+        self.assertEqual([r[2] for r in flat], ["课程::复习"] * 8)
+        self.assertEqual([r[2] for r in grouped], ["课程::复习::A"] * 4 + ["课程::复习::a (2)"] * 4)
+        self.assertEqual([(g, f, o) for g, f, _, o in grouped], [(g, f, o) for g, f, _, o in flat])
+        self.assertEqual(len({r[0] for r in grouped}), 4)
+        self.assertEqual([r[3] for r in grouped[-2:]], [0, 2])
+        for ext in ("json", "csv"):
+            self.assertEqual(next((self.root / "flat").glob("*." + ext)).read_bytes(),
+                             next((self.root / "grouped").glob("*." + ext)).read_bytes())
+        code, log = self.run_cli(a, b, "--subdecks", "--format", "quizlet")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--subdecks", log)
+
     def test_batch_deduplicates_before_global_limit_and_masks_preview(self):
         second = self.root / "第二 份.pdf"
         second.write_bytes(DEMO.read_bytes())

@@ -8,11 +8,12 @@ Anki导出器
 import json
 import re
 import sqlite3
+import unicodedata
 from contextlib import closing
 from datetime import datetime
 from html import escape
 from itertools import count
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from time import time
 from typing import List, Dict, Optional
@@ -40,6 +41,23 @@ def normalize_deck_name(name: str) -> str:
     if any(not part or part.startswith(":") or part.endswith(":") for part in parts):
         raise ValueError("请填写每一级牌组名称。层级之间使用两个半角冒号，例如「语言::法语」。")
     return "::".join(parts)
+
+
+def _source_decks(parent, names):
+    """依原始来源顺序命名。限量、排除和去重不改变同名来源的序号。"""
+    used = set()
+    suffixes = {}
+    for index, name in enumerate(names):
+        stem = PurePosixPath(name.replace("\\", "/")).stem
+        stem = unicodedata.normalize("NFC", re.sub(r"[:\x00-\x1f\x7f]+", "_", stem)).strip()
+        stem = stem or f"材料 {index + 1}"
+        key = stem.casefold()
+        leaf = stem
+        while leaf.casefold() in used:
+            suffixes[key] = suffixes.get(key, 1) + 1
+            leaf = f"{stem} ({suffixes[key]})"
+        used.add(leaf.casefold())
+        yield genanki.Deck(DECK_ID + index + 1, f"{parent}::{leaf}")
 
 
 def assign_note_ids(cards, bidirectional=False, reserved=()):
@@ -171,19 +189,27 @@ class AnkiModel:
 class AnkiExporter:
     """Anki导出器"""
     
-    def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False):
+    def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False, *,
+                 source_names: Optional[List[str]] = None):
         self.deck_name = normalize_deck_name(deck_name)
         self.bidirectional = bidirectional
         self.model = AnkiModel.get_basic_model(bidirectional)
         self.cloze_model = AnkiModel.get_cloze_model()
         self.deck = genanki.Deck(DECK_ID, self.deck_name)
+        self.subdecks = list(_source_decks(self.deck_name, source_names or []))
         self._seen = set()
         self.export_timestamp = None
         
+    def _decks(self):
+        return [deck for deck in self.subdecks if deck.notes] or [self.deck]
+
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
         pending = [c for c in unique_cards(cards) if c.note_key not in self._seen]
-        identities = assign_note_ids(pending, self.bidirectional, (n.guid for n in self.deck.notes))
+        if self.subdecks and any(not 0 <= c.source_index < len(self.subdecks) for c in pending):
+            raise ValueError("笔记来源与子牌组列表不一致。")
+        reserved = (n.guid for deck in self._decks() for n in deck.notes)
+        identities = assign_note_ids(pending, self.bidirectional, reserved)
         for card in pending:
             model = self.cloze_model if card.card_type == "cloze" else self.model
             # 单独导出与合并导出的同一页使用相同 GUID，文件名只用于展示。
@@ -200,7 +226,8 @@ class AnkiExporter:
                 tags=["_".join(t.split()) for t in card.tags if t.strip()],
                 guid=identities[card.note_key][1],
             )
-            self.deck.add_note(note)
+            target = self.subdecks[card.source_index] if self.subdecks else self.deck
+            target.add_note(note)
             self._seen.add(card.note_key)
     
     def export(self, output_path: str) -> str:
@@ -212,7 +239,7 @@ class AnkiExporter:
             database = Path(folder) / "collection.anki2"
             ids = count(int(self.export_timestamp * 1000))
             with closing(sqlite3.connect(database)) as conn:
-                genanki.Package(self.deck).write_to_db(conn.cursor(), self.export_timestamp, ids)
+                genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
                 conn.commit()
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
@@ -221,13 +248,17 @@ class AnkiExporter:
     
     def get_stats(self) -> Dict:
         """获取统计信息"""
-        return {
+        decks = self._decks()
+        stats = {
             "deck_name": self.deck_name,
-            "note_count": len(self.deck.notes),
-            "card_count": sum(len(note.cards) for note in self.deck.notes),
+            "note_count": sum(len(deck.notes) for deck in decks),
+            "card_count": sum(len(note.cards) for deck in decks for note in deck.notes),
             "modified": int(self.export_timestamp) if self.export_timestamp else None,
             "export_time": datetime.now().isoformat()
         }
+        if self.subdecks:
+            stats["subdecks"] = {i: deck.name for i, deck in enumerate(self.subdecks) if deck.notes}
+        return stats
 
 
 class QuizletExporter:
@@ -277,6 +308,7 @@ def export_cards(
     *,
     filename_prefix: Optional[str] = None,
     anki_stats: Optional[Dict] = None,
+    source_names: Optional[List[str]] = None,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -289,6 +321,7 @@ def export_cards(
         bidirectional: 为 Anki 问答卡和概念卡增加反向模板
         filename_prefix: 文件名前缀，与导入 Anki 后的牌组名分开
         anki_stats: 如提供，写入实际导出的 Anki 复习卡统计
+        source_names: 如提供，按原始材料顺序为有笔记的来源创建 Anki 子牌组
     
     Returns:
         导出文件路径字典
@@ -308,7 +341,7 @@ def export_cards(
         staged = {}
         if output_format in ("apkg", "all"):
             staged["apkg"] = Path(folder) / f"{stem}.apkg"
-            exporter = AnkiExporter(deck_name, bidirectional=bidirectional)
+            exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names)
             exporter.add_cards(cards)
             exporter.export(str(staged["apkg"]))
         if output_format in ("quizlet", "all"):

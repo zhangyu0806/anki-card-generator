@@ -47,6 +47,26 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual(rows[1][1][:2], [cards[1].front, ""])
         self.assertEqual(rows[2][1][1], cards[2].back)
 
+    def test_source_names_are_single_unique_levels_even_after_exclusion_and_repeated_adds(self):
+        names = ["章节.pdf", "章节 (2).txt", "章节.csv", "e\u0301.txt", "É.txt", "名::称\n二.tsv"]
+        exporter = AnkiExporter("教材::练习", source_names=names)
+        a = AnkiCard("A__B", "C", "qa", [], "", source_index=2)
+        b = AnkiCard("A", "B__C", "qa", [], "", source_index=3)
+        exporter.add_cards([a])
+        exporter.add_cards([a, b, AnkiCard("丙", "丁", "qa", [], "", source_index=4),
+                            AnkiCard("数字{{c2::二}}", "数字二", "cloze", [], "", source_index=5)])
+        stats = exporter.get_stats()
+        self.assertEqual(stats["subdecks"], {2: "教材::练习::章节 (3)", 3: "教材::练习::é",
+                                              4: "教材::练习::É (2)", 5: "教材::练习::名_称_二"})
+        self.assertEqual((stats["note_count"], stats["card_count"]), (4, 4))
+        self.assertEqual(len({n.guid for deck in exporter.subdecks for n in deck.notes}), 4)
+        with self.assertRaisesRegex(ValueError, "来源"):
+            exporter.add_cards([AnkiCard("超出", "范围", "qa", [], "", source_index=-1)])
+        self.read_package(exporter.export(str(self.folder / "mixed.apkg")))
+        with closing(sqlite3.connect(self.folder / "collection.anki2")) as conn:
+            decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
+            self.assertEqual({d["name"] for d in decks.values() if d["id"] != 1}, set(stats["subdecks"].values()))
+
     def test_cloze_shows_answer_once_without_changing_source_note(self):
         card = AnkiCard("{{c1::甲}}与{{c2::乙}}", "甲与乙", "cloze", [], "")
         exporter = AnkiExporter()

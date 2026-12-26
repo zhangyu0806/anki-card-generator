@@ -15,6 +15,7 @@ Options:
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --pages PAGES        选择当前 PDF 的原页码，例如 3,5-7
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
+    --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
     --update-answers     修订新旧版中均唯一的同题问答
     --all-issues         列出全部跳过位置和提示
@@ -88,6 +89,10 @@ def parse_args():
     )
     
     parser.add_argument(
+        "--subdecks", action="store_true",
+        help="在一个 Anki 包内按文件创建子牌组，默认父牌组为「学习卡片」"
+    )
+    parser.add_argument(
         "--all-issues", action="store_true", help="列出每份材料全部跳过位置和提示，不省略行号或页码"
     )
     parser.add_argument(
@@ -105,6 +110,8 @@ def parse_args():
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
     if args.previous_file and args.format not in ("apkg", "all"):
         parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
+    if args.subdecks and args.format not in ("apkg", "all"):
+        parser.error("--subdecks 仅适用于 apkg 或 all 格式")
     return args
 
 
@@ -126,7 +133,7 @@ def main():
     if args.update_answers and "qa" not in card_types:
         print("❌ --update-answers 需要选择问答卡")
         return 1
-    deck_name = args.deck_name or (paths[0].stem if len(paths) == 1 else "学习卡片")
+    deck_name = args.deck_name or (paths[0].stem if len(paths) == 1 and not args.subdecks else "学习卡片")
     if args.format in ("apkg", "all"):
         try:
             deck_name = normalize_deck_name(deck_name)
@@ -196,9 +203,12 @@ def main():
         output_dir=args.output_dir,
         bidirectional=args.bidirectional,
         anki_stats=anki_stats,
+        source_names=[item["name"] for item in stats["files"]] if args.subdecks else None,
     )
     if anki_stats:
         print(f"   ✅ Anki 卡片 {anki_stats['card_count']} 张")
+        for index, name in anki_stats.get("subdecks", {}).items():
+            print(f"   子牌组 {name} · {stats['files'][index]['notes_generated']} 条")
     print("   ✅ 导出完成:")
     for format_type, path in output_paths.items():
         file_size = os.path.getsize(path) / 1024  # KB
