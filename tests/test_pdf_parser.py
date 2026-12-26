@@ -164,6 +164,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([c.plain_sides() for c in cards], [
             ("［…］。", "甲。"), ("［…］。", "乙。"), ("前缀的写法？", "如 Q: 这类前缀。"), ("词语［…］", "词语秘密")])
 
+    def test_explanation_may_end_with_a_separate_question_but_not_a_quoted_example(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：甲？答：一\n解析：这里是例句。问：乙？\n答：二\n"
+                            "四季{{c2::春}}和{{c3::秋}}\nExplanation: Two seasons. Q: More? A: Summer.\n"
+                            "问：丙？答：三\n【解析】举例 问：谁？答：甲\n"
+                            "问：丁？答：四\n解释：第四题。问：哪个{{c5::城市}}"])
+        self.assertFalse(parser.issues)
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.note_key for c in cards], [
+            ("甲？", "一\n解析：这里是例句。"), ("乙？", "二"),
+            ("四季{{c2::春}}和{{c3::秋}}", "Explanation: Two seasons."), ("More?", "Summer."),
+            ("丙？", "三\n【解析】举例 问：谁？答：甲"), ("丁？", "四\n解释：第四题。"),
+            ("问：哪个{{c5::城市}}", "问：哪个城市")])
+        self.assertIsNone(cards[-1].original_sides)
+
     def test_explicit_qa_joins_only_clear_answer_continuations(self):
         parser = PDFParser("")
         parser.parse_pages(["问：四季？答：春、夏、\n秋、冬。\nQ: Colours?\nA: Red, green,\nand blue.\n"

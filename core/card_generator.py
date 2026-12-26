@@ -572,7 +572,7 @@ class AnkiCardGenerator:
         return unique_cards(cards)
 
     def _reuse_inline_identity(self, cards, original, context, metadata, card_types):
-        if label_question(original) != original:
+        if label_question(original) != original and not choice_block(original.splitlines()):
             return  # 旧版未把这类题识别成整行问答，没有可沿用的问答标识。
         old = self._generate(original, context, metadata, card_types)
         if len(old) != 1:

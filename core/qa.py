@@ -424,7 +424,7 @@ _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNOR
 def inline_questions(line):
     """PDF 可能把多道题排在同一行。只拆明确的问题，保留答案内的标记示例。"""
     if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)
-            or _QUESTION_ANSWER.search(line)):
+            or _QUESTION_ANSWER.search(line) or EXPLANATION.search(line)):
         return [line]
     visible = outside_cloze(line)
     starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
@@ -443,8 +443,11 @@ def inline_questions(line):
                 (QUESTION.match(following) and CLOZE_START.search(following))):
             continue
         current = line[start:pos].strip()
+        # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。
+        after_explanation = (current.endswith(("。", ".", "！", "!")) and EXPLANATION.search(current)
+                             and (EXPLANATION.match(current) or choice_block([current])))
         if (split_qa(label_question(current)) or ANSWER.match(current)
-                or (QUESTION.match(current) and current.endswith(("?", "？")))):
+                or (QUESTION.match(current) and current.endswith(("?", "？"))) or after_explanation):
             parts.append(current)
             start = pos
     return [*parts, line[start:].strip()]
@@ -498,7 +501,9 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 offset -= 1
             group = lines[offset:] + parts
             target = next((i for i, part in enumerate(group) if CLOZE_START.search(part)), 0)
-            if offset < len(lines) and target == 1:
+            if EXPLANATION.match(line):
+                target = 0  # 旧解析属于上面的选择题，不属于后面新拆出的填空。
+            elif offset < len(lines) and target == 1:
                 target = 0  # 第一段答案与上行问题组成同一道题。
             previous[offset + target] = original
         lines.extend(parts)
@@ -518,6 +523,10 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 if report:
                     report(numbers[i], choice.issue or "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
             else:
+                # 旧选择题曾把整行解析（含下一题）写在背面，沿用其标识以便重导更正。
+                last = choice.end - 1
+                if last > i and last in previous and EXPLANATION.match(lines[last]):
+                    original = "\n".join([*lines[i:last], previous[last]])
                 yield choice.text, original, numbers[i]
             i = choice.end
             continue

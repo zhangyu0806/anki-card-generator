@@ -98,6 +98,24 @@ class ChoiceTests(unittest.TestCase):
                                                    "Q: Word? A: Apple"])
         self.assertEqual(cards[-1].plain_sides()[0], "Q: Word? A: ［…］")
 
+    def test_new_question_after_an_explanation_is_independent_of_the_previous_key(self):
+        stem = "下列哪项为质数？\nA. 2\nB. 4\n答案："
+        tail = "解析：可被整除。问：第二题？答：乙"
+        for key in ("A", "C"):
+            cards, stats = generate_batch([], TYPES, text=stem + key + "\n" + tail + "\n问：漏答？")
+            self.assertEqual(cards[-1].note_key, ("第二题？", "乙"))
+            if key == "A":
+                self.assertEqual(cards[0].back, "A. 2\n解析：可被整除。")
+                self.assertEqual(cards[0].original_sides, (cards[0].front, "A. 2\n" + tail))
+                self.assertEqual(stats["paste_issue_lines"], [6])
+            else:
+                self.assertEqual(len(cards), 1)
+                self.assertEqual(stats["paste_issue_lines"], [1, 6])
+        inline = "下列哪项为质数？ A. 2 B. 4 答案：A "
+        cards, _ = generate_batch([], TYPES, text=inline + tail)
+        self.assertEqual([c.back for c in cards], ["A. 2\n解析：可被整除。", "乙"])
+        self.assertEqual(cards[0].original_sides, (cards[0].front, "A. 2\n" + tail))
+
     def test_english_keys_work_for_multi_select_blanks_and_qa_without_splitting_identifiers(self):
         text = ("Q: Which? A. First B. Second C. Third Answers: A,C\n"
                 "Q: What is data[answer]? [Answer] Value\n"
