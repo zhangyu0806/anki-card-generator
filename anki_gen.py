@@ -122,7 +122,7 @@ def main():
         print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
         if item["issue_count"]:
-            print(f"   跳过 {item['issue_count']} 处格式错误（最多显示 5 处）")
+            print(f"   跳过 {item['issue_count']} 处未能制卡的内容（最多显示 5 处）")
             for issue in item["issues"]:
                 print(f"   · {issue}")
     print(f"   共 {stats['total_pages']} 页，{stats['sections']} 个章节，"

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
-from .qa import DEFINITION, SUBJECT, TERM, split_qa
+from .qa import DEFINITION, SUBJECT, TERM, ambiguous_statement, split_qa
 
 
 @dataclass
@@ -349,7 +349,8 @@ class AnkiCardGenerator:
 
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
-        if text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么")):
+        if (text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么"))
+                or ambiguous_statement(text)):
             return []
 
         match = re.match(SUBJECT + r"的(优点|缺点)是(.+)", text)

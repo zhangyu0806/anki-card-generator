@@ -63,6 +63,27 @@ class ParserTests(unittest.TestCase):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])
 
+    def test_negative_statements_are_not_rewritten_as_positive_definitions(self):
+        generator = AnkiCardGenerator()
+        lines = ["水不是有机化合物", "算法不是指某种编程语言", "软件不能分为这些类型",
+                 "定义：鱼类不是哺乳动物", "算法是不是某种语言", "Transformer 不 是 循环神经网络"]
+        for text in lines:
+            with self.subTest(text=text):
+                self.assertEqual(generator.generate_from_text(text, ["qa", "cloze", "concept"]), [])
+        parser = PDFParser("")
+        parser.parse_pages(["。\n".join(lines) + "。\n问：水是不是有机化合物？答：不是\n水{{c1::不是}}有机化合物"])
+        self.assertEqual([issue["line"] for issue in parser.issues], list(range(1, len(lines) + 1)))
+        qa, cloze = generator.generate_from_keypoints([vars(point) for point in parser.key_points])
+        self.assertEqual(qa.plain_sides(), ("水是不是有机化合物？", "不是"))
+        self.assertEqual(cloze.plain_sides(), ("水［…］有机化合物", "水不是有机化合物"))
+
+    def test_negatives_in_the_term_or_explanation_do_not_discard_a_definition(self):
+        parser = PDFParser("")
+        parser.parse_pages(["不等式是数学中的一种关系。集合是指不包括重复元素的无序容器。"])
+        self.assertFalse(parser.issues)
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points], ["qa"])
+        self.assertEqual([c.front for c in cards], ["什么是不等式？", "什么是集合？"])
+
     def test_attribute_order_and_semicolon_do_not_create_an_extra_half_sentence(self):
         parser = PDFParser("")
         parser.parse_pages(["抽象层的缺点是需要额外的空间开销；优点是增强了代码的可维护性。"])

@@ -15,6 +15,18 @@ _DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + ANSWER.pattern +
 TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
 SUBJECT = "^" + TERM + r"[ \t]*"
 DEFINITION = re.compile(SUBJECT + r"是(?!否)(.{5,})")
+_FIRST_RELATION = re.compile(r"^(?:定义[：:]\s*)?([\w .+#/\t-]{1,45}?)(是|包括|分为)")
+_NEGATION = re.compile(r"(?:并非|[不未](?:再|能|会|可以?|一定|仅|只|都|全|应该?|曾|必然)?)$")
+
+
+def ambiguous_statement(text):
+    """只看首个关系，保留「集合是指不包括重复元素的…」等肯定定义。"""
+    match = _FIRST_RELATION.match(text)
+    if not match:
+        return False
+    if _NEGATION.search(match[1].rstrip()):
+        return True
+    return match[2] == "是" and text[match.end():].lstrip().startswith(("否", "不是"))
 
 
 def _continues_definition(line, following):
@@ -80,5 +92,8 @@ def page_entries(text, report=None):
             if CLOZE_START.search(entry) and not cloze_numbers(entry):
                 if report:
                     report(number, "请检查填空括号、答案和编号（1 至 500），不支持嵌套。")
+            elif not pair and not CLOZE_START.search(entry) and ambiguous_statement(entry.strip()):
+                if report:
+                    report(number, "否定或疑问句不自动转为定义，请写成「问：… 答：…」或标出填空。")
             elif entry.strip():
                 yield entry.strip()

@@ -998,7 +998,7 @@
             const batch = data.stats.files;
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
             document.getElementById('inputIssues').hidden = !skipped;
-            document.getElementById('issuesSummary').textContent = `已跳过 ${skipped} 处格式错误 · 查看位置和修复方法`;
+            document.getElementById('issuesSummary').textContent = `已跳过 ${skipped} 处内容 · 查看位置和原因`;
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             for (const row of batch) {
