@@ -5,10 +5,18 @@ Anki导出器
 生成Anki .apkg文件
 """
 
+import re
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from html import escape
+from itertools import count
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import time
 from typing import List, Dict, Optional
+from uuid import uuid4
+from zipfile import ZipFile
 
 import genanki
 
@@ -156,7 +164,17 @@ class AnkiExporter:
     def export(self, output_path: str) -> str:
         """导出为.apkg文件"""
         self.export_timestamp = time()
-        genanki.Package(self.deck).write_to_file(output_path, timestamp=self.export_timestamp)
+        # genanki 0.13.0 的 write_to_file 会遗留包含答案的 SQLite 文件。
+        # 仍由 genanki 创建数据表和记录，文本牌组在受管目录中完成打包。
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / "collection.anki2"
+            ids = count(int(self.export_timestamp * 1000))
+            with closing(sqlite3.connect(database)) as conn:
+                genanki.Package(self.deck).write_to_db(conn.cursor(), self.export_timestamp, ids)
+                conn.commit()
+            with ZipFile(output_path, "w") as package:
+                package.write(database, database.name)
+                package.writestr("media", "{}")
         return output_path
     
     def get_stats(self) -> Dict:
@@ -235,34 +253,37 @@ def export_cards(
     Returns:
         导出文件路径字典
     """
-    import os
-    os.makedirs(output_dir, exist_ok=True)
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
     cards = unique_cards(cards)
-    
+
+    # 层级牌组名保留在 Anki 中，不能当作路径或 Windows 设备名使用。
+    prefix = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", filename_prefix or deck_name)
+    prefix = prefix.strip(" .")[:48] or "anki"
+    if re.match(r"^(?:con|prn|aux|nul|com\d|lpt\d)\.", prefix, re.I):
+        prefix = "_" + prefix
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    prefix = filename_prefix or deck_name
-    results = {}
-    
-    if output_format in ["apkg", "all"]:
-        apkg_path = f"{output_dir}/{prefix}_{timestamp}.apkg"
-        exporter = AnkiExporter(deck_name, bidirectional=bidirectional)
-        exporter.add_cards(cards)
-        exporter.export(apkg_path)
-        if anki_stats is not None:
+    stem = f"{prefix}_{timestamp}_{uuid4().hex[:12]}"
+    with TemporaryDirectory(dir=output) as folder:
+        staged = {}
+        if output_format in ("apkg", "all"):
+            staged["apkg"] = Path(folder) / f"{stem}.apkg"
+            exporter = AnkiExporter(deck_name, bidirectional=bidirectional)
+            exporter.add_cards(cards)
+            exporter.export(str(staged["apkg"]))
+        if output_format in ("quizlet", "all"):
+            staged["quizlet"] = Path(folder) / f"{stem}_quizlet.csv"
+            QuizletExporter.export(cards, str(staged["quizlet"]))
+        if output_format in ("flashcards", "all"):
+            staged["flashcards"] = Path(folder) / f"{stem}_flashcards.json"
+            FlashcardsExporter.export(cards, str(staged["flashcards"]))
+
+        # 所选格式全部生成成功后才放入下载目录。
+        for path in staged.values():
+            path.rename(output / path.name)
+        if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
-        results["apkg"] = apkg_path
-    
-    if output_format in ["quizlet", "all"]:
-        csv_path = f"{output_dir}/{prefix}_{timestamp}_quizlet.csv"
-        QuizletExporter.export(cards, csv_path)
-        results["quizlet"] = csv_path
-    
-    if output_format in ["flashcards", "all"]:
-        json_path = f"{output_dir}/{prefix}_{timestamp}_flashcards.json"
-        FlashcardsExporter.export(cards, json_path)
-        results["flashcards"] = json_path
-    
-    return results
+        return {kind: str(output / path.name) for kind, path in staged.items()}
 
 
 def main():

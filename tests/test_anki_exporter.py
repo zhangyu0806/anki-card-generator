@@ -7,6 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter, export_cards
@@ -110,3 +111,32 @@ class AnkiExportTests(unittest.TestCase):
                       "{{c1::甲}}与{{c2::乙", "{{c1::{{c2::乙}}}}"):
             with self.subTest(front=front), self.assertRaisesRegex(ValueError, "填空"):
                 AnkiExporter().add_cards([AnkiCard(front, "答案", "cloze", [], "")])
+
+    def test_same_second_exports_keep_both_versions_and_the_real_deck_name(self):
+        name = "教材::第二章/复习"
+        with patch("core.anki_exporter.datetime") as clock:
+            clock.now.return_value.strftime.return_value = "20261226_230000"
+            for answer in ("旧答案", "新答案"):
+                paths = export_cards([AnkiCard("问", answer, "qa", [], "")], deck_name=name,
+                                     output_format="all", output_dir=str(self.folder))
+                self.assertTrue(all(Path(path).parent == self.folder for path in paths.values()))
+        self.assertEqual(len(list(self.folder.iterdir())), 6)
+        self.assertEqual({json.loads(p.read_text(encoding="utf-8"))[0]["back"]
+                          for p in self.folder.glob("*.json")}, {"旧答案", "新答案"})
+        with ZipFile(paths["apkg"]) as archive:
+            self.assertEqual(json.loads(archive.read("media")), {})
+            db = archive.extract("collection.anki2", self.folder)
+        with closing(sqlite3.connect(db)) as conn:
+            decks = json.loads(conn.execute("SELECT decks FROM col").fetchone()[0])
+            self.assertIn(name, [deck["name"] for deck in decks.values()])
+
+    def test_export_cleans_up_temporary_database_and_failed_downloads(self):
+        card = AnkiCard("问", "敏感答案", "qa", [], "")
+        output = self.folder / "output"
+        with patch("tempfile.tempdir", str(self.folder)):
+            with patch("core.anki_exporter.FlashcardsExporter.export", side_effect=OSError("write failed")):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    export_cards([card], output_format="all", output_dir=str(output))
+            self.assertFalse(any(output.iterdir()))
+            export_cards([card], output_dir=str(output))
+        self.assertEqual(list(self.folder.iterdir()), [output])
