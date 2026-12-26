@@ -906,7 +906,7 @@
             <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
             <details id="draftTools">
                 <summary>保存或恢复本地草稿</summary>
-                <small>草稿含原题、答案和修订，请妥善保管。默认按原材料、顺序和题型恢复。</small>
+                <small>草稿含整批材料的编辑与排除项，包括原题和答案，请妥善保管。读取时会提示范围外的修改和冲突。</small>
                 <label class="editor-row">
                     <input type="checkbox" id="matchDraft" aria-describedby="matchHint">
                     换页或重排后按原题恢复
@@ -925,6 +925,18 @@
             <button type="button" class="editor-button" id="cancelEdit">取消</button>
             <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
         </div>
+    </dialog>
+    <dialog class="editor" id="restoreReview" aria-labelledby="restoreTitle" aria-describedby="restoreImpact">
+        <form method="dialog" class="editor-body">
+            <h2 id="restoreTitle">核对草稿恢复范围</h2>
+            <p id="restoreImpact"></p>
+            <small>恢复后可逐条核对，点击「应用并更新下载」才会更换下载内容。</small>
+            <div class="editor-row">
+                <button class="editor-button" value="cancel" autofocus>返回编辑</button>
+                <button class="editor-button primary" id="restoreSafe" value="safe"></button>
+                <button class="editor-button" id="restoreAll" value="all"></button>
+            </div>
+        </form>
     </dialog>
     <dialog class="editor" id="review" aria-labelledby="reviewTitle">
         <div class="note-heading">

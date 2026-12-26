@@ -221,8 +221,8 @@ function createNoteEditor(showResult) {
         matchesOnly.checked = !!group;
     }
 
-    // 只缩小当前筛选范围。使用材料序号区分同名文件，章节名不参与笔记匹配。
-    function prepareScopes() {
+    // 材料与章节只缩小当前筛选范围。「本次恢复」还包括用户同意恢复的范围外笔记。
+    function prepareScopes(restored) {
         const matches = previewMatches;
         setGroup(matches);
         scope.replaceChildren();
@@ -234,6 +234,7 @@ function createNoteEditor(showResult) {
         const multiple = files.length + Number(body.has('text')) > 1;
         const initial = originals();
         const scopes = new Map();
+        if (restored) scopes.set('restored', {label: '本次恢复', items: restored});
         function add(key, label, i) {
             if (!scopes.has(key)) scopes.set(key, {label, items: new Set()});
             scopes.get(key).items.add(i);
@@ -259,6 +260,10 @@ function createNoteEditor(showResult) {
             scope.add(new Option(label + '（' + items.size + ' 条）', key));
         }
         scope.hidden = scope.options.length < 2;
+        if (restored) {
+            scope.value = 'restored';
+            setGroup(restored);
+        }
         scope.onchange = () => {
             setGroup(scopes.get(scope.value)?.items ?? matches);
             display(order[0] ?? index);
@@ -429,7 +434,7 @@ function createNoteEditor(showResult) {
         const seen = new Set();
         const restored = new Set();
         const skipped = [];
-        const next = currentDraft.map(note => ({...note}));
+        const next = currentDraft.slice();
         for (const entry of file.entries) {
             if (!entry || !Number.isSafeInteger(entry.index) || seen.has(entry.index)
                 || entry.index < 0 || entry.index >= file.count
@@ -454,9 +459,51 @@ function createNoteEditor(showResult) {
             next[target] = {...original, front: entry.front, back: entry.back, include: entry.include};
         }
         if (!restored.size) throw new Error('没有可恢复的原题。请核对题型、原答案和已有修改。');
+        return {next, restored, skipped};
+    }
+
+    function restoreMessage({restored, skipped}, selected = restored) {
         const detail = skipped.length ? `跳过 ${skipped.length} 条（原序号 ${skipped.slice(0, 5).join('、')}${skipped.length > 5 ? '…' : ''}）。` : '';
-        const message = `已恢复 ${restored.size} 条修改。${detail}核对后请点击「应用并更新下载」。`;
-        return {next, first: restored.values().next().value, message};
+        const retained = restored.size - selected.size;
+        const kept = retained ? `范围外或冲突的 ${retained} 条保持原样。` : '';
+        return `已恢复 ${selected.size} 条修改。${detail}${kept}核对后请点击「应用并更新下载」。`;
+    }
+
+    function sameNote(a, b) {
+        return a.include === b.include && a.front === b.front && a.back === b.back;
+    }
+
+    // 同批草稿可能比当前编辑旧。缩小范围或已有修改时，先说明整批恢复的影响。
+    async function selectRestored({restored, next}) {
+        const safe = new Set();
+        let outside = 0, conflicts = 0;
+        const initial = originals();
+        for (const i of restored) {
+            const out = group && !group.has(i);
+            const current = draft[i];
+            // 手动还原到原题也可能是对上次应用结果的未保存修改。
+            const changed = !sameNote(current, initial[i]) || (!candidate && !sameNote(current, saved[i]));
+            const conflict = changed && !sameNote(current, next[i]);
+            if (out) outside++;
+            if (conflict) conflicts++;
+            if (!out && !conflict) safe.add(i);
+        }
+        if (!outside && !conflicts) return restored;
+        const review = byId('restoreReview');
+        const impact = ['草稿可恢复 ' + restored.size + ' 条。'];
+        if (outside) impact.push('其中 ' + outside + ' 条在当前筛选范围外。');
+        if (conflicts) impact.push('全部恢复会覆盖 ' + conflicts + ' 条已有修改或排除决定。');
+        byId('restoreImpact').textContent = impact.join('');
+        byId('restoreSafe').hidden = !safe.size;
+        byId('restoreSafe').textContent = '只恢复范围内无冲突的 ' + safe.size + ' 条';
+        byId('restoreAll').textContent = '恢复全部 ' + restored.size + ' 条';
+        review.returnValue = '';
+        const closed = new Promise(resolve => review.addEventListener('close', resolve, {once: true}));
+        review.showModal();
+        await closed;
+        if (review.returnValue === 'safe') return safe;
+        if (review.returnValue === 'all') return restored;
+        return null;
     }
 
     function matchBatch(body, data) {
@@ -465,7 +512,7 @@ function createNoteEditor(showResult) {
         candidate = {source: body, notes: initial, batchKey: data.batch_key,
                      previousIndex: index, previousAnswers: data.previous_answers ?? {}};
         draft = merged.next;
-        showDraft(merged.first, null, merged.message);
+        showDraft(merged.restored.values().next().value, null, restoreMessage(merged));
     }
 
     const draftFile = byId('draftFile');
@@ -480,11 +527,13 @@ function createNoteEditor(showResult) {
         try {
             if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
             const merged = mergeDraft(JSON.parse(await file.text()), originals(), draft, byId('matchDraft').checked);
+            const selected = await selectRestored(merged);
+            if (!selected) return;
             previousSelection.clear();
-            draft = merged.next;
-            prepareScopes();
-            display(merged.first);
-            status.textContent = merged.message;
+            for (const i of selected) draft[i] = merged.next[i];
+            prepareScopes(selected);
+            display(order[0]);
+            status.textContent = restoreMessage(merged, selected);
         } catch (err) {
             error.textContent = err instanceof SyntaxError ? '无法解析草稿，请检查 JSON 文件。' : err.message;
         } finally {
