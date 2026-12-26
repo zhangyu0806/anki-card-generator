@@ -21,8 +21,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const sameFront = byId('sameFrontOnly');
     const revisions = byId('revisionOnly');
     const warnings = byId('clozeWarningOnly');
+    const markedOnly = byId('markedOnly');
     const menus = [sourceFilter, comparison, type];
-    const toggles = [sameFront, revisions, warnings];
+    const toggles = [sameFront, revisions, warnings, markedOnly];
     const batchEdit = byId('batchEdit');
     const saveSelection = byId('saveSelection');
     const status = byId('selectionStatus');
@@ -67,21 +68,33 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         }
     };
 
-    function matchedIndices() {
-        return new Set(matches.map(card => card.index));
+    function matchedIndices(items = matches) {
+        return new Set(items.map(card => card.index));
+    }
+
+    function updateMarks() {
+        const count = data.preview.filter(card => card.marked).length;
+        byId('markedFilter').hidden = !count;
+        byId('markedCount').textContent = '只看待复习（' + count + ' 条）';
+        if (!count) markedOnly.checked = false;
     }
 
     function startStudy(card) {
         const items = matches;
-        studyAt(data.files.apkg, items, items.indexOf(card), (cursor, edit) => {
+        studyAt(data.files.apkg, items, items.indexOf(card), (cursor, edit, marksChanged) => {
             if (matches !== items) return;
-            page = Math.floor(cursor / size);
-            render(items[cursor]);
-            if (edit) openAt(items[cursor].index, matchedIndices());
+            if (marksChanged && markedOnly.checked) {
+                filter(items[cursor], cursor);
+            } else {
+                if (marksChanged) updateMarks();
+                page = Math.floor(cursor / size);
+                render(items[cursor]);
+            }
+            if (edit) openAt(items[cursor].index, matchedIndices(items));
         });
     }
 
-    function render(focusCard) {
+    function render(focusCard, focusMark = false) {
         const pages = Math.ceil(matches.length / size);
         let focus;
         page = Math.max(0, Math.min(page, pages - 1));
@@ -103,6 +116,22 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
                 badge.classList.add('repeated');
                 badge.textContent += ' · 相同题面';
             }
+            const heading = document.createElement('div');
+            heading.className = 'preview-heading';
+            const label = document.createElement('label');
+            label.className = 'mark-note';
+            const mark = document.createElement('input');
+            mark.type = 'checkbox';
+            mark.checked = !!card.marked;
+            mark.setAttribute('aria-label', '第 ' + (card.index + 1) + ' 条笔记待复习');
+            mark.onchange = () => {
+                card.marked = mark.checked;
+                if (markedOnly.checked) filter(card, matches.indexOf(card), true);
+                else updateMarks();
+            };
+            if (card === focusCard) focus = mark;
+            label.append(mark, '待复习');
+            heading.append(badge, label);
             const question = document.createElement('div');
             question.className = 'preview-card-front';
             question.textContent = card.front;
@@ -129,12 +158,12 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
                 study.textContent = '自测';
                 study.setAttribute('aria-label', '从第 ' + (card.index + 1) + ' 条笔记开始自测');
                 study.onclick = () => startStudy(card);
-                if (card === focusCard) focus = study;
+                if (card === focusCard && !focusMark) focus = study;
                 actions.append(study);
             }
             actions.append(edit);
             footer.append(source, actions);
-            row.append(badge, question);
+            row.append(heading, question);
             if (data.files.apkg && card.cloze_warning) {
                 const issue = document.createElement('small');
                 issue.className = 'cloze-warning';
@@ -157,7 +186,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         return !mode || card.previous_match === (mode === 'matched');
     }
 
-    function filter() {
+    function filter(focusCard, cursor, focusMark = false) {
+        updateMarks();
         const term = search.value.trim().toLowerCase();
         const file = sourceFilter.value;
         const matchStatus = comparison.value;
@@ -167,16 +197,25 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             && matchesPrevious(card, matchStatus)
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
+            && (!markedOnly.checked || card.marked)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
         filtered = Boolean(term || menus.some(menu => menu.value) || toggles.some(toggle => toggle.checked));
         byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         clearSelection();
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
-        render();
+        if (focusCard) {
+            // 取消当前标记后，把焦点移到下一条仍在列表中的笔记。
+            if (!matches.includes(focusCard)) focusCard = matches[Math.min(cursor, matches.length - 1)];
+            if (focusCard) page = Math.floor(matches.indexOf(focusCard) / size);
+            else markedOnly.focus();
+        }
+        render(focusCard, focusMark);
     }
 
     function update(result, edited) {
+        const marks = edited ? matchedIndices(data.preview.filter(card => card.marked)) : new Set();
+        if (!edited) markedOnly.checked = false;
         data = result;
         // 文件名和页码都可能相同。沿用生成时的材料序号，排除整份后也不能切到其他文件。
         const selected = edited ? sourceFilter.value : '';
@@ -200,6 +239,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {
             card.packageIndex = position;  // 排除笔记后与编辑器的原始序号不同。
+            card.marked = marks.has(card.index);
             const key = card.type + ':' + card.front;
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(card);
@@ -245,5 +285,5 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     }
     search.oninput = refilter;
     for (const control of [...menus, ...toggles]) control.onchange = refilter;
-    return {update, clearSelection};
+    return {update, clearSelection, hasMarks: () => data?.preview.some(card => card.marked)};
 }

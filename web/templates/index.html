@@ -437,6 +437,16 @@
         .preview-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
         .preview-footer small { color: #596579; margin-right: auto; overflow-wrap: anywhere; text-wrap: balance; word-break: keep-all; }
         .preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .preview-heading, #reviewMeta:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; }
+        .mark-note { display: inline-flex; align-items: center; gap: 5px; font-size: .9rem; color: #475569; cursor: pointer; }
+        .mark-note input { width: 1rem; height: 1rem; accent-color: #4338ca; }
+        .mark-note:has(input:checked) { color: #4338ca; font-weight: 600; }
+        .preview-heading { margin-bottom: 6px; }
+        .preview-heading .preview-card-type { margin-bottom: 0; }
+        #markedFilter:not([hidden]) { display: flex; margin: 10px 0; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+        #markedFilter small { color: #596579; }
+        #reviewMeta:not([hidden]) { margin-top: 8px; }
+        #reviewMeta .preview-actions { gap: 12px; }
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
         #selectionStatus:not(:empty), #selectionDownloads:not(:empty) { margin-bottom: 10px; overflow-wrap: anywhere; }
@@ -487,7 +497,7 @@
         #review .editor-nav { flex-shrink: 0; }
         #reviewTitle { font-size: 1.15rem; color: #4338ca; }
         #reviewProgress { text-wrap: balance; word-break: keep-all; }
-        #editReview { flex-shrink: 0; margin-top: 8px; padding: 5px 9px; }
+        #editReview { flex-shrink: 0; padding: 5px 9px; }
         #closeReview { flex-shrink: 0; }
         .note-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
         .editor-row {
@@ -834,6 +844,12 @@
                             <option value="cloze">填空</option>
                         </select>
                     </div>
+                    <div id="markedFilter" hidden>
+                        <label class="mark-note">
+                            <input type="checkbox" id="markedOnly"> <span id="markedCount"></span>
+                        </label>
+                        <small>仅在当前页面保留，不写入卡包或草稿。</small>
+                    </div>
                     <label id="reviewFilter" hidden>
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
                     </label>
@@ -983,9 +999,12 @@
             <h2 id="reviewTitle" aria-live="polite"></h2>
             <button type="button" class="editor-button" id="closeReview">返回编辑</button>
         </div>
-        <div class="note-heading">
-            <small id="reviewProgress" hidden></small>
-            <button type="button" class="editor-button" id="editReview" hidden>编辑本条</button>
+        <div id="reviewMeta" hidden>
+            <small id="reviewProgress"></small>
+            <div class="preview-actions">
+                <label class="mark-note"><input type="checkbox" id="markReview"> 待复习</label>
+                <button type="button" class="editor-button" id="editReview">编辑本条</button>
+            </div>
         </div>
         <div id="reviewText" aria-live="polite">
             <div id="reviewQuestion"></div>
@@ -1346,9 +1365,11 @@
                     editor.matchBatch(formData, data);
                     return;
                 }
+                const keepMarks = preview.hasMarks() && editor.matchesMaterials(formData.getAll('file'), text, formData.get('pages') || '')
+                    && editor.matchesSelection(formData.get('card_types'), formData.get('card_limit'));
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
-                showResult(data, reuse);
+                showResult(data, reuse || keepMarks);
                 
             } catch (err) {
                 if (controller.signal.aborted) return;

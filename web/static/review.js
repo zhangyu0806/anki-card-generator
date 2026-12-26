@@ -5,6 +5,7 @@ function createCardReview(send) {
     const question = byId('reviewQuestion'), answer = byId('reviewAnswer'), pane = byId('reviewText');
     const previous = byId('prevReview'), next = byId('nextReview'), flip = byId('showAnswer');
     const back = byId('closeReview'), edit = byId('editReview');
+    const meta = byId('reviewMeta'), mark = byId('markReview');
     let session;
 
     function close(editNote = false) {
@@ -12,9 +13,10 @@ function createCardReview(send) {
         current?.controller.abort();
         session = null;
         modal.close();
-        progress.hidden = edit.hidden = answer.hidden = true;
+        meta.hidden = answer.hidden = true;
+        mark.checked = false;
         progress.textContent = question.textContent = answer.textContent = '';
-        current?.onReturn?.(current.cursor, editNote);
+        current?.onReturn?.(current.cursor, editNote, current.marksChanged);
     }
 
     // 到达笔记边界时，前进到下一题首张卡，后退到上一题末张卡。
@@ -36,7 +38,7 @@ function createCardReview(send) {
         const {items, controller} = current;
         const item = items?.[cursor];
         const focused = document.activeElement;
-        previous.disabled = next.disabled = flip.disabled = edit.disabled = true;
+        previous.disabled = next.disabled = flip.disabled = edit.disabled = mark.disabled = true;
         answer.hidden = true;
         answer.textContent = '';
         try {
@@ -47,8 +49,9 @@ function createCardReview(send) {
             // 下一张仍在读取时退出，返回最后真正看到的笔记。
             current.cursor = cursor;
             current.position = position;
-            progress.hidden = edit.hidden = !items;
-            edit.disabled = false;
+            meta.hidden = !items;
+            mark.checked = !!item?.marked;
+            edit.disabled = mark.disabled = false;
             progress.textContent = item ? '第 ' + (item.index + 1) + ' 条笔记 · 当前列表 '
                 + (cursor + 1) + ' / ' + items.length : '';
             title.textContent = side.label + ' · ' + (position + 1) + ' / ' + side.count;
@@ -72,7 +75,7 @@ function createCardReview(send) {
                 current.onError(err);
             } else {
                 title.textContent = '无法自测';
-                progress.hidden = edit.hidden = true;
+                meta.hidden = true;
                 question.textContent = err.message;
             }
         }
@@ -80,6 +83,11 @@ function createCardReview(send) {
 
     back.onclick = () => close();
     edit.onclick = () => close(true);
+    mark.onchange = () => {
+        // 一条笔记的正反向或多个填空编号一起标记。关闭自测后再刷新筛选列表。
+        session.items[session.cursor].marked = mark.checked;
+        session.marksChanged = true;
+    };
     modal.oncancel = event => { event.preventDefault(); close(); };
     flip.onclick = () => show(session.position, answer.hidden);
     previous.onclick = () => step(-1);
