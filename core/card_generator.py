@@ -11,7 +11,7 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
-from .cloze import CLOZE_START, cloze_numbers, mask_cloze, reveal_cloze
+from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .qa import DEFINITION, SUBJECT, TERM, split_qa
 
 
@@ -186,7 +186,12 @@ class ClozeCardGenerator(CardGenerator):
         
         # Anki填空格式: {{c1::答案}}
         cloze_text = self._create_cloze(text)
-        if cloze_text and cloze_text != text and cloze_numbers(cloze_text):
+        if cloze_text and reveal_cloze(cloze_text) != text:
+            # 像 std::vector 这样的原文会被 Anki 当成「答案::提示」，改为挖掉术语。
+            term = re.match(r'^(?:定义[：:]\s*)?' + TERM + r'(?=\s*(?:是|包括|分为))', text)
+            if term:
+                cloze_text = text[:term.start(1)] + "{{c1::" + term[1] + "}}" + text[term.end(1):]
+        if cloze_text and cloze_numbers(cloze_text) and reveal_cloze(cloze_text) == text:
             cards.append(AnkiCard(
                 front=cloze_text,
                 back=text,
@@ -297,14 +302,19 @@ class AnkiCardGenerator:
         }
 
     def _generate(self, text, context, metadata, card_types):
+        pair = split_qa(text)
         # 已标注的原句只对应一条填空笔记。再次按定义等规则处理会嵌套挖空，
         # 还会把含答案的标记放到反向问答卡的正面。
         if CLOZE_START.search(text):
             if "cloze" in card_types and cloze_numbers(text):
+                if pair and CLOZE_START.search(pair[0]):
+                    question, answer = pair
+                    if CLOZE_START.search(answer) or not cloze_numbers(question):
+                        return []
+                    return [AnkiCard(question, cloze_back(question, answer), "cloze", **metadata)]
                 return [AnkiCard(text, reveal_cloze(text), "cloze", **metadata)]
             return []
 
-        pair = split_qa(text)
         if pair:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
         if text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么")):

@@ -7,7 +7,7 @@ from .cloze import CLOZE_START, cloze_numbers, split_sentences
 
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 ANSWER = re.compile(r"(?:答案?|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
-_DIVIDER = re.compile(r"(?<=[\s?？])" + ANSWER.pattern, re.IGNORECASE)
+_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；}])" + ANSWER.pattern, re.IGNORECASE)
 # 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
 TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
 SUBJECT = "^" + TERM + r"[ \t]*"
@@ -45,10 +45,16 @@ def page_entries(text, report=None):
         i += 1
         number = i
         if QUESTION.match(line):
-            if not split_qa(line) and i < len(lines) and ANSWER.match(lines[i]):
+            pair = split_qa(line)
+            if not pair and i < len(lines) and ANSWER.match(lines[i]):
                 line += "\n" + lines[i]
                 i += 1
-            if not split_qa(line) and not CLOZE_START.search(line):
+                pair = split_qa(line)
+            if pair and all(CLOZE_START.search(side) for side in pair):
+                if report:
+                    report(number, "题面和答案都含填空，请将标记放在其中一侧，避免提前显示答案。")
+                continue
+            if not pair and not CLOZE_START.search(line):
                 if report:
                     report(number, "请补全问答，答案应标在同一行或紧接的下一行。")
                 continue

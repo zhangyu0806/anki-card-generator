@@ -1,0 +1,66 @@
+"""用合成文本核对填空题面、答案补充和双冒号的含义。"""
+
+import unittest
+
+from core import AnkiCardGenerator, AnkiExporter
+from core.cloze import reveal_cloze
+from web.app import preview_note
+
+
+class ClozeBoundaryTests(unittest.TestCase):
+    def marked_note(self, text):
+        [card] = AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"])
+        self.assertEqual(card.card_type, "cloze")
+        exporter = AnkiExporter(bidirectional=True)
+        exporter.add_cards([card])
+        [note] = exporter.deck.notes
+        return card, note, preview_note(card, True, 0, True)
+
+    def test_question_clozes_keep_the_separate_answer_off_the_front(self):
+        question = "法国首都是{{c2::巴黎::城市}}，德国首都是{{c3::柏林}}？"
+        extra = "这两个城市都位于欧洲。"
+        card, note, preview = self.marked_note(f"问：{question}\n答：{extra}")
+        self.assertEqual(card.front, question)
+        self.assertEqual(note.fields[:2], [question, extra])
+        self.assertEqual(preview["card_count"], 2)
+        front, back = card.plain_sides()
+        for hidden in ("巴黎", "柏林", extra):
+            self.assertNotIn(hidden, preview["front"])
+            self.assertNotIn(hidden, front)
+            self.assertIn(hidden, back)
+
+    def test_answer_repeating_the_blank_is_not_shown_twice(self):
+        card, note, preview = self.marked_note("Q: Capital of France is {{c1::Paris}}? A: Paris")
+        self.assertNotIn("Paris", preview["front"])
+        self.assertEqual(card.plain_sides()[1].count("Paris"), 1)
+        self.assertEqual(note.fields[1], "")
+
+    def test_answer_list_after_cloze_is_not_part_of_the_question(self):
+        text = "问：法国首都是{{c2::巴黎}}，德国首都是{{c3::柏林}}答：巴黎和柏林"
+        card, note, preview = self.marked_note(text)
+        self.assertEqual(preview["front"], "法国首都是［…］，德国首都是［…］")
+        self.assertEqual(note.fields[1], "")
+        self.assertEqual(card.plain_sides()[1], "法国首都是巴黎，德国首都是柏林")
+
+    def test_ambiguous_two_sided_cloze_is_reported_before_export(self):
+        from core.batch import generate_batch
+
+        cards, stats = generate_batch([], ["qa", "cloze"], text="问：{{c1::甲}}是什么？答：甲是{{c2::乙}}")
+        self.assertFalse(cards)
+        self.assertIn("其中一侧", stats["files"][0]["issues"][0])
+
+    def test_cloze_in_answer_keeps_question_context_and_explicit_hint(self):
+        card, note, preview = self.marked_note("问：法国首都？答：{{c1::巴黎::城市}}")
+        self.assertIn("法国首都", preview["front"])
+        self.assertNotIn("巴黎", preview["front"])
+        self.assertIn("{{c1::巴黎::城市}}", note.fields[0])
+        self.assertEqual(card.plain_sides()[1].count("巴黎"), 1)
+
+    def test_automatic_cloze_never_treats_cpp_scope_as_a_hint(self):
+        text = "定义：动态数组是指std::vector容器"
+        cards = AnkiCardGenerator().generate_from_text(text, ["qa", "cloze"])
+        self.assertEqual([card.card_type for card in cards], ["qa", "cloze"])
+        for card in cards:
+            self.assertEqual(card.plain_sides()[1], text)
+            if card.card_type == "cloze":
+                self.assertEqual(reveal_cloze(card.front), text)

@@ -25,6 +25,16 @@ def reveal_cloze(text: str) -> str:
     return _CLOZE.sub(lambda m: m[2].partition("::")[0], text)
 
 
+def cloze_back(question: str, answer: str) -> str:
+    """独立的答案行只作背面补充，不重复列出填空已经揭示的答案。"""
+    revealed = reveal_cloze(question)
+    parts = [m[2].partition("::")[0].strip() for m in _CLOZE.finditer(question)]
+    plain = answer.strip().rstrip("。.")
+    if any(plain == sep.join(parts) for sep in ("", "、", "，", ", ", "和", "与", " and ")):
+        return revealed
+    return answer
+
+
 def mask_cloze(text: str) -> str:
     return _CLOZE.sub("［…］", text)
 
