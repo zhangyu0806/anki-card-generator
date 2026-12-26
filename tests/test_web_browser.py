@@ -1359,6 +1359,46 @@ class BrowserTests(unittest.TestCase):
         page.locator("#nextNote").click()
         self.assertTrue(page.locator("#includeNote").is_checked())
 
+    def test_editor_load_cancels_when_scope_changes_or_another_note_is_requested(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("\n".join(f"问：练习{i}？答：答案{i}" for i in range(1, 8)))
+        page.locator("#generateBtn").click()
+        search = page.locator("#questionSearch")
+        search.fill("练习1")
+        pending = []
+
+        def delay(trigger):
+            page.route("**/editor", lambda route: pending.append(route), times=1)
+            with page.expect_request("**/editor"):
+                trigger.click()
+            page.locator("#openEditor:disabled").wait_for()
+
+        def cancel(action):
+            with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/editor")):
+                action()
+                pending[-1].fulfill(status=422, json={"error": "旧题读取失败"})
+            self.assertTrue(page.locator("#error").is_hidden())
+
+        delay(page.locator("#batchEdit"))
+        cancel(lambda: search.clear())
+        self.assertTrue(page.locator("#editor").is_hidden())
+        delay(page.get_by_label("查看与编辑第 1 条笔记"))
+        cancel(page.locator("#nextPage").click)
+        self.assertTrue(page.locator("#editor").is_hidden())
+        sixth = page.get_by_label("查看与编辑第 6 条笔记")
+        delay(sixth)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        cancel(page.locator("#stopReading").click)
+        self.assertTrue(sixth.evaluate("e => e === document.activeElement"))
+        delay(sixth)
+        cancel(page.get_by_label("查看与编辑第 7 条笔记").click)
+        page.locator("#editor").wait_for()
+        self.assertEqual(page.locator("#noteIndex").input_value(), "7")
+        self.assertEqual(page.locator("#noteBack").input_value(), "答案7")
+        self.assertTrue(page.locator("#stopReading").is_hidden())
+
     def test_cancel_pending_save_keeps_draft_and_old_download_until_successful_retry(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

@@ -888,6 +888,7 @@
                     </div>
                 </section>
                 <button type="button" id="openEditor" class="editor-button">查看答案与编辑笔记</button>
+                <button type="button" id="stopReading" class="editor-button" hidden>停止读取</button>
             </div>
         </div>
         
@@ -1092,6 +1093,7 @@
 
         function materialsChanged(typing = false) {
             if (!typing) pasteIssues.clear();
+            editor.cancelRead();
             preview.clearSelection();
             error.classList.remove('show');
             pendingUpload?.abort();

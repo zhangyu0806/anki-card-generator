@@ -12,7 +12,7 @@ function renderDownloads(container, data, prefix = '下载 ') {
 }
 
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
-function createQuestionPreview({openAt, studyAt, exportSelection}) {
+function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
@@ -110,6 +110,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     }
 
     function render(focusCard, focusMark = false) {
+        // 换页、筛选后不能再弹出旧范围的答案和批量操作。
+        cancelRead();
         const pages = Math.ceil(matches.length / size);
         let focus;
         page = Math.max(0, Math.min(page, pages - 1));
@@ -165,7 +167,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             edit.textContent = '查看与编辑';
             edit.setAttribute('aria-label', `查看与编辑第 ${card.index + 1} 条笔记`);
             // 即使全部可见题面都命中，筛选顺序也可能跳过已排除项或按相同题面重排。
-            edit.onclick = () => openAt(card.index, filtered ? matchedIndices() : null);
+            edit.onclick = () => openAt(card.index, filtered ? matchedIndices() : null, edit);
             const actions = document.createElement('div');
             actions.className = 'preview-actions';
             if (data.files.apkg) {
@@ -286,7 +288,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     }
     previous.onclick = () => go(-1);
     next.onclick = () => go(1);
-    batchEdit.onclick = () => openAt(matches[0].index, matchedIndices());
+    batchEdit.onclick = () => openAt(matches[0].index, matchedIndices(), batchEdit);
     byId('clearFilter').onclick = () => {
         search.value = '';
         for (const menu of menus) menu.value = '';

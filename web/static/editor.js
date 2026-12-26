@@ -3,6 +3,7 @@ function createNoteEditor(showResult) {
     const byId = id => document.getElementById(id);
     const dialog = byId('editor');
     const open = byId('openEditor');
+    const stopReading = byId('stopReading');
     const front = byId('noteFront');
     const showClozeTools = attachClozeTools(front, byId('noteCloze'), {send});
     const back = byId('noteBack');
@@ -34,8 +35,12 @@ function createNoteEditor(showResult) {
     const activeBatchKey = () => candidate?.batchKey ?? batchKey;
 
     function cancelRead() {
-        pendingRead?.abort();
+        if (!pendingRead) return;
+        pendingRead.abort();
         pendingRead = null;
+        stopReading.hidden = true;
+        stopReading.onclick = null;
+        open.after(stopReading);
         open.disabled = false;
         open.textContent = '查看答案与编辑笔记';
     }
@@ -365,14 +370,21 @@ function createNoteEditor(showResult) {
         dialog.showModal();
     }
 
-    async function openAt(position, matches = null) {
-        if (open.disabled || !source) return;
+    async function openAt(position, matches = null, trigger = open) {
+        if (!source) return;
+        cancelRead();
         const controller = new AbortController();
         pendingRead = controller;
         open.disabled = true;
         open.textContent = '正在读取笔记…';
         try {
             if (!notes || !previousAnswers) {
+                trigger.after(stopReading);
+                stopReading.hidden = false;
+                stopReading.onclick = () => {
+                    cancelRead();
+                    trigger.focus({preventScroll: true});
+                };
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted) return;
                 previousAnswers = data.previous_answers ?? {};
