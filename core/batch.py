@@ -96,13 +96,28 @@ class AnswerUpdates:
             sleep(self.started + 1 - now)
 
 
+def _pdf_ranges(sources, spec):
+    """单组共用，多组按 PDF 顺序分配，其他材料不占位置。"""
+    if not spec:
+        return {}
+    positions = [i for i, (_, name) in enumerate(sources) if Path(name).suffix.lower() == ".pdf"]
+    if not positions:
+        raise BatchReadError("设置 PDF 页码前请先添加本次制卡的 PDF。")
+    groups = [part.strip() for part in spec.replace("｜", "|").split("|")]
+    if len(groups) == 1:
+        groups *= len(positions)
+    if len(groups) != len(positions):
+        raise BatchReadError(f"当前有 {len(positions)} 份 PDF，页码请填一组共用范围，或按 PDF 顺序逐份用 | 分隔。")
+    if not all(groups):
+        raise BatchReadError("分组指定 PDF 页码时不能留空。整份选取请用 *，例如 2-4|*。")
+    return {i: ("" if pages == "*" else pages) for i, pages in zip(positions, groups)}
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False,
                    answer_updates=None, page_range=""):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
-    page_range = page_range.strip()
-    if page_range and not any(Path(name).suffix.lower() == ".pdf" for _, name in sources):
-        raise BatchReadError("设置 PDF 页码前请先添加本次制卡的 PDF。")
+    ranges = _pdf_ranges(sources, page_range.strip())
     if text:
         sources.append((None, "粘贴文本"))
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
@@ -140,7 +155,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 summary["total_pages"] = 0
             else:
                 try:
-                    summary = parser.parse(page_range)
+                    summary = parser.parse(ranges.get(index, ""))
                 except PageRangeError as exc:
                     raise BatchReadError(f"「{name}」{exc}") from exc
                 except (PdfminerException, OSError) as exc:
@@ -160,7 +175,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             # 只提供粘贴区可定位的行号。同一行拆出的多道题可能分别报错。
             stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in source_issues[:5]))
             stats["paste_is_table"] = bool(table)
-        if is_pdf and page_range:
+        if is_pdf and ranges:
+            row["page_range"] = ranges[index] or "*"
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
         for card, occurrences in generated:

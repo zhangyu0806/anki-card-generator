@@ -292,6 +292,41 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(matched["重复？"][0], whole["重复？"][0])
             self.assertEqual(matched["重复？"][2], "第3页")
 
+    def test_independent_ranges_count_only_pdfs_and_match_their_original_selected_pages(self):
+        first, second = self.root / "甲.pdf", self.root / "乙.PDF"
+        for path in (first, second):
+            path.write_bytes(DEMO.read_bytes())
+        table = self.root / "词表.tsv"
+        table.write_text("词条\t释义", encoding="utf-8")
+
+        def extract(page):
+            name = Path(page.pdf.stream.name).stem
+            return f"问：{name}题？答：{name}" if page.page_number in (1, 2, 3, 4) else ""
+
+        docs = (first, table, second)
+        previous = ("--previous-file", first, "--previous-file", table, "--previous-file", second)
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            old = self.export_notes("old", *docs, "--pages", "3|2-4", "--bidirectional")
+            current = self.export_notes("new", *docs, "--pages", " * ｜ 4 ", "--bidirectional")
+            updated = self.export_notes("again", *docs, "--pages", "*|4", "--bidirectional",
+                                        *previous, "--previous-pages", "3|2-4")
+        self.assertEqual([r[2] for r in old.values()], ["甲.pdf · 第3页", "词表.tsv", "乙.PDF · 第2页"])
+        self.assertEqual([r[2] for r in current.values()], ["甲.pdf · 第1页", "词表.tsv", "乙.PDF · 第4页"])
+        self.assertEqual([r[2] for r in updated.values()], [r[2] for r in current.values()])
+        self.assertEqual([r[0] for r in updated.values()], [r[0] for r in old.values()])
+        self.assertNotEqual(old["甲题？"][0], current["甲题？"][0])
+        self.assertNotEqual(old["乙题？"][0], current["乙题？"][0])
+
+    def test_mismatched_or_empty_pdf_groups_and_late_out_of_range_pages_abort_the_batch(self):
+        second = self.root / "第二本.pdf"
+        second.write_bytes(DEMO.read_bytes())
+        for ranges, error in [("1|2|3", "2 份"), ("3|", "留空"), ("|2", "留空"), ("2|12", "第二本.pdf")]:
+            with self.subTest(ranges=ranges):
+                code, log = self.run_cli(DEMO, second, "--pages", ranges, "--limit", 1)
+                self.assertNotEqual(code, 0)
+                self.assertIn(error, log)
+                self.assertFalse(self.output.exists())
+
     def test_reference_page_range_matches_only_original_selected_occurrences(self):
         pages = {1: "问：重复？答：甲\n季节{{c2::春}}和{{c3::秋}}\n问：改答？答：另一答",
                  3: "问：重复？答：甲\n季节{{c2::春}}和{{c3::秋}}\n问：改答？答：旧答",

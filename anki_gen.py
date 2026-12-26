@@ -82,7 +82,7 @@ def parse_args():
 
     parser.add_argument(
         "--pages", default="", metavar="PAGES",
-        help="按 PDF 原页码选择，例如 3,5-7。对每份当前 PDF 生效，按原顺序制卡"
+        help='按 PDF 原页码选取，如 3,5-7。多份 PDF 可依次填写 "2-4|*|7"，* 表示整份'
     )
     parser.add_argument(
         "--bidirectional",
@@ -103,7 +103,7 @@ def parse_args():
     )
     parser.add_argument(
         "--previous-pages", default="", metavar="PAGES",
-        help="仅对照旧版 PDF 中首次导入时选取的页码，例如 2,4-6。默认使用旧版全文"
+        help='首次导入的旧版 PDF 页码，如 2,4-6。多份可用 "3|*|1-4"，默认对照全部页'
     )
     parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
@@ -178,7 +178,7 @@ def main():
         return 1
     for item in stats["files"]:
         if "selected_pages" in item:
-            print(f"   {item['name']}  选中 {item['selected_pages']} / {item['total_pages']} 页")
+            print(f"   {item['name']}  选中 {item['selected_pages']} / {item['total_pages']} 页（{item['page_range']}）")
         print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
         if args.all_issues:
