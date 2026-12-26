@@ -5,6 +5,7 @@ Anki导出器
 生成Anki .apkg文件
 """
 
+import re
 from datetime import datetime
 from html import escape
 from typing import List, Dict
@@ -99,8 +100,8 @@ class AnkiModel:
                     "name": "Cloze Card",
                     "qfmt": "{{cloze:Text}}",
                     "afmt": """
-{{cloze:Text}}<br>
-{{Back Extra}}
+{{cloze:Text}}
+{{#Back Extra}}<br>{{Back Extra}}{{/Back Extra}}
 
 <div class='card-meta'>
 <small>{{Tags}}<br>{{Source}}</small>
@@ -128,6 +129,11 @@ class AnkiExporter:
             fields = [card.front, card.back, ", ".join(card.tags), card.source]
             # 保留旧问答笔记的 GUID。不同模型不能用同一 GUID 覆盖已导入的笔记。
             identity = fields if model.model_id == MODEL_ID else [str(model.model_id), *fields]
+            if card.card_type == "cloze":
+                # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
+                revealed = re.sub(r"{{c[1-9]\d*::([^{}]+?)}}", r"\1", card.front)
+                if revealed == card.back:
+                    fields[1] = ""
             note = genanki.Note(
                 model=model,
                 fields=[_anki_field(value) for value in fields],

@@ -42,7 +42,17 @@ class AnkiExportTests(unittest.TestCase):
         self.assertEqual([(model["type"], ordinal) for model, _, _, ordinal in rows],
                          [(0, 0), (1, 0), (1, 0), (1, 1)])
         self.assertEqual(rows[1][0]["tmpls"][0]["qfmt"], "{{cloze:Text}}")
-        self.assertEqual(rows[1][1][:2], [cards[1].front, cards[1].back])
+        self.assertEqual(rows[1][1][:2], [cards[1].front, ""])
+        self.assertEqual(rows[2][1][1], cards[2].back)
+
+    def test_cloze_shows_answer_once_without_changing_source_note(self):
+        card = AnkiCard("{{c1::甲}}与{{c2::乙}}", "甲与乙", "cloze", [], "")
+        exporter = AnkiExporter()
+        exporter.add_cards([card])
+        rows = self.read_package(exporter.export(str(self.folder / "cloze.apkg")))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][1][1], "")
+        self.assertEqual(card.back, "甲与乙")
 
     def test_reverse_template_only_applies_to_basic_notes(self):
         cards = [AnkiCard("问", "答", "qa", [], ""), AnkiCard("词", "释义", "concept", [], ""),
