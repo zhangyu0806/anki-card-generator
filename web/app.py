@@ -130,21 +130,22 @@ def upload(editing):
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
             cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
-                                          max_text_chars=TEXT_LIMIT)
+                                          max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1')
             if cards and references and not editing:
                 previous = save_materials(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT)
     except BatchReadError as error:
         return jsonify(error=str(error)), 422
 
+    report = stats.pop('issue_report', None)
     if not cards:
         messages = ['没有生成笔记。']
         for row in stats['files'][:5]:
             reasons = row['issues'][:1] + row['warnings']
             messages.append(f"{row['name']} · {' '.join(reasons)}")
         if len(stats['files']) > 5:
-            messages.append('仅列出前 5 份材料，请分批检查。')
-        return jsonify(error='\n'.join(messages)), 422
+            messages.append('仅列出前 5 份材料。')
+        return jsonify(error='\n'.join(messages), issue_report=report), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
@@ -189,6 +190,7 @@ def upload(editing):
     preview_cards = cards if full else cards[:5]
     return jsonify(
         success=True,
+        issue_report=report,
         modified=anki_stats.get('modified'),
         stats=dict(stats, notes_generated=anki_stats.get('note_count', len(cards)),
                    cards_generated=anki_stats.get('card_count', len(cards))),

@@ -34,6 +34,21 @@ class CliBatchTests(unittest.TestCase):
                 status = exc.code
         return status, buf.getvalue()
 
+    def test_all_issues_prints_every_location_even_when_no_cards_are_valid(self):
+        path = self.root / "错题.txt"
+        path.write_text("{{c0::隐藏答案}}\n" * 8, encoding="utf-8")
+        code, short = self.run_cli(path)
+        self.assertEqual(code, 1)
+        self.assertIn("第 5 行", short)
+        self.assertNotIn("第 6 行", short)
+        code, full = self.run_cli(path, "--all-issues")
+        self.assertEqual(code, 1)
+        self.assertIn("跳过 8 处", full)
+        for line in range(1, 9):
+            self.assertEqual(full.count(f"第 {line} 行"), 1)
+        self.assertNotIn("隐藏答案", full)
+        self.assertFalse(self.output.exists())
+
     def test_single_pdf_defaults_to_its_stem_and_counts_reverse_cards(self):
         status, output = self.run_cli(DEMO, "--limit", 6, "--bidirectional")
         self.assertEqual(status, 0, output)

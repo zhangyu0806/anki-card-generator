@@ -150,6 +150,7 @@
             overflow-wrap: anywhere;
         }
         #inputIssues summary { font-weight: 600; cursor: pointer; }
+        .issue-download { display: block; margin-top: 10px; }
         
         .file-name {
             font-weight: 500;
@@ -1144,6 +1145,7 @@
             if (text) formData.append('text', text);
             for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
             formData.append('full_preview', '1');
+            formData.append('all_issues', '1');
             const reuse = !matching && editor.prepare(formData);
             
             try {
@@ -1155,7 +1157,9 @@
                 const data = await response.json().catch(() => null);
                 if (controller.signal.aborted) return;
                 if (!response.ok || !data?.success) {
-                    throw new Error(data?.error || '生成失败，请检查材料后重试。');
+                    const failure = new Error(data?.error || '生成失败，请检查材料后重试。');
+                    failure.report = data?.issue_report;
+                    throw failure;
                 }
                 if (matching) {
                     progress.classList.remove('show');
@@ -1175,7 +1179,7 @@
                     lastTitle = '上次生成的结果（本次未更新）';
                     updateAction();
                 }
-                showError(err.message);
+                showError(err.message, err.report);
             } finally {
                 if (pendingUpload === controller) {
                     pendingUpload = null;
@@ -1184,6 +1188,23 @@
             }
         }
         
+        function offerIssueReport(container, report) {
+            if (!report) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'editor-button issue-download';
+            button.textContent = '下载完整问题清单 (.txt)';
+            button.onclick = () => {
+                const link = document.createElement('a');
+                const blob = new Blob(['\uFEFF', report], {type: 'text/plain;charset=utf-8'});
+                link.href = URL.createObjectURL(blob);
+                link.download = 'anki-issues-' + Date.now() + '.txt';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            };
+            container.appendChild(button);
+        }
+
         function showResult(data, edited = false, replacing = false) {
             progress.classList.remove('show');
             if (replacing) pasteArea.open = false;
@@ -1218,10 +1239,11 @@
                 }
                 if (row.issue_count > row.issues.length) {
                     const more = document.createElement('p');
-                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，请检查原文。`;
+                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，请下载完整问题清单。`;
                     issues.appendChild(more);
                 }
             }
+            offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             document.getElementById('batchStats').hidden = batch.length < 2 && !duplicates
                 && !batch[0].limited_notes && !batch[0].excluded_notes;
@@ -1262,8 +1284,9 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
-        function showError(message) {
+        function showError(message, report) {
             error.textContent = message;
+            offerIssueReport(error, report);
             error.classList.add('show');
         }
     </script>

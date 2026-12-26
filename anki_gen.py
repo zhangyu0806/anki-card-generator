@@ -80,6 +80,9 @@ def parse_args():
     )
     
     parser.add_argument(
+        "--all-issues", action="store_true", help="列出每份材料全部跳过位置和提示，不省略行号或页码"
+    )
+    parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
         help="按原顺序对照旧版 PDF、TXT、CSV 或 TSV，复用相同笔记的 Anki 标识，可多次指定"
     )
@@ -121,7 +124,7 @@ def main():
     print("\n📖 [1/2] 解析材料并生成笔记...")
     try:
         cards, stats = generate_batch([(str(path), path.name) for path in paths],
-                                      card_types, limit=args.limit)
+                                      card_types, limit=args.limit, full_issues=args.all_issues)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
             matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional)
@@ -132,12 +135,16 @@ def main():
     for item in stats["files"]:
         print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
+        if args.all_issues:
+            continue
         for warning in item["warnings"]:
             print(f"   · {warning}")
         if item["issue_count"]:
-            print(f"   跳过 {item['issue_count']} 处未能制卡的内容（最多显示 5 处）")
+            print(f"   跳过 {item['issue_count']} 处未能制卡的内容（最多显示 5 处，使用 --all-issues 查看全部）")
             for issue in item["issues"]:
                 print(f"   · {issue}")
+    if "issue_report" in stats:
+        print(stats["issue_report"])
     print(f"   共 {stats['total_pages']} 页，{stats['text_lines']} 行文本，{stats['sections']} 个章节，"
           f"{stats['key_points']} 个知识点")
     if not cards:

@@ -377,6 +377,25 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual([item["back"] for item in records], ["保密三", "保密四。解释。"])
         self.assertEqual(records[-1]["front"], "［…］")
 
+    def test_optional_issue_report_keeps_all_locations_and_omits_original_content(self):
+        def extract(page):
+            if page.page_number == 1:
+                return "问：完整？答：保密答案\n" + "{{c0::保密内容}}\n" * 7
+            return ""
+
+        with patch("pdfplumber.page.Page.extract_text", autospec=True, side_effect=extract):
+            result = self.upload(all_issues="1", text="问：秘密问题？", format="flashcards").get_json()
+        pdf, pasted = result["stats"]["files"]
+        self.assertEqual((pdf["issue_count"], len(pdf["issues"]), pasted["issue_count"]), (7, 5, 1))
+        report = result["issue_report"]
+        self.assertIn("1. 示例.PDF", report)
+        self.assertIn("第 1 页第 8 行", report)
+        self.assertIn(str(pdf["total_pages"]) + " 页", report)
+        self.assertIn("2. 粘贴文本", report)
+        self.assertNotIn("保密", report)
+        self.assertNotIn("秘密", report)
+        self.assertEqual(len(list((self.root / "output").iterdir())), 1)
+
     def test_all_invalid_markers_give_an_actionable_error_and_no_export(self):
         response = self.client.post("/upload", data={"text": "\n{{c501::保密}}"})
         self.assertEqual(response.status_code, 422)

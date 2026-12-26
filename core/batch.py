@@ -36,7 +36,7 @@ def _read_text(path, name, max_chars):
     return content
 
 
-def _page_warnings(summary):
+def _page_warnings(summary, *, full=False):
     descriptions = {
         "images": "有图片但未提取到文字。如为扫描件，请先做文字识别（OCR）。",
         "other": "未提取到文字，请检查原页或改用可复制文字的 PDF。",
@@ -44,8 +44,8 @@ def _page_warnings(summary):
     }
     for kind, pages in summary.get("pages_without_text", {}).items():
         if pages:
-            positions = "、".join(map(str, pages[:5]))
-            suffix = f"等 {len(pages)} 页" if len(pages) > 5 else ""
+            positions = "、".join(map(str, pages if full else pages[:5]))
+            suffix = f"等 {len(pages)} 页" if not full and len(pages) > 5 else ""
             yield f"第 {positions} 页{suffix}，{descriptions[kind]}"
 
 
@@ -65,7 +65,14 @@ def _empty_reason(summary, is_pdf, table, content, available):
     return "未识别到可制卡内容，请使用「问：… 答：…」格式或标出填空。"
 
 
-def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None):
+def _issue_lines(issues, is_pdf):
+    # 报告只使用位置和校验信息，不包含原文、答案或本地路径。
+    for issue in issues:
+        page = f"第 {issue['page']} 页" if is_pdf else ""
+        yield f"{page}第 {issue['line']} 行，{issue['message']}"
+
+
+def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if text:
@@ -73,6 +80,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     generator = AnkiCardGenerator()
     cards, seen = [], set()
+    report = []
     stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
         suffix = Path(name).suffix.lower() if path is not None else ".txt"
@@ -111,15 +119,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                          for card in generator.generate_from_keypoints([vars(point)], card_types))
         for field in ("total_pages", "sections", "key_points"):
             stats[field] += summary[field]
-        # 只报告位置和修复方法，避免把未遮盖的原文放进摘要。
-        issues = []
-        for issue in source_issues[:5]:
-            page = f"第 {issue['page']} 页" if is_pdf else ""
-            issues.append(f"{page}第 {issue['line']} 行，{issue['message']}")
         row = {
             "name": name, "total_pages": summary["total_pages"], "key_points": summary["key_points"],
             "is_pdf": is_pdf, "text_lines": lines, "warnings": list(_page_warnings(summary)),
-            "issue_count": len(source_issues), "issues": issues,
+            "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
         for card, occurrences in generated:
@@ -139,6 +142,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             cards.append(card)
             row["notes_generated"] += 1
         matched = row["notes_generated"] or row["duplicate_notes"] or row["limited_notes"]
+        reason = ""
         if not matched and (summary["key_points"] or not source_issues):
             # 仅在整份材料没有产出时试算未选题型，不将试算结果计入去重和限量。
             other_types = [kind for kind in TYPE_NAMES if kind not in card_types]
@@ -151,7 +155,17 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             reason = _empty_reason(summary, is_pdf, table, content, available)
             if reason:
                 row["warnings"].append(reason)
+        if full_issues and (source_issues or row["warnings"]):
+            title = " ".join(name.splitlines())
+            report.append(f"{index + 1}. {title}（跳过 {len(source_issues)} 处）")
+            report.extend(_page_warnings(summary, full=True))
+            if reason:
+                report.append(reason)
+            report.extend(_issue_lines(source_issues, is_pdf))
+            report.append("")
         stats["files"].append(row)
+    if report:
+        stats["issue_report"] = "\n".join(report)
     return cards, stats
 
 

@@ -664,6 +664,28 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(tools.locator("[data-undo]").is_hidden())
         self.assertTrue(page.locator("#generateBtn").is_disabled())
 
+    def test_issue_download_includes_skipped_rows_with_or_without_valid_notes(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        invalid = "{{c0::保密答案}}\n" * 7
+        for selector, suffix in [("#error", ""), ("#inputIssues", "问：完整？答：原始答案")]:
+            page.locator("#sourceText").fill(invalid + suffix)
+            page.locator("#generateBtn").click()
+            if suffix:
+                page.locator("#issuesSummary").click()
+            box = page.locator(selector)
+            with page.expect_download() as event:
+                box.get_by_role("button", name="下载完整问题清单 (.txt)").click()
+            self.assertNotIn("第 7 行", box.inner_text())
+            file = self.root / "issues.txt"
+            event.value.save_as(str(file))
+            report = file.read_text(encoding="utf-8-sig")
+            self.assertEqual(report.count("第 7 行"), 1)
+            self.assertNotIn("答案}}", report)
+            self.assertNotIn("保密", report)
+            self.assertNotIn("原始答案", report)
+        self.assertEqual(len(list((self.root / "output").iterdir())), 1)
+
     def test_try_note_shows_each_cloze_and_returns_to_the_unsaved_draft(self):
         page = self.page
         page.locator("#pasteSummary").click()
