@@ -1,6 +1,6 @@
 """按输入顺序合并 PDF、文本和两列表格，共用去重规则与笔记上限。"""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from io import StringIO
 from pathlib import Path
 from time import sleep, time
@@ -9,7 +9,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
-from .package_index import PackageIndex, fingerprint
+from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageRangeError
 
@@ -277,7 +277,7 @@ def reuse_package_ids(cards, index, bidirectional, updates):
             if key in index.by_question:
                 if index.by_question[key] and updates.current[card.front] == 1:
                     guid = index.by_question[key]
-                    updates.revised[i] = None  # 索引不含旧答案。
+                    updates.revised[i] = index.originals.get(guid)
                 else:
                     updates.ambiguous.add(i)
         if guid:
@@ -318,16 +318,13 @@ def match_package_edits(cards, indices, matched, index, updates):
         _assign_unmatched(displaced, set(), index.bidirectional, reserved)
 
 
-def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                       answer_updates=None, previous_pages=""):
-    """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
+def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
+                        previous_pages=""):
+    """保留到编辑完成，避免同一条成品因对照方式不同而重复导入。"""
     previous_documents = list(previous_documents)
     index = load_previous_package(previous_documents, previous_pages)
     if index:
-        matched = reuse_package_ids(cards, index, bidirectional, answer_updates)
-        if matched:
-            index.wait_for_newer_timestamp()
-        return matched
+        return index
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
                                          page_range=previous_pages)
@@ -338,24 +335,18 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
                    for reason in (row["issues"] + row["warnings"])[:1]]
         raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]))
     identities = assign_note_ids(previous, bidirectional)
-    by_note = {(c.card_type, c.note_key): identities[c.note_key] for c in previous}
-    by_question = defaultdict(list)
-    if answer_updates is not None:
-        for card in previous:
-            if card.card_type == "qa":
-                by_question[card.front].append(card)
-    matched = set()
-    for i, card in enumerate(cards):
-        identity = by_note.get((card.card_type, card.note_key))
-        if identity is None and card.card_type == "qa" and card.front in by_question:
-            candidates = by_question[card.front]
-            if len(candidates) == 1 and answer_updates.current[card.front] == 1:
-                identity = identities[candidates[0].note_key]
-                answer_updates.revised[i] = candidates[0]
-            else:
-                answer_updates.ambiguous.add(i)
-        if identity is not None:
-            card.anki_identity = identity
-            matched.add(i)
-    _assign_unmatched(cards, matched, bidirectional, (guid for _, guid in identities.values()))
+    index = NoteIndex(bidirectional)
+    for card in previous:
+        index.add(*index_entry(card, identities[card.note_key][1]), original=card)
+    return index
+
+
+def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
+                       answer_updates=None, previous_pages=""):
+    """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
+    index = load_previous_index(previous_documents, card_types, bidirectional, max_text_chars=max_text_chars,
+                                previous_pages=previous_pages)
+    matched = reuse_package_ids(cards, index, bidirectional, answer_updates)
+    if matched:
+        index.wait_for_newer_timestamp()
     return matched

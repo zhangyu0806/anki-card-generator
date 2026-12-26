@@ -23,8 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch, load_previous_package,
-                        match_package_edits, reuse_package_ids, reuse_previous_ids)
+from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch,
+                        load_previous_index, match_package_edits, reuse_package_ids)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
@@ -193,7 +193,7 @@ def upload(editing):
         and request.form.get('bidirectional', '').lower() in {'1', 'true', 'on'}
     )
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-    package_index = None
+    previous_index = None
     matched = None
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
@@ -203,12 +203,9 @@ def upload(editing):
                                           answer_updates=updates, page_range=request.form.get('pages', ''))
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
-                if package:
-                    package_index = load_previous_package(previous, previous_pages)
-                    matched = reuse_package_ids(cards, package_index, bidirectional, updates)
-                else:
-                    matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
-                                                  answer_updates=updates, previous_pages=previous_pages)
+                previous_index = load_previous_index(previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
+                                                     previous_pages=previous_pages)
+                matched = reuse_package_ids(cards, previous_index, bidirectional, updates)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -249,8 +246,8 @@ def upload(editing):
             edits = json.loads(request.form.get('edits', '{}'))
             cards = apply_edits(cards, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
-            if package_index:
-                match_package_edits(cards, indices, matched, package_index, updates)
+            if previous_index:
+                match_package_edits(cards, indices, matched, previous_index, updates)
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
@@ -270,10 +267,10 @@ def upload(editing):
 
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
-        if package_index:
+        if package:
             stats['previous_package'] = True
             if stats['previous_matches']:
-                package_index.wait_for_newer_timestamp()
+                previous_index.wait_for_newer_timestamp()
         if previous_pages:
             stats['previous_pages'] = previous_pages
         if updates is not None:

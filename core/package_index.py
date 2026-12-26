@@ -48,34 +48,24 @@ def _read_index(path):
         raise ValueError("无法解析旧卡包索引，请重新选择文件。") from error
 
 
-class PackageIndex:
-    """完整题目和可选的唯一问答匹配分开处理。拒绝重复标识和重复记录。"""
+class NoteIndex:
+    """用同一种规则核对旧材料和旧卡包。只有旧材料能提供原始答案。"""
 
-    def __init__(self, path):
-        data = _read_index(path)
-        invalid = "旧卡包索引无效或包含重复笔记，请选择本工具生成的原始 APKG。"
-        if (not isinstance(data, dict) or data.get("format") != FORMAT
-                or type(data.get("bidirectional")) is not bool or type(data.get("modified")) is not int
-                or not isinstance(data.get("notes"), list) or not data["notes"]):
-            raise ValueError(invalid)
-        self.bidirectional = data["bidirectional"]
-        self.modified = data["modified"]
+    def __init__(self, bidirectional, modified=None):
+        self.bidirectional = bidirectional
+        self.modified = modified
         self.guids = set()
         self.by_note = {}
         self.by_question = {}
-        for row in data["notes"]:
-            if not isinstance(row, list) or len(row) != 4 or not all(isinstance(v, str) for v in row):
-                raise ValueError(invalid)
-            guid, kind, sides, prompt = row
-            if (kind not in ("qa", "concept", "cloze") or not _DIGEST.fullmatch(sides)
-                    or not re.fullmatch(r"[!-~]{1,10}", guid) or guid in self.guids
-                    or (kind, sides) in self.by_note
-                    or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
-                raise ValueError(invalid)
-            self.guids.add(guid)
-            self.by_note[kind, sides] = guid
-            if kind == "qa":
-                self.by_question[prompt] = None if prompt in self.by_question else guid
+        self.originals = {}
+
+    def add(self, guid, kind, sides, prompt, original=None):
+        self.guids.add(guid)
+        self.by_note[kind, sides] = guid
+        if kind == "qa":
+            self.by_question[prompt] = None if prompt in self.by_question else guid
+            if original is not None:
+                self.originals[guid] = original
 
     def exact(self, card):
         return self.by_note.get((card.card_type, fingerprint(card.note_key)))
@@ -85,3 +75,26 @@ class PackageIndex:
         now = time()
         if self.modified == int(now):
             sleep(int(now) + 1 - now)
+
+
+class PackageIndex(NoteIndex):
+    """完整题目和可选的唯一问答匹配分开处理。拒绝重复标识和重复记录。"""
+
+    def __init__(self, path):
+        data = _read_index(path)
+        invalid = "旧卡包索引无效或包含重复笔记，请选择本工具生成的原始 APKG。"
+        if (not isinstance(data, dict) or data.get("format") != FORMAT
+                or type(data.get("bidirectional")) is not bool or type(data.get("modified")) is not int
+                or not isinstance(data.get("notes"), list) or not data["notes"]):
+            raise ValueError(invalid)
+        super().__init__(data["bidirectional"], data["modified"])
+        for row in data["notes"]:
+            if not isinstance(row, list) or len(row) != 4 or not all(isinstance(v, str) for v in row):
+                raise ValueError(invalid)
+            guid, kind, sides, prompt = row
+            if (kind not in ("qa", "concept", "cloze") or not _DIGEST.fullmatch(sides)
+                    or not re.fullmatch(r"[!-~]{1,10}", guid) or guid in self.guids
+                    or (kind, sides) in self.by_note
+                    or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
+                raise ValueError(invalid)
+            self.add(guid, kind, sides, prompt)

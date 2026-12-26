@@ -573,6 +573,35 @@ class WebExportTests(unittest.TestCase):
             answers = [s.split("\x1f")[1] for s in collection.db.list("SELECT flds FROM notes")]
             self.assertCountEqual(answers, ["更正答案", "甲", "乙", "新义", "丙"])
 
+    def test_reverting_answers_and_swapping_notes_match_the_same_ids_with_material_or_package_references(self):
+        from core.package_index import INDEX_FILE
+
+        def entries(result):
+            with ZipFile(io.BytesIO(self.download(result, "apkg"))) as archive:
+                return json.loads(archive.read(INDEX_FILE))["notes"]
+
+        old = "问：法国首都？答：巴黎\n问：同题？答：甲\n问：同题？答：乙\n四季{{c1::春}}和{{c3::秋}}"
+        new = old.replace("巴黎", "柏林").replace("春", "夏").replace("秋", "冬")
+        edits = {"0": {"front": "法国首都？", "back": "巴黎"}, "1": {"front": "同题？", "back": "乙"},
+                 "2": {"front": "同题？", "back": "甲"}, "3": {"front": "四季{{c1::春}}和{{c3::秋}}", "back": ""}}
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            first = self.client.post("/upload", data={"text": old}).get_json()
+        a, b, c, d = entries(first)
+        for name, content in (("旧.txt", old.encode()), ("旧.apkg", self.download(first, "apkg"))):
+            for enabled in ("true", "false"):
+                with self.subTest(name=name, enabled=enabled):
+                    data = {"text": new, "previous_pdf": (io.BytesIO(content), name), "edits": json.dumps(edits),
+                            "update_answers": enabled}
+                    result = self.client.post("/upload", data=data).get_json()
+                    self.assertEqual(entries(result), [a, c, b, d])
+                    self.assertEqual(result["stats"]["previous_matches"], 4)
+                    self.assertEqual(result["stats"].get("previous_package", False), name.endswith(".apkg"))
+                    self.assertTrue(all(r["previous_match"] and "answer_status" not in r for r in result["preview"]))
+                    if enabled == "true":
+                        self.assertEqual(result["stats"]["answers_revised"], 0)
+                    self.assertNotIn("巴黎", str(result))
+                    self.assertNotIn("春", str(result))
+
     def test_old_answers_are_only_returned_for_unique_revisions_in_explicit_editor(self):
         old = "问：修订？答：旧值\n问：多义？答：旧义甲\n问：多义？答：旧义乙\n问：已删？答：旧版独有"
         current = "问：修订？答：新值\n问：多义？答：新义"
