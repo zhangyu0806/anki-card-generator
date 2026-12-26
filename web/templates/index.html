@@ -429,6 +429,9 @@
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
         .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
+        #draftTools { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
+        #draftTools summary { cursor: pointer; color: #4338ca; }
+        #draftStatus { color: #166534; }
         #noteIndex { width: 5em; font: inherit; padding: 4px; }
         #editorError { color: #b91c1c; }
         #openEditor { margin-top: 14px; }
@@ -677,6 +680,16 @@
         </div>
         <small id="editorCount" aria-live="polite"></small>
         <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
+        <details id="draftTools">
+            <summary>保存或恢复本地草稿</summary>
+            <small>草稿包含改动或排除的原题、答案和修改内容，请妥善保管。恢复前请用相同材料、题型和上限生成笔记。</small>
+            <div class="editor-row">
+                <button type="button" class="editor-button" id="exportDraft">下载草稿</button>
+                <button type="button" class="editor-button" id="importDraft">读取草稿</button>
+                <input type="file" id="draftFile" accept=".json" hidden>
+            </div>
+        </details>
+        <small id="draftStatus" role="status"></small>
         <small id="editorError" role="alert"></small>
         <div class="editor-row">
             <button type="button" class="editor-button" id="cancelEdit">取消</button>

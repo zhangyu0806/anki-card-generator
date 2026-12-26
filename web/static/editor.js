@@ -9,6 +9,7 @@ function createNoteEditor(showResult) {
     const indexField = byId('noteIndex');
     const save = byId('saveNotes');
     const error = byId('editorError');
+    const status = byId('draftStatus');
     let source, modified, notes, saved, draft, index;
 
     function reset() {
@@ -102,6 +103,8 @@ function createNoteEditor(showResult) {
             }
             draft = saved.map(note => ({...note}));
             error.textContent = '';
+            status.textContent = '';
+            byId('draftTools').open = false;
             display(position);
             dialog.showModal();
         } catch (err) {
@@ -128,6 +131,77 @@ function createNoteEditor(showResult) {
     byId('resetNote').onclick = () => {
         draft[index] = {...notes[index]};
         display(index);
+    };
+
+    // 草稿只在用户点击下载时生成，不把题库写入浏览器存储。
+    const draftFormat = 'anki-card-generator/edits-v1';
+    const maxDraftBytes = 8 * 1024 * 1024;
+    byId('exportDraft').onclick = () => {
+        error.textContent = status.textContent = '';
+        const entries = Object.keys(changes(draft)).map(key => {
+            const {front, back, include} = draft[key];
+            return {index: Number(key), original: notes[key], front, back, include};
+        });
+        if (!entries.length) {
+            status.textContent = '暂时没有要保存的修改。';
+            return;
+        }
+        const content = JSON.stringify({format: draftFormat, count: notes.length, entries});
+        const blob = new Blob([content], {type: 'application/json'});
+        if (blob.size > maxDraftBytes) {
+            error.textContent = '草稿超过 8 MB，请减少单批笔记数量。';
+            return;
+        }
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'anki-edits-' + Date.now() + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        status.textContent = `草稿包含 ${entries.length} 条修改，尚未更新牌组下载。`;
+    };
+
+    function restoreDraft(file) {
+        const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
+        if (file?.format !== draftFormat || !Array.isArray(file.entries) || !file.entries.length) {
+            throw new Error(invalid);
+        }
+        const mismatch = '草稿与当前笔记不匹配。请核对材料顺序、题型和上限。';
+        if (file.count !== notes.length) throw new Error(mismatch);
+        const seen = new Set();
+        const next = draft.slice();
+        for (const entry of file.entries) {
+            if (!entry || !Number.isInteger(entry.index) || seen.has(entry.index)
+                || typeof entry.front !== 'string' || typeof entry.back !== 'string'
+                || typeof entry.include !== 'boolean') throw new Error(invalid);
+            const original = notes[entry.index];
+            if (!original || ['front', 'back', 'type', 'source'].some(key => original[key] !== entry.original?.[key])) {
+                throw new Error(mismatch);
+            }
+            seen.add(entry.index);
+            next[entry.index] = {...original, front: entry.front, back: entry.back, include: entry.include};
+        }
+        // 全部校对成功后才更新编辑器。取消对话框会放弃本次恢复。
+        draft = next;
+        display(file.entries[0].index);
+        status.textContent = `已恢复 ${seen.size} 条修改。核对后请点击「应用并更新下载」。`;
+    }
+
+    const draftFile = byId('draftFile');
+    byId('importDraft').onclick = () => draftFile.click();
+    draftFile.onchange = async () => {
+        const [file] = draftFile.files;
+        draftFile.value = '';
+        if (!file) return;
+        error.textContent = status.textContent = '';
+        dialog.inert = true;
+        try {
+            if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
+            restoreDraft(JSON.parse(await file.text()));
+        } catch (err) {
+            error.textContent = err instanceof SyntaxError ? '无法解析草稿，请检查 JSON 文件。' : err.message;
+        } finally {
+            dialog.inert = false;
+        }
     };
     byId('cancelEdit').onclick = () => dialog.close();
     dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };

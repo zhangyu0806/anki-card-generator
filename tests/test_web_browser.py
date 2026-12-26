@@ -137,3 +137,43 @@ class BrowserTests(unittest.TestCase):
         page.locator("#cancelEdit").click()
         page.locator("#cardLimit").fill("1")
         self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
+
+    def test_local_draft_round_trip_checks_all_originals_before_restore(self):
+        page = self.page
+        source = "问：第一题？答：原始答案\n问：第二题？答：待排除\n问：第三题？答：保持不变"
+
+        def open_editor(text):
+            page.locator("#pasteSummary").click()
+            page.locator("#sourceText").fill(text)
+            page.locator("#generateBtn").click()
+            page.locator("#openEditor").click()
+            page.locator("#editor").wait_for()
+            page.locator("#draftTools summary").click()
+
+        open_editor(source)
+        page.locator("#noteBack").fill("本地修订")
+        page.locator("#nextNote").click()
+        page.locator("#includeNote").uncheck()
+        with page.expect_download() as download:
+            page.locator("#exportDraft").click()
+        draft = self.root / "edits.json"
+        download.value.save_as(str(draft))
+        self.assertNotIn("保持不变", draft.read_text(encoding="utf-8"))
+
+        page.reload()
+        open_editor(source.replace("待排除", "其他材料"))
+        page.locator("#draftFile").set_input_files(draft)
+        page.locator("#editorError").filter(has_text="不匹配").wait_for()
+        page.locator("#nextNote").click()
+        page.locator("#previousNote").click()
+        self.assertEqual(page.locator("#noteBack").input_value(), "原始答案")
+
+        page.reload()
+        open_editor(source)
+        page.locator("#draftFile").set_input_files(draft)
+        page.locator("#draftStatus").filter(has_text="已恢复 2 条").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "本地修订")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statNotes").inner_text(), "2")
+        self.assertNotIn("本地修订", page.locator("#preview").inner_text())
