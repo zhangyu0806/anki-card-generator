@@ -6,6 +6,8 @@ function createNoteEditor(showResult) {
     const front = byId('noteFront');
     const showClozeTools = attachClozeTools(front, byId('noteCloze'), send);
     const back = byId('noteBack');
+    const comparison = byId('originalNote');
+    const originalSides = byId('originalSides');
     const include = byId('includeNote');
     const undoSelection = byId('undoSelection');
     let previousSelection = new Map();
@@ -157,6 +159,44 @@ function createNoteEditor(showResult) {
         }
     }
 
+    // 对照本次材料生成的原题，和「旧版材料的答案」分开展示。
+    function compareOriginal() {
+        originalSides.replaceChildren();
+        if (!dialog.open || !comparison.open) return;
+        const original = originals()[index];
+        const backLabel = original.type === 'cloze' ? '补充说明' : '答案';
+        for (const [key, field, label] of [['front', front, '题面'], ['back', back, backLabel]]) {
+            if (draft[index][key] === original[key]) continue;
+            const heading = document.createElement('small');
+            heading.textContent = '原' + label;
+            const content = document.createElement('div');
+            content.className = 'original-text';
+            content.tabIndex = 0;
+            content.setAttribute('aria-label', heading.textContent);
+            content.textContent = original[key] || '（原来为空）';
+            const reset = document.createElement('button');
+            reset.type = 'button';
+            reset.className = 'editor-button';
+            reset.textContent = '只还原' + label;
+            reset.disabled = !include.checked;
+            reset.onclick = () => {
+                field.value = original[key];
+                field.dispatchEvent(new Event('input', {bubbles: true}));
+                field.focus();
+            };
+            originalSides.append(heading, content, reset);
+        }
+    }
+    comparison.ontoggle = compareOriginal;
+
+    function refreshComparison() {
+        const original = originals()[index];
+        const current = draft[index];
+        comparison.hidden = original.front === current.front && original.back === current.back;
+        if (comparison.hidden) comparison.open = false;
+        if (comparison.open) compareOriginal();
+    }
+
     function refreshCount() {
         const basicCount = activeSource().get('bidirectional') === 'true' ? 2 : 1;
         let count = 0, cards = 0;
@@ -166,6 +206,7 @@ function createNoteEditor(showResult) {
             cards += note.cloze_count ?? basicCount;
         }
         front.disabled = back.disabled = !include.checked;
+        refreshComparison();
         byId('noteCloze').hidden = !include.checked || draft[index].type !== 'cloze';
         tryNote.disabled = !include.checked;
         tryNote.hidden = !['apkg', 'all'].includes(activeSource().get('format'));
@@ -181,6 +222,7 @@ function createNoteEditor(showResult) {
 
     function display(position) {
         clearError();
+        comparison.open = false;
         index = position;
         byId('editorBody').scrollTop = 0;
         const note = draft[index];
@@ -360,8 +402,16 @@ function createNoteEditor(showResult) {
         const next = indexField.valueAsNumber - 1;
         display(Number.isInteger(next) && next >= 0 && next < draft.length ? next : index);
     };
-    front.oninput = () => { clearError(); draft[index].front = front.value; };
-    back.oninput = () => { clearError(); draft[index].back = back.value; };
+    function updateField(key, value) {
+        clearError();
+        const original = originals()[index][key];
+        const wasChanged = draft[index][key] !== original;
+        draft[index][key] = value;
+        // 只有进入或退出改动状态时才重画原文，保留长答案的阅读位置。
+        if (wasChanged !== (value !== original)) refreshComparison();
+    }
+    front.oninput = () => updateField('front', front.value);
+    back.oninput = () => updateField('back', back.value);
     include.onchange = () => {
         clearError();
         previousSelection.delete(index);
@@ -570,6 +620,8 @@ function createNoteEditor(showResult) {
         scope.onchange = null;
         front.value = back.value = '';
         byId('noteInfo').textContent = '';
+        comparison.open = false;
+        originalSides.replaceChildren();
         byId('oldAnswerBlock').hidden = true;
         byId('oldAnswer').replaceChildren();
         byId('oldAnswerSource').replaceChildren();
