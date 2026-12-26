@@ -47,6 +47,35 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([point.text for point in parser.get_key_points()], ["Q: City?\nA: Rome."])
         self.assertEqual([issue["page"] for issue in parser.issues], [1, 2])
 
+    def test_unnumbered_stems_and_parentheses_keep_distractors_out_of_definitions(self):
+        options = "\nA. 地球是太阳系最大的行星。\nB. 木星是太阳系最大的行星。\n答案：B"
+        for stem in ["下列说法正确的是（ ）", "太阳系最大的行星是( )", "请选择正确选项", "以下说法中，正确的一项是："]:
+            cards, stats = generate_batch([], TYPES, text=stem + options)
+            self.assertFalse(stats["files"][0]["issues"])
+            [card] = cards
+            self.assertEqual(card.front, stem + options.split("\n答案")[0])
+            self.assertEqual(card.back, "B. 木星是太阳系最大的行星。")
+        [card] = generate_batch([], TYPES, text="下列标点是问号（）A. ? B. ! 答案：A")[0]
+        self.assertEqual(card.back, "A. ?")
+
+    def test_missing_stems_or_single_options_with_keys_never_become_standalone_facts(self):
+        for start in ("", "问：请选择一项？\n"):
+            text = start + "A. 地球是太阳系最大的行星。\n答案：A\n问：下一题？答：正常"
+            cards, stats = generate_batch([], TYPES, text=text)
+            self.assertEqual([c.note_key for c in cards], [("下一题？", "正常")])
+            self.assertEqual(stats["files"][0]["issue_count"], 1)
+
+    def test_initials_in_names_do_not_count_as_options_in_english_answers_or_stems(self):
+        text = ("Q: Who developed relativity?\nA: A. Einstein.\nQ: Author? A: C. S. Lewis.\n"
+                "Q: Where was A. Einstein born? A: Ulm\n"
+                "Q: Which physicist?\nA. A. Einstein\nB. N. Bohr\nAnswer: A\n"
+                "Q: Word? A: {{c1::Apple}} 【答案】Apple")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([c.back for c in cards], ["A. Einstein.", "C. S. Lewis.", "Ulm", "A. A. Einstein",
+                                                   "Q: Word? A: Apple"])
+        self.assertEqual(cards[-1].plain_sides()[0], "Q: Word? A: ［…］")
+
     def test_colon_option_updates_the_legacy_incorrect_answer_in_place(self):
         text = "问：哪个是质数？\nA: 4\nB: 5\nC: 6\n答案：B"
         [card] = generate_batch([], TYPES, text=text)[0]

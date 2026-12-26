@@ -11,7 +11,9 @@ QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
 QUESTION = re.compile("^" + QUESTION_LABEL, re.IGNORECASE)
 _HEADING = re.compile(r"^(?:(?:单|多)(?:项?选择|选)|选择)题?\s*[:：]")
 _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
-_OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")
+_STEM = re.compile(r"[？?]|[（(]\s*[)）]|下列|以下|下述|哪[一几]?项|请(?:选择|选出)")
+_OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")
+_INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     r"(?:【(?:参考|正确|标准)?答案】|\[(?:参考|正确|标准)?答案\])\s*[:：]?"
     r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答|\bAnswer)\s*[:：]", re.IGNORECASE)
@@ -34,14 +36,24 @@ def choice_block(lines, start=0):
     prefix = QUESTION.match(first)
     title = first[prefix.end():] if prefix else first
     heading = _HEADING.match(title)
-    if not (prefix or heading or _NUMBERED.match(title) or "？" in title or "?" in title):
+    orphan = _OPTION.match(first)
+    if not (prefix or heading or _NUMBERED.match(title) or _STEM.search(title) or orphan):
+        return None
+    if orphan and start and _OPTION.match(lines[start - 1].strip()):
         return None
     end = start + 1
     while end < len(lines) and _OPTION.match(lines[end].strip()):
         end += 1
     block = "\n".join(line.strip() for line in lines[start:end])
     visible = outside_cloze(block)
+    # 人名出现在问题中时，缩写的首字母不是选项。
+    stop = re.search(r"[?？]", visible[:len(first)])
+    offset = 0
     first_option = _OPTION.search(visible)
+    if (prefix and stop and first_option and first_option.start() < stop.start()
+            and _INITIALS.match(visible, first_option.start())):
+        offset = stop.end()
+        first_option = _OPTION.search(visible, offset)
     if not first_option:
         return None
     key = _ANSWER.search(visible, first_option.end())
@@ -50,9 +62,19 @@ def choice_block(lines, start=0):
         key = _ANSWER.search(block, len(visible))
         end += 1
     question = visible[:key.start()] if key else visible
-    options = list(_OPTION.finditer(question))
-    # 保留原有英文问答「Q: … A: …」的含义。
-    if len(options) < 2 and not heading:
+    if orphan and not key:
+        return None  # 无答标的普通字母列表。
+    options = []
+    name_end = 0
+    for match in _OPTION.finditer(question, offset):
+        if match.start() < name_end:
+            continue
+        options.append(match)
+        # 「A: A. Einstein」是一个答案，「A. C. S. Lewis」是一个选项。
+        name = _INITIALS.match(question, match.end())
+        if name:
+            name_end = name.end()
+    if len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
         return None
     if key and end < len(lines) and _EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
