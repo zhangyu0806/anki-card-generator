@@ -507,6 +507,28 @@ class WebExportTests(unittest.TestCase):
         [note] = self.client.post("/editor", data={"text": table}).get_json()["notes"]
         self.assertEqual((note["front"], note["back"]), ("Q: City? A: ［…］", "Q: City? A: Rome"))
 
+    def test_adjacent_question_lines_do_not_drop_tab_rows_or_break_multiline_answers(self):
+        text = ('q: Word?\t"first line\nnext line"\nfirst\t1\nQ: Second?\nA: yes\n'
+                '问：下题？答：乙\n"跨行\n问题"\t{{c1::甲}}和{{c2::丙}}\n'
+                'first\t1\n问：缺答？\n\n答：未配对\n多列\t多余\t秘密')
+        result = self.client.post("/upload", data={"text": text, "format": "all", "full_preview": "1"}).get_json()
+        [row] = result["stats"]["files"]
+        self.assertEqual((row["notes_generated"], row["duplicate_notes"], result["stats"]["cards_generated"]), (5, 1, 6))
+        self.assertEqual(result["stats"]["paste_issue_lines"], [10, 12, 13])
+        for hidden in ("next line", "yes", "乙", "甲", "丙", "未配对", "秘密"):
+            self.assertNotIn(hidden, str(result))
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([(r["front"], r["back"]) for r in records], [
+            ("Word?", "first line\nnext line"), ("first", "1"), ("Second?", "yes"), ("下题？", "乙"),
+            ("跨行\n问题\n［…］和［…］", "跨行\n问题\n甲和丙")])
+
+    def test_explicit_table_imports_stay_two_column_even_with_question_labels(self):
+        text = "Q: Word?\tone\nQ: Second?\nA: yes\nlast\ttwo"
+        for data in [{"file": (io.BytesIO(text.encode()), "题库.tsv")}, {"text": "题面\t答案\n" + text}]:
+            result = self.client.post("/upload", data=data).get_json()
+            [row] = result["stats"]["files"]
+            self.assertEqual((row["notes_generated"], row["issue_count"]), (2, 2))
+
     def test_exported_choices_and_multiple_masked_clozes_round_trip_as_plain_csv_sides(self):
         text = ("问：___是___。\nA. 行星\nB. 恒星\n答案：A\n问：半径___？\nA. 1\nB. 2\n答案：B\n"
                 "Q: Two? A: {{c1::Rome}} and {{c2::London}}\n问：首都？答：{{c1::北京}}和{{c2::巴黎}}")

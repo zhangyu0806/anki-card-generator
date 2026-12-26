@@ -97,6 +97,17 @@ class ClozeBoundaryTests(unittest.TestCase):
                 self.assertEqual(note.fields[:2], [question, extra])
                 self.assertEqual(sorted(c.ord for c in note.cards), [1, 2])
 
+    def test_mixed_tab_rows_retain_the_old_truncated_and_cloze_identities(self):
+        text = 'Q: Word?\t"first line\nsecond line"\n问：季节？\t{{c1::春}}\n问：下题？\n答：乙'
+        cards, _ = generate_batch([], ["qa", "cloze"], text=text)
+        self.assertEqual(cards[0].original_sides, ("Word?", '"first line'))
+        self.assertEqual(cards[1].original_sides, ("问：季节？\t{{c1::春}}", "问：季节？\t春"))
+        self.assertEqual(cards[2].note_key, ("下题？", "乙"))
+        # 没有独立问答行时，旧版已经完整解析右列，无需沿用截短的答案。
+        [word], _ = generate_batch([], ["qa"], text=text.split("\n问：")[0])
+        self.assertEqual(word.note_key, cards[0].note_key)
+        self.assertIsNone(word.original_sides)
+
     def test_pasted_table_reports_clozes_in_both_columns(self):
         text = "题目\t答案\n{{c2::春}}与{{c3::秋}}\t{{c1::两个季节}}"
         cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)

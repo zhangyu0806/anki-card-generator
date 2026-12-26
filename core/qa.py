@@ -373,6 +373,12 @@ def split_explanation(text):
     return text, ""
 
 
+def is_exercise(entry):
+    """已标注的题目可直接制卡，不按普通教材段落筛选。"""
+    return bool(QUESTION.match(entry) or CLOZE_START.search(entry) or BLANK.search(entry)
+                or is_judgment(split_explanation(entry)[0]) or choice_block(entry.splitlines()))
+
+
 def _take_explanation(entry, lines, index):
     if index < len(lines):
         next_line = lines[index]
@@ -390,8 +396,13 @@ def page_entries(text, report=None, *, with_previous=False):
 
 def numbered_entries(text, report=None, *, with_previous=False):
     """同时保留每道题开始的物理行号，续行、选项和同行多题不会偏移位置。"""
+    yield from numbered_rows(text.splitlines(), report, with_previous=with_previous)
+
+
+def numbered_rows(rows, report=None, *, with_previous=False):
+    """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(rows, 1):
         line = raw.strip()
         parts = inline_questions(line)
         if with_previous and len(parts) > 1:

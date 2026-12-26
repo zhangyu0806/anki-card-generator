@@ -7,7 +7,7 @@ from io import StringIO
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
-from .qa import ANSWER, QUESTION, blank_sides, split_qa
+from .qa import ANSWER, QUESTION, blank_sides, is_exercise, numbered_rows, split_qa
 
 
 HEADERS = {
@@ -149,6 +149,22 @@ def _note(front, back, *, was_text=False, literal=False):
     return note
 
 
+def _aligned_questions(rows, start, notes, issues):
+    """只在无表头的制表符文本中，处理相邻的独立问答行。"""
+    def report(line, message):
+        issues.append({"line": start + line - 1, "message": message})
+
+    generator = AnkiCardGenerator()
+    for entry, previous, number in numbered_rows(rows, report, with_previous=True):
+        if not is_exercise(entry):
+            report(number, "请保留两列，左列为题面，右列为答案。")
+            continue
+        point = {"text": entry, "previous_text": previous, "section": "未知章节"}
+        for note in generator.generate_from_keypoints([point]):
+            note.source = ""
+            notes.append(note)
+
+
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = text.lstrip("\ufeff")
@@ -161,15 +177,27 @@ def parse_pasted_table(text, *, delimiter=None):
     header = columns in HEADERS
     if detect and not header and not quoted and (delimiter == "," or "\t" not in first.strip()):
         return None
-    was_text = detect and not header and bool(QUESTION.match(first.strip()))
+    aligned = detect and not header and delimiter == "\t"
+    was_text = aligned and bool(QUESTION.match(first.strip()))
     literal = columns in {("term", "definition"), ("术语", "定义")}
 
     reader = csv.reader(StringIO(text, newline=None), delimiter=delimiter, strict=True)
     notes, issues = [], []
+    pending = []
+    legacy_text = False
+    multiline = {}
     try:
         while True:
             line = reader.line_num + 1
             row = next(reader, None)
+            if aligned and row and len(row) == 1 and row[0].strip() and line == reader.line_num:
+                pending.append(row[0])
+                if was_text and (QUESTION.match(row[0].strip()) or ANSWER.match(row[0].strip())):
+                    legacy_text = True
+                continue
+            if pending:
+                _aligned_questions(pending, line - len(pending), notes, issues)
+                pending.clear()
             if row is None:
                 break
             if not row or (len(row) == 1 and not row[0].strip()):
@@ -177,14 +205,22 @@ def parse_pasted_table(text, *, delimiter=None):
             if header:
                 header = False
                 continue
-            if was_text and len(row) == 1 and (QUESTION.match(row[0].strip()) or ANSWER.match(row[0].strip())):
-                return None  # 普通问答中偶尔用制表符对齐答标，仍允许上下行配对。
             try:
                 if len(row) != 2:
                     raise ValueError("请保留两列，左列为题面，右列为答案。")
-                notes.append(_note(*(value.strip() for value in row), was_text=was_text, literal=literal))
+                note = _note(*(value.strip() for value in row), was_text=was_text, literal=literal)
+                if was_text and note.card_type == "qa" and "\n" in row[1] and QUESTION.match(row[0]):
+                    multiline[line] = note
+                notes.append(note)
             except ValueError as error:
                 issues.append({"line": line, "message": str(error)})
     except csv.Error as error:
         raise TableReadError(line) from error
+    if legacy_text and multiline:
+        # 旧版遇到独立问答行就把整批退回正文，带引号的答案只导入了第一行。
+        for line, raw in enumerate(StringIO(text, newline=None), 1):
+            if line in multiline:
+                old = split_qa(raw.strip())
+                if old and old[0] == multiline[line].front:
+                    multiline[line].original_sides = old
     return notes, issues
