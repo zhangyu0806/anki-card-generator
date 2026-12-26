@@ -355,6 +355,38 @@ class WebExportTests(unittest.TestCase):
         result = self.client.post("/upload", data={"text": text}).get_json()
         self.assertEqual([c["front"] for c in result["preview"]], ["colour?", "［…］是首都", "［…］"])
 
+    def test_prefixed_pasted_questions_keep_unlabelled_and_multiline_table_rows(self):
+        text = ('问：一加一？\t二\nQ: City?\tA: Rome\n普通\t"保密一\n保密二"\n'
+                '问：首都是___\t北京\n问：首都？\t{{c1::伦敦}}\n问：多列\t秘密\t多余\n一加一？\t二')
+        result = self.client.post("/upload", data={"text": text, "bidirectional": "true", "format": "all"}).get_json()
+        [row] = result["stats"]["files"]
+        self.assertEqual((row["notes_generated"], row["duplicate_notes"], result["stats"]["cards_generated"]), (5, 1, 8))
+        self.assertIn("第 7 行", row["issues"][0])
+        for secret in ("保密", "秘密", "伦敦", "北京", "Rome"):
+            self.assertNotIn(secret, str(result))
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([(r["front"], r["back"]) for r in records], [
+            ("一加一？", "二"), ("City?", "Rome"), ("普通", "保密一\n保密二"),
+            ("首都是［…］", "首都是北京"), ("首都？\n［…］", "首都？\n伦敦")])
+
+    def test_answers_in_the_left_column_are_removed_even_for_choices_and_cloze_targets(self):
+        text = ("题面\t答案\n问：城市？答：巴黎\t补充说明\nQ: City? A: Rome\tRome\n"
+                "问：首都？答：伦敦\t{{c1::伦敦}}\n问：选哪项？ A: 甲 B: 乙 答案：B\t解析内容\n"
+                "问：一加一？答：二\t{{c1::三}}\n元素？【答案】氢\t正确答案补充")
+        data = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual(data["stats"]["files"][0]["issue_count"], 1)
+        self.assertEqual([r["front"] for r in data["preview"]],
+                         ["城市？", "City?", "首都？\n［…］", "选哪项？\nA. 甲\nB. 乙", "元素？"])
+        self.assertEqual([r["back"] for r in json.loads(self.download(data, "flashcards"))],
+                         ["巴黎\n补充说明", "Rome", "首都？\n伦敦", "B. 乙\n解析内容", "氢\n正确答案补充"])
+
+    def test_tab_alignment_does_not_swallow_the_next_two_line_pair_or_change_quizlet_placeholders(self):
+        data = self.client.post("/editor", data={"text": "问：试题？\t甲\n问：下题？\n答：乙"}).get_json()
+        self.assertEqual([c["back"] for c in data["notes"]], ["甲", "乙"])
+        table = "Term,Definition\nQ: City? A: ［…］,Q: City? A: Rome"
+        [note] = self.client.post("/editor", data={"text": table}).get_json()["notes"]
+        self.assertEqual((note["front"], note["back"]), ("Q: City? A: ［…］", "Q: City? A: Rome"))
+
     def test_repeat_count_includes_equivalent_questions_but_not_other_answers(self):
         text = "问：第一题？答：甲\n问：第一题？答：乙\n问：第一题？答：乙\nQ: 第一题？ A: 甲"
         result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()

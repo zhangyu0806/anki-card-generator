@@ -3,9 +3,10 @@
 import csv
 from io import StringIO
 
-from .card_generator import AnkiCard
-from .cloze import CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
-from .qa import QUESTION, blank_sides, split_qa
+from .card_generator import AnkiCard, AnkiCardGenerator
+from .choices import choice_block
+from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
+from .qa import ANSWER, QUESTION, blank_sides, split_qa
 
 
 HEADERS = {
@@ -18,7 +19,7 @@ class TableReadError(ValueError):
     """引号不完整时无法安全确定下一行的起点。"""
 
 
-def _note(front, back):
+def _plain_note(front, back):
     marked = CLOZE_START.search(front)
     if not front or (not back and not marked):
         raise ValueError("请填写题面和答案。")
@@ -50,6 +51,53 @@ def _note(front, back):
     return AnkiCard(front, back, kind, ["未知章节"], "", original_sides=original)
 
 
+def _note(front, back, *, was_text=False, literal=False):
+    """显式的题标、答标按普通问答处理，左列带出的答案不能留在题面上。"""
+    prefix = QUESTION.match(front)
+    choice = choice_block(front.splitlines())
+    if choice and choice.key is not None and not choice.sides:
+        raise ValueError("左列的选择题答案无效，请核对选项和答标。")
+    if BLANK.search(front) and not CLOZE_START.search(front):
+        return _plain_note(front, back)
+    pair = choice.sides if choice else split_qa(front)
+    if not prefix and not choice:
+        if CLOZE_START.search(front) or ("？" not in front and "?" not in front):
+            return _plain_note(front, back)
+        pair = split_qa("问：" + front)
+        if not pair or not pair[0].endswith(("？", "?")):
+            return _plain_note(front, back)
+    if literal and (not pair or pair[1] == "［…］"):
+        return _plain_note(front, back)
+    question = front[prefix.end():].strip() if prefix else front
+    label = ANSWER.match(back)
+    answer = back[label.end():].strip() if label else back
+    if pair and not CLOZE_START.search(pair[0]):
+        question, embedded = pair
+        if choice:
+            if answer and answer not in (choice.key, embedded):
+                embedded += "\n" + answer
+            answer = embedded
+        elif CLOZE_START.search(embedded):
+            question += "\n" + embedded
+        elif CLOZE_START.search(answer):
+            if reveal_cloze(answer).strip() != embedded:
+                raise ValueError("请只在右列保留填空答案，移除左列的答标和答案。")
+        elif answer != embedded:
+            answer = embedded + "\n" + answer if answer else embedded
+    note = _plain_note(question, answer)
+    # 旧版把以 Q: 开头的无表头粘贴内容交给普通文本解析，其余表格原样入库。
+    if was_text:
+        old = AnkiCardGenerator().generate_from_text(front + "\t" + back, [note.card_type])
+        previous = old[0] if len(old) == 1 else None
+    elif back or CLOZE_START.search(front):
+        previous = _plain_note(front, back)
+    else:
+        previous = None
+    if previous and previous.card_type == note.card_type and previous.note_key != note.note_key:
+        note.original_sides = previous.original_sides or previous.note_key
+    return note
+
+
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = text.lstrip("\ufeff")
@@ -57,9 +105,12 @@ def parse_pasted_table(text, *, delimiter=None):
     detect = delimiter is None
     if detect:
         delimiter = "\t" if "\t" in first else ","
-    header = tuple(field.strip().strip('"').lower() for field in first.split(delimiter)) in HEADERS
-    if detect and not header and (delimiter == "," or "\t" not in first.strip() or QUESTION.match(first.strip())):
+    columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
+    header = columns in HEADERS
+    if detect and not header and (delimiter == "," or "\t" not in first.strip()):
         return None
+    was_text = detect and not header and bool(QUESTION.match(first.strip()))
+    literal = columns in {("term", "definition"), ("术语", "定义")}
 
     reader = csv.reader(StringIO(text, newline=None), delimiter=delimiter, strict=True)
     notes, issues = [], []
@@ -74,10 +125,12 @@ def parse_pasted_table(text, *, delimiter=None):
             if header:
                 header = False
                 continue
+            if was_text and len(row) == 1 and (QUESTION.match(row[0].strip()) or ANSWER.match(row[0].strip())):
+                return None  # 普通问答中偶尔用制表符对齐答标，仍允许上下行配对。
             try:
                 if len(row) != 2:
                     raise ValueError("请保留两列，左列为题面，右列为答案。")
-                notes.append(_note(*(value.strip() for value in row)))
+                notes.append(_note(*(value.strip() for value in row), was_text=was_text, literal=literal))
             except ValueError as error:
                 issues.append({"line": line, "message": str(error)})
     except csv.Error as error:

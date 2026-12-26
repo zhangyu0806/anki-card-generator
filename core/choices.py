@@ -26,6 +26,7 @@ class ChoiceBlock:
     end: int
     text: str
     sides: Optional[Tuple[str, str]] = None
+    key: Optional[str] = None  # 空串表示存在答标但无法确认选项。
 
 
 def choice_block(lines, start=0):
@@ -79,7 +80,7 @@ def choice_block(lines, start=0):
     if key and end < len(lines) and _EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
         end += 1
-    result = ChoiceBlock(end, block)
+    result = ChoiceBlock(end, block, key="" if key else None)
     if len(options) < 2 or not key or CLOZE_START.search(block):
         return result
     stem = QUESTION.sub("", question[:options[0].start()]).strip()
@@ -98,6 +99,7 @@ def choice_block(lines, start=0):
             or (heading and title.startswith("单") and len(letters) != 1)):
         return result
     choices = {label: f"{label}. {value}" for label, value in zip(labels, values)}
+    result.key = letters
     back = "\n".join(choices[letter] for letter in letters)
     if explanation:
         back += "\n" + answer[explanation.start():]

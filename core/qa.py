@@ -193,6 +193,8 @@ def split_qa(text):
     elif blank and (tab := visible.find("\t", blank.end())) >= 0:
         # 普通问答之间偶有从表格复制的填空行，右列也不能进入题面。
         question, answer = text[begin:tab].strip(), text[tab + 1:].strip()
+    elif start and not blank and visible.count("\t") == 1:
+        question, answer = (part.strip() for part in text[begin:].split("\t"))
     else:
         return None
     return (question, answer) if question and answer else None
