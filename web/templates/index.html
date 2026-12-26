@@ -525,7 +525,10 @@
         #draftTools, #originalNote { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
         #draftTools summary, #originalNote summary { cursor: pointer; color: #4338ca; }
         #draftStatus { color: #166534; max-height: 15vh; overflow: auto; flex-shrink: 0; }
-        #noteIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
+        #noteIndex, #issueIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
+        #pasteReview { margin-top: 10px; padding: 8px 10px; background: #fffbeb; border-radius: 8px; }
+        #pasteReview .editor-row { margin: 4px 0; gap: 6px; }
+        #pasteReview small { color: #854d0e; }
         #editor [aria-invalid="true"] { border-color: #b91c1c; }
         #editorError:not(:empty) { color: #b91c1c; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #editorError:empty, #draftStatus:empty { display: none; }
@@ -649,6 +652,17 @@
 
             <details class="paste-area" id="pasteArea">
                 <summary id="pasteSummary">粘贴文本制卡</summary>
+                <div id="pasteReview" hidden>
+                    <div class="editor-row">
+                        <label>问题行 <input type="number" id="issueIndex" min="1" required aria-label="问题行序号">
+                            / <span id="issueTotal"></span></label>
+                        <button type="button" class="editor-button" id="goIssue">定位</button>
+                        <button type="button" class="editor-button" id="prevIssue">上一处</button>
+                        <button type="button" class="editor-button" id="nextIssue">下一处</button>
+                        <button type="button" class="file-remove" id="closeIssues">结束核对</button>
+                    </div>
+                    <small id="issueReason" role="status"></small>
+                </div>
                 <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
                     data-table-headers='{{ table_headers | tojson }}'
                     aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
@@ -1000,6 +1014,7 @@
         attachClozeTools(sourceText, document.getElementById('pasteCloze'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
+        const pasteIssues = createPasteIssues(pasteArea, sourceText);
         const generateBtn = document.getElementById('generateBtn');
         const matchEdits = document.getElementById('matchEdits');
         const progress = document.getElementById('progress');
@@ -1028,7 +1043,8 @@
         const editor = createNoteEditor(showResult);
         const preview = createQuestionPreview(editor);
 
-        function materialsChanged() {
+        function materialsChanged(typing = false) {
+            if (!typing) pasteIssues.clear();
             preview.clearSelection();
             error.classList.remove('show');
             pendingUpload?.abort();
@@ -1045,7 +1061,7 @@
         }
 
         sourceText.addEventListener('input', () => {
-            materialsChanged();
+            materialsChanged(true);
             const length = sourceText.value.trim().length;
             document.getElementById('pasteSummary').textContent = length
                 ? `已添加文本 · ${length} 字符` : '粘贴文本制卡';
@@ -1286,6 +1302,7 @@
             if (!cardLimit.reportValidity()) return;
             // 旧版笔记若稍后才读完，不能再弹出会被新结果关闭的编辑器。
             editor.cancelRead();
+            pasteIssues.clear();
             const controller = new AbortController();
             pendingUpload = controller;
             
@@ -1373,6 +1390,7 @@
         }
 
         function showResult(data, edited = false, replacing = false) {
+            pasteIssues.clear();
             progress.classList.remove('show');
             if (replacing) pasteArea.open = false;
             lastTitle = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
@@ -1416,11 +1434,11 @@
                 }
                 if (row.issue_count > row.issues.length) {
                     const more = document.createElement('p');
-                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，请下载完整问题清单。`;
+                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
                     issues.appendChild(more);
                 }
             }
-            offerPasteLocations(issues, data.stats, pasteArea, sourceText);
+            pasteIssues.offer(issues, data.stats);
             offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             const groups = batch.filter(row => row.subdeck).length;
@@ -1458,7 +1476,7 @@
         
         function showError(message, report, locations) {
             error.textContent = message;
-            offerPasteLocations(error, locations, pasteArea, sourceText);
+            pasteIssues.offer(error, locations);
             offerIssueReport(error, report);
             error.classList.add('show');
         }

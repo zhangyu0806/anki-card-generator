@@ -1729,6 +1729,47 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), text)
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    def test_review_all_problem_lines_and_keep_navigating_after_single_line_fixes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        panel = page.locator("#pasteReview")
+        selection = "t => t.value.slice(t.selectionStart, t.selectionEnd)"
+        bad = ["{{c0::秘密" + str(i) + "}}" for i in range(8)]
+        field.fill("\n".join(bad))
+        page.locator("#generateBtn").click()
+        page.get_by_role("button", name="查看粘贴原文其余 3 行").click()
+        self.assertEqual(field.evaluate(selection), bad[5])
+        self.assertIn("第 6 行", panel.inner_text())
+        self.assertIn("500", panel.inner_text())
+        self.assertNotIn("秘密", panel.inner_text())
+        page.keyboard.insert_text("问：新题目？答：更长的答案")
+        self.assertIn("已修改", panel.inner_text())
+        page.locator("#nextIssue").click()
+        self.assertEqual(field.evaluate(selection), bad[6])
+        page.locator("#prevIssue").click()
+        self.assertIn("更长的答案", field.evaluate(selection))
+        page.locator("#issueIndex").fill("8")
+        page.locator("#issueIndex").press("Enter")
+        self.assertEqual(field.evaluate(selection), bad[7])
+        self.assertTrue(page.locator("#nextIssue").is_disabled())
+        page.keyboard.press("Enter")
+        self.assertTrue(panel.is_hidden())
+        field.fill('题面\t答案\n"首题\n补充"\t尾答\n' + "\n".join("坏行" + str(i) for i in range(7)))
+        page.locator("#generateBtn").click()
+        page.locator("#issuesSummary").click()
+        page.get_by_role("button", name="查看粘贴原文其余 2 行").click()
+        self.assertEqual(field.evaluate(selection), "坏行5")
+        self.assertIn("第 9 行", panel.inner_text())
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.locator("#issueIndex").fill("1")
+        page.locator("#goIssue").click()
+        self.assertEqual(field.evaluate(selection), "坏行0")
+        self.assertTrue(page.locator("#prevIssue").is_disabled())
+        page.locator("#closeIssues").click()
+        self.assertTrue(panel.is_hidden())
+
     def test_issue_download_includes_skipped_rows_with_or_without_valid_notes(self):
         page = self.page
         page.locator("#pasteSummary").click()

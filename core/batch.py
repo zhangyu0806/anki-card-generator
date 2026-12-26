@@ -193,8 +193,14 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
         if path is None and source_issues:
-            # 只提供粘贴区可定位的行号。同一行拆出的多道题可能分别报错。
-            stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in source_issues[:5]))
+            # 同一行拆出的多道题可能分别报错。完整报告按原因归组，避免逐行重复长提示。
+            located = source_issues if full_issues else source_issues[:5]
+            stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in located))
+            if full_issues:
+                reasons = {}
+                for issue in located:
+                    reasons.setdefault(issue["message"], []).append(issue["line"])
+                stats["paste_issue_reasons"] = reasons
             stats["paste_is_table"] = bool(table)
         if is_pdf and ranges:
             row["page_range"] = ranges[index] or "*"

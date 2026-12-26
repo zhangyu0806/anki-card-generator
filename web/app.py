@@ -224,6 +224,7 @@ def upload(editing):
             messages.append('仅列出前 5 份材料。')
         return jsonify(error='\n'.join(messages), issue_report=report,
                        paste_issue_lines=stats.get('paste_issue_lines', []),
+                       paste_issue_reasons=stats.get('paste_issue_reasons', {}),
                        paste_is_table=stats.get('paste_is_table', False)), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。

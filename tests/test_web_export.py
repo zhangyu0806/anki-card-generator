@@ -998,6 +998,17 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("秘密", report)
         self.assertEqual(len(list((self.root / "output").iterdir())), 1)
 
+    def test_full_paste_issue_locations_include_all_lines_without_disclosing_content(self):
+        errors = "".join("{{c0::保密内容}}\n" for _ in range(8))
+        basic = self.client.post("/upload", data={"text": errors}).get_json()
+        self.assertEqual(basic["paste_issue_lines"], [1, 2, 3, 4, 5])
+        for valid in ["", "问：尾题？答：保密答案"]:
+            result = self.client.post("/upload", data={"text": errors + valid, "all_issues": "1"}).get_json()
+            details = result.get("stats", result)
+            self.assertEqual(details["paste_issue_lines"], list(range(1, 9)))
+            self.assertEqual(list(details["paste_issue_reasons"].values()), [list(range(1, 9))])
+            self.assertNotIn("保密", str(result))
+
     def test_all_invalid_markers_give_an_actionable_error_and_no_export(self):
         response = self.client.post("/upload", data={"text": "\n{{c501::保密}}"})
         self.assertEqual(response.status_code, 422)
