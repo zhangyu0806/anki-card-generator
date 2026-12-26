@@ -2,7 +2,7 @@
 
 import re
 
-from .choices import ENGLISH_ANSWER, EXPLANATION, QUESTION, QUESTION_LABEL, choice_block
+from .choices import ENGLISH_ANSWER, EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, option_line
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -327,9 +327,42 @@ def indexed_columns(front, back):
     return front[prefix.end():].strip(), back[key.end():].strip()
 
 
+def _mixed_index_start(line, following):
+    """只在已完成的练习之后拆出有明确答标的新题，保留答案内的标签示例。"""
+    if not (marker := INDEXED_QUESTION.search(line)) or not marker.start():
+        return 0
+    visible = outside_cloze(line)
+    marker = INDEXED_QUESTION.search(visible)
+    if not marker or not marker.start():
+        return 0
+    first, rest = line[:marker.start()].strip(), visible[marker.end():]
+    if not (_indexed_key(rest, 0) or _QUESTION_ANSWER.search(rest) or _INDEXED_ANSWER.match(following)):
+        return 0
+    if re.search(r"(?:例如|比如|示例|举例|examples?(?: include)?|e\.g\.)\s*[:：]?$", first, re.I):
+        return 0
+    if EXPLANATION.match(first) or (CLOZE_START.search(first) and not split_qa(first)):
+        return marker.start() if first.endswith(("。", ".", "！", "!")) else 0
+    if split_qa(label_question(first)) or ANSWER.match(first):
+        return marker.start()
+    return 0
+
+
 def _indexed_parts(rows):
+    rows = list(rows)
     for number, raw in enumerate(rows, 1):
         line = raw.strip()
+        previous = ""
+        if not _INDEXED_ANSWER.match(line):
+            cut = _mixed_index_start(line, rows[number].strip() if number < len(rows) else "")
+            if cut:
+                first = line[:cut].strip()
+                # 旧版整行若被当成填空，旧标识应给含标记的那一条。
+                later = not CLOZE_START.search(first) and CLOZE_START.search(line)
+                # 不带答标的独立填空本来就按中文句号分开，沿用各句的标识。
+                separate = first.endswith("。") and CLOZE_START.search(first) and not split_qa(first)
+                yield first, number, "" if later or separate else line
+                previous = line if later else ""
+                line = line[cut:]
         start = 0
         if INDEXED_QUESTION.match(line) or _INDEXED_ANSWER.match(line):
             visible = outside_cloze(line)
@@ -338,10 +371,21 @@ def _indexed_parts(rows):
                 if not key:
                     break
                 if marker.start() >= key.end():
-                    yield line[start:marker.start()].strip(), number
+                    yield line[start:marker.start()].strip(), number, previous
+                    previous = ""
                     start = marker.start()
                     key = _INDEXED_ANSWER.search(visible, marker.end())
-        yield line[start:], number
+        yield line[start:], number, previous
+
+
+def single_cloze_prompt(text):
+    """编辑器和两列表格不能把多道问答合为同一条填空，否则前一道的答案会进入题面。"""
+    if not CLOZE_START.search(text):
+        return text
+    normalized = indexed_pair(text)
+    if len(list(_indexed_parts([text]))) > 1 or len(inline_questions(normalized)) > 1:
+        raise ValueError("填空题面含多道问答，请分开填写，避免答案出现在正面。")
+    return normalized
 
 
 def _indexed_rows(rows, report):
@@ -349,19 +393,24 @@ def _indexed_rows(rows, report):
     parts = list(_indexed_parts(rows))
     i = 0
     while i < len(parts):
-        part, number = parts[i]
+        part, number, prior = parts[i]
         i += 1
         if not INDEXED_QUESTION.match(part):
-            yield part, "", number
+            yield part, prior, number
             continue
         visible = outside_cloze(part)
         original = label_question(part)
-        if i < len(parts) and not (_indexed_key(visible, 0) or _QUESTION_ANSWER.search(visible)):
+        if i < len(parts) and not _indexed_key(visible, 0):
             following = parts[i][0]
-            if _INDEXED_ANSWER.match(following):
-                part += "\n" + following
-                i += 1
-            elif ANSWER.match(following) and part.endswith(("?", "？")) and not CLOZE_START.search(part):
+            end = i
+            while end < len(parts) and option_line(parts[end][0]):
+                end += 1
+            if (end < len(parts) and _INDEXED_ANSWER.match(parts[end][0])
+                    and (end > i or not _QUESTION_ANSWER.search(visible))):
+                part += "\n" + "\n".join(row[0] for row in parts[i:end + 1])
+                i = end + 1
+            elif (ANSWER.match(following) and part.endswith(("?", "？")) and not CLOZE_START.search(part)
+                  and not _QUESTION_ANSWER.search(visible)):
                 original = label_question(part, True) + "\n" + following
                 part += "\n" + following
                 i += 1
@@ -371,8 +420,14 @@ def _indexed_rows(rows, report):
             if report:
                 report(number, str(error))
             yield "", "", number
+            # 同行后面的完整普通问答不受前一题错号影响。
+            for marker in _NEXT_QUESTION.finditer(outside_cloze(part)):
+                following = part[marker.start():]
+                if split_qa(following):
+                    yield following, "", number
+                    break
         else:
-            yield normalized, original if normalized != part else "", number
+            yield normalized, prior or (original if normalized != part else ""), number
 
 
 def split_qa(text):
@@ -603,7 +658,10 @@ def numbered_rows(rows, report=None, *, with_previous=False):
     for line, indexed_original, number in _indexed_rows(rows, report):
         parts = inline_questions(line)
         if with_previous and indexed_original:
-            previous[len(lines)] = indexed_original
+            if ANSWER.match(line) and lines and QUESTION.match(lines[-1]) and not split_qa(lines[-1]):
+                previous[len(lines) - 1] = lines[-1] + "\n" + indexed_original
+            else:
+                previous[len(lines)] = indexed_original
         if with_previous and len(parts) > 1:
             # 旧版整行最多生成一条笔记。优先给同类型的第一条沿用旧标识。
             original, offset = line, len(lines)

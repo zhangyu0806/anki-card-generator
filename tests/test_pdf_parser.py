@@ -247,6 +247,19 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([(i["page"], i["line"]) for i in parser.issues], [(1, 1), (1, 3), (2, 3)])
         self.assertTrue(all("编号不一致" in i["message"] for i in parser.issues))
 
+    def test_mixed_labels_split_complete_questions_but_keep_examples_and_later_valid_answers(self):
+        text = ("Q: Who?\nA: Adam Q2: Who else? A2: Beth\n"
+                "问：还有？答：继续。问题4：时间？\n答案4：早晨\n"
+                "问：材料？答：例如 问2：示范？答2：示范答案\n"
+                "Q1: One? A1: answer Q2: Two? A3: wrong Q: Third? A: last")
+        parser = PDFParser("")
+        parser.parse_pages([text])
+        notes = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([n.back for n in notes], ["Adam", "Beth", "继续。", "早晨",
+                                                   "例如 问2：示范？答2：示范答案", "answer", "last"])
+        self.assertEqual(notes[0].original_sides, ("Who?", "Adam Q2: Who else? A2: Beth"))
+        self.assertEqual([i["line"] for i in parser.issues], [6])
+
     def test_next_line_explanations_stay_on_back_without_changing_original_identity(self):
         generator = AnkiCardGenerator()
         for stem in ["问：最大行星？答：木星", "Which planet?\nAnswer: Jupiter", "木星是恒星（错）",

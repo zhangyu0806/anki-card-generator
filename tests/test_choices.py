@@ -11,6 +11,15 @@ TYPES = ["qa", "cloze", "concept"]
 
 
 class ChoiceTests(unittest.TestCase):
+    def test_indexed_choice_keys_follow_contiguous_options_without_crossing_blank_lines(self):
+        source = ("问题1：下列哪个是质数？\nA. 4\nB. 5\n答案1：B\n"
+                  "Q2: Choose?\nA: 4\nB: 5\nAnswer 2: A\nExplanation: even\n"
+                  "问3：选择？ A. 1\nB. 2\n答9：A\n问4：哪一个？\nA. 甲\nB. 乙\n\n答4：A\n问：保留？答：正确")
+        cards, stats = generate_batch([], TYPES, text=source)
+        self.assertEqual([c.back for c in cards], ["B. 5", "A. 4\nExplanation: even", "正确"])
+        self.assertEqual(stats["paste_issue_lines"], [10, 13])
+        self.assertIn("编号不一致", stats["files"][0]["issues"][0])
+
     def test_auto_detected_tabbed_options_use_the_key_and_keep_existing_note_ids(self):
         rows = ("问：哪个是偶数？ A. 4\tB. 5\n答案：A\n"
                 "1. 颜色？ A. 白\tB. 黑 答案：B\n"

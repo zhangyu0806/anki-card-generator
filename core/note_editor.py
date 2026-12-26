@@ -6,7 +6,7 @@ from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
 from .plain_text import field_text
-from .qa import indexed_pair, split_qa
+from .qa import single_cloze_prompt, split_qa
 
 
 class NoteEditError(ValueError):
@@ -50,9 +50,9 @@ def _revise(card, edit, index=None):
         if not numbers or numbers != cloze_numbers(card.front):
             raise NoteEditError(f"{label}笔记请保留原填空编号，检查每处是否使用半角双花括号并填写完整答案。", index)
         try:
-            pair = split_qa(indexed_pair(front))
+            pair = split_qa(single_cloze_prompt(front))
         except ValueError as error:
-            raise NoteEditError(f"{label}笔记的{error}", index) from error
+            raise NoteEditError(f"{label}笔记，{error}", index) from error
         if pair and CLOZE_START.search(pair[0]):
             raise NoteEditError(f"{label}笔记请将填空后的答案或解析移至补充说明，避免出现在题面。", index)
         back = back or reveal_cloze(front)

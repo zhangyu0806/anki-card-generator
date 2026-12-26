@@ -57,6 +57,10 @@ def _answer_letters(key, labels, values):
     return labels[values.index(key)] if values.count(key) == 1 else ""
 
 
+def option_line(line):
+    return bool(_OPTION.match(line.strip()))
+
+
 def tabbed_options(row, previous):
     """表格自动识别时，仅将选项之间的制表符当作题内分隔符。"""
     if len(row) < 2 or not _OPTION.match(row[1].lstrip()) or any("\t" in part for part in row):
@@ -88,7 +92,7 @@ def choice_block(lines, start=0):
     if orphan and start and _OPTION.match(lines[start - 1].strip()):
         return None
     end = start + 1
-    while end < len(lines) and _OPTION.match(lines[end].strip()):
+    while end < len(lines) and option_line(lines[end]):
         end += 1
     block = "\n".join(line.strip() for line in lines[start:end])
     visible = outside_cloze(block)

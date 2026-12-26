@@ -9,7 +9,8 @@ from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text
-from .qa import ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_rows, split_qa
+from .qa import (ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_rows,
+                 single_cloze_prompt, split_qa)
 
 
 HEADERS = {
@@ -100,6 +101,7 @@ def _plain_note(front, back, *, choice=None):
 
 
 def _note(front, back, *, was_text=False, literal=False):
+    single_cloze_prompt(front)
     current = indexed_columns(front, back)
     note = _read_columns(*current, was_text=was_text, literal=literal)
     if current != (front, back):

@@ -200,6 +200,24 @@ class ClozeBoundaryTests(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertIsNone(parse_pasted_table("问：首都？答：北京\n" + row))
 
+    def test_indexed_question_after_an_ordinary_pair_never_exposes_the_previous_answer(self):
+        raw = "问：日本首都？答：东京。问2：法国首都{{c1::巴黎}}？答2：位于塞纳河畔"
+        expected = [("日本首都？", "东京。"), ("法国首都{{c1::巴黎}}？", "位于塞纳河畔")]
+        cards, _ = generate_batch([], ["qa", "cloze"], text=raw)
+        direct = AnkiCardGenerator().generate_from_text(raw, ["qa", "cloze"])
+        for notes in (cards, direct):
+            self.assertEqual([note.note_key for note in notes], expected)
+            self.assertEqual(notes[1].original_sides, (raw, reveal_cloze(raw)))
+            self.assertEqual(notes[1].plain_sides()[0], "法国首都［…］？")
+        for text in (raw, "{{c1::甲}}。问3：新的？答3：乙"):
+            notes, stats = generate_batch([], ["qa", "cloze"], text="题面\t答案\n" + text + "\t补充")
+            self.assertFalse(notes)
+            self.assertEqual(stats["paste_issue_lines"], [2])
+            with self.assertRaisesRegex(NoteEditError, "多道问答"):
+                apply_edits(cards, {"1": {"front": text, "back": ""}})
+        notes, _ = generate_batch([], ["qa", "cloze"], text="{{c2::甲}}。问3：新的？答3：乙")
+        self.assertIsNone(notes[0].original_sides)
+
     def test_numbered_keys_are_not_exposed_in_cloze_previews_tables_or_edits(self):
         raw = "Q8: City {{c2::Paris::A2: clue}}? A8: secret"
         for source, extra in [(raw, "secret"), ("题面\t答案\n" + raw + "\tmore", "secret\nmore"),

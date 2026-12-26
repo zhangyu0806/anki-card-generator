@@ -566,7 +566,7 @@ class AnkiCardGenerator:
             "source": "手动输入"
         }
         
-        if INDEXED_QUESTION.match(text.strip()):
+        if INDEXED_QUESTION.search(text):
             cards = []
             for part, previous in page_entries(text, with_previous=True):
                 generated = self._generate(part, "", metadata, card_types)
