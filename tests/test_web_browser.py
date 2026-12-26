@@ -13,6 +13,16 @@ from werkzeug.serving import make_server
 from web.app import app
 
 
+def local_server():
+    # Windows 有时分配 6668 等 Chromium 保留端口。仍由系统选择空闲端口。
+    for _ in range(10):
+        server = make_server("127.0.0.1", 0, app)
+        if server.server_port not in {6000, 6665, 6666, 6667, 6668, 6669, 6697, 10080}:
+            return server
+        server.server_close()
+    raise RuntimeError("未能分配可供浏览器访问的本机测试端口")
+
+
 @unittest.skipUnless(os.environ.get("ANKI_BROWSER_TESTS") == "1", "设置 ANKI_BROWSER_TESTS=1 启用浏览器测试")
 class BrowserTests(unittest.TestCase):
     def setUp(self):
@@ -25,7 +35,7 @@ class BrowserTests(unittest.TestCase):
                             OUTPUT_FOLDER=self.root / "output")
         config.start()
         self.addCleanup(config.stop)
-        server = make_server("127.0.0.1", 0, app)
+        server = local_server()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -180,8 +190,9 @@ class BrowserTests(unittest.TestCase):
 
     def test_short_screen_keeps_navigation_and_save_visible_while_scrolling(self):
         page = self.page
-        page.keyboard.press("Tab")
         with page.expect_file_chooser() as chooser:
+            page.keyboard.press("Tab")
+            self.assertEqual(page.evaluate("document.activeElement.id"), "uploadArea")
             page.keyboard.press("Enter")
         chooser.value.set_files([])
         page.locator("#pasteSummary").click()
