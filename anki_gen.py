@@ -17,6 +17,7 @@ Options:
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
+    --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
     --all-issues         列出全部跳过位置和提示
     --help               显示帮助
@@ -100,6 +101,10 @@ def parse_args():
         help="配合 --previous-file，复用新旧材料中题面完全相同、各只有一个答案的问答笔记标识"
     )
     parser.add_argument(
+        "--previous-pages", default="", metavar="PAGES",
+        help="仅对照旧版 PDF 中首次导入时选取的页码，例如 2,4-6。默认使用旧版全文"
+    )
+    parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
         help="按原顺序对照旧版 PDF、TXT、CSV 或 TSV，复用相同笔记的 Anki 标识，可多次指定"
     )
@@ -108,6 +113,8 @@ def parse_args():
         parser.error("--limit 不能为负数")
     if args.update_answers and not args.previous_file:
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
+    if args.previous_pages.strip() and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
+        parser.error("--previous-pages 需要用 --previous-file 指定旧版 PDF")
     if args.previous_file and args.format not in ("apkg", "all"):
         parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
     if args.subdecks and args.format not in ("apkg", "all"):
@@ -158,7 +165,10 @@ def main():
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
-            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates)
+            matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates,
+                                         previous_pages=args.previous_pages)
+            if args.previous_pages.strip():
+                print(f"   旧版 PDF 对照页码 {args.previous_pages.strip()}")
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")

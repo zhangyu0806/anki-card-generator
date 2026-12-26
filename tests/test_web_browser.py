@@ -89,7 +89,7 @@ class BrowserTests(unittest.TestCase):
     def test_changing_pdf_pages_never_replays_edits_at_shifted_indices(self):
         page = self.page
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
-        pages = page.get_by_label("PDF 页码范围")
+        pages = page.get_by_label("PDF 页码范围", exact=True)
         self.assertTrue(pages.is_hidden())
         page.locator("#fileInput").set_input_files(str(pdf))
         pages.fill("9")
@@ -252,10 +252,13 @@ class BrowserTests(unittest.TestCase):
         page.locator("#previousLabel").click()
         demo = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
         page.locator("#previousFiles").set_input_files(demo)
+        previous_pages = page.get_by_label("旧版 PDF 页码范围", exact=True)
+        previous_pages.fill("2-3")
         with patch("pdfplumber.page.Page.extract_text", return_value="问：相同题？答：相同答案\n问：旧题？答：不带入"):
             page.locator("#generateBtn").click()
             page.locator("#previousSummary").wait_for()
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
+        self.assertIn("2-3", page.locator("#previousSummary").inner_text())
         self.assertNotIn("旧题", page.locator("#result").inner_text())
         page.locator("#outputFormat").select_option("quizlet")
         self.assertTrue(page.locator("#previousTools").is_hidden())
@@ -264,8 +267,11 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#previousSummary").is_hidden())
         page.locator("#outputFormat").select_option("apkg")
         self.assertIn(demo.name, page.locator("#previousNames").inner_text())
+        self.assertEqual(previous_pages.input_value(), "2-3")
         page.locator("#clearPrevious").click()
         self.assertFalse(page.locator("#previousNames").inner_text())
+        self.assertTrue(previous_pages.is_hidden())
+        self.assertEqual(previous_pages.input_value(), "")
 
     def test_reference_files_can_be_appended_and_reordered_independently(self):
         page = self.page

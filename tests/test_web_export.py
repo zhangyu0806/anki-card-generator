@@ -117,6 +117,32 @@ class WebExportTests(unittest.TestCase):
             self.assertFalse(list(self.uploads.iterdir()))
             self.assertEqual(len(list((self.root / "output").iterdir())), 3)
 
+    def test_reference_pages_control_answer_matching_and_validation_independently(self):
+        def data(spec):
+            return {"text": "问：题目？答：新答案\n问：词汇？答：译文", "previous_pages": spec,
+                    "previous_pdf": [(io.BytesIO(DEMO.read_bytes()), "旧版.pdf"),
+                                     (io.BytesIO("词汇？\t译文".encode()), "词汇.tsv")], "update_answers": "true"}
+
+        def extract(page):
+            return {1: "问：题目？答：另一答", 3: "问：题目？答：原答案"}.get(page.page_number, "")
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            result = self.client.post("/upload", data=data("3")).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["previous_pages"], stats["previous_matches"], stats["answers_revised"]), ("3", 2, 1))
+            self.assertNotIn("原答案", str(result))
+            self.assertNotIn("另一答", str(result))
+            old = self.client.post("/editor", data=data("3")).get_json()["previous_answers"]
+            self.assertEqual(old["0"]["back"], "原答案")
+            self.assertEqual(self.client.post("/upload", data=data("")).get_json()["stats"]["answers_ambiguous"], 1)
+            invalid = self.client.post("/upload", data=data("12"))
+            self.assertEqual(invalid.status_code, 422)
+            self.assertIn("旧版对照失败", invalid.get_json()["error"])
+            self.assertEqual(len(list((self.root / "output").iterdir())), 2)
+            missing = self.client.post("/upload", data={"text": "问：题目？答：答案", "previous_pages": "3"})
+            self.assertEqual(missing.status_code, 400)
+            self.assertIn("旧版 PDF", missing.get_json()["error"])
+
     def test_deck_hierarchy_is_checked_before_upload_and_normalized_for_anki(self):
         invalid = self.upload(content=b"bad", deck_name="语言::::法语", format="all")
         self.assertEqual(invalid.status_code, 400)

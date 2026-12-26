@@ -254,6 +254,29 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(matched["重复？"][0], whole["重复？"][0])
             self.assertEqual(matched["重复？"][2], "第3页")
 
+    def test_reference_page_range_matches_only_original_selected_occurrences(self):
+        pages = {1: "问：重复？答：甲\n季节{{c2::春}}和{{c3::秋}}\n问：改答？答：另一答",
+                 3: "问：重复？答：甲\n季节{{c2::春}}和{{c3::秋}}\n问：改答？答：旧答",
+                 5: "问：重复？答：甲\n季节{{c2::春}}和{{c3::秋}}\n问：改答？答：新答"}
+        with patch("pdfplumber.page.Page.extract_text", lambda page: pages.get(page.page_number, "")):
+            old = self.export_notes("selected", DEMO, "--pages", 3)
+            args = (DEMO, "--pages", 5, "--previous-file", DEMO, "--update-answers")
+            whole = self.export_notes("all", *args)
+            new = self.export_notes("matched", *args, "--previous-pages", "3，3-4")
+            self.assertEqual({key: row[0] for key, row in old.items()}, {key: row[0] for key, row in new.items()})
+            self.assertTrue(all(new[k][0] != whole[k][0] for k in new))
+            self.assertEqual(new["改答？"][1:], ("新答", "第5页"))
+            self.assertEqual(len(new), 3)
+
+    def test_previous_pages_require_a_valid_reference_pdf_before_export(self):
+        text = self.root / "source.txt"
+        text.write_text("问：一？答：二", encoding="utf-8")
+        for old in ([], ["--previous-file", text], ["--previous-pdf", DEMO]):
+            code, output = self.run_cli(text, *old, "--previous-pages", 12)
+            self.assertNotEqual(code, 0)
+            self.assertIn("旧版", output)
+            self.assertFalse(self.output.exists())
+
     def test_page_range_rejects_invalid_and_out_of_bounds_values_before_export(self):
         text = self.root / "notes.txt"
         text.write_text("问：文本题？答：有效答案", encoding="utf-8")

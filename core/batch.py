@@ -209,10 +209,11 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
 
 
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                       answer_updates=None):
+                       answer_updates=None, previous_pages=""):
     """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
     try:
-        previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars)
+        previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
+                                         page_range=previous_pages)
     except BatchReadError as exc:
         raise BatchReadError(f"旧版对照失败。{exc}") from exc
     if not previous:

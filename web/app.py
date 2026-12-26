@@ -125,6 +125,9 @@ def upload(editing):
             return jsonify(error=str(error), field='deck_name'), 400
     if references and output_format not in {'apkg', 'all'}:
         return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
+    previous_pages = request.form.get('previous_pages', '').strip()
+    if previous_pages and not any(file.filename.lower().endswith('.pdf') for file in references):
+        return jsonify(error='设置旧版页码前请先添加旧版 PDF。'), 400
     update_answers = request.form.get('update_answers', '').lower() in {'1', 'true', 'on'}
     if update_answers and (not references or 'qa' not in card_types):
         return jsonify(error='按原题修订答案需要添加旧版材料并选择问答卡。'), 400
@@ -151,7 +154,7 @@ def upload(editing):
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
-                                              answer_updates=updates)
+                                              answer_updates=updates, previous_pages=previous_pages)
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
@@ -199,6 +202,8 @@ def upload(editing):
 
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
+        if previous_pages:
+            stats['previous_pages'] = previous_pages
         if updates is not None:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))

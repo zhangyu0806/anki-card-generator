@@ -93,7 +93,7 @@
         .paste-area small { color: #475569; line-height: 1.6; }
         #previousTools .file-row { flex-wrap: wrap; }
         #previousNames { overflow-wrap: anywhere; }
-        #previousSummary:not([hidden]) { margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; }
+        #previousSummary:not([hidden]) { margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; overflow-wrap: anywhere; }
         #materialChange {
             margin: 0 0 20px;
             padding: 14px;
@@ -103,8 +103,9 @@
             line-height: 1.6;
         }
         #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
-        #pdfPageOptions { margin-top: 14px; }
-        #pdfPageOptions small { display: block; margin-top: 6px; color: #475569; line-height: 1.5; }
+        .page-options { margin-top: 14px; }
+        .page-options input { max-width: 100%; }
+        .page-options small { display: block; margin-top: 6px; color: #475569; line-height: 1.5; }
         #matchChanges { margin-bottom: 14px; }
         #matchChanges small { display: block; margin-bottom: 8px; }
         
@@ -614,11 +615,11 @@
                 <div id="fileList"></div>
                 <button type="button" class="editor-button" id="addFilesButton">继续添加文件</button>
                 <input type="file" id="addFiles" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
-                <div id="pdfPageOptions" hidden>
+                <div class="page-options" id="pdfPageOptions" hidden>
                     <label class="option-label" for="pageRange">PDF 页码范围</label>
                     <input class="option-input" id="pageRange" type="text" aria-describedby="pageHint"
                         placeholder="例如 3,5-7，留空选全部" autocomplete="off" disabled>
-                    <small id="pageHint">每份当前 PDF 使用同一范围，从文件第 1 页起算。按原页序制卡，旧版对照仍用全文。</small>
+                    <small id="pageHint">每份当前 PDF 使用同一范围，从文件第 1 页起算。按原页序制卡，旧版页码可在对照区单独设置。</small>
                 </div>
             </div>
 
@@ -708,6 +709,12 @@
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
                 <div id="previousNames" aria-live="polite"></div>
+                <div class="page-options" id="previousPageOptions" hidden>
+                    <label class="option-label" for="previousPages">旧版 PDF 页码范围</label>
+                    <input class="option-input" id="previousPages" type="text" aria-describedby="previousPageHint"
+                        placeholder="例如 2,4-6，留空选全部" autocomplete="off" disabled>
+                    <small id="previousPageHint">若首次制卡只选了部分页，请填当时的范围。每份旧版 PDF 都按此范围匹配，未选页不参与答案修订判断。</small>
+                </div>
                 <div id="answerUpdateTools" hidden>
                     <label class="editor-row">
                         <input type="checkbox" id="updateAnswers" aria-describedby="answerUpdateHint">
@@ -932,6 +939,7 @@
         const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
         const pageRange = document.getElementById('pageRange');
+        const previousPages = document.getElementById('previousPages');
         const selectedPages = () => pageRange.disabled ? '' : pageRange.value.trim();
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
@@ -1029,6 +1037,7 @@
                     ? '重导时对照 ' + files.length + ' 份旧版材料' : '换页或重排后重导 · 对照旧版材料（可选）';
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
+                if (!files.some(file => /\.pdf$/i.test(file.name))) previousPages.value = '';
                 error.classList.remove('show');
                 updateOptions();
             } else {
@@ -1103,6 +1112,7 @@
                 format: outputFormat.value,
                 card_limit: cardLimit.value,
                 pages: selectedPages(),
+                previous_pages: previousPages.disabled ? '' : previousPages.value.trim(),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
@@ -1124,6 +1134,8 @@
                 : '选择 Anki 或全部格式后可以按来源分组。';
             previousInput.disabled = !hasAnki;
             document.getElementById('previousTools').hidden = !hasAnki;
+            previousPages.disabled = !previousFiles().some(file => /\.pdf$/i.test(file.name));
+            document.getElementById('previousPageOptions').hidden = previousPages.disabled;
             updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
             document.getElementById('answerUpdateTools').hidden = updateAnswers.disabled;
             const canReverse = cardTypes().some(type => type !== 'cloze');
@@ -1164,6 +1176,7 @@
         }
         cardLimit.addEventListener('input', updateAction);
         pageRange.addEventListener('input', updateAction);
+        previousPages.addEventListener('input', updateAction);
         deckName.addEventListener('input', updateAction);
         document.querySelector('.options').addEventListener('change', updateOptions);
         updateOptions();
@@ -1301,6 +1314,7 @@
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
+            if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised
                     + ' 条，另有 ' + data.stats.answers_ambiguous + ' 条同题多答未合并。';
