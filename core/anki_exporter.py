@@ -248,7 +248,7 @@ class FlashcardsExporter:
         for card in cards:
             front, back = card.plain_sides()
             record = {"front": front, "back": back, "tags": card.tags}
-            if card.source_file:
+            if card.display_source:
                 record["source"] = card.display_source
             data.append(record)
         

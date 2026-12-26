@@ -183,6 +183,41 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(before["不变"][0], after["不变"][0])
         self.assertEqual(limited["left__middle"], after["left__middle"])
 
+    def test_page_selection_precedes_dedup_and_limit_without_losing_original_page_ids(self):
+        pages = {1: "第一章 练习\n问：重复？答：甲\n{{c0::范围之外}}", 2: "1.1 小节",
+                 3: "问：重复？答：甲\n问：所选题？答：乙", 4: "问：第三题？答：丙", 6: "问：第六题？答：丁"}
+        seen = []
+
+        def extract(page):
+            seen.append(page.page_number)
+            return pages.get(page.page_number, "")
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            selected = self.export_notes("selected", DEMO, "--pages", "6，3-4,4,3", "--limit", 3, "--format", "all")
+            self.assertEqual(seen, list(range(1, 7)))
+            [path] = self.output.glob("*.json")
+            records = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([r["source"] for r in records], ["第3页", "第3页", "第4页"])
+            self.assertTrue(all(r["tags"] == ["第一章 练习", "1.1 小节"] for r in records))
+            self.assertEqual(list(selected), ["重复？", "所选题？", "第三题？"])
+            self.assertEqual(selected["重复？"][2], "第3页")
+            whole = self.export_notes("whole", DEMO)
+            self.assertEqual(whole["所选题？"][0], selected["所选题？"][0])
+            matched = self.export_notes("matched", DEMO, "--pages", "3", "--previous-file", DEMO)
+            self.assertEqual(matched["重复？"][0], whole["重复？"][0])
+            self.assertEqual(matched["重复？"][2], "第3页")
+
+    def test_page_range_rejects_invalid_and_out_of_bounds_values_before_export(self):
+        text = self.root / "notes.txt"
+        text.write_text("问：文本题？答：有效答案", encoding="utf-8")
+        for docs, pages in [([text], "3"), ([text, DEMO], "0"), ([DEMO], "3-1"), ([DEMO], "1,,3"),
+                            ([DEMO], "1..2"), ([DEMO], "1-999999999"), ([DEMO], "3,12")]:
+            with self.subTest(pages=pages):
+                status, output = self.run_cli(*docs, "--pages", pages)
+                self.assertNotEqual(status, 0)
+                self.assertIn("PDF 页码", output)
+                self.assertFalse(self.output.exists())
+
     def test_mixed_previous_file_flags_preserve_first_source_identity(self):
         old_tsv, old_pdf = self.root / "旧版.tsv", self.root / "旧版.pdf"
         new_tsv, new_pdf = self.root / "新版.tsv", self.root / "新版.pdf"

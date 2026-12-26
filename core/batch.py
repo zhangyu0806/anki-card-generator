@@ -9,7 +9,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .pasted_table import TableReadError, parse_pasted_table
-from .pdf_parser import PDFParser
+from .pdf_parser import PDFParser, PageRangeError
 
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
@@ -58,7 +58,7 @@ def _empty_reason(summary, is_pdf, table, content, available):
     if is_pdf:
         if not summary["total_pages"]:
             return "PDF 没有页面，请检查文件。"
-        if sum(map(len, summary["pages_without_text"].values())) == summary["total_pages"]:
+        if sum(map(len, summary["pages_without_text"].values())) == summary["selected_pages"]:
             return ""  # 页码和具体原因已单独列出。
     elif not content.strip():
         return "文件内容为空，请补充文本。"
@@ -91,9 +91,12 @@ class AnswerUpdates:
 
 
 def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None, full_issues=False,
-                   answer_updates=None):
+                   answer_updates=None, page_range=""):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
+    page_range = page_range.strip()
+    if page_range and not any(Path(name).suffix.lower() == ".pdf" for _, name in sources):
+        raise BatchReadError("设置 PDF 页码前请先添加本次制卡的 PDF。")
     if text:
         sources.append((None, "粘贴文本"))
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
@@ -130,7 +133,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 summary["total_pages"] = 0
             else:
                 try:
-                    summary = parser.parse()
+                    summary = parser.parse(page_range)
+                except PageRangeError as exc:
+                    raise BatchReadError(f"「{name}」{exc}") from exc
                 except (PdfminerException, OSError) as exc:
                     raise PDFReadError(f"无法读取第 {index + 1} 份 PDF「{name}」，请检查文件是否损坏或受到密码保护。") from exc
             source_issues = parser.issues
@@ -147,6 +152,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
         if path is None and source_issues:
             # 只提供粘贴区可定位的行号。同一行拆出的多道题可能分别报错。
             stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in source_issues[:5]))
+        if is_pdf and page_range:
+            row["selected_pages"] = summary["selected_pages"]
+            stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
         for card, occurrences in generated:
             row["duplicate_notes"] += occurrences - 1
             if card.note_key in seen:

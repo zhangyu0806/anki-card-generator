@@ -16,6 +16,29 @@ from .choices import choice_block
 from .qa import ANSWER, DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries, study_relation
 
 
+class PageRangeError(ValueError):
+    """页码表达式无效或超出当前材料。"""
+
+
+def page_numbers(spec, total):
+    """先核对边界再展开，交叠范围仅处理一次。"""
+    ranges = []
+    for part in re.split(r"[,，]", spec):
+        match = re.fullmatch(r"(\d{1,9})(?:\s*[-–—－]\s*(\d{1,9}))?", part.strip())
+        if not match:
+            raise PageRangeError("PDF 页码请用逗号分隔，例如 3,5-7。")
+        start, end = int(match[1]), int(match[2] or match[1])
+        if start < 1 or start > end or end > total:
+            raise PageRangeError(f"PDF 页码应在 1 至 {total} 之间，范围起点不能大于终点。")
+        ranges.append((start, end))
+    selected = set()
+    last = 0
+    for start, end in sorted(ranges):
+        selected.update(range(max(last + 1, start), end + 1))
+        last = max(last, end)
+    return selected
+
+
 def _non_heading(line, lines, index):
     """编号习题、页脚和目录条目不能成为后续所有笔记的标签。"""
     return (
@@ -60,37 +83,48 @@ class PDFParser:
         self.key_points: List[KeyPoint] = []
         self.issues = []
         
-    def parse(self) -> Dict:
+    def parse(self, page_range="") -> Dict:
         """解析PDF，提取结构化内容"""
         print(f"📖 开始解析PDF: {self.pdf_path}")
         
         with pdfplumber.open(self.pdf_path) as pdf:
+            total = len(pdf.pages)
+            selected = page_numbers(page_range, total) if page_range else None
+            last = max(selected) if selected else total
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
-            for number, page in enumerate(pdf.pages, 1):
+            for number, page in enumerate(pdf.pages[:last], 1):
                 text = page.extract_text() or ""
                 pages.append(text)
-                if not text.strip():
+                if not text.strip() and (selected is None or number in selected):
                     objects = page.objects
                     kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
                     no_text[kind].append(number)
                 page.close()
-        print(f"   总页数: {len(pages)}")
-        return dict(self.parse_pages(pages), pages_without_text=no_text)
+        print(f"   总页数: {total}")
+        return dict(self.parse_pages(pages, selected=selected), total_pages=total, pages_without_text=no_text)
 
-    def parse_pages(self, pages: List[str]) -> Dict:
+    def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""
         self._extract_sections(pages)
+        if selected is not None:
+            # 前面的页仍提供章节上下文。保留原有下标，不能让范围外的题参与去重或提示。
+            pages = [text if i in selected else "" for i, text in enumerate(pages, 1)]
         self._extract_key_points(pages)
         preview = ""
         for i, text in enumerate(pages, 1):
+            if selected is not None and i not in selected:
+                continue
             preview += f"\n--- 第{i}页 ---\n{text[:2001]}"
             if len(preview) > 2000:
                 preview = preview[:2000] + "..."
                 break
+        positions = sorted(selected) if selected is not None else None
         return {
             "total_pages": len(pages),
-            "sections": len(self.sections),
+            "selected_pages": len(selected) if selected is not None else len(pages),
+            "sections": len(self.sections) if positions is None else sum(
+                bisect_right(positions, s.page_end) > bisect_right(positions, s.page_start - 1) for s in self.sections),
             "key_points": len(self.key_points),
             "full_text": preview,
         }

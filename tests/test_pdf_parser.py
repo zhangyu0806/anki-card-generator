@@ -25,6 +25,18 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(any(c.back.endswith("做出反应的智能机器") for c in cards))
         self.assertTrue(any(c.back.endswith("一门新的技术科学") for c in cards))
 
+    def test_selected_pages_use_previous_headings_but_only_report_selected_content(self):
+        pages = {1: "第一章 教材\n1.1 练习\n{{c0::不应进入报告}}", 3: "问：当前？答：正常\n{{c0::隐藏}}"}
+        parser = PDFParser(str(DEMO))
+        with patch.object(Page, "extract_text", autospec=True, side_effect=lambda p: pages.get(p.page_number, "")):
+            result = parser.parse("３，5—6, 5")
+        self.assertEqual((result["total_pages"], result["selected_pages"], result["sections"]), (11, 3, 2))
+        self.assertNotIn("不应进入报告", result["full_text"])
+        self.assertEqual(sorted(p for group in result["pages_without_text"].values() for p in group), [5, 6])
+        self.assertEqual([(r["page"], r["line"]) for r in parser.issues], [(3, 2)])
+        [point] = parser.key_points
+        self.assertEqual((point.page, point.section, point.subsection), (3, "第一章 教材", "1.1 练习"))
+
     def test_same_page_headings_and_last_chapter_have_valid_ranges(self):
         parser = PDFParser("")
         parser.parse_pages(["目录\n第一章 标题\n第二章 标题",

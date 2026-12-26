@@ -76,6 +76,10 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--pages", default="", metavar="PAGES",
+        help="按 PDF 原页码选择，例如 3,5-7。对每份当前 PDF 生效，按原顺序制卡"
+    )
+    parser.add_argument(
         "--bidirectional",
         action="store_true",
         help="为 Anki 问答卡和概念卡同时生成反向卡，填空卡保持原方向"
@@ -136,7 +140,7 @@ def main():
     try:
         updates = AnswerUpdates() if args.update_answers else None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types, limit=args.limit,
-                                      full_issues=args.all_issues, answer_updates=updates)
+                                      full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
             matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates)
@@ -147,6 +151,8 @@ def main():
         print(f"❌ {error}")
         return 1
     for item in stats["files"]:
+        if "selected_pages" in item:
+            print(f"   {item['name']}  选中 {item['selected_pages']} / {item['total_pages']} 页")
         print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
         if args.all_issues:
