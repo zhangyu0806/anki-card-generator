@@ -179,6 +179,32 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(review_side(editor)["question"], "[...]与[...]或秋")
         self.assertEqual(review_side(dict(editor, position=1))["question"], "春与春或[...]")
 
+    def test_table_keys_strip_labels_and_keep_explanations_off_each_review_question(self):
+        source = ("题面\t答案\n中国首都是___，英国首都是___\t答案：北京、伦敦，解析：两国首都\n"
+                  "First ___ and next ___\tAnswer: Red, Blue, Explanation: colors\n"
+                  "方案 A: ___；方案 B: ___\t【答案】甲、乙\n"
+                  "两次___和___\t参考答案：低、低；解释：相同\n空题___\t【答案】")
+        cards, stats = generate_batch([], ["cloze"], text=source)
+        self.assertEqual(stats["files"][0]["issue_count"], 1)
+        self.assertEqual([c.front for c in cards], [
+            "中国首都是{{c1::北京}}，英国首都是{{c2::伦敦}}", "First {{c1::Red}} and next {{c2::Blue}}",
+            "方案 A: {{c1::甲}}；方案 B: {{c2::乙}}", "两次{{c1::低}}和{{c1::低}}"])
+        self.assertEqual(cards[0].original_sides[0], "中国首都是{{c1::答案：北京}}，英国首都是{{c2::伦敦，解析：两国首都}}")
+        self.assertIsNone(cards[-1].original_sides)  # 旧版错误拆成两张卡，不能直接丢掉旧编号。
+        for card, extra in zip(cards, ("解析：两国首都", "Explanation: colors")):
+            data = {"type": "cloze", "original_front": card.front, "edit": {"front": card.front, "back": card.back}}
+            for position in (0, 1):
+                self.assertNotIn(extra, review_side(dict(data, position=position))["question"])
+                self.assertIn(extra, review_side(dict(data, position=position, reveal=True))["answer"])
+
+    def test_unfinished_answer_does_not_swallow_the_next_underscore_exercise(self):
+        for separator in (" ", "\n"):
+            text = "问：漏答？答：\n方案 A: ___；方案 B: ___" + separator + "答案：北京、伦敦，解析：城市"
+            cards, stats = generate_batch([], ["qa", "cloze"], text=text)
+            self.assertEqual(stats["files"][0]["issue_count"], 1)
+            [card] = cards
+            self.assertEqual(card.plain_sides(), ("方案 A: ［…］；方案 B: ［…］", "方案 A: 北京；方案 B: 伦敦\n解析：城市"))
+
     def test_underscores_without_matching_keys_never_fall_back_to_definitions(self):
         source = ("人工智能的三大要素是___、___、___\n问：成分___和___？答：保密\n"
                   "示例___ 与 ___，答案：甲、、乙\n容器___，答案：std::vector\n"

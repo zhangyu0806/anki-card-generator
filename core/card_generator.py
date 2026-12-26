@@ -402,7 +402,8 @@ class AnkiCardGenerator:
         except ValueError:
             return []
         if filled:
-            return [AnkiCard(*filled, "cloze", **metadata)] if "cloze" in card_types else []
+            front, back, original = filled
+            return [AnkiCard(front, back, "cloze", original_sides=original, **metadata)] if "cloze" in card_types else []
         joined, previous = join_answer_lines(text, lines)
         cards = self._from_statement(joined, context, metadata, card_types)
         if previous and len(cards) == 1:

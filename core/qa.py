@@ -198,6 +198,15 @@ def split_qa(text):
     return (question, answer) if question and answer else None
 
 
+def _blank_divider(text, start=0):
+    divider = _DIVIDER.search(text, start)
+    # 「方案 A: ___；方案 B: ___」的 A 是题干中的名称，不能当作英文答标。
+    if (divider and re.fullmatch(r"A\s*[:：]\s*", divider[0], re.I)
+            and re.search(r"\bB\s*[:：]", text[divider.end():], re.I)):
+        return _DIVIDER.search(text, divider.end())
+    return divider
+
+
 def blank_sides(text, answer=None):
     """解析带答案的下划线题。显式编号填空和答案中的代码沿用原格式。"""
     blank = BLANK.search(text)
@@ -205,7 +214,7 @@ def blank_sides(text, answer=None):
         return None
     prefix = QUESTION.match(text)
     start = prefix.end() if prefix else 0
-    divider = _DIVIDER.search(text, start)
+    divider = _blank_divider(text, start)
     if divider and divider.start() < blank.start():
         return None
     if divider:
@@ -214,7 +223,19 @@ def blank_sides(text, answer=None):
         answer = text[divider.end():]
         text = text[:divider.start()].rstrip(" ，,")
     prompt = re.sub(r"^填空题?\s*[:：]\s*", "", text[start:])
-    return fill_blanks(prompt, answer or "")
+    key = answer or ""
+    # CSV / TSV 的右列可能自带答案标签。仅移除开头的一次，不拆答案正文。
+    label = ANSWER.match(key) if not divider else None
+    front, back = fill_blanks(prompt, key[label.end():] if label else key)
+    original = None
+    if label or re.search(r"解析|解释|Explanation", key, re.I):
+        try:
+            old = fill_blanks(prompt, key, previous=True)
+        except ValueError:
+            old = None
+        if old and old != (front, back) and cloze_numbers(old[0]) == cloze_numbers(front):
+            original = old
+    return front, back, original
 
 
 def previous_cloze_sides(text, question, back):
@@ -261,6 +282,8 @@ def _answer_continuation(line, pair, lines, index):
         following = lines[index]
         if (not following or QUESTION.match(following) or ANSWER.match(following)
                 or _BOUNDARY.match(following) or is_judgment(following)
+                or (BLANK.search(following) and (_blank_divider(following)
+                    or (index + 1 < len(lines) and ANSWER.match(lines[index + 1]))))
                 or re.search(r"[?？]", outside_cloze(following)) or choice_block(lines, index)
                 or (tail and (DEFINITION.match(following) or study_relation(following.rstrip("。"))
                               or named_formula(following.rstrip("。"))))):
@@ -356,7 +379,7 @@ def page_entries(text, report=None, *, with_previous=False):
         i += 1
         number = numbers[i - 1]
         if BLANK.search(line) and not CLOZE_START.search(line):
-            if i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(line):
+            if i < len(lines) and ANSWER.match(lines[i]) and not _blank_divider(line):
                 line += "\n" + lines[i]
                 i += 1
             try:

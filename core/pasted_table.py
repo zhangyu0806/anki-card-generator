@@ -26,7 +26,8 @@ def _note(front, back):
         raise ValueError("题面和答案都含填空，请将标记放在其中一侧。")
     filled = blank_sides(front, back)
     if filled:
-        return AnkiCard(*filled, "cloze", ["未知章节"], "")
+        question, answer, original = filled
+        return AnkiCard(question, answer, "cloze", ["未知章节"], "", original_sides=original)
     kind = "qa"
     original = None
     if marked or CLOZE_START.search(back):

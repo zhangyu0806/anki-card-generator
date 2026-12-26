@@ -7,18 +7,19 @@ import re
 CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s*[:：]{2}", re.IGNORECASE)
 _CLOZE = re.compile(r"(?<!{){{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}(?!})", re.DOTALL)
 BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![a-zA-Z_＿])")
-_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
+_OLD_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
+_EXTRA = re.compile(r"【解析】|\[解析\]|(?:^|(?<=[\s。;；.,，]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 
 
-def fill_blanks(prompt, key):
+def fill_blanks(prompt, key, *, previous=False):
     """只把逐一对应的显式答案写入下划线。同一个答案用同号，避免互相提示。"""
     prompt = prompt.strip()
     segments = BLANK.split(prompt)
     size = len(segments) - 1
-    explanation = _EXTRA.search(key)
+    explanation = (_OLD_EXTRA if previous else _EXTRA).search(key)
     extra = key[explanation.start():].strip() if explanation else ""
     answers = key[:explanation.start()] if explanation else key
-    answers = answers.strip().rstrip("。")
+    answers = answers.strip().rstrip("，,；;。" if explanation and not previous else "。")
     if not answers or not "".join(segments).strip():
         raise ValueError("下划线填空需要题干和明确答案，请在题后标明「答案：…」。")
     values = [answers]
