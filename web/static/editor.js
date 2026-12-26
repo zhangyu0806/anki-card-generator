@@ -5,7 +5,13 @@ function createNoteEditor(showResult) {
     const open = byId('openEditor');
     const stopReading = byId('stopReading');
     const front = byId('noteFront');
-    const showClozeTools = attachClozeTools(front, byId('noteCloze'), {send});
+    let checking = false;
+    const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, onChecking(active) {
+        // 生成请求一旦提交就使用固定的草稿内容，不能让迟到的补挖只改写编辑器。
+        checking = active;
+        byId('exportDraft').disabled = byId('importDraft').disabled = active;
+        if (dialog.open && draft) refreshCount();
+    }});
     const back = byId('noteBack');
     const comparison = byId('originalNote');
     const originalSides = byId('originalSides');
@@ -249,7 +255,7 @@ function createNoteEditor(showResult) {
         front.disabled = back.disabled = !include.checked;
         refreshComparison();
         byId('noteCloze').hidden = !include.checked || draft[index].type !== 'cloze';
-        tryNote.disabled = !include.checked;
+        tryNote.disabled = checking || !include.checked;
         tryNote.hidden = !['apkg', 'all'].includes(activeSource().get('format'));
         if (group) {
             const estimate = tryNote.hidden ? '' : `，预计 ${selectedCards} / ${groupCards} 张卡`;
@@ -262,7 +268,7 @@ function createNoteEditor(showResult) {
         byId('includeAll').hidden = count === draft.length;
         undoSelection.hidden = !previousSelection.size;
         undoSelection.textContent = '撤销批量勾选（' + previousSelection.size + ' 条）';
-        save.disabled = !count;
+        save.disabled = checking || !count;
     }
 
     function display(position) {
@@ -296,7 +302,7 @@ function createNoteEditor(showResult) {
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;
-        showClozeTools(originals()[index]);
+        clozeTools.show(originals()[index]);
         back.value = note.back;
         include.checked = note.include;
         refreshCount();
@@ -462,6 +468,7 @@ function createNoteEditor(showResult) {
     back.oninput = () => updateField('back', back.value);
     include.onchange = () => {
         clearError();
+        clozeTools.cancel();
         previousSelection.delete(index);
         draft[index].include = include.checked;
         refreshCount();
@@ -659,6 +666,7 @@ function createNoteEditor(showResult) {
     dialog.oncancel = event => {
         event.preventDefault();
         if (dialog.inert) return;
+        if (checking) return clozeTools.cancel();
         const before = baseline();
         const count = draft.reduce((total, note, i) => total + Number(!sameNote(note, before[i])), 0);
         if (!count) return cancelEdit();
@@ -667,6 +675,7 @@ function createNoteEditor(showResult) {
     };
     dialog.onclose = () => {
         if (dialog.open) return;
+        clozeTools.cancel();
         previousSelection.clear();
         scope.replaceChildren();
         scope.onchange = null;

@@ -41,22 +41,35 @@ function pasteClozeScope(text, start, end, headers, format) {
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
-function attachClozeTools(field, tools, {send, pasteFormat}) {
+function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const fill = tools.querySelector('[data-fill]');
     const hints = tools.querySelector('[data-hints]');
+    const stop = tools.querySelector('[data-stop]');
     const status = tools.querySelector('[role=status]');
     let pending;
     const marker = /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 
+    function setPending(controller) {
+        pending = controller;
+        fill.disabled = hints.disabled = !!controller;
+        stop.hidden = !controller;
+        onChecking(!!controller);
+    }
+
+    function cancel() {
+        if (!pending) return;
+        pending.abort();
+        setPending(null);
+        status.textContent = '';
+    }
+
     function reset() {
-        pending?.abort();
-        pending = null;
+        cancel();
         if (fill) {
-            fill.disabled = hints.disabled = false;
             hints.hidden = !Array.from(field.value.matchAll(marker)).some(m => m[2].includes('::'));
         }
         status.textContent = '';
@@ -132,8 +145,7 @@ function attachClozeTools(field, tools, {send, pasteFormat}) {
     async function correct(removeHints) {
         const original = field.value;
         const controller = new AbortController();
-        pending = controller;
-        fill.disabled = hints.disabled = true;
+        setPending(controller);
         status.textContent = removeHints ? '正在检查提示…' : '正在检查重复词…';
         try {
             const url = removeHints ? '/editor/remove-hints' : '/editor/fill-repeats';
@@ -159,20 +171,19 @@ function attachClozeTools(field, tools, {send, pasteFormat}) {
         } catch (error) {
             if (!controller.signal.aborted) status.textContent = error.message;
         } finally {
-            if (pending === controller) {
-                pending = null;
-                fill.disabled = hints.disabled = false;
-            }
+            if (pending === controller) setPending(null);
         }
     }
     if (fill) fill.onclick = () => correct(false);
     if (hints) hints.onclick = () => correct(true);
+    if (stop) stop.onclick = () => { cancel(); field.focus(); };
     // 切换笔记后，撤销不能修改下一条。编辑已有笔记只可沿用原始编号。
-    return note => {
+    function show(note) {
         reset();
         select.replaceChildren();
         if (note.type !== 'cloze') return;
         const numbers = new Set(Array.from(note.front.matchAll(marker), m => Number(m[1])));
         for (const n of [...numbers].sort((a, b) => a - b)) select.add(new Option('c' + n, n));
-    };
+    }
+    return {show, cancel};
 }

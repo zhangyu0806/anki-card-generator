@@ -2118,6 +2118,42 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn("原始答案", report)
         self.assertEqual(len(list((self.root / "output").iterdir())), 1)
 
+    def test_pending_cloze_correction_cannot_race_with_draft_preview_or_export(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        original = "Paris in {{c1::Paris::Paris city}}"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(original)
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        tools = page.locator("#noteCloze")
+        pending = []
+        for action, url in [("fill", "fill-repeats"), ("hints", "remove-hints")]:
+            page.route("**/editor/" + url, lambda route: pending.append(route), times=1)
+            with page.expect_request("**/editor/" + url):
+                tools.locator(f"[data-{action}]").click()
+            controls = ["#saveNotes", "#tryNote", "#exportDraft", "#importDraft"]
+            self.assertTrue(all(page.locator(c).is_disabled() for c in controls))
+            with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith(url)):
+                if action == "fill":
+                    page.keyboard.press("Escape")
+                else:
+                    tools.locator("[data-stop]").click()
+                pending[-1].fulfill(json={"success": True, "front": "迟到内容", "count": 1})
+            self.assertTrue(page.locator("#editor").is_visible())
+            self.assertEqual(page.locator("#noteFront").input_value(), original)
+            self.assertTrue(all(page.locator(c).is_enabled() for c in controls))
+        tools.locator("[data-fill]").click()
+        tools.locator("[data-hints]").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertTrue(page.locator("#clozeFilter").is_hidden())
+        page.get_by_label("从第 1 条笔记开始自测").click()
+        page.locator("#reviewQuestion").filter(has_text="[...] in [...]").wait_for()
+        page.locator("#closeReview").click()
+        page.locator("#openEditor").click()
+        self.assertEqual(page.locator("#noteFront").input_value(), "{{c1::Paris}} in {{c1::Paris}}")
+
     def test_fill_cloze_repeats_is_undoable_and_late_results_cannot_edit_another_note(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
