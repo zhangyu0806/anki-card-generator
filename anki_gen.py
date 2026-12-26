@@ -19,6 +19,7 @@ Options:
     --previous-file FILE 对照本工具上一版 APKG 或首次导入的材料，复用相同笔记的标识
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
+    --changes-only       只导出未匹配旧版和明确修订答案的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
     --help               显示帮助
 """
@@ -102,6 +103,10 @@ def parse_args():
         help="配合 --previous-file，复用新旧材料中题面完全相同、各只有一个答案的问答笔记标识"
     )
     parser.add_argument(
+        "--changes-only", action="store_true",
+        help="配合 --previous-file，只导出未匹配旧版和明确修订答案的笔记，再应用 --limit"
+    )
+    parser.add_argument(
         "--previous-pages", default="", metavar="PAGES",
         help='首次导入的旧版 PDF 页码，如 2,4-6。多份可用 "3|*|1-4"，默认对照全部页'
     )
@@ -114,6 +119,8 @@ def parse_args():
         parser.error("--limit 不能为负数")
     if args.update_answers and not args.previous_file:
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
+    if args.changes_only and not args.previous_file:
+        parser.error("--changes-only 需要 --previous-file 指定旧版卡包或材料")
     if args.previous_pages.strip() and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
         parser.error("--previous-pages 需要用 --previous-file 指定旧版 PDF")
     if args.previous_file and args.format not in ("apkg", "all"):
@@ -121,6 +128,28 @@ def parse_args():
     if args.subdecks and args.format not in ("apkg", "all"):
         parser.error("--subdecks 仅适用于 apkg 或 all 格式")
     return args
+
+
+def _select_changes(cards, files, matched, updates, limit):
+    """整批去重并分配标识后再筛选。旧题不占用本次增量上限。"""
+    revised = updates.revised if updates else {}
+    selected = []
+    corrections = 0
+    for item in files:
+        item["unchanged"] = 0
+    for i, card in enumerate(cards):
+        item = files[card.source_index]
+        if i in matched and i not in revised:
+            item["unchanged"] += 1
+        elif limit and len(selected) >= limit:
+            item["limited_notes"] += 1
+        else:
+            selected.append(card)
+            corrections += i in revised
+            continue
+        item["notes_generated"] -= 1
+    print(f"   增量收录 {len(selected)} 条，其中修订答案 {corrections} 条")
+    return selected
 
 
 def main():
@@ -162,7 +191,8 @@ def main():
     print("\n📖 [1/2] 解析材料并生成笔记...")
     try:
         updates = AnswerUpdates() if args.update_answers else None
-        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types, limit=args.limit,
+        limit = 0 if args.changes_only else args.limit
+        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types, limit=limit,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
@@ -173,13 +203,16 @@ def main():
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
+            if args.changes_only:
+                cards = _select_changes(cards, stats["files"], matched, updates, args.limit)
     except BatchReadError as error:
         print(f"❌ {error}")
         return 1
     for item in stats["files"]:
         if "selected_pages" in item:
             print(f"   {item['name']}  选中 {item['selected_pages']} / {item['total_pages']} 页（{item['page_range']}）")
-        print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
+        skipped = f"跳过未变 {item['unchanged']} 条，" if "unchanged" in item else ""
+        print(f"   {item['name']}  收录 {item['notes_generated']} 条，{skipped}"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
         if args.all_issues:
             continue
@@ -193,6 +226,9 @@ def main():
         print(stats["issue_report"])
     print(f"   共 {stats['total_pages']} 页，{stats['text_lines']} 行文本，{stats['sections']} 个章节，"
           f"{stats['key_points']} 个知识点")
+    if not cards and any(item.get("unchanged") for item in stats["files"]):
+        print("与旧版对照后没有需要导出的笔记，本次未写入文件。")
+        return 0
     if not cards:
         print("❌ 没有生成笔记，请检查题型和文本格式，或使用可复制文字的 PDF。")
         return 1

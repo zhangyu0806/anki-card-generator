@@ -256,6 +256,53 @@ class CliBatchTests(unittest.TestCase):
             notes[front] = guid, back, source
         return notes
 
+    def test_changes_only_uses_limit_after_matching_and_exports_the_same_ids_as_a_full_batch(self):
+        old, current, more = (self.root / name for name in ("原始.txt", "甲.txt", "乙.tsv"))
+        old.write_text("问：首题？答：保持\n问：订正？答：旧答\n问：多义？答：原义", encoding="utf-8")
+        current.write_text("问：首题？答：保持\n问：订正？答：新答\n四季{{c2::春}}和{{c5::秋}}", encoding="utf-8")
+        more.write_text("首题？\t保持\n多义？\t新义\n新增？\t补充\n多义？\t另解", encoding="utf-8")
+        before = self.export_notes("before", old, "--bidirectional")
+        [package] = self.output.glob("*.apkg")
+        args = (current, more, "--previous-file", package, "--bidirectional", "--subdecks",
+                "--update-answers", "--format", "all")
+        full = self.export_notes("full", *args, "--limit", 4)
+        self.output = self.root / "delta"
+        status, log = self.run_cli(*args, "--changes-only", "--limit", 3)
+        self.assertEqual(status, 0, log)
+        self.assertIn("增量收录 3 条，其中修订答案 1 条", log)
+        self.assertIn("甲.txt  收录 2 条，跳过未变 1 条", log)
+        self.assertIn("乙.tsv  收录 1 条，跳过未变 0 条，跳过重复 1 条，超出上限 2 条", log)
+        self.assertIn("Anki 卡片 6 张", log)
+        self.assertNotIn("新答", log)
+        self.assertNotIn("春", log)
+        [delta] = self.output.glob("*.apkg")
+        with ZipFile(delta) as archive:
+            db = archive.extract("collection.anki2", self.output)
+        with closing(sqlite3.connect(db)) as conn:
+            ids = {fields.split("\x1f")[0]: guid for guid, fields in conn.execute("SELECT guid, flds FROM notes")}
+        self.assertEqual(ids, {front: values[0] for front, values in full.items() if front != "首题？"})
+        self.assertEqual(ids["订正？"], before["订正？"][0])
+        self.assertNotEqual(ids["多义？"], before["多义？"][0])
+        [export] = self.output.glob("*.json")
+        data = json.loads(export.read_text(encoding="utf-8"))
+        self.assertEqual([row["front"] for row in data], ["订正？", "四季［…］和［…］", "多义？"])
+
+    def test_changes_only_requires_a_reference_and_writes_nothing_when_every_note_is_unchanged(self):
+        path = self.root / "材料.tsv"
+        path.write_text("问候\tHello\n", encoding="utf-8")
+        code, log = self.run_cli(path, "--changes-only")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--previous-file", log)
+        code, log = self.run_cli(path, "--changes-only", "--previous-file", path, "--format", "all")
+        self.assertEqual(code, 0, log)
+        self.assertIn("本次未写入文件", log)
+        self.assertFalse(self.output.exists())
+        empty = self.root / "空白.txt"
+        empty.write_text("", encoding="utf-8")
+        code, log = self.run_cli(empty, "--changes-only", "--previous-file", path)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("本次未写入文件", log)
+
     def test_reference_reserves_colliding_guids_even_if_the_old_question_was_removed(self):
         old, new = self.root / "old.tsv", self.root / "new.tsv"
         old.write_text("left\tmiddle__right\n不变\t原答\n", encoding="utf-8")
