@@ -98,12 +98,15 @@
         .file-name {
             font-weight: 500;
             color: #333;
+            overflow-wrap: anywhere;
         }
         
         .file-remove {
             color: #f56565;
             cursor: pointer;
             font-size: 0.9rem;
+            flex-shrink: 0;
+            margin-left: 8px;
         }
         
         .options {
@@ -164,6 +167,27 @@
         .checkbox-label.checked {
             background: #f0f7ff;
             border-color: #667eea;
+        }
+
+        .review-option {
+            grid-column: span 2;
+            align-items: flex-start;
+        }
+
+        .review-option small {
+            margin-top: 7px;
+            color: #555;
+            line-height: 1.5;
+        }
+
+        .checkbox-label:has(input:disabled) {
+            color: #777;
+            cursor: not-allowed;
+        }
+
+        @media (max-width: 560px) {
+            .options { grid-template-columns: minmax(0, 1fr); }
+            .review-option { grid-column: auto; }
         }
         
         .btn {
@@ -252,7 +276,7 @@
         
         .result-stats {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
             gap: 15px;
             margin-bottom: 20px;
         }
@@ -312,6 +336,8 @@
         }
         
         .preview-card {
+            min-width: 0;
+            overflow-wrap: anywhere;
             background: white;
             border: 1px solid #e0e0e0;
             border-radius: 8px;
@@ -380,6 +406,13 @@
             font-size: 0.9rem;
             opacity: 0.8;
         }
+
+        @media (max-width: 560px) {
+            .header h1 { font-size: clamp(1.35rem, 6vw, 1.8rem); }
+            .card { padding: 20px; }
+            .result { padding: 15px; }
+            .download-btn { width: 100%; text-align: center; }
+        }
     </style>
 </head>
 <body>
@@ -404,12 +437,12 @@
             
             <div class="options">
                 <div class="option-group">
-                    <label class="option-label">牌组名称</label>
+                    <label class="option-label" for="deckName">牌组名称</label>
                     <input type="text" class="option-input" id="deckName" placeholder="学习卡片" value="学习卡片">
                 </div>
                 
                 <div class="option-group">
-                    <label class="option-label">输出格式</label>
+                    <label class="option-label" for="outputFormat">输出格式</label>
                     <select class="option-input" id="outputFormat">
                         <option value="apkg">Anki格式 (.apkg)</option>
                         <option value="quizlet">Quizlet CSV</option>
@@ -434,8 +467,15 @@
                 </div>
                 
                 <div class="option-group">
-                    <label class="option-label">卡片数量限制</label>
+                    <label class="option-label" for="cardLimit">笔记数量限制</label>
                     <input type="number" class="option-input" id="cardLimit" placeholder="不限制" min="1">
+                </div>
+                <div class="option-group review-option">
+                    <span class="option-label">Anki 复习方向</span>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="bidirectional" aria-describedby="directionHint"> 双向复习
+                    </label>
+                    <small id="directionHint" aria-live="polite"></small>
                 </div>
             </div>
             
@@ -450,7 +490,7 @@
                 <div class="progress-text" id="progressText">正在解析PDF...</div>
             </div>
             
-            <div class="error" id="error"></div>
+            <div class="error" id="error" role="alert"></div>
             
             <div class="result" id="result">
                 <div class="result-title">✅ 生成成功！</div>
@@ -464,8 +504,12 @@
                         <div class="stat-label">知识点</div>
                     </div>
                     <div class="stat-item">
+                        <div class="stat-value" id="statNotes">0</div>
+                        <div class="stat-label">笔记条数</div>
+                    </div>
+                    <div class="stat-item" id="ankiCount">
                         <div class="stat-value" id="statCards">0</div>
-                        <div class="stat-label">生成卡片</div>
+                        <div class="stat-label">Anki 卡片数</div>
                     </div>
                 </div>
                 <div class="download-buttons" id="downloadButtons"></div>
@@ -504,6 +548,12 @@
         const progressText = document.getElementById('progressText');
         const error = document.getElementById('error');
         const result = document.getElementById('result');
+        const bidirectional = document.getElementById('bidirectional');
+        const outputFormat = document.getElementById('outputFormat');
+        const cardLimit = document.getElementById('cardLimit');
+        const cardTypes = () => Array.from(
+            document.querySelectorAll('.checkbox-group input:checked'), input => input.value
+        );
         
         let selectedFile = null;
         
@@ -537,11 +587,13 @@
         
         // 选择文件
         function selectFile(file) {
-            if (!file.name.endsWith('.pdf')) {
+            if (!file.name.toLowerCase().endsWith('.pdf')) {
                 showError('请选择PDF文件');
                 return;
             }
             selectedFile = file;
+            result.classList.remove('show');
+            error.classList.remove('show');
             fileName.textContent = file.name;
             fileInfo.classList.add('show');
             generateBtn.disabled = false;
@@ -556,22 +608,30 @@
             generateBtn.disabled = true;
         });
         
-        // 复选框样式
-        document.querySelectorAll('.checkbox-label').forEach(label => {
-            label.addEventListener('click', (e) => {
-                if (e.target.tagName !== 'INPUT') {
-                    const checkbox = label.querySelector('input');
-                    checkbox.checked = !checkbox.checked;
-                }
-                label.classList.toggle('checked', label.querySelector('input').checked);
+        function updateOptions() {
+            const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
+            const canReverse = cardTypes().some(type => type !== 'cloze');
+            bidirectional.disabled = !hasAnki || !canReverse;
+            if (bidirectional.disabled) bidirectional.checked = false;
+            document.getElementById('directionHint').textContent = !hasAnki
+                ? '选择 Anki 或全部格式后可以启用双向复习。'
+                : !canReverse
+                    ? '请先选择问答卡或概念卡。填空卡按填空编号生成。'
+                    : '每条问答或概念笔记生成正反两张 Anki 卡片。填空卡、CSV 和 JSON 保持原样。';
+            document.querySelectorAll('.checkbox-label input').forEach(input => {
+                input.closest('label').classList.toggle('checked', input.checked);
             });
-        });
+        }
+        document.querySelector('.options').addEventListener('change', updateOptions);
+        updateOptions();
         
         // 生成按钮
         generateBtn.addEventListener('click', generateCards);
         
         async function generateCards() {
             if (!selectedFile) return;
+            if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
+            if (!cardLimit.reportValidity()) return;
             
             // 重置状态
             error.classList.remove('show');
@@ -596,18 +656,14 @@
                 }
             }, 500);
             
-            // 获取卡片类型
-            const cardTypes = Array.from(document.querySelectorAll('.checkbox-group input:checked'))
-                .map(cb => cb.value)
-                .join(',');
-            
             // 准备表单数据
             const formData = new FormData();
             formData.append('file', selectedFile);
             formData.append('deck_name', document.getElementById('deckName').value || '学习卡片');
-            formData.append('card_types', cardTypes);
-            formData.append('format', document.getElementById('outputFormat').value);
-            formData.append('card_limit', document.getElementById('cardLimit').value);
+            formData.append('card_types', cardTypes().join(','));
+            formData.append('format', outputFormat.value);
+            formData.append('card_limit', cardLimit.value);
+            formData.append('bidirectional', String(bidirectional.checked && !bidirectional.disabled));
             
             try {
                 const response = await fetch('/upload', {
@@ -619,12 +675,10 @@
                 progressFill.style.width = '100%';
                 progressText.textContent = '处理完成！';
                 
-                if (!response.ok) {
-                    const data = await response.json();
-                    throw new Error(data.error || '处理失败');
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data?.success) {
+                    throw new Error(data?.error || '生成失败，请检查 PDF 后重试。');
                 }
-                
-                const data = await response.json();
                 showResult(data);
                 
             } catch (err) {
@@ -641,35 +695,47 @@
             // 更新统计
             document.getElementById('statPages').textContent = data.stats.total_pages;
             document.getElementById('statKeypoints').textContent = data.stats.key_points;
+            document.getElementById('statNotes').textContent = data.stats.notes_generated;
+            document.getElementById('ankiCount').hidden = !data.files.apkg;
             document.getElementById('statCards').textContent = data.stats.cards_generated;
             
             // 生成下载按钮
             const downloadButtons = document.getElementById('downloadButtons');
             downloadButtons.innerHTML = '';
+            const formats = { apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV' };
             for (const [format, filename] of Object.entries(data.files)) {
                 const btn = document.createElement('a');
                 btn.className = 'download-btn';
                 btn.href = data.download_urls[format];
                 btn.download = filename;
-                btn.textContent = `下载 ${format.toUpperCase()} 文件`;
+                btn.textContent = `下载 ${formats[format]}`;
                 downloadButtons.appendChild(btn);
             }
             
             // 显示预览
             if (data.preview && data.preview.length > 0) {
                 const preview = document.getElementById('preview');
-                preview.innerHTML = '<div class="preview-title">📋 卡片预览（前5张）</div>';
+                const title = document.createElement('div');
+                title.className = 'preview-title';
+                title.textContent = `笔记预览（前${data.preview.length}条）`;
+                preview.replaceChildren(title);
                 const previewCards = document.createElement('div');
                 previewCards.className = 'preview-cards';
                 
                 data.preview.forEach(card => {
                     const cardDiv = document.createElement('div');
                     cardDiv.className = 'preview-card';
-                    cardDiv.innerHTML = `
-                        <span class="preview-card-type">${card.type.toUpperCase()}</span>
-                        <div class="preview-card-front">${card.front}</div>
-                        <div class="preview-card-back">${card.back}</div>
-                    `;
+                    const kind = { qa: '问答', concept: '概念', cloze: '填空' }[card.type];
+                    const label = card.bidirectional ? kind + ' · 双向' : kind;
+                    const front = card.type === 'cloze'
+                        ? card.front.replace(/\{\{c\d+::.*?(?:\}\}|$)/gs, '［…］')
+                        : card.front;
+                    for (const [name, text] of [['type', label], ['front', front], ['back', card.back]]) {
+                        const el = document.createElement(name === 'type' ? 'span' : 'div');
+                        el.className = 'preview-card-' + name;
+                        el.textContent = text;
+                        cardDiv.appendChild(el);
+                    }
                     previewCards.appendChild(cardDiv);
                 });
                 

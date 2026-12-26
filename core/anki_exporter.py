@@ -8,7 +8,7 @@ Anki导出器
 import re
 from datetime import datetime
 from html import escape
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 import genanki
 
@@ -205,6 +205,9 @@ def export_cards(
     output_format: str = "apkg",
     output_dir: str = "output",
     bidirectional: bool = False,
+    *,
+    filename_prefix: Optional[str] = None,
+    anki_stats: Optional[Dict] = None,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -215,6 +218,8 @@ def export_cards(
         output_format: 输出格式 (apkg, quizlet, flashcards, all)
         output_dir: 输出目录
         bidirectional: 为 Anki 问答卡和概念卡增加反向模板
+        filename_prefix: 文件名前缀，与导入 Anki 后的牌组名分开
+        anki_stats: 如提供，写入实际导出的 Anki 复习卡统计
     
     Returns:
         导出文件路径字典
@@ -223,22 +228,25 @@ def export_cards(
     os.makedirs(output_dir, exist_ok=True)
     
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    prefix = filename_prefix or deck_name
     results = {}
     
     if output_format in ["apkg", "all"]:
-        apkg_path = f"{output_dir}/{deck_name}_{timestamp}.apkg"
+        apkg_path = f"{output_dir}/{prefix}_{timestamp}.apkg"
         exporter = AnkiExporter(deck_name, bidirectional=bidirectional)
         exporter.add_cards(cards)
         exporter.export(apkg_path)
+        if anki_stats is not None:
+            anki_stats.update(exporter.get_stats())
         results["apkg"] = apkg_path
     
     if output_format in ["quizlet", "all"]:
-        csv_path = f"{output_dir}/{deck_name}_{timestamp}_quizlet.csv"
+        csv_path = f"{output_dir}/{prefix}_{timestamp}_quizlet.csv"
         QuizletExporter.export(cards, csv_path)
         results["quizlet"] = csv_path
     
     if output_format in ["flashcards", "all"]:
-        json_path = f"{output_dir}/{deck_name}_{timestamp}_flashcards.json"
+        json_path = f"{output_dir}/{prefix}_{timestamp}_flashcards.json"
         FlashcardsExporter.export(cards, json_path)
         results["flashcards"] = json_path
     

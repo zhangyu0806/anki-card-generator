@@ -7,10 +7,13 @@ Anki学习卡片生成器 - Web界面
 
 import os
 import sys
-from flask import Flask, render_template, request, send_file, jsonify, after_this_request
-from werkzeug.utils import secure_filename
 import uuid
 from datetime import datetime
+from tempfile import TemporaryDirectory
+
+from flask import Flask, jsonify, render_template, request, send_from_directory, url_for
+from pdfplumber.utils.exceptions import PdfminerException
+from werkzeug.exceptions import RequestEntityTooLarge
 
 # 添加父目录到路径
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,13 +22,8 @@ from core import PDFParser, AnkiCardGenerator, export_cards
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
-app.config['UPLOAD_FOLDER'] = 'uploads'
-app.config['OUTPUT_FOLDER'] = 'output'
-app.config['SECRET_KEY'] = 'anki-card-generator-2026'
-
-# 确保目录存在
-os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-os.makedirs(app.config['OUTPUT_FOLDER'], exist_ok=True)
+app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, 'uploads')
+app.config['OUTPUT_FOLDER'] = os.path.join(app.root_path, 'output')
 
 ALLOWED_EXTENSIONS = {'pdf'}
 
@@ -41,117 +39,96 @@ def index():
     return render_template('index.html')
 
 
+@app.errorhandler(RequestEntityTooLarge)
+def upload_too_large(_error):
+    return jsonify(error='文件太大，请选择小于 50 MB 的 PDF。'), 413
+
+
 @app.route('/upload', methods=['POST'])
 def upload():
-    """上传并处理PDF"""
+    """上传并处理 PDF，返回笔记预览和实际导出数量。"""
+    file = request.files.get('file')
+    if not file or not file.filename:
+        return jsonify(error='请选择 PDF 文件。'), 400
+    if not allowed_file(file.filename):
+        return jsonify(error='只支持 PDF 格式。'), 400
+
+    deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
+    card_types = request.form.get('card_types', 'qa,cloze,concept').split(',')
+    if not set(card_types) <= {'qa', 'cloze', 'concept'}:
+        return jsonify(error='请至少选择一种有效的卡片类型。'), 400
+    output_format = request.form.get('format', 'apkg')
+    if output_format not in {'apkg', 'quizlet', 'flashcards', 'all'}:
+        return jsonify(error='请选择有效的输出格式。'), 400
     try:
-        # 检查文件
-        if 'file' not in request.files:
-            return jsonify({'error': '请选择PDF文件'}), 400
-        
-        file = request.files['file']
-        if file.filename == '':
-            return jsonify({'error': '请选择PDF文件'}), 400
-        
-        if not allowed_file(file.filename):
-            return jsonify({'error': '只支持PDF格式'}), 400
-        
-        # 获取参数
-        deck_name = request.form.get('deck_name', '学习卡片')
-        card_types = request.form.get('card_types', 'qa,cloze,concept')
-        output_format = request.form.get('format', 'apkg')
-        card_limit = int(request.form.get('card_limit', 0)) or None
-        
-        # 保存上传的文件
-        file_id = str(uuid.uuid4())[:8]
-        filename = secure_filename(file.filename)
-        upload_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{file_id}_{filename}")
-        file.save(upload_path)
-        
-        # 解析PDF
-        parser = PDFParser(upload_path)
-        parse_result = parser.parse()
-        
-        # 生成卡片
-        card_types_list = card_types.split(',') if card_types else ['qa']
-        key_points_data = [
+        card_limit = int(request.form.get('card_limit', '').strip() or 0)
+        if card_limit < 0:
+            raise ValueError
+    except ValueError:
+        return jsonify(error='笔记数量请填写正整数，或留空表示不限制。'), 400
+
+    bidirectional = (
+        output_format in {'apkg', 'all'}
+        and any(kind in {'qa', 'concept'} for kind in card_types)
+        and request.form.get('bidirectional', '').lower() in {'1', 'true', 'on'}
+    )
+    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+    try:
+        with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
+            upload_path = os.path.join(folder, 'source.pdf')
+            file.save(upload_path)
+            parser = PDFParser(upload_path)
+            parse_result = parser.parse()
+            key_points = [vars(kp) for kp in parser.get_key_points()]
+    except PdfminerException:
+        return jsonify(error='无法读取此 PDF，请检查文件是否损坏或受到密码保护。'), 422
+
+    cards = AnkiCardGenerator().generate_from_keypoints(key_points, card_types)
+    if card_limit:
+        cards = cards[:card_limit]
+    if not cards:
+        return jsonify(error='没有生成笔记。请调整卡片类型，或改用可复制文字的 PDF。'), 422
+
+    anki_stats = {}
+    output_paths = export_cards(
+        cards,
+        deck_name=deck_name,
+        output_format=output_format,
+        output_dir=app.config['OUTPUT_FOLDER'],
+        bidirectional=bidirectional,
+        filename_prefix=f"anki-{uuid.uuid4().hex}",
+        anki_stats=anki_stats,
+    )
+    files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
+    return jsonify(
+        success=True,
+        stats={
+            'total_pages': parse_result['total_pages'],
+            'sections': parse_result['sections'],
+            'key_points': parse_result['key_points'],
+            'notes_generated': len(cards),
+            'cards_generated': anki_stats.get('card_count', len(cards)),
+        },
+        files=files,
+        download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
+        preview=[
             {
-                "text": kp.text,
-                "context": kp.context,
-                "page": kp.page,
-                "section": kp.section
+                'front': card.front[:100],
+                'back': card.back[:100],
+                'type': card.card_type,
+                'bidirectional': bidirectional and card.card_type != 'cloze',
             }
-            for kp in parser.get_key_points()
-        ]
-        
-        generator = AnkiCardGenerator()
-        cards = generator.generate_from_keypoints(key_points_data, card_types_list)
-        
-        if card_limit and len(cards) > card_limit:
-            cards = cards[:card_limit]
-        
-        # 导出（使用file_id防止文件名冲突）
-        output_paths = export_cards(
-            cards,
-            deck_name=f"{deck_name}_{file_id}",
-            output_format=output_format,
-            output_dir=app.config['OUTPUT_FOLDER']
-        )
-        
-        # 删除上传的文件
-        @after_this_request
-        def remove_file(response):
-            try:
-                if os.path.exists(upload_path):
-                    os.remove(upload_path)
-            except:
-                pass
-            return response
-        
-        # 返回结果
-        return jsonify({
-            'success': True,
-            'stats': {
-                'total_pages': parse_result['total_pages'],
-                'sections': parse_result['sections'],
-                'key_points': parse_result['key_points'],
-                'cards_generated': len(cards)
-            },
-            'files': {
-                k: os.path.basename(v) for k, v in output_paths.items()
-            },
-            'download_urls': {
-                k: f"/download/{os.path.basename(v)}"
-                for k, v in output_paths.items()
-            },
-            'preview': [
-                {
-                    'front': c.front[:100],
-                    'back': c.back[:100],
-                    'type': c.card_type
-                }
-                for c in cards[:5]
-            ]
-        })
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+            for card in cards[:5]
+        ],
+    )
 
 
 @app.route('/download/<filename>')
 def download(filename):
-    """下载生成的文件"""
-    try:
-        file_path = os.path.join(app.config['OUTPUT_FOLDER'], filename)
-        if os.path.exists(file_path):
-            return send_file(
-                file_path,
-                as_attachment=True,
-                download_name=filename
-            )
-        return jsonify({'error': '文件不存在'}), 404
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    """下载当前输出目录中的文件。"""
+    return send_from_directory(
+        os.path.abspath(app.config['OUTPUT_FOLDER']), filename, as_attachment=True
+    )
 
 
 @app.route('/health')
