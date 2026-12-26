@@ -171,6 +171,18 @@ class CliBatchTests(unittest.TestCase):
             notes[front] = guid, back, source
         return notes
 
+    def test_reference_reserves_colliding_guids_even_if_the_old_question_was_removed(self):
+        old, new = self.root / "old.tsv", self.root / "new.tsv"
+        old.write_text("left\tmiddle__right\n不变\t原答\n", encoding="utf-8")
+        new.write_text("left__middle\tright\n不变\t原答\n", encoding="utf-8")
+        before = self.export_notes("before", old, "--bidirectional")
+        args = (new, "--bidirectional", "--previous-file", old)
+        after = self.export_notes("after", *args)
+        limited = self.export_notes("limited", *args, "--limit", 1)
+        self.assertNotEqual(before["left"][0], after["left__middle"][0])
+        self.assertEqual(before["不变"][0], after["不变"][0])
+        self.assertEqual(limited["left__middle"], after["left__middle"])
+
     def test_mixed_previous_file_flags_preserve_first_source_identity(self):
         old_tsv, old_pdf = self.root / "旧版.tsv", self.root / "旧版.pdf"
         new_tsv, new_pdf = self.root / "新版.tsv", self.root / "新版.pdf"

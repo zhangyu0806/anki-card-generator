@@ -235,6 +235,41 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual([row[3] for row in fields if row[0].startswith("{{c")], ["第2页"])
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_unmatched_answer_continuations_and_choices_do_not_replace_legacy_ids(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        old = ("问：过渡季节？\n答案：{{c1::春季}}和\n{{c2::秋季}}\n问：四季包括？答：春、夏、\n秋和冬\n"
+               "问：哪些是质数？\nA: 4\nB: 5\n答案：B\n问：不变题？答：保留")
+        new = old.replace("c2::", "c3::").replace("秋和冬", "秋季和冬季").replace("答案：B", "C: 7\n答案：B、C")
+
+        def package(text, timestamp, *, compare=False, **options):
+            if compare:
+                options["previous_pdf"] = (io.BytesIO(old.encode()), "旧版.txt")
+            with patch("core.anki_exporter.time", return_value=timestamp):
+                result = self.client.post("/upload", data={"text": text, **options}).get_json()
+            if compare:
+                self.assertEqual(result["stats"]["previous_matches"], 1)
+            path = self.root / result["files"]["apkg"]
+            path.write_bytes(self.download(result, "apkg"))
+            return path
+
+        first = package(old, 1750000000)
+        changed = package(new, 1750000010, compare=True)
+        edited = package(new, 1750000020, compare=True,
+                         edits=json.dumps({"1": {"front": "四季包括？", "back": "修订后的四季"}, "2": None}))
+        with closing(Collection(str(self.root / "distinct.anki2"))) as collection:
+            for path, counts in [(first, (4, 5)), (changed, (7, 9)), (changed, (7, 9)), (edited, (7, 9))]:
+                collection.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((collection.note_count(), collection.card_count()), counts)
+            rows = [s.split("\x1f") for s in collection.db.list("SELECT flds FROM notes")]
+            self.assertCountEqual([r[1] for r in rows if r[0] == "四季包括？"], ["春、夏、秋和冬", "修订后的四季"])
+            self.assertCountEqual([r[1] for r in rows if "质数" in r[0]], ["B. 5", "B. 5<br>C. 7"])
+            clozes = [collection.get_card(cid) for cid in collection.find_cards("note:Cloze*")]
+            self.assertEqual(sorted(c.ord for c in clozes), [0, 0, 1, 2])
+            self.assertTrue(all("[...]" in c.question() for c in clozes))
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_opt_in_answer_correction_updates_one_note_and_keeps_ambiguous_answers(self):
         from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
 

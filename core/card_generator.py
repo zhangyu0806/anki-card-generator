@@ -409,7 +409,10 @@ class AnkiCardGenerator:
         if previous and len(cards) == 1:
             old = self._from_statement(previous, context, metadata, card_types)
             if old and old[0].card_type == cards[0].card_type:
-                cards[0].original_sides = old[0].original_sides or old[0].note_key
+                # 续行中的填空编号和答案也决定笔记身份。只用首行会使换号后
+                # 的新笔记覆盖旧笔记，Anki 会保留旧编号对应的空卡。
+                if cards[0].card_type != "cloze" or not CLOZE_START.search(text[len(previous):]):
+                    cards[0].original_sides = old[0].original_sides or old[0].note_key
         return cards
 
     def _from_statement(self, text, context, metadata, card_types):

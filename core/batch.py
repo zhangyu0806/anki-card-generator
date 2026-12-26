@@ -221,4 +221,12 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
         if identity is not None:
             card.anki_identity = identity
             matched.add(i)
+    # 不同笔记可能共用旧解析器截短的题面或答案。未匹配项不能借此覆盖
+    # 旧包中的任何笔记，且须在编辑和排除前确定标识。
+    unmatched = [card for i, card in enumerate(cards) if i not in matched]
+    if unmatched:
+        reserved = (guid for _, guid in identities.values())
+        fresh = assign_note_ids(unmatched, bidirectional, reserved)
+        for card in unmatched:
+            card.anki_identity = fresh[card.note_key]
     return matched

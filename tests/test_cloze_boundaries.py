@@ -148,14 +148,24 @@ class ClozeBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(NoteEditError, "补充说明"):
             apply_edits(cards, {"0": edit})
 
-    def test_wrapped_numbered_answers_share_one_note_and_the_original_guid(self):
-        previous = "问：过渡季节？\n答案：{{c1::春季}}和"
-        cards, stats = generate_batch([], ["qa", "cloze"], text=previous + "\n{{c2::秋季}}")
+    def test_wrapped_numbered_answers_share_one_note_with_a_guid_based_on_both_numbers(self):
+        first = "问：过渡季节？\n答案：{{c1::春季}}和"
+        second = "{{c2::秋季}}"
+        cards, stats = generate_batch([], ["qa", "cloze"], text=first + "\n" + second)
         self.assertFalse(stats["files"][0]["issues"])
         [card] = cards
-        self.assertEqual(card.original_sides, (previous, reveal_cloze(previous)))
         self.assertEqual(card.plain_sides(), ("问：过渡季节？\n答案：［…］和［…］", "问：过渡季节？\n答案：春季和秋季"))
         self.assertEqual(preview_note(card, True, 0, True)["card_count"], 2)
+
+        def identity(text):
+            [card] = generate_batch([], ["cloze"], text=text)[0]
+            exporter = AnkiExporter()
+            exporter.add_cards([card])
+            return exporter.deck.notes[0].guid
+
+        wrapped = identity(first + "\n" + second)
+        self.assertEqual(wrapped, identity(first + second))
+        self.assertNotEqual(wrapped, identity(first + "\n" + second.replace("c2::", "c3::")))
 
     def test_answered_underscores_become_one_numbered_note_without_answer_labels(self):
         text = ("人工智能的三大要素是___、___、___。\n参考答案：数据、算法、算力\n"
