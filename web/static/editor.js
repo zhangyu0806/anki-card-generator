@@ -15,6 +15,8 @@ function createNoteEditor(showResult) {
     const tryNote = byId('tryNote');
     let reviewPosition = 0;
     let source, modified, notes, saved, draft, index, group;
+    // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
+    let previousAnswers = {};
     let edited = false;
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
@@ -33,6 +35,7 @@ function createNoteEditor(showResult) {
         cancelRead();
         source = modified = candidate = null;
         notes = saved = draft = group = null;
+        previousAnswers = {};
         edited = false;
         front.value = back.value = '';
         index = 0;
@@ -88,6 +91,8 @@ function createNoteEditor(showResult) {
         body.delete('edits');
         body.delete('previous_mod');
         source = body;
+        // 重选同名旧文件也必须重读，保留已应用的手工编辑。
+        previousAnswers = body.get('update_answers') === 'true' ? null : {};
         modified = timestamp ?? modified;
     }
 
@@ -161,7 +166,11 @@ function createNoteEditor(showResult) {
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = type + ' · ' + note.source + match;
         byId('clozeHint').hidden = note.type !== 'cloze';
-        byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : '答案';
+        const old = (candidate?.previousAnswers ?? previousAnswers)[index];
+        byId('oldAnswerBlock').hidden = !old;
+        byId('oldAnswerSource').textContent = old ? '旧版材料的答案 · ' + old.source : '';
+        byId('oldAnswer').textContent = old?.back ?? '';
+        byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;
         showClozeTools(originals()[index]);
         back.value = note.back;
@@ -188,11 +197,14 @@ function createNoteEditor(showResult) {
         open.disabled = true;
         open.textContent = '正在读取笔记…';
         try {
-            if (!notes) {
+            if (!notes || !previousAnswers) {
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted) return;
-                notes = data.notes.map(note => ({...note, include: true}));
-                saved = notes;
+                previousAnswers = data.previous_answers ?? {};
+                if (!notes) {
+                    notes = data.notes.map(note => ({...note, include: true}));
+                    saved = notes;
+                }
             }
             draft = saved.map(note => ({...note}));
             showDraft(position, matches);
@@ -358,10 +370,10 @@ function createNoteEditor(showResult) {
         return {next, first: restored.values().next().value, message};
     }
 
-    function matchBatch(body, items) {
+    function matchBatch(body, items, comparisons = {}) {
         const initial = items.map(note => ({...note, include: true}));
         const merged = mergeDraft(draftData(saved), initial, initial, true);
-        candidate = {source: body, notes: initial, previousIndex: index};
+        candidate = {source: body, notes: initial, previousIndex: index, previousAnswers: comparisons};
         draft = merged.next;
         showDraft(merged.first, null, merged.message);
     }
@@ -394,6 +406,12 @@ function createNoteEditor(showResult) {
         candidate = draft = null;
     }
     byId('cancelEdit').onclick = cancelEdit;
+    dialog.onclose = () => {
+        if (dialog.open) return;
+        byId('oldAnswerBlock').hidden = true;
+        byId('oldAnswer').replaceChildren();
+        byId('oldAnswerSource').replaceChildren();
+    };
     dialog.oncancel = event => { event.preventDefault(); cancelEdit(); };
     save.onclick = async () => {
         const body = new FormData();
@@ -408,6 +426,7 @@ function createNoteEditor(showResult) {
             if (candidate) {
                 source = candidate.source;
                 notes = candidate.notes;
+                previousAnswers = candidate.previousAnswers;
                 candidate = null;
             }
             modified = data.modified ?? modified;

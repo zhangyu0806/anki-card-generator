@@ -156,6 +156,43 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(revise.is_hidden())
         self.assertFalse(revise.is_checked())
 
+    def test_editor_compares_answers_without_saving_references_or_losing_applied_edits(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：修订？答：新值\n问：保留？答：原值")
+        page.locator("#previousLabel").click()
+
+        def use_reference(answer):
+            file = {"name": "对照.txt", "mimeType": "text/plain",
+                    "buffer": f"问：修订？答：{answer}\n问：保留？答：原值".encode()}
+            page.locator("#previousFiles").set_input_files(file)
+            page.locator("#updateAnswers").check()
+            page.locator("#generateBtn").click()
+            page.locator("#previousSummary").filter(has_text="修订答案 1 条").wait_for()
+            self.assertNotIn(answer, page.locator("#result").inner_text())
+            page.locator("#openEditor").click()
+            page.locator("#oldAnswerBlock").wait_for()
+            self.assertEqual(page.locator("#oldAnswer").inner_text(), answer)
+            self.assertIn("对照.txt", page.locator("#oldAnswerSource").inner_text())
+
+        use_reference("<b>初始旧值</b>")
+        self.assertEqual(page.locator("#noteBack").input_value(), "新值")
+        page.locator("#noteBack").fill("手工修订")
+        page.locator("#draftTools summary").click()
+        with page.expect_download() as event:
+            page.locator("#exportDraft").click()
+        draft = self.root / "revision.json"
+        event.value.save_as(str(draft))
+        self.assertNotIn("初始旧值", draft.read_text(encoding="utf-8"))
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#clearPrevious").click()
+        use_reference("另一份旧值")
+        self.assertEqual(page.locator("#noteBack").input_value(), "手工修订")
+        page.locator("#nextNote").click()
+        self.assertTrue(page.locator("#oldAnswerBlock").is_hidden())
+        self.assertEqual(page.locator("#oldAnswer").text_content(), "")
+
     def test_previous_pdf_can_be_used_for_anki_only_and_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -260,6 +260,24 @@ class WebExportTests(unittest.TestCase):
             answers = [s.split("\x1f")[1] for s in collection.db.list("SELECT flds FROM notes")]
             self.assertCountEqual(answers, ["更正答案", "甲", "乙", "新义", "丙"])
 
+    def test_old_answers_are_only_returned_for_unique_revisions_in_explicit_editor(self):
+        old = "问：修订？答：旧值\n问：多义？答：旧义甲\n问：多义？答：旧义乙\n问：已删？答：旧版独有"
+        current = "问：修订？答：新值\n问：多义？答：新义"
+        for endpoint, enabled in [("/upload", True), ("/editor", False), ("/editor", True)]:
+            data = {"text": current, "previous_pdf": (io.BytesIO(old.encode()), "首次.txt"),
+                    "update_answers": str(enabled)}
+            response = self.client.post(endpoint, data=data)
+            result = response.get_json()
+            self.assertNotIn("旧义", str(result))
+            self.assertNotIn("旧版独有", str(result))
+            if endpoint == "/editor" and enabled:
+                self.assertTrue(response.cache_control.no_store)
+                self.assertEqual(result["previous_answers"], {"0": {"back": "旧值", "source": "首次.txt"}})
+                self.assertNotIn("旧值", str(result["notes"]))
+            else:
+                self.assertNotIn("previous_answers", result)
+                self.assertNotIn("旧值", str(result))
+
     def test_answer_correction_does_not_infer_uniqueness_from_exclusions(self):
         opts = {"text": "问：同题？答：甲\n问：同题？答：乙", "update_answers": "true", "edits": '{"0":null}'}
         self.assertEqual(self.client.post("/upload", data=opts).status_code, 400)

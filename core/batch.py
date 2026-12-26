@@ -80,7 +80,7 @@ class AnswerUpdates:
     def __init__(self):
         self.started = int(time())
         self.current = Counter()
-        self.revised = set()
+        self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
 
     def wait_for_newer_timestamp(self):
@@ -207,15 +207,15 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
     if answer_updates is not None:
         for card in previous:
             if card.card_type == "qa":
-                by_question[card.front].append(identities[card.note_key])
+                by_question[card.front].append(card)
     matched = set()
     for i, card in enumerate(cards):
         identity = by_note.get((card.card_type, card.note_key))
         if identity is None and card.card_type == "qa" and card.front in by_question:
             candidates = by_question[card.front]
             if len(candidates) == 1 and answer_updates.current[card.front] == 1:
-                identity = candidates[0]
-                answer_updates.revised.add(i)
+                identity = identities[candidates[0].note_key]
+                answer_updates.revised[i] = candidates[0]
             else:
                 answer_updates.ambiguous.add(i)
         if identity is not None:

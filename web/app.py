@@ -142,7 +142,7 @@ def upload(editing):
             cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates)
-            if cards and references and not editing:
+            if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
                                               answer_updates=updates)
@@ -161,7 +161,13 @@ def upload(editing):
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
-        response = jsonify(success=True, notes=[editable_note(card) for card in cards])
+        data = {'success': True, 'notes': [editable_note(card) for card in cards]}
+        if updates is not None:
+            data['previous_answers'] = {
+                str(i): {'back': old.back, 'source': old.display_source}
+                for i, old in updates.revised.items()
+            }
+        response = jsonify(data)
         response.cache_control.no_store = True
         return response
 
@@ -184,7 +190,7 @@ def upload(editing):
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
         if updates is not None:
-            stats['answers_revised'] = len(updates.revised.intersection(indices))
+            stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
             if stats['answers_revised']:
                 updates.wait_for_newer_timestamp()

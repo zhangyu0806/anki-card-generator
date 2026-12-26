@@ -494,6 +494,8 @@
         .cloze-tools [role=status] { display: block; color: #4338ca; }
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
+        #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
+        #oldAnswer { white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto; }
         .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
         #draftTools { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
         #draftTools summary { cursor: pointer; color: #4338ca; }
@@ -826,6 +828,10 @@
                 <small role="status"></small>
             </div>
             <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
+            <div id="oldAnswerBlock" hidden>
+                <small id="oldAnswerSource"></small>
+                <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
+            </div>
             <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
             <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
             <div class="editor-row">
@@ -1183,7 +1189,7 @@
                 if (matching) {
                     progress.classList.remove('show');
                     result.classList.toggle('show', hadResult);
-                    editor.matchBatch(formData, data.notes);
+                    editor.matchBatch(formData, data.notes, data.previous_answers);
                     return;
                 }
                 editor.accept(formData, data.modified, reuse);
