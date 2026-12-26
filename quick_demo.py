@@ -22,15 +22,15 @@ def print_section(title):
     print("=" * 60)
 
 
-def demo_complete_workflow():
+def demo_complete_workflow(output_dir="output"):
     """完整工作流演示"""
     print_section("Anki学习卡片生成器 - 完整演示")
 
     # 检查示例PDF
-    demo_pdf = "examples/demo_ai_textbook.pdf"
+    demo_pdf = Path(__file__).resolve().parent / "examples" / "demo_ai_textbook.pdf"
     if not os.path.exists(demo_pdf):
         print(f"❌ 示例PDF不存在: {demo_pdf}")
-        print("请先运行: python create_demo_pdf.py")
+        print("请检查仓库中随附的 examples/demo_ai_textbook.pdf 文件。")
         return False
 
     print(f"\n📚 演示PDF: {demo_pdf}")
@@ -58,52 +58,43 @@ def demo_complete_workflow():
     print_section("步骤 2/3: 生成卡片")
 
     # 准备知识点数据
-    key_points_data = []
-    for kp in parser.get_key_points():
-        key_points_data.append({
-            "text": kp.text,
-            "context": kp.context,
-            "page": kp.page,
-            "section": kp.section
-        })
+    key_points_data = [vars(kp) for kp in parser.get_key_points()]
 
     # 生成多种类型的卡片
     card_types = ["qa", "cloze", "concept"]
     generator = AnkiCardGenerator()
     cards = generator.generate_from_keypoints(key_points_data, card_types)
 
-    print(f"\n✅ 生成卡片: {len(cards)}张")
+    print(f"\n✅ 生成笔记 {len(cards)} 条")
 
     # 按类型统计
     type_count = {}
     for card in cards:
         type_count[card.card_type] = type_count.get(card.card_type, 0) + 1
 
-    print(f"\n📊 卡片类型分布:")
+    print("\n📊 笔记类型分布")
     for card_type, count in type_count.items():
-        print(f"   - {card_type.upper()}: {count}张")
+        print(f"   - {card_type.upper()} {count} 条")
 
     # 显示卡片预览
-    print(f"\n🎴 卡片预览 (前5张):")
+    print("\n🎴 题面预览（最多 5 条）")
     for i, card in enumerate(cards[:5], 1):
-        print(f"\n   [{i}] {card.card_type.upper()} - {card.tags[0] if card.tags else '未分类'}")
-        print(f"       问: {card.front[:60]}...")
-        print(f"       答: {card.back[:60]}...")
+        front, _ = card.plain_sides()
+        print(f"   [{i}] {card.card_type.upper()}  {front[:60]}{'…' if len(front) > 60 else ''}")
 
     # 步骤3: 导出
     print_section("步骤 3/3: 导出卡片")
 
-    output_dir = "output"
-    os.makedirs(output_dir, exist_ok=True)
-
     # 导出所有格式
     print("\n📦 正在导出...")
 
+    stats = {}
     output_paths = export_cards(
         cards,
         deck_name="AI导论演示",
         output_format="all",  # 导出所有格式
-        output_dir=output_dir
+        output_dir=output_dir,
+        anki_stats=stats
     )
 
     print(f"\n✅ 导出完成:")
@@ -117,7 +108,7 @@ def demo_complete_workflow():
     print(f"\n📈 处理统计:")
     print(f"   输入: {demo_pdf}")
     print(f"   输出: {len(output_paths)} 个文件")
-    print(f"   卡片: {len(cards)}张")
+    print(f"   笔记 {stats['note_count']} 条，Anki 卡片 {stats['card_count']} 张")
 
     print(f"\n💡 下一步:")
     print(f"   1. 将 .apkg 文件导入到 Anki")
@@ -132,13 +123,15 @@ def demo_cli_usage():
     print_section("CLI 使用方法")
 
     print("\n基本用法:")
-    print("  python anki_gen.py <PDF文件>")
+    print("  python anki_gen.py <文件> [更多文件 ...]")
     print("\n高级选项:")
-    print("  --output-dir DIR     输出目录 (默认: output)")
-    print("  --deck-name NAME     牌组名称 (默认: PDF文件名)")
+    print("  --output-dir DIR     输出目录（默认 output）")
+    print("  --deck-name NAME     牌组名称（单文件默认使用文件名，多文件默认使用「学习卡片」）")
     print("  --types TYPES        卡片类型 (qa,cloze,concept,all)")
     print("  --format FORMAT      输出格式 (apkg,quizlet,flashcards,all)")
-    print("  --limit NUM          最多生成卡片数")
+    print("  --limit NUM          去重后的笔记数上限")
+    print("  --bidirectional      问答和概念卡双向复习")
+    print("  python anki_gen.py --help  查看全部选项")
 
     print("\n示例:")
     print("  python anki_gen.py examples/demo_ai_textbook.pdf")
@@ -151,19 +144,17 @@ def demo_web_usage():
     print_section("Web 界面使用方法")
 
     print("\n启动Web服务:")
-    print("  bash start_web.sh")
-    print("  或")
-    print("  streamlit run web/app.py")
+    print("  python web/app.py")
 
     print("\n然后访问:")
-    print("  http://localhost:5001")
+    print("  http://127.0.0.1:5000")
 
     print("\n功能:")
-    print("  1. 上传PDF文件")
+    print("  1. 上传 PDF、TXT、CSV、TSV 或粘贴文本")
     print("  2. 选择卡片类型")
     print("  3. 选择输出格式")
     print("  4. 点击生成")
-    print("  5. 下载生成的文件")
+    print("  5. 核对预览、编辑笔记并下载文件")
 
 
 def main():

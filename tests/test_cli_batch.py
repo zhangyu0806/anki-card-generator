@@ -12,6 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from anki_gen import main
+from quick_demo import demo_complete_workflow, demo_web_usage
 
 
 DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
@@ -48,6 +49,25 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(full.count(f"第 {line} 行"), 1)
         self.assertNotIn("隐藏答案", full)
         self.assertFalse(self.output.exists())
+
+    def test_demo_masks_before_shortening_and_reports_real_anki_counts(self):
+        text = "问：合计？答：隐藏甲\n开头{{c2::" + "隐藏乙" * 40 + "}}和{{c2::隐藏丙}}，末尾{{c5::隐藏丁::提示}}"
+        output = io.StringIO()
+        with patch("pdfplumber.page.Page.extract_text", return_value=text), redirect_stdout(output):
+            self.assertTrue(demo_complete_workflow(self.output))
+            demo_web_usage()
+        log = output.getvalue()
+        self.assertIn("笔记 2 条，Anki 卡片 3 张", log)
+        self.assertIn("开头［…］和［…］，末尾［…］", log)
+        self.assertNotIn("隐藏", log)
+        self.assertNotIn("{{c", log)
+        self.assertIn("python web/app.py", log)
+        self.assertIn("http://127.0.0.1:5000", log)
+        [package] = self.output.glob("*.apkg")
+        with ZipFile(package) as archive:
+            db = archive.extract("collection.anki2", self.root)
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0], 3)
 
     def test_single_pdf_defaults_to_its_stem_and_counts_reverse_cards(self):
         status, output = self.run_cli(DEMO, "--limit", 6, "--bidirectional")
