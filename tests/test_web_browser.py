@@ -426,12 +426,15 @@ class BrowserTests(unittest.TestCase):
         panel.locator("summary").click()
         panel.get_by_text("只还原答案").wait_for()
         self.assertEqual(page.locator("#oldAnswer").inner_text(), "旧答案")
+        self.assertIn("原始题面", page.locator("#oldAnswerSource").inner_text())
+        self.assertTrue(page.locator("#rematchHint").is_visible())
         self.assertIn("<em>本次</em>", panel.inner_text())
         self.assertEqual(panel.locator("em").count(), 0)
         panel.get_by_text("只还原答案").click()
         self.assertEqual((front.input_value(), back.input_value()), ("新题面", "<em>本次</em>"))
         page.locator("#nextNote").click()
         self.assertTrue(panel.is_hidden())
+        self.assertTrue(page.locator("#rematchHint").is_hidden())
         front.fill("四季{{c1::夏}}和{{c5::冬}}")
         back.fill("补充")
         panel.locator("summary").click()
@@ -452,6 +455,7 @@ class BrowserTests(unittest.TestCase):
         panel.locator("summary").click()
         panel.get_by_text("只还原题面").click()
         self.assertEqual(front.input_value(), "甲？")
+        self.assertTrue(page.locator("#rematchHint").is_hidden())
 
     def test_editor_compares_answers_without_saving_references_or_losing_applied_edits(self):
         page = self.page

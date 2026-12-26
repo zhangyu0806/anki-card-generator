@@ -192,6 +192,8 @@ function createNoteEditor(showResult) {
     function refreshComparison() {
         const original = originals()[index];
         const current = draft[index];
+        byId('rematchHint').hidden = original.type !== 'qa' || current.front === original.front
+            || activeSource().get('update_answers') !== 'true';
         comparison.hidden = original.front === current.front && original.back === current.back;
         if (comparison.hidden) comparison.open = false;
         if (comparison.open) compareOriginal();
@@ -247,7 +249,7 @@ function createNoteEditor(showResult) {
         const old = (candidate?.previousAnswers ?? previousAnswers)[index];
         byId('oldAnswerBlock').hidden = !old;
         byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
-            : old ? '旧版材料的答案 · ' + old.source : '';
+            : old ? '原始题面对应的旧答案 · ' + old.source : '';
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;

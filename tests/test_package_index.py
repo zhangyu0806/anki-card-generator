@@ -80,6 +80,37 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertNotIn(i, updates.revised)
                 self.assertNotIn(i, updates.ambiguous)
 
+    def test_reconsider_inferred_updates_after_renaming_questions_without_reusing_other_notes(self):
+        index = PackageIndex(self.path)
+        one = self.ids["独立？", "旧答"]
+        two = self.ids["另一题？", "原值"]
+        for initial, final, expected, ambiguous, limit in [
+                (["独立", "另一题"], ["另一题", "独立"], [two, one], set(), 0),
+                (["新题"], ["另一题"], [two], set(), 0),
+                (["独立"], ["新题"], [None], set(), 0),
+                (["独立", "独立"], ["独立", "另一题"], [one, two], set(), 0),
+                (["独立", "新题"], ["独立", "独立"], [None, None], {0, 1}, 0),
+                (["独立", "另一题"], ["另一题", None], [None], {0}, 0),
+                (["独立", "另一题"], ["另一题"], [None], {0}, 1)]:
+            with self.subTest(initial=initial, final=final):
+                text = "\n".join(f"问：{q}？答：新值{i}" for i, q in enumerate(initial))
+                updates = AnswerUpdates()
+                cards, _ = generate_batch([], self.types, text=text, answer_updates=updates, limit=limit)
+                matched = reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates)
+                edits = {str(i): {"front": q + "？", "back": f"新值{i}"} if q else None
+                         for i, q in enumerate(final)}
+                edited = apply_edits(cards, edits)
+                changed = match_package_edits(edited, range(len(edited)), matched, index, updates)
+                self.assertEqual(changed, {i for i, identity in enumerate(expected) if identity})
+                self.assertEqual(matched, changed)
+                self.assertEqual(set(updates.revised), changed)
+                self.assertEqual(updates.ambiguous, ambiguous)
+                for card, identity in zip(edited, expected):
+                    if identity:
+                        self.assertEqual(card.anki_identity, identity)
+                    else:
+                        self.assertNotIn(card.anki_identity[1], index.guids)
+
     def test_displaced_exact_or_answer_match_gets_a_separate_unreserved_id(self):
         index = PackageIndex(self.path)
         edits = {"0": {"front": "独立？", "back": "旧答"}, "1": {"front": "独立？", "back": "修订"}}

@@ -85,9 +85,29 @@ class AnswerUpdates:
 
     def __init__(self):
         self.started = int(time())
+        self.questions = {}  # 包括排除项和超限题。按最初序号替换编辑后的题面。
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
+
+    def prepare(self, cards, indices):
+        self.questions.update((i, c.front) for i, c in zip(indices, cards) if c.card_type == "qa")
+        self.current = Counter(self.questions.values())
+        self.revised.clear()
+        self.ambiguous.clear()
+
+    def match_answer(self, i, card, index, claimed=()):
+        if card.card_type != "qa":
+            return None
+        key = fingerprint(card.front)
+        if key not in index.by_question:
+            return None
+        guid = index.by_question[key]
+        if not guid or self.current[card.front] != 1 or guid in claimed:
+            self.ambiguous.add(i)
+            return None
+        self.revised[i] = index.originals.get(guid)
+        return guid
 
     def wait_for_newer_timestamp(self):
         # 旧包可能刚在本次处理开始前导出。Anki 默认忽略同一秒的字段更新。
@@ -186,7 +206,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 continue
             seen.add(card.note_key)
             if answer_updates is not None and card.card_type == "qa":
-                answer_updates.current[card.front] += 1
+                answer_updates.questions[len(cards)] = card.front
             card.source_index = index
             if not is_pdf:
                 card.source = ""
@@ -270,16 +290,12 @@ def reuse_package_ids(cards, index, bidirectional, updates):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()
+    if updates is not None:
+        updates.prepare(cards, range(len(cards)))
     for i, card in enumerate(cards):
         guid = index.exact(card)
-        if not guid and updates is not None and card.card_type == "qa":
-            key = fingerprint(card.front)
-            if key in index.by_question:
-                if index.by_question[key] and updates.current[card.front] == 1:
-                    guid = index.by_question[key]
-                    updates.revised[i] = index.originals.get(guid)
-                else:
-                    updates.ambiguous.add(i)
+        if not guid and updates is not None:
+            guid = updates.match_answer(i, card, index)
         if guid:
             model = CLOZE_MODEL_ID if card.card_type == "cloze" else basic
             card.anki_identity = model, guid
@@ -295,24 +311,27 @@ def match_package_edits(cards, indices, matched, index, updates):
     exact = {i: guid for i, card in zip(indices, cards) if (guid := index.exact(card))}
     claimed = set(exact.values())
     matched.intersection_update(indices)
+    # 编辑前完整匹配的旧题仍可手动改名。只靠题面推断的修订必须按成品重新判断。
+    original = matched.difference(updates.revised if updates else ())
+    retained = {i for i, card in zip(indices, cards)
+                if i in original and i not in exact and card.anki_identity[1] not in claimed}
+    if updates is not None:
+        claimed.update(card.anki_identity[1] for i, card in zip(indices, cards) if i in retained)
+        updates.prepare(cards, indices)
     displaced = []
     for i, card in zip(indices, cards):
-        model, guid = card.anki_identity
-        if i in exact:
-            card.anki_identity = model, exact[i]
+        if i in retained:
+            continue
+        guid = exact.get(i)
+        if not guid and updates is not None:
+            guid = updates.match_answer(i, card, index, claimed)
+        if guid:
+            card.anki_identity = card.anki_identity[0], guid
             matched.add(i)
-        elif i in matched and guid in claimed:
+        elif i in matched:
             matched.remove(i)
             card.anki_identity = None
             displaced.append(card)
-        else:
-            continue
-        if updates is not None:
-            updates.revised.pop(i, None)
-            if i in exact:
-                updates.ambiguous.discard(i)
-            elif card.card_type == "qa" and index.by_question.get(fingerprint(card.front)) == guid:
-                updates.ambiguous.add(i)
     if displaced:
         reserved = index.guids.union(c.anki_identity[1] for c in cards if c.anki_identity)
         _assign_unmatched(displaced, set(), index.bidirectional, reserved)
