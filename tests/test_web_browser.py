@@ -1852,6 +1852,38 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("1 条", page.locator("#clozeWarningCount").inner_text())
         self.assertEqual(page.locator("#statCards").inner_text(), "2")
 
+    def test_remove_revealing_hints_is_undoable_and_keeps_other_clues_in_study(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        original = "France {{c2::Paris::city PARIS}} and {{c2::Claire::Paris, France}} / {{c4::Berlin::capital}}"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(original)
+        page.locator("#generateBtn").click()
+        page.locator("#clozeWarningOnly").check()
+        self.assertNotIn("Paris", page.locator("#result").inner_text())
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        tools = page.locator("#noteCloze")
+        for undo in (True, False):
+            tools.locator("[data-hints]").click()
+            tools.filter(has_text="已移除泄题提示 2 处").wait_for()
+            self.assertEqual(page.locator("#noteFront").input_value(),
+                             "France {{c2::Paris}} and {{c2::Claire}} / {{c4::Berlin::capital}}")
+            self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+            if undo:
+                tools.get_by_text("撤销移除提示").click()
+                self.assertEqual(page.locator("#noteFront").input_value(), original)
+        page.locator("#tryNote").click()
+        page.locator("#reviewQuestion").filter(has_text="France [...] and [...] / Berlin").wait_for()
+        page.locator("#closeReview").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertTrue(page.locator("#clozeFilter").is_hidden())
+        self.assertEqual(page.locator("#statCards").inner_text(), "2")
+        page.get_by_label("从第 1 条笔记开始自测").click()
+        page.locator("#reviewQuestion").filter(has_text="France [...] and [...] / Berlin").wait_for()
+        page.keyboard.press("ArrowRight")
+        page.locator("#reviewQuestion").filter(has_text="France Paris and Claire / [capital]").wait_for()
+
     def test_cloze_warnings_filter_all_pages_and_clear_after_corrections(self):
         page = self.page
         page.locator("#pasteSummary").click()

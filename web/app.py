@@ -25,7 +25,7 @@ from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch,
                         load_previous_index, match_package_edits, reuse_package_ids)
-from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes
+from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
 from web.study import study_side
@@ -90,12 +90,18 @@ def edit_error(error):
     return jsonify(error=str(error)), 400
 
 
-@app.post('/editor/fill-repeats')
-def fill_repeats():
-    """只处理编辑器里当前题面的未标记文字。"""
+@app.post('/editor/fill-repeats', defaults={'remove_hints': False})
+@app.post('/editor/remove-hints', defaults={'remove_hints': True})
+def edit_clozes(remove_hints):
+    """仅处理用户选中的操作和当前题面，应用前不写入卡包。"""
     data = request.get_json(silent=True)
+    text = data.get('front') if isinstance(data, dict) else None
     try:
-        front, count, skipped = fill_repeated_clozes(data.get('front') if isinstance(data, dict) else None)
+        if remove_hints:
+            front, count = remove_revealing_hints(text)
+            skipped = 0
+        else:
+            front, count, skipped = fill_repeated_clozes(text)
     except ValueError as error:
         return edit_error(error)
     response = jsonify(success=True, front=front, count=count, skipped=skipped)

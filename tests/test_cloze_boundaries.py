@@ -4,7 +4,8 @@ import unittest
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
-from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, reveal_cloze
+from core.cloze import (cloze_preview, cloze_warning, fill_repeated_clozes,
+                        remove_revealing_hints, reveal_cloze)
 from core.note_editor import NoteEditError, apply_edits, review_side
 from core.pasted_table import parse_pasted_table
 from web.app import preview_note
@@ -41,6 +42,23 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertIn("提示与同号", message)
         self.assertNotIn("paris", message.lower())
         self.assertNotIn("首都", message)
+
+    def test_hints_only_reveal_answers_hidden_on_the_same_card(self):
+        original = "{{c2::Paris::city: PARIS}}和{{c2::Claire::Paris, France}} / {{c4::Berlin::Paris}}"
+        clean = "{{c2::Paris}}和{{c2::Claire}} / {{c4::Berlin::Paris}}"
+        self.assertIn("提示与同号", cloze_warning(original))
+        self.assertEqual(remove_revealing_hints(original), (clean, 2))
+        self.assertEqual(cloze_warning(clean), "")
+        self.assertEqual(remove_revealing_hints("{{c7::β::使用β系数}}"), ("{{c7::β}}", 1))
+        for text in ["{{c1::cat::category}}", "{{c1::A::a letter}}", "{{c1::A}} + {{c3::a letter}}",
+                     "{{c1::北京}}与{{c1::北京市}}", "{{c1::cat}} / {{c2::category}}"]:
+            self.assertEqual(remove_revealing_hints(text), (text, 0))
+            self.assertEqual(cloze_warning(text), "")
+        other = "{{c1::Paris}} / {{c3::New PARIS}}"
+        self.assertIn("其他编号", cloze_warning(other))
+        self.assertEqual(remove_revealing_hints(other), (other, 0))
+        with self.assertRaises(ValueError):
+            remove_revealing_hints("{{c1::Paris::Paris}} {{c2::broken")
 
     def test_repeated_words_share_a_number_but_single_letter_variables_remain_distinct(self):
         text = "重复___与___，再比较___和___。答案：Café、CAFE\u0301、A、a"
