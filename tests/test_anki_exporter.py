@@ -83,6 +83,28 @@ class AnkiExportTests(unittest.TestCase):
         with open(paths["quizlet"], encoding="utf-8-sig", newline="") as csv_file:
             self.assertEqual(list(csv.reader(csv_file))[1:], [["问", "答"], ["［…］与［…］", "甲与乙\n补充"]])
 
+    def test_pros_and_cons_are_separate_prompts_with_one_two_number_cloze(self):
+        text = "决策树的优点是易于理解和解释，缺点是容易过拟合"
+        legacy = [
+            AnkiCard(front, text, kind, [], "手动输入") for kind, front in [
+                ("qa", "决策树的优点是什么？"),
+                ("cloze", "{{c1::决策树的优点}}是易于理解和解释，缺点是容易过拟合"),
+                ("concept", "📖 决策树的优点"),
+            ]
+        ]
+        cards = AnkiCardGenerator().generate_from_text(text, ["qa", "cloze", "concept"])
+        self.assertEqual([c.plain_sides() for c in cards[:2]],
+                         [("决策树的优点是什么？", "易于理解和解释"), ("决策树的缺点是什么？", "容易过拟合")])
+        self.assertEqual(cards[2].plain_sides(), ("决策树的优点是［…］，缺点是［…］", text))
+        self.assertEqual(cards[3].front, "📖 决策树的优缺点")
+        for reverse in (False, True):
+            old = AnkiExporter(bidirectional=reverse)
+            old.add_cards(legacy)
+            new = AnkiExporter(bidirectional=reverse)
+            new.add_cards(cards)
+            self.assertTrue({n.guid for n in old.deck.notes} < {n.guid for n in new.deck.notes})
+            self.assertEqual(new.get_stats()["card_count"], 8 if reverse else 5)
+
     def test_reverse_template_only_applies_to_basic_notes(self):
         cards = [AnkiCard("问", "答", "qa", [], ""), AnkiCard("词", "释义", "concept", [], ""),
                  AnkiCard("{{c1::甲}}", "甲", "cloze", [], "")]

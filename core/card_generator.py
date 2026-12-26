@@ -301,6 +301,37 @@ class AnkiCardGenerator:
             "concept": ConceptCardGenerator()
         }
 
+    def _pros_cons(self, text, context, metadata, card_types, match):
+        """两种属性分别提问，并在原句中按出现顺序挖空。"""
+        term, first, description = match.groups()
+        second = "缺点" if first == "优点" else "优点"
+        parts = re.split(r"([，,；;]\s*(?:但(?:是)?|而)?" + second + r"是)", description, maxsplit=1)
+        if not all(part.strip() for part in parts):
+            return []
+        answers = parts[::2]
+        cloze = text[:match.start(3)] + "{{c1::" + answers[0] + "}}"
+        if len(answers) == 2:
+            cloze += parts[1] + "{{c2::" + answers[1] + "}}"
+
+        cards = []
+        for kind in card_types:
+            if kind not in self.generators:
+                continue
+            # 复用旧版第一条问答、单空及概念笔记的标识，重导时保留已有复习记录。
+            old = self.generators[kind].generate(text, context, metadata)
+            original = old[0].note_key if old else None
+            if kind == "qa":
+                for i, (label, answer) in enumerate(zip((first, second), answers)):
+                    cards.append(AnkiCard(f"{term}的{label}是什么？", answer.strip(), kind,
+                                          original_sides=original if i == 0 else None, **metadata))
+            elif kind == "cloze" and cloze_numbers(cloze) and reveal_cloze(cloze) == text:
+                cards.append(AnkiCard(cloze, text, kind, original_sides=original, **metadata))
+            elif kind == "concept" and len(answers) == 2:
+                cards.append(AnkiCard(f"📖 {term}的优缺点", text, kind, original_sides=original, **metadata))
+            else:
+                cards.extend(old)
+        return cards
+
     def _generate(self, text, context, metadata, card_types):
         pair = split_qa(text)
         # 已标注的原句只对应一条填空笔记。再次按定义等规则处理会嵌套挖空，
@@ -319,6 +350,10 @@ class AnkiCardGenerator:
             return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
         if text.rstrip().endswith(("?", "？")) or text.startswith(("什么是", "如何", "为什么")):
             return []
+
+        match = re.match(SUBJECT + r"的(优点|缺点)是(.+)", text)
+        if match:
+            return self._pros_cons(text, context, metadata, card_types, match)
 
         # 教材常用「术语的定义：术语是……」，复用同一条定义规则。
         text = re.sub(SUBJECT + r"的定义[：:]\s*(?=\1\s*是)", "定义：", text)

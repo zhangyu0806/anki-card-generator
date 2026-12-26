@@ -62,3 +62,11 @@ class ParserTests(unittest.TestCase):
     def test_unanswered_heading_is_not_a_definition(self):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])
+
+    def test_attribute_order_and_semicolon_do_not_create_an_extra_half_sentence(self):
+        parser = PDFParser("")
+        parser.parse_pages(["抽象层的缺点是需要额外的空间开销；优点是增强了代码的可维护性。"])
+        [point] = parser.key_points
+        qa1, qa2, cloze = AnkiCardGenerator().generate_from_keypoints([vars(point)], ["qa", "cloze"])
+        self.assertEqual([qa1.back, qa2.back], ["需要额外的空间开销", "增强了代码的可维护性"])
+        self.assertEqual(cloze.front, "抽象层的缺点是{{c1::需要额外的空间开销}}；优点是{{c2::增强了代码的可维护性}}")

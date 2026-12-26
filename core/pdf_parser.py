@@ -197,7 +197,7 @@ class PDFParser:
             # 按句号、分号、换行分割
             # 已标注的整题不能再按分号拆成重复的半句。
             sentences = (part for line in page_entries(text)
-                         if not QUESTION.match(line) and not CLOZE_START.search(line)
+                         if line not in primary and not QUESTION.match(line) and not CLOZE_START.search(line)
                          for part in line.split('；'))
             section_name = self._find_section_for_page(i)
             

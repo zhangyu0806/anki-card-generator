@@ -56,9 +56,16 @@ class WebExportTests(unittest.TestCase):
     def test_blank_limit_exports_all_notes_without_reverse_cards(self):
         result = self.upload().get_json()
         self.assertGreater(result["stats"]["notes_generated"], 6)
-        self.assertEqual(result["stats"]["notes_generated"], result["stats"]["cards_generated"])
+        # 示例中决策树的优点与缺点是同一条笔记中的两个填空编号。
+        self.assertEqual(result["stats"]["notes_generated"] + 1, result["stats"]["cards_generated"])
         self.assertFalse(any(note["bidirectional"] for note in result["preview"]))
         self.check_deck(result, "学习卡片")
+        with closing(sqlite3.connect(self.root / "collection.anki2")) as conn:
+            [(fields, ordinal)] = conn.execute(
+                "SELECT flds, ord FROM cards JOIN notes ON notes.id = cards.nid WHERE ord > 0"
+            ).fetchall()
+            self.assertEqual(ordinal, 1)
+            self.assertIn("决策树的优点是{{c1::易于理解和解释}}，缺点是{{c2::容易过拟合}}", fields)
 
     def test_reverse_applies_only_to_anki_basic_notes_and_preserves_deck_name(self):
         result = self.upload(card_limit="6", format="all", bidirectional="true",
