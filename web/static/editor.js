@@ -309,9 +309,9 @@ function createNoteEditor(showResult) {
     byId('keepMatches').onclick = () => setIncluded('only');
     byId('includeAll').onclick = () => setIncluded('all');
 
-    function studyAt(filename, items, cursor) {
+    function studyAt(filename, items, cursor, onReturn) {
         cancelRead();
-        review.study(filename, items, cursor);
+        review.study(filename, items, cursor, onReturn);
     }
 
     tryNote.onclick = () => {

@@ -4,37 +4,39 @@ function createCardReview(send) {
     const modal = byId('review'), title = byId('reviewTitle'), progress = byId('reviewProgress');
     const question = byId('reviewQuestion'), answer = byId('reviewAnswer'), pane = byId('reviewText');
     const previous = byId('prevReview'), next = byId('nextReview'), flip = byId('showAnswer');
-    const back = byId('closeReview');
+    const back = byId('closeReview'), edit = byId('editReview');
     let session;
 
-    function close() {
-        session?.controller.abort();
+    function close(editNote = false) {
+        const current = session;
+        current?.controller.abort();
         session = null;
         modal.close();
-        progress.hidden = answer.hidden = true;
+        progress.hidden = edit.hidden = answer.hidden = true;
         progress.textContent = question.textContent = answer.textContent = '';
+        current?.onReturn?.(current.cursor, editNote);
     }
 
     // 到达笔记边界时，前进到下一题首张卡，后退到上一题末张卡。
     function step(delta) {
         let position = session.position + delta;
-        const items = session.items;
+        let {cursor, items} = session;
         if (items && position < 0) {
-            session.cursor--;
-            position = items[session.cursor].card_count - 1;
-        } else if (items && position >= items[session.cursor].card_count) {
-            session.cursor++;
+            cursor--;
+            position = items[cursor].card_count - 1;
+        } else if (items && position >= items[cursor].card_count) {
+            cursor++;
             position = 0;
         }
-        show(position);
+        show(position, false, cursor);
     }
 
-    async function show(position, reveal = false) {
+    async function show(position, reveal = false, cursor = session.cursor) {
         const current = session;
-        const {items, cursor, controller} = current;
+        const {items, controller} = current;
         const item = items?.[cursor];
         const focused = document.activeElement;
-        previous.disabled = next.disabled = flip.disabled = true;
+        previous.disabled = next.disabled = flip.disabled = edit.disabled = true;
         answer.hidden = true;
         answer.textContent = '';
         try {
@@ -42,8 +44,11 @@ function createCardReview(send) {
                 filename: current.filename, index: item.packageIndex, position, reveal
             }, controller.signal) : await send('/review', {...current.note, position, reveal}, controller.signal);
             if (controller.signal.aborted) return;
+            // 下一张仍在读取时退出，返回最后真正看到的笔记。
+            current.cursor = cursor;
             current.position = position;
-            progress.hidden = !items;
+            progress.hidden = edit.hidden = !items;
+            edit.disabled = false;
             progress.textContent = item ? '第 ' + (item.index + 1) + ' 条笔记 · 当前列表 '
                 + (cursor + 1) + ' / ' + items.length : '';
             title.textContent = side.label + ' · ' + (position + 1) + ' / ' + side.count;
@@ -57,7 +62,7 @@ function createCardReview(send) {
             if (!modal.open) modal.showModal();
             pane.scrollTop = reveal ? answer.offsetTop - pane.offsetTop : 0;
             // 等待时临时禁用按钮会让浏览器丢失焦点。保留用户主动移到返回按钮的焦点。
-            if (document.activeElement !== back && [flip, previous, next].includes(focused)) {
+            if (![back, edit].includes(document.activeElement) && [flip, previous, next].includes(focused)) {
                 (focused.disabled ? flip : focused).focus({preventScroll: true});
             }
         } catch (err) {
@@ -67,13 +72,14 @@ function createCardReview(send) {
                 current.onError(err);
             } else {
                 title.textContent = '无法自测';
-                progress.hidden = true;
+                progress.hidden = edit.hidden = true;
                 question.textContent = err.message;
             }
         }
     }
 
-    back.onclick = close;
+    back.onclick = () => close();
+    edit.onclick = () => close(true);
     modal.oncancel = event => { event.preventDefault(); close(); };
     flip.onclick = () => show(session.position, answer.hidden);
     previous.onclick = () => step(-1);
@@ -86,8 +92,8 @@ function createCardReview(send) {
         }
     };
 
-    function study(filename, items, cursor) {
-        session = {filename, items, cursor, controller: new AbortController()};
+    function study(filename, items, cursor, onReturn) {
+        session = {filename, items, cursor, onReturn, controller: new AbortController()};
         back.textContent = '返回预览';
         title.textContent = '正在读取卡片…';
         flip.textContent = '显示答案';

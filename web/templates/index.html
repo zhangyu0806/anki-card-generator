@@ -483,6 +483,8 @@
         #reviewAnswer { margin-top: 16px; border-top: 1px solid #d7daeb; padding-top: 14px; color: #166534; }
         #review .editor-nav { flex-shrink: 0; }
         #reviewTitle { font-size: 1.15rem; color: #4338ca; }
+        #reviewProgress { text-wrap: balance; word-break: keep-all; }
+        #editReview { flex-shrink: 0; margin-top: 8px; padding: 5px 9px; }
         #closeReview { flex-shrink: 0; }
         .note-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
         .editor-row {
@@ -916,7 +918,10 @@
             <h2 id="reviewTitle" aria-live="polite"></h2>
             <button type="button" class="editor-button" id="closeReview">返回编辑</button>
         </div>
-        <small id="reviewProgress" hidden></small>
+        <div class="note-heading">
+            <small id="reviewProgress" hidden></small>
+            <button type="button" class="editor-button" id="editReview" hidden>编辑本条</button>
+        </div>
         <div id="reviewText" aria-live="polite">
             <div id="reviewQuestion"></div>
             <div id="reviewAnswer" hidden></div>

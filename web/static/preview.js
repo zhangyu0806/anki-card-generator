@@ -18,8 +18,19 @@ function createQuestionPreview(openAt, studyAt) {
         return new Set(matches.map(card => card.index));
     }
 
-    function render() {
+    function startStudy(card) {
+        const items = matches;
+        studyAt(data.files.apkg, items, items.indexOf(card), (cursor, edit) => {
+            if (matches !== items) return;
+            page = Math.floor(cursor / size);
+            render(items[cursor]);
+            if (edit) openAt(items[cursor].index, matchedIndices());
+        });
+    }
+
+    function render(focusCard) {
         const pages = Math.ceil(matches.length / size);
+        let focus;
         page = Math.max(0, Math.min(page, pages - 1));
         byId('previewTitle').textContent = `题面预览 · ${matches.length} 条笔记`;
         list.replaceChildren();
@@ -59,7 +70,8 @@ function createQuestionPreview(openAt, studyAt) {
                 study.className = 'editor-button';
                 study.textContent = '自测';
                 study.setAttribute('aria-label', '从第 ' + (card.index + 1) + ' 条笔记开始自测');
-                study.onclick = () => studyAt(data.files.apkg, matches, matches.indexOf(card));
+                study.onclick = () => startStudy(card);
+                if (card === focusCard) focus = study;
                 actions.append(study);
             }
             actions.append(edit);
@@ -78,6 +90,8 @@ function createQuestionPreview(openAt, studyAt) {
         byId('pageInfo').textContent = `第 ${page + 1} / ${pages} 页`;
         previous.disabled = page === 0;
         next.disabled = page + 1 >= pages;
+        focus?.focus({preventScroll: true});
+        focus?.closest('article').scrollIntoView({block: 'nearest'});
     }
 
     function filter() {
