@@ -16,7 +16,7 @@ Options:
     --pages PAGES        选择当前 PDF 的原页码，例如 3,5-7
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
-    --previous-file FILE 对照首次导入的材料，复用相同笔记的标识，可多次指定
+    --previous-file FILE 对照本工具上一版 APKG 或首次导入的材料，复用相同笔记的标识
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
     --all-issues         列出全部跳过位置和提示
@@ -106,7 +106,7 @@ def parse_args():
     )
     parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
-        help="按原顺序对照旧版 PDF、TXT、CSV 或 TSV，复用相同笔记的 Anki 标识，可多次指定"
+        help="单独指定本工具生成的旧 APKG，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV，复用相同笔记的标识"
     )
     args = parser.parse_args()
     if args.limit < 0:

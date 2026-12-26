@@ -24,6 +24,7 @@ import genanki
 
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
+from .package_index import index_entry, write_index
 
 
 # Anki模型ID (固定值，保证每次导入不会创建重复模型)
@@ -198,6 +199,7 @@ class AnkiExporter:
         self.deck = genanki.Deck(DECK_ID, self.deck_name)
         self.subdecks = list(_source_decks(self.deck_name, source_names or []))
         self._seen = set()
+        self._index = []
         self.export_timestamp = None
         
     def _decks(self):
@@ -228,6 +230,7 @@ class AnkiExporter:
             )
             target = self.subdecks[card.source_index] if self.subdecks else self.deck
             target.add_note(note)
+            self._index.append(index_entry(card, note.guid))
             self._seen.add(card.note_key)
     
     def export(self, output_path: str) -> str:
@@ -244,6 +247,7 @@ class AnkiExporter:
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
+                write_index(package, self._index, self.bidirectional, int(self.export_timestamp))
         return output_path
     
     def get_stats(self) -> Dict:

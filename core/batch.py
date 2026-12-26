@@ -7,8 +7,9 @@ from time import sleep, time
 
 from pdfplumber.utils.exceptions import PdfminerException
 
-from .anki_exporter import assign_note_ids
+from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
+from .package_index import PackageIndex, fingerprint
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageRangeError
 
@@ -208,9 +209,55 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
     return cards, stats
 
 
+def _assign_unmatched(cards, matched, bidirectional, reserved):
+    # 不同笔记可能共用旧解析器截短的题面或答案。未匹配项不能借此覆盖旧包中的任何笔记。
+    unmatched = [card for i, card in enumerate(cards) if i not in matched]
+    if unmatched:
+        fresh = assign_note_ids(unmatched, bidirectional, reserved)
+        for card in unmatched:
+            card.anki_identity = fresh[card.note_key]
+
+
+def _reuse_package(cards, index, bidirectional, updates):
+    if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
+            and any(kind != "cloze" for kind, _ in index.by_note)):
+        raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
+    basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
+    matched = set()
+    for i, card in enumerate(cards):
+        guid = index.exact(card)
+        if not guid and updates is not None and card.card_type == "qa":
+            key = fingerprint(card.front)
+            if key in index.by_question:
+                if index.by_question[key] and updates.current[card.front] == 1:
+                    guid = index.by_question[key]
+                    updates.revised[i] = None  # 索引不含旧答案。
+                else:
+                    updates.ambiguous.add(i)
+        if guid:
+            model = CLOZE_MODEL_ID if card.card_type == "cloze" else basic
+            card.anki_identity = model, guid
+            matched.add(i)
+    _assign_unmatched(cards, matched, bidirectional, index.guids)
+    # 同秒导出的新包需要更新来源或手工修订时，Anki 会忽略时间相同的字段。
+    now = time()
+    if matched and index.modified == int(now):
+        sleep(int(now) + 1 - now)
+    return matched
+
+
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
                        answer_updates=None, previous_pages=""):
     """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
+    previous_documents = list(previous_documents)
+    if any(Path(name).suffix.lower() == ".apkg" for _, name in previous_documents):
+        if len(previous_documents) != 1 or previous_pages:
+            raise BatchReadError("请单独选择一份旧 APKG 对照，不要同时添加其他文件或指定旧版页码。")
+        try:
+            index = PackageIndex(previous_documents[0][0])
+        except ValueError as error:
+            raise BatchReadError(str(error)) from error
+        return _reuse_package(cards, index, bidirectional, answer_updates)
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
                                          page_range=previous_pages)
@@ -240,12 +287,5 @@ def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=Fals
         if identity is not None:
             card.anki_identity = identity
             matched.add(i)
-    # 不同笔记可能共用旧解析器截短的题面或答案。未匹配项不能借此覆盖
-    # 旧包中的任何笔记，且须在编辑和排除前确定标识。
-    unmatched = [card for i, card in enumerate(cards) if i not in matched]
-    if unmatched:
-        reserved = (guid for _, guid in identities.values())
-        fresh = assign_note_ids(unmatched, bidirectional, reserved)
-        for card in unmatched:
-            card.anki_identity = fresh[card.note_key]
+    _assign_unmatched(cards, matched, bidirectional, (guid for _, guid in identities.values()))
     return matched

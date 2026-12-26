@@ -1,0 +1,79 @@
+"""合成卡包索引与首次导入标识的兼容性。"""
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+from core import AnkiExporter
+from core.anki_exporter import assign_note_ids
+from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
+from core.package_index import INDEX_FILE, PackageIndex
+
+
+class PackageIndexTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "旧版.apkg"
+        self.previous = [(self.path, self.path.name)]
+        self.types = ["qa", "cloze", "concept"]
+        self.text = ("第一章 试题\n问：独立？答：旧答\n问：相同？答：乙\n问：相同？答：丙\n"
+                     "问：另一题？答：原值\n季节{{c2::春}}和{{c5::秋}}")
+        notes, _ = generate_batch([], self.types, text=self.text)
+        self.ids = assign_note_ids(notes)
+        exporter = AnkiExporter()
+        exporter.add_cards(notes[:2])
+        exporter.add_cards(notes)
+        with patch("core.anki_exporter.time", return_value=1710000000):
+            exporter.export(str(self.path))
+
+    def test_index_does_not_store_answer_text_and_respects_the_direction_and_numbering(self):
+        with ZipFile(self.path) as package:
+            content = package.read(INDEX_FILE).decode("utf-8")
+        self.assertNotIn("旧答", content)
+        self.assertNotIn("季节", content)
+        self.assertNotIn("试题", content)
+        self.assertEqual(PackageIndex(self.path).guids, {guid for _, guid in self.ids.values()})
+        cards, _ = generate_batch([], self.types, text=self.text.replace("c5", "c3"))
+        matched = reuse_previous_ids(cards, self.previous, self.types)
+        self.assertEqual(matched, {0, 1, 2, 3})
+        self.assertNotIn(cards[-1].anki_identity, self.ids.values())
+        with self.assertRaisesRegex(BatchReadError, "方向"):
+            reuse_previous_ids(cards, self.previous, self.types, True)
+        with self.assertRaisesRegex(BatchReadError, "单独"):
+            reuse_previous_ids(cards, self.previous * 2, self.types)
+
+    def test_answer_updates_stay_opt_in_and_count_all_candidates_before_limit(self):
+        text = "第二章 复习\n问：独立？答：修正\n问：相同？答：新答\n问：另一题？答：新答\n问：另一题？答：别解"
+        for updates in (None, AnswerUpdates()):
+            notes, _ = generate_batch([], self.types, text=text, limit=3, answer_updates=updates)
+            matched = reuse_previous_ids(notes, self.previous, self.types, answer_updates=updates)
+            if updates:
+                self.assertEqual(matched, {0})
+                self.assertEqual(updates.ambiguous, {1, 2})
+                self.assertEqual(updates.revised, {0: None})
+                self.assertEqual(notes[0].anki_identity, self.ids["独立？", "旧答"])
+            else:
+                self.assertEqual(matched, set())
+            for i, note in enumerate(notes):
+                if i not in matched:
+                    self.assertNotIn(note.anki_identity, self.ids.values())
+
+    def test_bad_or_missing_index_never_falls_back_to_guessing_or_opens_the_database(self):
+        notes, _ = generate_batch([], self.types, text=self.text)
+        with ZipFile(self.path) as package:
+            index = json.loads(package.read(INDEX_FILE))
+        duplicated = dict(index, notes=index["notes"] * 2)
+        for body, method in [(None, ZIP_STORED), (b"bad", ZIP_STORED), (json.dumps(duplicated), ZIP_STORED),
+                             (json.dumps(index), ZIP_DEFLATED), (json.dumps({"format": "other"}), ZIP_STORED)]:
+            with self.subTest(body=body), ZipFile(self.path, "w") as package:
+                package.writestr("collection.anki2", b"unused")
+                if body is not None:
+                    package.writestr(INDEX_FILE, body, compress_type=method)
+            with patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")):
+                with self.assertRaisesRegex(BatchReadError, "卡包"):
+                    reuse_previous_ids(notes, self.previous, self.types)
+            self.assertTrue(all(note.anki_identity is None for note in notes))

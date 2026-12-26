@@ -129,6 +129,31 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("--subdecks", log)
 
+    def test_package_references_keep_inherited_and_new_ids_through_three_editions(self):
+        def build(edition, text, *args):
+            self.output = self.root / edition
+            source = self.root / (edition + ".txt")
+            source.write_text(text, encoding="utf-8")
+            code, log = self.run_cli(source, "--bidirectional", *args)
+            self.assertEqual(code, 0, log)
+            [path] = self.output.glob("*.apkg")
+            with ZipFile(path) as archive:
+                db = archive.extract("collection.anki2", self.output)
+            with closing(sqlite3.connect(db)) as conn:
+                ids = {text.split("\x1f")[0]: guid for guid, text in conn.execute("SELECT guid,flds FROM notes")}
+            return path, ids, log
+
+        first, old, _ = build("A", "第一章 开始\n问：旧题？答：旧值")
+        text = "第二章 增补\n问：旧题？答：订正\n问：新增题？答：新值\n四季{{c2::春}}与{{c5::秋}}"
+        second, current, _ = build("B", text, "--previous-file", first, "--update-answers")
+        self.assertEqual(old["旧题？"], current["旧题？"])
+        self.assertEqual(len(current), 3)
+        _, later, log = build("C", text.replace("第二章 增补", "第三章 复习"), "--previous-file", second)
+        self.assertEqual(current, later)
+        self.assertIn("旧版对照匹配 3 条", log)
+        self.assertIn("Anki 卡片 6 张", log)
+        self.assertNotIn("订正", log)
+
     def test_batch_deduplicates_before_global_limit_and_masks_preview(self):
         second = self.root / "第二 份.pdf"
         second.write_bytes(DEMO.read_bytes())
