@@ -594,7 +594,7 @@
                 <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
                     aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
                 <div class="file-row">
-                    <small id="pasteHint">每行一道题，最多 10 万字符。可单独生成，也可追加到 PDF 后一起去重。</small>
+                    <small id="pasteHint">最多 10 万字符。可直接粘贴两列表格（左题右答）或带表头的 Quizlet CSV，与 PDF 一起去重。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
             </details>
@@ -816,6 +816,7 @@
         const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
         const sourceText = document.getElementById('sourceText');
+        const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         const pasteArea = document.getElementById('pasteArea');
         const generateBtn = document.getElementById('generateBtn');
         const progress = document.getElementById('progress');
@@ -1014,7 +1015,7 @@
             updateAction();
         }
         function updateAction() {
-            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, sourceText.value.trimEnd());
+            const changed = !!lastTitle && !editor.matchesMaterials(selectedFiles, pastedText());
             document.getElementById('materialChange').hidden = !changed;
             if (lastTitle) {
                 let title = lastTitle;
@@ -1040,7 +1041,7 @@
         generateBtn.addEventListener('click', generateCards);
         
         async function generateCards() {
-            const text = sourceText.value.trimEnd();
+            const text = pastedText();
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
             if (previous.some(file => !file.name.toLowerCase().endsWith('.pdf'))) return showError('旧版对照只支持 PDF。');

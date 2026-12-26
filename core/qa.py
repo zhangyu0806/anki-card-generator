@@ -64,13 +64,17 @@ def split_qa(text):
     # 没有「问：」前缀时，只拆分已有填空后面单独标注的答案。
     begin = start.end() if start else 0
     offset = begin if start else blank.end()
-    divider = _DIVIDER.search(outside_cloze(text) if blank else text, offset)
+    visible = outside_cloze(text) if blank else text
+    divider = _DIVIDER.search(visible, offset)
     if divider:
         question = text[begin:divider.start()].strip().rstrip("，,")
         answer = text[divider.end():].strip()
-        if question and answer:
-            return question, answer
-    return None
+    elif blank and (tab := visible.find("\t", blank.end())) >= 0:
+        # 普通问答之间偶有从表格复制的填空行，右列也不能进入题面。
+        question, answer = text[begin:tab].strip(), text[tab + 1:].strip()
+    else:
+        return None
+    return (question, answer) if question and answer else None
 
 
 def page_entries(text, report=None):

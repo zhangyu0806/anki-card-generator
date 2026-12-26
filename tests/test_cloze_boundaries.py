@@ -3,6 +3,7 @@
 import unittest
 
 from core import AnkiCardGenerator, AnkiExporter
+from core.batch import generate_batch
 from core.cloze import reveal_cloze
 from web.app import preview_note
 
@@ -43,12 +44,39 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(card.plain_sides()[1], "法国首都是巴黎，德国首都是柏林")
 
     def test_ambiguous_two_sided_cloze_is_reported_before_export(self):
-        from core.batch import generate_batch
-
         for prefix in ("问：{{c1::甲}}是什么？", "问：{{c1::甲}}是代号", "{{c1::甲}}是代号"):
             cards, stats = generate_batch([], ["qa", "cloze"], text=prefix + "答：甲是{{c2::乙}}")
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
+
+    def test_pasted_table_keeps_the_answer_column_off_cloze_fronts(self):
+        question = "{{c2::春}}与{{c3::秋}}"
+        for answer, extra in (("春与秋", ""), ("两个季节", "两个季节")):
+            with self.subTest(answer=answer):
+                text = f"题目\t答案\n{question}\t{answer}"
+                cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)
+                self.assertEqual(stats["files"][0]["issue_count"], 0)
+                [card] = cards
+                self.assertEqual(card.card_type, "cloze")
+                preview = preview_note(card, True, 0, True)
+                self.assertEqual(preview["card_count"], 2)
+                front, back = card.plain_sides()
+                for hidden in ("春", "秋", answer):
+                    self.assertNotIn(hidden, preview["front"])
+                    self.assertNotIn(hidden, front)
+                    self.assertIn(hidden, back)
+                self.assertEqual(back.count("春与秋"), 1)
+                exporter = AnkiExporter(bidirectional=True)
+                exporter.add_cards(cards)
+                [note] = exporter.deck.notes
+                self.assertEqual(note.fields[:2], [question, extra])
+                self.assertEqual(sorted(c.ord for c in note.cards), [1, 2])
+
+    def test_pasted_table_reports_clozes_in_both_columns(self):
+        text = "题目\t答案\n{{c2::春}}与{{c3::秋}}\t{{c1::两个季节}}"
+        cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)
+        self.assertFalse(cards)
+        self.assertEqual(stats["files"][0]["issue_count"], 1)
 
     def test_answer_labels_inside_a_prompt_or_blank_are_not_dividers(self):
         question = "请回答：{{c1::A 答：甲::提示 答：乙}}是代号？"

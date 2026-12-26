@@ -24,6 +24,7 @@ from core import export_cards
 from core.batch import PDFReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
+from core.pasted_table import TableReadError
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -99,7 +100,9 @@ def upload(editing):
     """处理 PDF 和粘贴文本，返回笔记预览和实际导出数量。"""
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
-    text = request.form.get('text', '').rstrip()
+    text = request.form.get('text', '').rstrip(' \r\n')
+    if not text.strip():
+        text = ''
     if not uploads and not text:
         return jsonify(error='请选择 PDF 文件或粘贴文本。'), 400
     if len(text) > 100000:
@@ -136,7 +139,7 @@ def upload(editing):
             if cards and references and not editing:
                 previous = save_pdfs(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional)
-    except PDFReadError as error:
+    except (PDFReadError, TableReadError) as error:
         return jsonify(error=str(error)), 422
 
     if not cards:

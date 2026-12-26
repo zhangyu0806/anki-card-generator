@@ -204,6 +204,46 @@ class WebExportTests(unittest.TestCase):
         records = json.loads(self.download(data, "flashcards"))
         self.assertEqual([item["back"] for item in records], ["二", "三个"])
 
+    def test_pasted_table_respects_pdf_order_duplicates_limits_and_line_numbers(self):
+        text = ("题面\t答案\n一加一？\t二\n单词\t翻译\n单词\t翻译\n多列\t不应\t泄露\n"
+                "季节\t{{c1::春}}与{{c3::秋}}\n最后\t超限")
+        with patch("pdfplumber.page.Page.extract_text", return_value="问：一加一？答：二"):
+            result = self.upload(text=text, format="all", bidirectional="true", card_limit="3").get_json()
+        row = result["stats"]["files"][1]
+        self.assertEqual((row["notes_generated"], row["duplicate_notes"], row["limited_notes"]), (2, 2, 1))
+        self.assertIn("第 5 行", row["issues"][0])
+        self.assertEqual(result["stats"]["cards_generated"], 6)
+        for hidden in ("春", "秋", "翻译", "泄露"):
+            self.assertNotIn(hidden, str(result))
+        self.check_deck(result, "学习卡片")
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([r["back"] for r in records], ["二", "翻译", "季节\n春与秋"])
+
+    def test_tab_pairs_and_exported_csv_preserve_quotes_commas_and_multiline_answers(self):
+        text = 'say "hi"\t"hello, world"\nB\t"第一行\r\n第二行"'
+        first = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        csv_text = self.download(first, "quizlet").decode("utf-8")
+        self.assertTrue(csv_text.startswith("\ufeffTerm,Definition"))
+        restored = self.client.post("/editor", data={"text": csv_text}).get_json()["notes"]
+        self.assertEqual([(r["front"], r["back"]) for r in restored],
+                         [('say "hi"', "hello, world"), ("B", "第一行\n第二行")])
+        last = "题目\t答案\n{{c1::甲}}\t"
+        note = self.client.post("/editor", data={"text": last}).get_json()["notes"][0]
+        self.assertEqual((note["type"], note["back"]), ("cloze", ""))
+
+    def test_unclosed_quote_rejects_incomplete_table_instead_of_exporting_partial_file(self):
+        bad = 'Term,Definition\nfirst,answer\nsecond,"未闭合'
+        result = self.client.post("/upload", data={"text": bad})
+        self.assertEqual(result.status_code, 422)
+        self.assertIn("第 3 行", result.get_json()["error"])
+        self.assertNotIn("未闭合", str(result.get_json()))
+        self.assertFalse((self.root / "output").exists())
+
+    def test_explicit_question_lines_followed_by_tabbed_cloze_do_not_expose_the_answer(self):
+        text = "Q: colour?\tA: blue\n问：{{c1::北京}}是首都\t北京\n{{c1::甲}}\t甲"
+        result = self.client.post("/upload", data={"text": text}).get_json()
+        self.assertEqual([c["front"] for c in result["preview"]], ["colour?", "［…］是首都", "［…］"])
+
     def test_repeat_count_includes_equivalent_questions_but_not_other_answers(self):
         text = "问：第一题？答：甲\n问：第一题？答：乙\n问：第一题？答：乙\nQ: 第一题？ A: 甲"
         result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
