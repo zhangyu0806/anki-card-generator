@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
+from core.batch import AnswerUpdates, BatchReadError, generate_batch, limit_batch, reuse_previous_ids
 from core.cloze import cloze_warning
 
 
@@ -191,13 +191,16 @@ def main():
     print("\n📖 [1/2] 解析材料并生成笔记...")
     try:
         updates = AnswerUpdates() if args.update_answers else None
-        limit = 0 if args.changes_only else args.limit
-        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types, limit=limit,
+        matched = None
+        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
             matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional, answer_updates=updates,
                                          previous_pages=args.previous_pages)
+        if not args.changes_only:
+            limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
+        if matched is not None:
             if args.previous_pages.strip():
                 print(f"   旧版 PDF 对照页码 {args.previous_pages.strip()}")
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")

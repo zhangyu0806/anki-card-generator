@@ -187,9 +187,6 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             seen.add(card.note_key)
             if answer_updates is not None and card.card_type == "qa":
                 answer_updates.current[card.front] += 1
-            if limit and len(cards) >= limit:
-                row["limited_notes"] += 1
-                continue
             card.source_index = index
             if not is_pdf:
                 card.source = ""
@@ -197,7 +194,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 card.source_file = name
             cards.append(card)
             row["notes_generated"] += 1
-        matched = row["notes_generated"] or row["duplicate_notes"] or row["limited_notes"]
+        matched = row["notes_generated"] or row["duplicate_notes"]
         reason = ""
         if not matched and (summary["key_points"] or not source_issues):
             # 仅在整份材料没有产出时试算未选题型，不将试算结果计入去重和限量。
@@ -222,7 +219,29 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
         stats["files"].append(row)
     if report:
         stats["issue_report"] = "\n".join(report)
+    limit_batch(cards, stats, limit)
     return cards, stats
+
+
+def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updates=None):
+    """旧版对照后按原顺序截取，同时缩小统计和编辑器可见的对照范围。"""
+    if not limit or limit >= len(cards):
+        return
+    if matched is None:
+        # 不同选择题可能沿用同一旧题干的标识。无对照时也须按完整批次决定归属。
+        identities = assign_note_ids(cards, bidirectional)
+        for card in cards[:limit]:
+            card.anki_identity = identities[card.note_key]
+    else:
+        matched.intersection_update(range(limit))
+    if updates is not None:
+        updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
+        updates.ambiguous.intersection_update(range(limit))
+    for card in cards[limit:]:
+        row = stats["files"][card.source_index]
+        row["limited_notes"] += 1
+        row["notes_generated"] -= 1
+    del cards[limit:]
 
 
 def _assign_unmatched(cards, matched, bidirectional, reserved):

@@ -303,6 +303,19 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertNotIn("本次未写入文件", log)
 
+    def test_limit_and_changes_only_agree_when_two_questions_share_the_legacy_first_option(self):
+        old, new = self.root / "old.txt", self.root / "new.txt"
+        old.write_text("问：另一题？答：旧值", encoding="utf-8")
+        new.write_text("问：哪些是质数？\nA: 4\nB: 7\n答案：B\n问：哪些是质数？\nA: 4\nB: 5\n答案：B", encoding="utf-8")
+        args = (new, "--bidirectional")
+        full = self.export_notes("full", *args)
+        self.assertEqual(len(full), 2)
+        first = next(front for front in full if "7" in front)
+        for name, options in (("limit", ()), ("ref", ("--previous-file", old)),
+                              ("delta", ("--previous-file", old, "--changes-only"))):
+            limited = self.export_notes(name, *args, "--limit", 1, *options)
+            self.assertEqual(limited, {first: full[first]})
+
     def test_reference_reserves_colliding_guids_even_if_the_old_question_was_removed(self):
         old, new = self.root / "old.tsv", self.root / "new.tsv"
         old.write_text("left\tmiddle__right\n不变\t原答\n", encoding="utf-8")

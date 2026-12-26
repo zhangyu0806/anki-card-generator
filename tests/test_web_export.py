@@ -156,6 +156,35 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_limit_uses_full_batch_ids_but_never_shows_old_answers_or_matches_past_the_limit(self):
+        from core.package_index import INDEX_FILE
+
+        original = "问：超限？答：原答案"
+        text = "A__B\tC\nA\tB__C\n超限？\t更新答案"
+
+        def export(limit, reference=None, endpoint="/upload"):
+            data = {"text": text, "card_limit": str(limit), "bidirectional": "true"}
+            if reference:
+                data.update(previous_pdf=(io.BytesIO(reference), "old.apkg"), update_answers="true")
+            return self.client.post(endpoint, data=data).get_json()
+
+        def entries(data):
+            with ZipFile(io.BytesIO(self.download(data, "apkg"))) as archive:
+                return json.loads(archive.read(INDEX_FILE))["notes"]
+
+        old = self.client.post("/upload", data={"text": original, "bidirectional": "true"}).get_json()
+        previous = self.download(old, "apkg")
+        full = entries(export(0))
+        self.assertEqual(len(full), 3)
+        for reference in (None, previous):
+            result = export(1, reference)
+            self.assertEqual(entries(result), full[:1])
+            self.assertEqual(result["stats"]["files"][0]["limited_notes"], 2)
+        self.assertEqual((result["stats"]["previous_matches"], result["stats"]["answers_revised"]), (0, 0))
+        editor = export(1, previous, "/editor")
+        self.assertEqual(len(editor["notes"]), 1)
+        self.assertEqual(editor["previous_answers"], {})
+
     def test_selection_rejects_empty_invalid_duplicate_or_excluded_indices(self):
         for indices in ("", "[]", "null", "{}", "[[0]]", "[0.0]", "[true]", "[-1]", "[0,0]", "[2]", "[0,1]"):
             with self.subTest(indices=indices):

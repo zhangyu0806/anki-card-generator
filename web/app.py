@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, load_previous_package,
+from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch, load_previous_package,
                         match_package_edits, reuse_package_ids, reuse_previous_ids)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
@@ -198,7 +198,7 @@ def upload(editing):
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
-            cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
+            cards, stats = generate_batch(documents, card_types, text=text,
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates, page_range=request.form.get('pages', ''))
             if cards and references and (not editing or update_answers):
@@ -209,6 +209,7 @@ def upload(editing):
                 else:
                     matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
                                                   answer_updates=updates, previous_pages=previous_pages)
+            limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
