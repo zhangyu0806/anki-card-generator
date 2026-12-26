@@ -69,7 +69,7 @@ def upload_too_large(_error):
 def upload(editing):
     """处理 PDF 和粘贴文本，返回笔记预览和实际导出数量。"""
     uploads = request.files.getlist('file')
-    text = request.form.get('text', '').strip()
+    text = request.form.get('text', '').rstrip()
     if not uploads and not text:
         return jsonify(error='请选择 PDF 文件或粘贴文本。'), 400
     if len(text) > 100000:
@@ -110,6 +110,9 @@ def upload(editing):
         return jsonify(error=str(error)), 422
 
     if not cards:
+        for row in stats['files']:
+            if row['issues']:
+                return jsonify(error=f"没有生成笔记。{row['name']} {row['issues'][0]}"), 422
         return jsonify(error='没有生成笔记。请检查题型和文本格式，或使用可复制文字的 PDF。'), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。

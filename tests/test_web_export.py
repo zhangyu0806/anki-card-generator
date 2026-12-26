@@ -153,6 +153,28 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse((self.root / "output").exists())
 
+    def test_incomplete_marked_entries_report_positions_without_exposing_answers(self):
+        text = "\n问：没有答案？\n{{c0::保密一}}\n{{c1::保密二}\n问：正常问题？答：保密三\n{{c2::保密四。解释。}}。"
+        result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        [row] = result["stats"]["files"]
+        self.assertEqual(row["issue_count"], 3)
+        for line, warning in enumerate(row["issues"], 2):
+            self.assertIn(f"第 {line} 行", warning)
+        self.assertNotIn("保密", str(result))
+        self.assertEqual(result["stats"]["notes_generated"], 2)
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([item["back"] for item in records], ["保密三", "保密四。解释。"])
+        self.assertEqual(records[-1]["front"], "［…］")
+
+    def test_all_invalid_markers_give_an_actionable_error_and_no_export(self):
+        response = self.client.post("/upload", data={"text": "\n{{c501::保密}}"})
+        self.assertEqual(response.status_code, 422)
+        message = response.get_json()["error"]
+        self.assertIn("第 2 行", message)
+        self.assertIn("500", message)
+        self.assertNotIn("保密", message)
+        self.assertFalse((self.root / "output").exists())
+
     def test_full_preview_keeps_original_positions_after_exclusions(self):
         lines = [f"问：第{i}题？答：保密答案{i}" for i in range(7)]
         lines.append("前缀" * 60 + "{{c1::末尾答案}}结束")

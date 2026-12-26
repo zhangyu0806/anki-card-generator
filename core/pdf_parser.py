@@ -10,7 +10,7 @@ from typing import List, Dict
 from dataclasses import dataclass
 import pdfplumber
 
-from .cloze import CLOZE_START, cloze_numbers
+from .cloze import CLOZE_START
 from .qa import DEFINITION, QUESTION, page_entries
 
 
@@ -40,6 +40,7 @@ class PDFParser:
         self.pdf_path = pdf_path
         self.sections: List[Section] = []
         self.key_points: List[KeyPoint] = []
+        self.issues = []
         
     def parse(self) -> Dict:
         """解析PDF，提取结构化内容"""
@@ -123,18 +124,17 @@ class PDFParser:
     def _extract_key_points(self, pages) -> None:
         """提取知识点（基于完整句子）"""
         self.key_points = []
+        self.issues = []
         
         for i, text in enumerate(pages, 1):
             section_name = self._find_section_for_page(i)
             
-            for sent in page_entries(text):
-                if QUESTION.match(sent):
+            def report(line, message):
+                self.issues.append({"page": i, "line": line, "message": message})
+
+            for sent in page_entries(text, report):
+                if QUESTION.match(sent) or CLOZE_START.search(sent):
                     self.key_points.append(KeyPoint(sent, sent, i, section_name))
-                    continue
-                # 明确标注的填空无需满足中文关键词或最短句长。
-                if CLOZE_START.search(sent):
-                    if cloze_numbers(sent):
-                        self.key_points.append(KeyPoint(sent, sent, i, section_name))
                     continue
                 if len(sent) < 8 or len(sent) > 300:
                     continue

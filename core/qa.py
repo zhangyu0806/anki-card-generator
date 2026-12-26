@@ -2,12 +2,12 @@
 
 import re
 
-from .cloze import CLOZE_START
+from .cloze import CLOZE_START, cloze_numbers, split_sentences
 
 
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 ANSWER = re.compile(r"(?:答案?|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
-_DIVIDER = re.compile(r"(?:\s+|(?<=[?？]))" + ANSWER.pattern, re.IGNORECASE)
+_DIVIDER = re.compile(r"(?<=[\s?？])" + ANSWER.pattern, re.IGNORECASE)
 # 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
 TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
 SUBJECT = "^" + TERM + r"[ \t]*"
@@ -36,23 +36,35 @@ def split_qa(text):
     return None
 
 
-def page_entries(text):
+def page_entries(text, report=None):
     """返回已配对的整道题或普通句子，跳过缺少配对的单独标记行。"""
     lines = [line.strip() for line in text.splitlines()]
     i = 0
     while i < len(lines):
         line = lines[i]
         i += 1
+        number = i
         if QUESTION.match(line):
             if not split_qa(line) and i < len(lines) and ANSWER.match(lines[i]):
                 line += "\n" + lines[i]
                 i += 1
-            if split_qa(line) or CLOZE_START.search(line):
-                yield line
-        elif not ANSWER.match(line) or CLOZE_START.search(line):
+            if not split_qa(line) and not CLOZE_START.search(line):
+                if report:
+                    report(number, "请补全问答，答案应标在同一行或紧接的下一行。")
+                continue
+            entries = [line]
+        elif ANSWER.match(line) and not CLOZE_START.search(line):
+            if report:
+                report(number, "这行答案缺少与之配对的问题。")
+            continue
+        else:
             if i < len(lines) and _continues_definition(line, lines[i]):
                 line += lines[i]
                 i += 1
-            for sentence in line.split("。"):
-                if sentence.strip():
-                    yield sentence.strip()
+            entries = split_sentences(line)
+        for entry in entries:
+            if CLOZE_START.search(entry) and not cloze_numbers(entry):
+                if report:
+                    report(number, "请检查填空括号、答案和编号（1 至 500），不支持嵌套。")
+            elif entry.strip():
+                yield entry.strip()

@@ -27,3 +27,12 @@ def reveal_cloze(text: str) -> str:
 
 def mask_cloze(text: str) -> str:
     return _CLOZE.sub("［…］", text)
+
+
+def split_sentences(text: str):
+    """填空答案或提示内部的句号不作为分隔符。"""
+    if "。" not in text or not CLOZE_START.search(text):
+        return text.split("。")
+    outside = _CLOZE.sub(lambda m: " " * len(m[0]), text)
+    boundaries = [-1, *(i for i, ch in enumerate(outside) if ch == "。"), len(text)]
+    return [text[left + 1:right] for left, right in zip(boundaries, boundaries[1:])]

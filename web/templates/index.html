@@ -115,6 +115,18 @@
         #batchStats { margin-bottom: 16px; font-size: 0.92rem; color: #166534; }
         #batchStats summary { cursor: pointer; font-weight: 600; }
         #batchStats p { margin-top: 8px; line-height: 1.55; overflow-wrap: anywhere; }
+        #inputIssues:not([hidden]) {
+            background: #fffbeb;
+            border: 1px solid #fcd34d;
+            border-radius: 8px;
+            padding: 12px;
+            margin-bottom: 16px;
+            color: #854d0e;
+            font-size: 0.94rem;
+            line-height: 1.65;
+            overflow-wrap: anywhere;
+        }
+        #inputIssues summary { font-weight: 600; cursor: pointer; }
         
         .file-name {
             font-weight: 500;
@@ -591,6 +603,10 @@
                         <div class="stat-label">Anki 卡片数</div>
                     </div>
                 </div>
+                <details id="inputIssues" hidden>
+                    <summary id="issuesSummary"></summary>
+                    <div id="issuesDetails"></div>
+                </details>
                 <details id="batchStats" hidden>
                     <summary id="batchSummary"></summary>
                     <div id="batchDetails"></div>
@@ -797,7 +813,7 @@
         generateBtn.addEventListener('click', generateCards);
         
         async function generateCards() {
-            const text = sourceText.value.trim();
+            const text = sourceText.value.trimEnd();
             if (!selectedFiles.length && !text) return;
             if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
@@ -880,6 +896,23 @@
             document.getElementById('ankiCount').hidden = !data.files.apkg;
             document.getElementById('statCards').textContent = data.stats.cards_generated;
             const batch = data.stats.files;
+            const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
+            document.getElementById('inputIssues').hidden = !skipped;
+            document.getElementById('issuesSummary').textContent = `已跳过 ${skipped} 处格式错误 · 查看位置和修复方法`;
+            const issues = document.getElementById('issuesDetails');
+            issues.replaceChildren();
+            for (const row of batch) {
+                for (const message of row.issues) {
+                    const item = document.createElement('p');
+                    item.textContent = row.name + ' · ' + message;
+                    issues.appendChild(item);
+                }
+                if (row.issue_count > row.issues.length) {
+                    const more = document.createElement('p');
+                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，请检查原文。`;
+                    issues.appendChild(more);
+                }
+            }
             document.getElementById('batchStats').hidden = batch.length < 2;
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             document.getElementById('batchSummary').textContent = `${batch.length} 份材料 · 跳过 ${duplicates} 条重复笔记 · 查看明细`;

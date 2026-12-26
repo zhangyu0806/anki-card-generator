@@ -44,12 +44,16 @@ class BrowserTests(unittest.TestCase):
     def test_search_exclude_then_edit_another_note_and_download(self):
         page = self.page
         lines = [f"问：第{i}题？答：第{i}个答案" for i in range(1, 8)]
-        lines.append("双空{{c1::隐藏甲}}与{{c3::隐藏乙}}")
+        cloze = "双空{{c1::隐藏甲}}与{{c3::隐藏乙}}"
+        lines.extend([cloze, "{{c0::不可见}}"])
         page.locator("#pasteSummary").click()
         page.locator("#sourceText").fill("\n".join(lines))
         page.locator("#outputFormat").select_option("all")
         page.locator("#generateBtn").click()
         page.locator("#nextPage").click()
+        page.locator("#issuesSummary").click()
+        self.assertIn("第 9 行", page.locator("#issuesDetails").inner_text())
+        self.assertNotIn("不可见", page.locator("#result").inner_text())
         self.assertEqual(page.locator(".preview-card").count(), 3)
         self.assertNotIn("隐藏甲", page.locator("#preview").inner_text())
         page.locator("#questionSearch").fill("隐藏甲")
@@ -65,7 +69,7 @@ class BrowserTests(unittest.TestCase):
         page.locator("#questionType").select_option("cloze")
         page.get_by_label("查看与编辑第 8 条笔记").click()
         page.locator("#editor").wait_for()
-        self.assertEqual(page.locator("#noteFront").input_value(), lines[-1])
+        self.assertEqual(page.locator("#noteFront").input_value(), cloze)
         page.locator("#noteFront").fill("双空{{c1::修改甲}}与{{c3::修改乙}}")
         page.locator("#saveNotes").click()
         page.locator("#editor").wait_for(state="hidden")

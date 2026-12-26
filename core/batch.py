@@ -31,9 +31,15 @@ def generate_batch(documents, card_types, limit=0, *, text=""):
                 raise PDFReadError(f"无法读取第 {index + 1} 份 PDF「{name}」，请检查文件是否损坏或受到密码保护。") from exc
         for field in ("total_pages", "sections", "key_points"):
             stats[field] += summary[field]
+        # 只报告位置和修复方法，避免把未遮盖的原文放进摘要。
+        issues = []
+        for issue in parser.issues[:5]:
+            page = f"第 {issue['page']} 页" if path is not None else ""
+            issues.append(f"{page}第 {issue['line']} 行，{issue['message']}")
         row = {
             "name": name, "total_pages": summary["total_pages"], "key_points": summary["key_points"],
             "text_lines": stats["text_lines"] if path is None else 0,
+            "issue_count": len(parser.issues), "issues": issues,
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
         points = [vars(point) for point in parser.get_key_points()]
