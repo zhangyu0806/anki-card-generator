@@ -1,224 +1,63 @@
-# Anki学习卡片生成器 - 快速启动指南
+# 快速启动
 
-## 🚀 3分钟上手
+## 1. 准备项目
 
-### 方法1：在线使用（最简单）
-
-1. 访问：https://zhangyu0806.github.io/anki-card-generator/
-2. 上传PDF文件
-3. 选择卡片类型（问答、填空、概念）
-4. 点击生成，下载.apkg文件
-5. 导入到Anki桌面版或AnkiMobile
-
-### 方法2：本地安装
+准备 Python 3 和 Git，建议使用 Python 3.11 或更高版本。已有本分支代码时直接进入仓库根目录。
 
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/zhangyu0806/anki-card-generator.git
+git clone --branch codex/anki-resume https://github.com/zhangyu0806/anki-card-generator.git
 cd anki-card-generator
-
-# 2. 安装依赖
-pip install -r requirements.txt
-
-# 3. 运行CLI工具
-python3 anki_gen.py your_textbook.pdf
-
-# 4. 启动Web服务
-cd web
-python3 app.py
-# 访问 http://localhost:5000
 ```
 
----
+首次安装依赖需要可用的 Python 软件包来源。以下命令在项目内创建虚拟环境。
 
-## 📖 使用示例
+### Windows PowerShell
 
-### 示例1：生成问答卡
+```powershell
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -B web/app.py
+```
+
+后续示例中的 `python` 也请替换为 `.\venv\Scripts\python.exe`，无需执行激活脚本。
+
+### macOS 和 Linux
 
 ```bash
-python3 anki_gen.py textbook.pdf --types qa --output-dir output
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install -r requirements.txt
+python -B web/app.py
 ```
 
-**输出：**
-- `output/textbook_20260303_120000.apkg` - Anki卡片包
-- `output/textbook_20260303_120000.json` - JSON格式（可用于其他应用）
+也可直接用 Bash 执行 `bash start_web.sh`。该脚本会在需要时创建项目虚拟环境和安装依赖。运行 `bash run.sh` 可选择网页、单份材料制卡或回归测试。
 
-### 示例2：生成多种卡片类型
+## 2. 生成并检查
+
+在浏览器打开 [本机页面](http://127.0.0.1:5000/)。使用期间保持终端开启，结束后按 Ctrl+C 关闭。
+
+1. 上传 [示例 PDF](examples/demo_ai_textbook.pdf)，也可以使用 [README 中的两道题](README.md#从一组小题开始)。
+2. 使用示例 PDF 时，选中全部三种题型，将笔记数量填为 6，选择「全部格式」，开启「双向复习」。应得到 6 条笔记和 10 张 Anki 卡。
+3. 检查题面，点「查看与编辑」修正内容。点「试看 Anki 卡片」按方向或编号检查正反面。修改后点「应用并更新下载」。
+4. 下载 `.apkg`。在 Anki 桌面版选择「文件 → 导入」，核对导入结果。建议先在空白测试库中试用。
+
+上传材料在处理后从临时目录清除。网页生成的文件保留在本机 `web/output/`，浏览器下载和草稿另行保存。卡包、CSV、JSON 和草稿均可能包含完整答案。刷新网页会丢失未备份的编辑。
+
+## 3. 命令行复现
+
+以下命令可独立运行，无需保持网页开启。
 
 ```bash
-python3 anki_gen.py textbook.pdf --types qa,cloze,concept
+python -B anki_gen.py examples/demo_ai_textbook.pdf --limit 6 --bidirectional --format all
+python -B quick_demo.py
+python -B anki_gen.py --help
 ```
 
-**卡片类型说明：**
-- `qa` - 问答卡（什么是X？Y是X）
-- `cloze` - 填空卡（X的三大要素是___、___、___）
-- `concept` - 概念卡（X vs Y的区别）
+第一条命令复现上面的 6 条笔记。第二条使用完整示例 PDF，按默认单向模式生成三种文件。当前示例实测为 277 条笔记、278 张 Anki 卡，其中有一条填空笔记包含两个不同编号。输出路径会显示在终端，默认目录是 `output/`。
 
-### 示例3：限制卡片数量
+## 后续使用
 
-```bash
-python3 anki_gen.py textbook.pdf --limit 50
-```
-
-**适用场景：** 免费试用、快速预览
-
----
-
-## 🎴 卡片类型详解
-
-### 1. 问答卡（QA）
-**格式：** 问题 → 答案
-
-**示例：**
-```
-Q: 什么是剩余价值？
-A: 剩余价值是雇佣工人创造的、被资本家无偿占有的超过劳动力价值的价值。
-```
-
-**适用：** 定义、原理、概念解释
-
-### 2. 填空卡（Cloze）
-**格式：** 关键词挖空
-
-**示例：**
-```
-辩证法的三大规律是___、___、___。
-```
-
-**适用：** 要点记忆、列举型内容
-
-### 3. 概念卡（Concept）
-**格式：** 概念对比
-
-**示例：**
-```
-Q: 唯物主义 vs 唯心主义的根本区别是什么？
-A: 物质和意识谁是第一性（本原）的问题。
-```
-
-**适用：** 易混概念、对比辨析
-
----
-
-## 📊 实测数据
-
-| 教材 | 页数 | 知识点 | 卡片数 | 耗时 |
-|------|------|--------|--------|------|
-| 马原 | 320页 | 312个 | 312张 | 45秒 |
-| 高数上 | 280页 | 196个 | 196张 | 38秒 |
-| 经济学原理 | 450页 | 406个 | 406张 | 62秒 |
-| CPA会计 | 500页 | 820个 | 820张 | 85秒 |
-
----
-
-## 🎯 适用场景
-
-### 考研
-- ✅ 考研政治（马原、毛概、史纲、思修）
-- ✅ 考研英语（词汇、语法、阅读）
-- ✅ 考研数学（公式、定理、题型）
-
-### 考证
-- ✅ CPA（注册会计师）
-- ✅ 法考（法律职业资格考试）
-- ✅ 教资（教师资格证）
-- ✅ 一建（一级建造师）
-- ✅ 医师资格
-
-### 职场学习
-- ✅ 技术文档
-- ✅ 业务手册
-- ✅ 产品知识
-- ✅ 行业法规
-
----
-
-## ⚙️ 高级用法
-
-### AI增强模式（可选）
-
-使用智谱GLM-4-Flash免费API提升提取质量：
-
-```bash
-# 设置环境变量
-export ZHIPU_API_KEY="your_api_key"
-
-# 启用AI模式
-python3 anki_gen.py textbook.pdf --ai
-```
-
-### 批量处理
-
-```bash
-# 处理多个PDF
-for pdf in *.pdf; do
-    python3 anki_gen.py "$pdf" --output-dir output
-done
-```
-
-### 自定义规则
-
-编辑 `core/pdf_parser.py` 中的正则表达式来适配特定教材：
-
-```python
-# 添加新的知识点识别规则
-CUSTOM_PATTERNS = [
-    ('important', re.compile(r'(重点|核心|必背)：(.{10,})')),
-    ('formula', re.compile(r'([A-Z][a-z]+)\s*=')),
-]
-```
-
----
-
-## 📱 导入到Anki
-
-### Anki桌面版
-1. 打开Anki
-2. 文件 → 导入
-3. 选择.apkg文件
-4. 确认导入
-
-### AnkiMobile (iOS)
-1. 将.apkg文件传输到iPhone（AirDrop、iCloud、邮件）
-2. 打开文件，选择Anki导入
-3. 确认导入
-
-### AnkiDroid (Android)
-1. 将.apkg文件复制到手机存储
-2. AnkiDroid → 导入牌组
-3. 选择.apkg文件
-
----
-
-## ❓ 常见问题
-
-### Q1: 生成的卡片质量如何？
-A: 使用规则提取+AI增强双重保障。支持8种知识模式自动识别，准确率约85-95%。可以自定义规则优化质量。
-
-### Q2: 免费版有什么限制？
-A: 开源项目完全免费！在线版有免费试用额度（每PDF限制页数）。
-
-### Q3: 支持哪些PDF格式？
-A: 支持大部分文本型PDF（教材、文档）。扫描版PDF（图片）需要OCR处理。
-
-### Q4: 可以编辑生成的卡片吗？
-A: 可以！.apkg导入Anki后，可以随意编辑、删除、添加卡片。
-
-### Q5: 如何提升卡片质量？
-A:
-1. 使用PDF原始版本（非扫描版）
-2. 启用AI增强模式
-3. 自定义知识点识别规则
-4. 手动筛选和精修
-
----
-
-## 🤝 获取帮助
-
-- **GitHub Issues**: https://github.com/zhangyu0806/anki-card-generator/issues
-- **在线演示**: https://zhangyu0806.github.io/anki-card-generator/
-- **使用教程**: 见 `docs/` 目录
-
----
-
-**🎓 祝你学习效率翻倍，考试顺利！**
+- [检查和编辑下载内容](USAGE.md#检查和编辑下载内容)介绍搜索、批量排除和保留编辑。
+- [在本机保留编辑草稿](USAGE.md#在本机保留编辑草稿)介绍关闭网页后如何接着修改。
+- [批量生成](USAGE.md#批量生成)介绍混合文件、去重、顺序和数量上限。
+- [重复导入](USAGE.md#教材换页或材料重排后重新导入-anki)介绍如何对照旧版，避免同一题因换页而重复。

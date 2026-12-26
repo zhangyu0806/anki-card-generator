@@ -1,145 +1,49 @@
-# Anki Card Generator - PDF转Anki卡片工具
+# Anki Card Generator
 
-> 500页教材 → 400+张高质量记忆卡片，仅需1分钟
+把 PDF 教材、文本笔记和两列题库转成 Anki 卡包。安装依赖后，在本机按规则提取题目和答案，可离线使用，无需 API 密钥。扫描件需先做文字识别。
 
-[![Python](https://img.shields.io/badge/Python-3.8%2B-blue)](https://www.python.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+## 从一组小题开始
 
-## 📖 简介
+按[快速启动指南](QUICKSTART.md)打开本机网页，将以下内容粘贴到「粘贴文本制卡」。
 
-Anki Card Generator 是一个自动化学习卡片生成工具，可以将PDF教材快速转换为Anki卡片。支持8种知识模式、双向卡片和AI增强提取，是考研、考证、职场学习的效率神器。
+```text
+问：谁写了《背影》？答：朱自清
+四季包括{{c1::春}}、{{c1::夏}}、{{c2::秋}}和{{c2::冬}}
+```
 
-### 核心功能
+勾选问答卡、填空卡和「双向复习」，选择「全部格式」并生成。结果应有 **2 条笔记、4 张 Anki 卡**。问答正反各一张，填空按编号各一张。CSV 和 JSON 各有两条记录。
 
-| 功能 | 描述 |
-|------|------|
-| **PDF解析** | 自动提取PDF中的知识点、定义、公式 |
-| **8种知识模式** | 定义、枚举、对比、因果、公式、填空、判断、应用 |
-| **双向卡片** | 网页勾选「双向复习」或命令行加 `--bidirectional`，为 Anki 问答卡和概念卡生成正反两张卡 |
-| **AI增强** | 使用智谱GLM-4-Flash（免费API）智能提取 |
-| **Web界面** | Flask Web App，上传PDF即可下载.apkg文件 |
+- 普通预览遮住所有填空。打开「查看与编辑」后可修改答案、排除笔记、按编号试看卡片。
+- 点击「应用并更新下载」，将新的 `.apkg` 导入 Anki。需要以后继续编辑时，另存本地草稿。
+- 同一批材料反复生成时，保持题型和复习方向一致。材料换页或调整顺序时，请参阅[重导说明](USAGE.md#教材换页或材料重排后重新导入-anki)。
 
-## 🚀 快速开始
+## 批量制卡
 
-### 在线使用（推荐）
-
-访问在线演示站：[https://zhangyu0806.github.io/anki-card-generator/](https://zhangyu0806.github.io/anki-card-generator/)
-
-1. 上传 PDF、TXT、CSV、TSV 文件或粘贴文本
-2. 选择知识模式
-3. 点击生成
-4. 下载.apkg文件并导入Anki
-
-### 本地安装
+使用已安装项目依赖的 Python，在仓库根目录运行。
 
 ```bash
-git clone https://github.com/zhangyu0806/anki-card-generator.git
-cd anki-card-generator
-pip install -r requirements.txt
+python anki_gen.py examples/demo_ai_textbook.pdf --limit 6 --bidirectional
+python anki_gen.py chapter1.pdf notes.txt questions.csv --types qa,cloze --format all --limit 100
 ```
 
-### CLI使用
+第一条命令使用随仓库提供的示例。第二条命令中的文件请替换为自己的材料。文件按给定顺序合并去重，上限按笔记条数计算。默认输出到当前目录下的 `output/`。
 
-```bash
-# 基础用法
-python anki_gen.py textbook.pdf --output-dir output
+| 输入 | 支持的内容 |
+| --- | --- |
+| 带文字层的 PDF、UTF-8 TXT、粘贴文本 | 现成问答、编号填空、带答案的选择题、判断题和下划线填空 |
+| 教材中的陈述句 | 定义、分类、组成、用途、优缺点、因果、对比、工作原理和带名称的公式 |
+| UTF-8 CSV、TSV、粘贴的两列表格 | 左列题面和右列答案，支持含引号的多行字段 |
 
-# 只生成问答和填空
-python anki_gen.py textbook.pdf --types qa,cloze
+规则只依据材料生成，建议先检查题面和答案。网页和命令行都支持列出跳过的行和原因。详见[输入示例、编辑和导入指南](USAGE.md)。
 
-# 问答和概念卡双向复习，填空卡按不同的填空编号生成
-python anki_gen.py textbook.pdf --bidirectional
+## 本地开发
 
-# 多份材料去重合并，整批最多 100 条笔记
-python anki_gen.py chapter1.pdf notes.txt questions.csv --limit 100 --deck-name 期末复习
-```
+- `core/` 处理材料、生成笔记、匹配旧版和导出文件。命令行入口为 `anki_gen.py`，网页入口为 `web/app.py`。
+- 运行 `python -B -m unittest discover -s tests` 进行回归测试。临时库导入测试需额外安装 Python 包 `anki`。
+- 本机已有 Playwright 和 Chromium 时，将环境变量 `ANKI_BROWSER_TESTS` 设为 `1` 可一并运行浏览器测试。测试期间只需本机回环连接。
 
-### Web服务
+[反馈问题](https://github.com/zhangyu0806/anki-card-generator/issues)时请使用可复现的脱敏样例，避免附上私人教材或含答案的草稿。
 
-```bash
-cd web
-python app.py
-# 访问 http://localhost:5000
-```
-
-选择「Anki 格式」或「全部格式」，勾选问答卡或概念卡后即可开启「双向复习」。
-可以混选 PDF、UTF-8 文本和两列 CSV、TSV 题库，按文件顺序合并并去重。也可展开「粘贴文本制卡」，直接输入问答、定义或编号填空。
-笔记数量留空表示不限制。结果页分别列出笔记条数和 Anki 卡片数。
-点击「查看答案与编辑笔记」可逐条修订或排除笔记，再应用修改并下载。详见[编辑与重复导入说明](USAGE.md#检查和编辑下载内容)。
-
-## 📁 项目结构
-
-```
-anki-card-generator/
-├── core/
-│   ├── pdf_parser.py         # PDF解析
-│   ├── card_generator.py     # 卡片生成
-│   └── anki_exporter.py      # .apkg导出
-├── anki_gen.py               # 命令行入口
-├── web/
-│   ├── app.py                # Flask Web App
-│   └── templates/            # HTML模板
-├── requirements.txt
-└── README.md
-```
-
-## 🎯 知识模式
-
-| 模式 | 说明 | 示例 |
-|------|------|------|
-| **定义** | 概念解释 | 问：什么是剩余价值？答：... |
-| **枚举** | 列举要点 | 问：辩证法的三大规律？答：1. 2. 3. |
-| **对比** | 概念对比 | 问：唯物vs唯心的区别？答：... |
-| **因果** | 原因结果 | 问：为什么2026年AI爆发？答：... |
-| **公式** | 数学公式 | 问：牛顿第二定律？答：F=ma |
-| **填空** | 按给定答案挖空 | 人工智能的三大要素是___、___、___。答案：数据、算法、算力 |
-| **判断** | 对错判断 | 机器学习等于AI（对/错） |
-| **应用** | 案例分析 | 某公司如何用AI优化运营？ |
-
-## 📊 实测数据
-
-| 教材 | 页数 | 生成卡片 | 耗时 | 人工vs工具 |
-|------|------|---------|------|-----------|
-| 马原 | 320页 | 312张 | 45秒 | 8小时 → 45秒 |
-| 高数上 | 280页 | 196张 | 38秒 | 5小时 → 38秒 |
-| 经济学原理 | 450页 | 406张 | 62秒 | 12小时 → 62秒 |
-
-## 💡 技术亮点
-
-- **零成本AI**：使用智谱GLM-4-Flash免费API，无需付费
-- **高准确率**：规则提取+AI增强双重保障
-- **双向卡片**：正向+反向记忆，符合间隔重复原理
-- **Anki原生**：生成标准.apkg文件，兼容所有Anki版本
-
-## 🎓 使用场景
-
-- **考研党**：政治、英语、数学教材快速转卡片
-- **考证党**：CPA、法考、教资等考试资料卡片化
-- **职场学习**：技术文档、业务流程、产品手册
-- **语言学习**：词汇书、语法书、阅读材料
-
-## 🔧 技术栈
-
-- **PDF解析**: pdfplumber, pypdfium2
-- **卡片生成**: genanki
-- **Web框架**: Flask
-- **AI增强**: 智谱GLM-4-Flash
-
-## 📝 License
+## License
 
 MIT License
-
-## 🤝 贡献
-
-欢迎提交Issue和Pull Request！
-
-## 📧 联系方式
-
-- GitHub: https://github.com/zhangyu0806/anki-card-generator
-- Issue: https://github.com/zhangyu0806/anki-card-generator/issues
-
----
-
-**⭐ 如果这个工具对你有帮助，请给个Star支持一下！**
-
-**🎓 祝你学习效率翻倍，考试顺利！**

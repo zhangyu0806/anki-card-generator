@@ -2,34 +2,15 @@
 
 ## 快速开始
 
-### 方法1: 命令行
+请先按[快速启动指南](QUICKSTART.md)安装项目依赖。以下命令从仓库根目录运行，使用项目虚拟环境中的 Python。
 
 ```bash
-# 激活虚拟环境
-cd /root/.openclaw/workspace/anki-card-generator
-source venv/bin/activate
-
-# 生成Anki卡片
-python anki_gen.py your_textbook.pdf \
-    --deck-name "我的教材" \
-    --types qa,cloze \
-    --format apkg
-
-# 输出文件在 output/ 目录
+python anki_gen.py examples/demo_ai_textbook.pdf --deck-name "我的教材" --types qa,cloze --format apkg
 ```
 
-### 方法2: Web界面
+要使用本机网页，运行 `python web/app.py` 并打开 [http://127.0.0.1:5000/](http://127.0.0.1:5000/)。
 
-```bash
-# 启动Web服务
-cd /root/.openclaw/workspace/anki-card-generator/web
-../venv/bin/python app.py
-
-# 浏览器访问
-http://localhost:5000
-```
-
-上传 PDF 后选择「Anki 格式」或「全部格式」。选中问答卡或概念卡时，可勾选
+上传材料后选择「Anki 格式」或「全部格式」。选中问答卡或概念卡时，可勾选
 「双向复习」。数量限制按笔记计算，留空时处理全部笔记。每条双向笔记生成两张
 Anki 卡，填空卡按填空编号生成，CSV 和 JSON 仍按原始笔记导出。网页会保留
 你输入的牌组名称，下载文件使用独立编号。
@@ -52,7 +33,7 @@ Q: Capital of Italy? A: Rome.
 浏览器支持批量输入时，粘贴含 200 个以上换行的文本会一次替换选区。继续输入前，可点
 「撤销批量粘贴」或在文本框按 Ctrl+Z（Mac 用 Command+Z）恢复原选区。工具不主动读取剪贴板。
 
-选中 PDF 时，粘贴文本排在所有文件之后，一起去重并共用数量上限。
+选中文件时，粘贴文本排在所有文件之后，一起去重并共用数量上限。
 移除文件不会清空粘贴的文字。
 
 可以直接从表格复制两列，左列是题面，右列是答案，列间由制表符分隔。
@@ -243,6 +224,8 @@ TXT 与粘贴文本使用相同的解析规则。CSV 和 TSV 文件每行左列�
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
+| `--output-dir` | 输出目录 | 当前目录下的 `output/` |
+| `--previous-file` | 旧版对照文件，按原顺序每份指定一次。兼容 `--previous-pdf` | 无 |
 | `--deck-name` | 牌组名称 | 单份使用文件名，多份使用「学习卡片」 |
 | `--types` | 卡片类型 (qa,cloze,concept,all) | all |
 | `--format` | 输出格式 (apkg,quizlet,flashcards,all) | apkg |
@@ -306,49 +289,12 @@ PDF 中已有的单层填空可以直接制卡。例如 `元素包括{{c2::甲}}
 导出的 APKG 按纯文本保留教材中的 `[sound:…]`、`[anki:tts …]` 和 `[latex]…[/latex]` 等示例。
 这些标记不会触发播放、朗读或生成公式图片，牌组也不附带音频或图片。
 
-## 导入到Anki
+## 导入与排查
 
-1. 下载生成的.apkg文件
-2. 打开Anki桌面版
-3. 文件 → 导入
-4. 选择.apkg文件
-5. 开始学习！
+在 Anki 桌面版选择「文件 → 导入」并打开生成的 `.apkg`。首次使用建议先选少量材料，在空白测试库里核对卡片数量、正反面和答案。
+CSV 和 JSON 用于查看和交换题面、答案，无法保留原生填空编号、双向模板或 Anki 笔记标识。
 
-## 使用建议
-
-1. **首次使用**：先用小PDF测试（10-20页）
-2. **卡片数量**：500页PDF可能生成数百张卡片，建议用--limit限制
-3. **卡片质量**：生成后检查卡片质量，删除不合适的
-4. **批量处理**：多本教材可以分开处理，创建多个牌组
-
-## 故障排除
-
-### PDF无法解析
-- 确认PDF是文本格式（非扫描图片）
-- 尝试用其他工具转换PDF
-
-### 生成的卡片质量差
-- 调整card_types参数
-- 手动编辑生成的.csv文件再导入
-
-### .apkg文件无法导入
-- 确认Anki版本（2.1+）
-- 尝试用JSON格式导入
-
-## 进阶使用
-
-### 自定义规则
-编辑 `core/card_generator.py` 中的模式匹配规则
-
-### Web部署
-使用Gunicorn部署：
-```bash
-pip install gunicorn
-gunicorn -w 4 -b 0.0.0.0:5000 web.app:app
-```
-
-### Docker部署
-```bash
-docker build -t anki-gen .
-docker run -p 5000:5000 anki-gen
-```
+- **没有生成笔记**　先查看问题清单。确认 PDF 能选中文字，表格包含两列，所选题型与材料相符。
+- **输出与刚才的编辑不同**　确认已经点击「应用并更新下载」，再从最新结果下载。不同版本文件名的末尾编号不同。
+- **卡片数多于笔记数**　先核对双向复习和不同填空编号。导入旧库时，之前已导入的笔记可能仍在。
+- **卡包无法打开**　确认文件下载完整且扩展名为 `.apkg`。用[示例文件](examples/demo_ai_textbook.pdf)重新生成小包，记录 Anki 版本与具体错误，便于定位。
