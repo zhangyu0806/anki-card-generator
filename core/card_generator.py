@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_numbers, mask_cloze, reveal_cloze
+from .qa import split_qa
 
 
 @dataclass
@@ -312,6 +313,10 @@ class AnkiCardGenerator:
             if "cloze" in card_types and cloze_numbers(text):
                 return [AnkiCard(text, reveal_cloze(text), "cloze", **metadata)]
             return []
+
+        pair = split_qa(text)
+        if pair:
+            return [AnkiCard(*pair, "qa", **metadata)] if "qa" in card_types else []
 
         cards = []
         for kind in card_types:

@@ -145,6 +145,30 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(list(csv.reader(io.StringIO(csv_data)))[1:],
                          [[item["front"], item["back"]] for item in records])
 
+    def test_explicit_questions_keep_short_answers_and_do_not_create_extra_notes(self):
+        text = "\n".join([
+            "问：离太阳最近的行星？答：水星",
+            "问题：物质包括哪些形态？", "答案：固态、液态和气态。还有其他形态。",
+            "Q: Capital of Italy?", "A: Rome.",
+            "Question: Capital of Italy? Answer: Rome.",
+            "问：缺少回答？", "问：一加一等于几？", "答：2",
+            "Q: Seasons? A: {{c1::Spring}} and {{c2::Fall}}",
+            "答案：不能把这个孤立的回答当成另一道题。"
+        ])
+        with patch("pdfplumber.page.Page.extract_text", return_value=text):
+            result = self.upload(format="all", bidirectional="true").get_json()
+            only_cloze = self.upload(card_types="cloze").get_json()
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (5, 10))
+        self.assertEqual(only_cloze["stats"]["notes_generated"], 1)
+        self.check_deck(result, "学习卡片")
+        self.assertEqual([note["type"] for note in result["preview"]], ["qa"] * 4 + ["cloze"])
+        self.assertNotIn("水星", str(result["preview"]))
+        self.assertNotIn("Spring", str(result["preview"]))
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([item["back"] for item in records[:4]],
+                         ["水星", "固态、液态和气态。还有其他形态。", "Rome.", "2"])
+        self.assertEqual(records[3]["front"], "一加一等于几？")
+
     def test_bad_uploads_return_actionable_errors_without_leaving_files(self):
         for opts in ({"card_types": ""}, {"card_limit": "-1"}, {"card_limit": "x"},
                      {"format": "unknown"}):
