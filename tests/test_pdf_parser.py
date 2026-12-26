@@ -61,6 +61,23 @@ class ParserTests(unittest.TestCase):
             current.add_cards(cards)
             self.assertEqual([n.guid for n in current.deck.notes], [n.guid for n in prior.deck.notes])
 
+    def test_questions_footers_and_continued_contents_cannot_become_tags(self):
+        parser = PDFParser("")
+        parser.parse_pages([
+            "第一章 地理\n1.1 概述\n一、哪座是中国首都？ A. 上海 B. 北京 答案：B\n"
+            "1 中国首都是北京（对）\n二、参考答案：保密\n1 地球是从太阳向外的第三颗行星\n地名{{c1::北京}}\n9 / 100",
+            "目录（续）\n第二章 历史 ...... 12\n第三章 文化 23",
+            "第二章 历史……12\n问：仍在概述？答：是\n第二节 气候\n问：最低温？答：一月",
+        ])
+        self.assertEqual([s.title for s in parser.sections], ["第一章 地理", "1.1 概述", "第二节 气候"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.get_key_points()])
+        self.assertEqual(cards[-1].tags, ["第一章 地理", "第二节 气候"])
+        self.assertTrue(all(c.tags == ["第一章 地理", "1.1 概述"] for c in cards[:-1]))
+        self.assertEqual(cards[-2].identity_section, "第二章 历史……12")
+        self.assertEqual(cards[0].back, "B. 北京")
+        self.assertIn("对", [c.back for c in cards])
+        self.assertEqual(cards[-2].front, "仍在概述？")
+
     def test_wrapping_does_not_consume_next_definition_or_explicit_question(self):
         parser = PDFParser("")
         first = "第一术语是用来检查一条长句后面是否还存在另一条独立定义的句子"

@@ -13,7 +13,19 @@ import pdfplumber
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
-from .qa import DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries, study_relation
+from .qa import ANSWER, DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries, study_relation
+
+
+def _non_heading(line, lines, index):
+    """编号习题、页脚和目录条目不能成为后续所有笔记的标签。"""
+    return (
+        re.fullmatch(r"[\d\s/／\-–—]+", line)
+        or re.search(r"[.．·…]\s*[.．·…]\s*\d+$", line)
+        or re.search(r"[?？]|[（(]\s*[)）]", line)
+        or (re.match(r"^\d+\s+", line) and DEFINITION.match(line))
+        or (index + 1 < len(lines) and ANSWER.match(lines[index + 1].strip()))
+        or ANSWER.search(line) or is_judgment(line) or choice_block(lines, index)
+    )
 
 
 @dataclass
@@ -91,19 +103,22 @@ class PDFParser:
         self._legacy_chapters = {}
         
         chapter_pattern = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
-        section_pattern = re.compile(r'^(?:\d+\.\d+\s+|[一二三四五六七八九十百零]+、)')
+        section_pattern = re.compile(r'^(?:\d+\.\d+\s+|[一二三四五六七八九十百零]+、|第[一二三四五六七八九十百零\d]+节)')
         
         current_chapter = None
         current_section = None
+        legacy_chapter = "未知章节"
         
         for i, text in enumerate(pages, 1):
             # 旧版将整页归入本页第一个章标题，若没有新章则沿用上页的章。
             # 只在构造导入标识时复用这一信息，不再把它当作笔记的实际出处。
-            self._legacy_chapters[i] = current_chapter.title if current_chapter else "未知章节"
+            self._legacy_chapters[i] = legacy_chapter
+            first_chapter = True
             lines = text.splitlines()
             if any(re.fullmatch(r"目\s*录|(?:Table of )?Contents", s.strip(), re.I)
                    for s in lines[:4]):
                 continue
+            continued_contents = any(re.fullmatch(r"目\s*录\s*[（(]续[)）]", s.strip()) for s in lines[:4])
             
             first = next((n for n, line in enumerate(lines, 1) if line.strip()), None)
             for number, line in enumerate(lines, 1):
@@ -111,10 +126,18 @@ class PDFParser:
                 if not line or CLOZE_START.search(line) or BLANK.search(line) or line.endswith(("。", "！", "？")):
                     continue
                 
-                # 检测章标题
-                if chapter_pattern.match(line):
-                    if not current_chapter or current_chapter.page_start < i:
+                chapter = chapter_pattern.match(line)
+                if chapter:
+                    legacy_chapter = line
+                    if first_chapter:
                         self._legacy_chapters[i] = line
+                        first_chapter = False
+                elif not (current_chapter and section_pattern.match(line)):
+                    continue
+                if continued_contents or _non_heading(line, lines, number - 1):
+                    continue
+
+                if chapter:
                     if current_chapter:
                         current_chapter.page_end = i - 1 if number == first else i
                     if current_section:
@@ -129,8 +152,7 @@ class PDFParser:
                     self.sections.append(current_chapter)
                     current_section = None
                 
-                # 检测节标题
-                elif section_pattern.match(line) and current_chapter:
+                else:
                     if current_section:
                         current_section.page_end = i - 1 if number == first else i
                     current_section = Section(
@@ -141,8 +163,6 @@ class PDFParser:
                         page_end=len(pages)
                     )
                     self.sections.append(current_section)
-                else:
-                    continue
                 self._heading_positions.append((i, number))
                 self._headings.append((current_chapter.title, current_section.title if current_section else ""))
 
