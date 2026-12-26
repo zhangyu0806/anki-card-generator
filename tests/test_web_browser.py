@@ -567,6 +567,31 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#reviewFilter").is_hidden())
         self.assertEqual(page.locator(".preview-card").count(), 3)
 
+    def test_same_front_groups_concept_and_qa_but_keeps_masked_clozes_separate(self):
+        page = self.page
+        page.locator("#fileInput").set_input_files([
+            {"name": "教材.txt", "mimeType": "text/plain",
+             "buffer": "光合作用是植物制造有机物的过程。\n城市{{c1::巴黎}}".encode()},
+            {"name": "摘录.tsv", "mimeType": "text/tab-separated-values",
+             "buffer": "📖 光合作用\t另一解释\n城市［…］\t普通答案".encode()},
+        ])
+        page.locator("#bidirectional").check()
+        page.locator("#generateBtn").click()
+        page.locator("#sameFrontOnly").check()
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["📖 光合作用"] * 2)
+        self.assertIn("2 条笔记 · 4 张 Anki 卡片", page.locator("#previewTitle").inner_text())
+        self.assertNotIn("另一解释", page.locator("#previewCards").inner_text())
+        for kind, label in [("qa", "问答"), ("concept", "概念")]:
+            page.locator("#questionType").select_option(kind)
+            self.assertIn(label, page.locator(".preview-card-type").inner_text())
+        page.locator("#questionType").select_option("")
+        page.locator("#batchEdit").click()
+        page.locator("#editor").wait_for()
+        self.assertIn("植物制造", page.locator("#noteBack").input_value())
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteBack").input_value(), "另一解释")
+        self.assertTrue(page.locator("#nextNote").is_disabled())
+
     def test_same_front_order_applies_even_when_every_note_has_a_match(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -455,7 +455,7 @@
         #materialScope { width: 100%; margin-bottom: 8px; text-overflow: ellipsis; }
         #matchNavigation:not([hidden]) { display: block; margin-top: 8px; font-size: 0.94rem; }
         #editorCount { font-weight: 600; }
-        
+
         .editor {
             margin: auto;
             width: min(560px, 94vw);
@@ -864,7 +864,7 @@
                             <input type="checkbox" id="editedOnly"> <span id="editedCount"></span>
                         </label>
                     </div>
-                    <label id="reviewFilter" hidden>
+                    <label id="reviewFilter" title="问答和概念卡一起核对。填空按遮盖后的题面单独分组。" hidden>
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
                     </label>
                     <label id="revisionFilter" hidden>
@@ -1254,7 +1254,7 @@
             if (previousInput.files.length) selectFiles([...references, ...previousInput.files], true);
             previousInput.value = '';
         };
-        
+
         function selectedOptions() {
             return {
                 deck_name: deckName.value.trim() || '学习卡片',
@@ -1341,7 +1341,7 @@
             generateBtn.disabled = matchEdits.disabled = false;
             generateBtn.focus();
         };
-        
+
         async function generateCards(matching) {
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
@@ -1522,9 +1522,9 @@
                 item.textContent = text;
                 details.appendChild(item);
             });
-            
+
             renderDownloads(document.getElementById('downloadButtons'), data);
-            
+
             preview.update(data, edited && !replacing);
             
             result.classList.add('show');

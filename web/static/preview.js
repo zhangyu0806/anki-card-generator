@@ -261,7 +261,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
         for (const [position, card] of data.preview.entries()) {
             card.packageIndex = position;  // 排除笔记后与编辑器的原始序号不同。
             card.marked = marks.has(card.index);
-            const key = card.type + ':' + card.front;
+            // 与重导时的模型分组一致。填空遮盖后的文字可能恰好等于普通题面。
+            const key = (card.type === 'cloze' ? 'cloze:' : 'basic:') + card.front;
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(card);
         }
