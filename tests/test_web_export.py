@@ -4,7 +4,9 @@ import csv
 import io
 import json
 import re
+import runpy
 import sqlite3
+import sys
 import unittest
 from contextlib import closing
 from html import unescape
@@ -44,6 +46,12 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("attachment", response.headers["Content-Disposition"])
             return response.get_data()
+
+    def test_direct_web_start_is_local_without_debugger_or_reloader(self):
+        script = Path(__file__).resolve().parents[1] / "web" / "app.py"
+        with patch.object(sys, "path", sys.path.copy()), patch("flask.Flask.run") as run, patch("builtins.print"):
+            runpy.run_path(str(script), run_name="__main__")
+        run.assert_called_once_with(host="127.0.0.1", port=5000, debug=False, use_reloader=False)
 
     def check_deck(self, result, deck_name):
         with ZipFile(io.BytesIO(self.download(result, "apkg"))) as archive:

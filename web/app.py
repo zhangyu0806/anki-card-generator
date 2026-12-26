@@ -242,7 +242,7 @@ if __name__ == '__main__':
     print("="*60)
     print("🌐 Anki学习卡片生成器 - Web服务")
     print("="*60)
-    print(f"启动服务: http://0.0.0.0:5000")
+    print("本机访问 http://127.0.0.1:5000")
     print("="*60)
     
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='127.0.0.1', port=5000, debug=False, use_reloader=False)

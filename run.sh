@@ -1,65 +1,42 @@
-#!/bin/bash
-# Anki学习卡片生成器 - 快速启动脚本
-
+#!/usr/bin/env bash
+# 使用仓库内的虚拟环境，支持从其他目录启动。
 set -e
+cd "$(dirname "$0")"
 
-echo "============================================================"
-echo "📚 Anki学习卡片生成器 v1.0"
-echo "============================================================"
+case "$OSTYPE" in
+    msys*|cygwin*) bootstrap=python; interpreter=venv/Scripts/python.exe ;;
+    *) bootstrap=python3; interpreter=venv/bin/python ;;
+esac
 
-# 激活虚拟环境
-if [ ! -d "venv" ]; then
-    echo "📦 创建虚拟环境..."
-    python3 -m venv venv
+if [[ ! -x "$interpreter" ]]; then
+    echo "正在创建本项目的 Python 虚拟环境…"
+    "$bootstrap" -m venv venv
+fi
+if ! "$interpreter" -c 'import flask, genanki, werkzeug; from pdfplumber.utils.exceptions import PdfminerException' 2>/dev/null; then
+    echo "正在为本项目安装依赖…"
+    if ! "$interpreter" -c 'import sys; sys.exit(sys.prefix == sys.base_prefix)'; then
+        echo "无法确认项目虚拟环境，已停止安装。" >&2
+        exit 1
+    fi
+    "$interpreter" -m pip install -r requirements.txt
 fi
 
-echo "✅ 激活虚拟环境..."
-source venv/bin/activate
+if [[ "$1" == "--web" ]]; then
+    choice=1
+else
+    echo "Anki 学习卡片生成器"
+    echo "  1) 本机网页"
+    echo "  2) 单份材料制卡"
+    echo "  3) 运行回归测试"
+    IFS=$' \t\r' read -r -p "请输入选项 (1-3) " choice
+fi
 
-# 检查依赖
-echo "📋 检查依赖..."
-pip install -q PyPDF2 pdfplumber jieba genanki flask 2>/dev/null || true
-
-# 创建输出目录
-mkdir -p output uploads
-
-# 显示选项
-echo ""
-echo "请选择启动方式:"
-echo "  1) Web界面 (推荐)"
-echo "  2) 命令行模式"
-echo "  3) 运行测试"
-echo ""
-read -p "请输入选项 (1-3): " choice
-
-case $choice in
-    1)
-        echo ""
-        echo "🌐 启动Web服务..."
-        echo "   访问: http://localhost:5000"
-        echo "   按 Ctrl+C 停止服务"
-        echo ""
-        cd web && python app.py
-        ;;
+case "$choice" in
+    1) exec "$interpreter" -B web/app.py ;;
     2)
-        echo ""
-        read -p "请输入PDF文件路径: " pdf_file
-        if [ -f "$pdf_file" ]; then
-            echo "📄 处理PDF: $pdf_file"
-            python anki_gen.py "$pdf_file" --format all
-            echo ""
-            echo "✅ 完成！查看 output/ 目录"
-        else
-            echo "❌ 文件不存在: $pdf_file"
-        fi
+        IFS=$'\r' read -r -p "请输入 PDF、TXT、CSV 或 TSV 文件路径 " material
+        exec "$interpreter" -B anki_gen.py "$material" --format all
         ;;
-    3)
-        echo ""
-        echo "🧪 运行测试..."
-        python test_generator.py
-        ;;
-    *)
-        echo "❌ 无效选项"
-        exit 1
-        ;;
+    3) exec "$interpreter" -B -m unittest discover -s tests ;;
+    *) echo "无效选项" >&2; exit 1 ;;
 esac
