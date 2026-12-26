@@ -166,6 +166,21 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse((self.root / "output").exists())
 
+    def test_large_edit_field_is_allowed_but_the_total_request_limit_still_applies(self):
+        text = "\n".join(f"问：第{i}题？答：原答案" for i in range(600))
+        edits = {str(i): {"front": f"第{i}题？", "back": "改后的答案" * 60} for i in range(600)}
+        data = {"text": text, "edits": json.dumps(edits, ensure_ascii=False), "format": "flashcards"}
+        self.assertGreater(len(data["edits"].encode()), 500000)
+        response = self.client.post("/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 200)
+        records = json.loads(self.download(response.get_json(), "flashcards"))
+        self.assertEqual(len(records), 600)
+        self.assertEqual(records[-1]["back"], edits["599"]["back"])
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=500000):
+            response = self.client.post("/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(len(list((self.root / "output").iterdir())), 1)
+
     def test_incomplete_marked_entries_report_positions_without_exposing_answers(self):
         text = "\n问：没有答案？\n{{c0::保密一}}\n{{c1::保密二}\n问：正常问题？答：保密三\n{{c2::保密四。解释。}}。"
         result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()

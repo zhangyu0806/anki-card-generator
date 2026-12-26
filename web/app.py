@@ -27,6 +27,8 @@ from core.note_editor import apply_edits, editable_note
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
+# 批量编辑共用一个 JSON 表单字段，按整次请求限额校验，避免 500 KB 时误报超限。
+app.config['MAX_FORM_MEMORY_SIZE'] = app.config['MAX_CONTENT_LENGTH']
 app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, 'uploads')
 app.config['OUTPUT_FOLDER'] = os.path.join(app.root_path, 'output')
 
@@ -61,7 +63,7 @@ def index():
 
 @app.errorhandler(RequestEntityTooLarge)
 def upload_too_large(_error):
-    return jsonify(error='上传内容过大，请将所有 PDF 和编辑内容合计控制在 50 MB 以内。'), 413
+    return jsonify(error='请减少文件数量，或将 PDF、粘贴文本和编辑内容合计控制在 50 MB 以内。'), 413
 
 
 @app.post('/editor', defaults={'editing': True})
