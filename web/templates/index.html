@@ -676,7 +676,7 @@
             <button type="button" class="editor-button" id="resetNote">还原本条</button>
         </div>
         <small id="editorCount" aria-live="polite"></small>
-        <small>重新生成会清空本次编辑。排除笔记不会删除已导入 Anki 的内容。</small>
+        <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
         <small id="editorError" role="alert"></small>
         <div class="editor-row">
             <button type="button" class="editor-button" id="cancelEdit">取消</button>
@@ -715,6 +715,7 @@
             pendingUpload?.abort();
             pendingUpload = null;
             editor.reset();
+            updateAction();
             progress.classList.remove('show');
             result.classList.remove('show');
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
@@ -810,7 +811,17 @@
             document.querySelectorAll('.checkbox-label input').forEach(input => {
                 input.closest('label').classList.toggle('checked', input.checked);
             });
+            updateAction();
         }
+        function updateAction() {
+            if (!editor.hasEdits()) {
+                generateBtn.textContent = '🚀 生成学习卡片';
+            } else {
+                generateBtn.textContent = editor.matchesSelection(cardTypes().join(','), cardLimit.value)
+                    ? '保留编辑并更新下载' : '按新题型或上限重新生成（重置编辑）';
+            }
+        }
+        cardLimit.addEventListener('input', updateAction);
         document.querySelector('.options').addEventListener('change', updateOptions);
         updateOptions();
         
@@ -826,7 +837,8 @@
             const controller = new AbortController();
             pendingUpload = controller;
             
-            // 重置状态
+            // 如重新导出失败，仍可下载和编辑上一版。
+            const hadResult = result.classList.contains('show');
             error.classList.remove('show');
             result.classList.remove('show');
             progress.classList.add('show');
@@ -860,6 +872,7 @@
             formData.append('full_preview', '1');
             formData.append('card_limit', cardLimit.value);
             formData.append('bidirectional', String(bidirectional.checked && !bidirectional.disabled));
+            const reuse = editor.prepare(formData);
             
             try {
                 const response = await fetch('/upload', {
@@ -874,13 +887,15 @@
                 if (!response.ok || !data?.success) {
                     throw new Error(data?.error || '生成失败，请检查 PDF 后重试。');
                 }
-                editor.reset(formData, data.modified);
+                editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
-                showResult(data);
+                showResult(data, reuse);
                 
             } catch (err) {
                 if (controller.signal.aborted) return;
                 progress.classList.remove('show');
+                result.classList.toggle('show', hadResult);
+                if (hadResult) result.querySelector('.result-title').textContent = '上次生成的结果（本次未更新）';
                 showError(err.message);
                 generateBtn.disabled = false;
             } finally {
@@ -891,6 +906,7 @@
         
         function showResult(data, edited = false) {
             progress.classList.remove('show');
+            result.querySelector('.result-title').textContent = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
             
             // 更新统计
             const textOnly = !data.stats.total_pages && data.stats.text_lines;
@@ -954,6 +970,7 @@
             preview.update(data, edited);
             
             result.classList.add('show');
+            updateAction();
             generateBtn.disabled = false;
         }
         

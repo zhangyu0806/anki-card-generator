@@ -11,13 +11,49 @@ function createNoteEditor(showResult) {
     const error = byId('editorError');
     let source, modified, notes, saved, draft, index;
 
-    function reset(formData, timestamp) {
-        source = formData;
-        modified = timestamp;
+    function reset() {
+        source = modified = null;
         notes = saved = draft = null;
         front.value = back.value = '';
         index = 0;
         dialog.close();
+    }
+
+    function matchesSelection(types, limit) {
+        return source && source.get('card_types') === types && source.get('card_limit') === limit;
+    }
+
+    function changes(items) {
+        const edits = {};
+        items.forEach(({front, back, include}, i) => {
+            if (!include) edits[i] = null;
+            else if (front !== notes[i].front || back !== notes[i].back) edits[i] = {front, back};
+        });
+        return edits;
+    }
+
+    function appendEdits(body, items) {
+        body.set('edits', JSON.stringify(changes(items)));
+        if (modified) body.set('previous_mod', modified);
+    }
+
+    function prepare(body) {
+        // 换文件或改原文时页面会 reset。题型和上限决定笔记顺序，必须与原来的相同。
+        if (!saved || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
+        appendEdits(body, saved);
+        return true;
+    }
+
+    function accept(body, timestamp, reuse) {
+        if (!reuse) reset();
+        body.delete('edits');
+        body.delete('previous_mod');
+        source = body;
+        modified = timestamp ?? modified;
+    }
+
+    function hasEdits() {
+        return saved && Object.keys(changes(saved)).length > 0;
     }
 
     async function send(path, body) {
@@ -96,21 +132,15 @@ function createNoteEditor(showResult) {
     byId('cancelEdit').onclick = () => dialog.close();
     dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };
     save.onclick = async () => {
-        const edits = {};
-        draft.forEach(({front, back, include}, i) => {
-            if (!include) edits[i] = null;
-            else if (front !== notes[i].front || back !== notes[i].back) edits[i] = {front, back};
-        });
         const body = new FormData();
         for (const [key, value] of source) body.append(key, value);
-        body.set('edits', JSON.stringify(edits));
-        if (modified) body.set('previous_mod', modified);
+        appendEdits(body, draft);
         error.textContent = '';
         save.textContent = '正在更新…';
         dialog.inert = true;
         try {
             const data = await send('/upload', body);
-            modified = data.modified;
+            modified = data.modified ?? modified;
             saved = draft;
             dialog.close();
             showResult(data, true);
@@ -122,5 +152,5 @@ function createNoteEditor(showResult) {
             save.textContent = '应用并更新下载';
         }
     };
-    return {reset, openAt};
+    return {reset, openAt, prepare, accept, matchesSelection, hasEdits};
 }
