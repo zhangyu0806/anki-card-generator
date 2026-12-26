@@ -9,7 +9,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from core import AnkiExporter
 from core.anki_exporter import assign_note_ids
-from core.batch import AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
+from core.batch import AnswerUpdates, BatchReadError, generate_batch, match_package_edits, reuse_previous_ids
+from core.note_editor import apply_edits
 from core.package_index import INDEX_FILE, PackageIndex
 
 
@@ -61,6 +62,44 @@ class PackageIndexTests(unittest.TestCase):
             for i, note in enumerate(notes):
                 if i not in matched:
                     self.assertNotIn(note.anki_identity, self.ids.values())
+
+    def test_repeated_renames_can_reserve_more_than_two_ids_for_one_original(self):
+        original = "问：首都？答：北京"
+        rows = []
+        occupied = set()
+        pairs = [("中国", "北京"), ("法国", "巴黎"), ("日本", "东京"), ("德国", "柏林")]
+        for i, (country, capital) in enumerate(pairs):
+            text = "\n".join(rows + [original])
+            expected = None
+            for _ in range(2):
+                cards, _ = generate_batch([], self.types, text=text)
+                if i:
+                    matched = reuse_previous_ids(cards, self.previous, self.types)
+                    self.assertEqual(matched, set(range(i)))
+                assigned = assign_note_ids(cards)
+                ids = [assigned[card.note_key][1] for card in cards]
+                self.assertEqual(set(ids[:-1]), occupied)
+                self.assertNotIn(ids[-1], occupied)
+                if expected is not None:
+                    self.assertEqual(ids, expected)
+                expected = ids
+            edit = {"front": country + "首都？", "back": capital}
+            updated = apply_edits(cards, {str(i): edit})
+            exporter = AnkiExporter()
+            exporter.add_cards(updated)
+            with patch("core.anki_exporter.time", return_value=1710000000 + i):
+                exporter.export(str(self.path))
+            occupied = set(ids)
+            self.assertEqual(PackageIndex(self.path).guids, occupied)
+            rows.append("问：" + edit["front"] + "答：" + edit["back"])
+
+        cards, _ = generate_batch([], self.types, text=text)
+        matched = reuse_previous_ids(cards, self.previous, self.types)
+        self.assertEqual(matched, {0, 1, 2})
+        restored = apply_edits(cards, {"3": edit})
+        match_package_edits(restored, range(4), matched, PackageIndex(self.path), None)
+        self.assertEqual(matched, {0, 1, 2, 3})
+        self.assertEqual({c.anki_identity[1] for c in restored}, occupied)
 
     def test_bad_or_missing_index_never_falls_back_to_guessing_or_opens_the_database(self):
         notes, _ = generate_batch([], self.types, text=self.text)

@@ -84,9 +84,13 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
         # 兼容旧题面时可能与另一条显式问答同名。genanki 以双下划线拼字段，
         # 题面或答案本身含双下划线时也可能同名。仅为冲突项编码完整字段边界。
         if guid in used:
-            guid = genanki.guid_for(json.dumps([model_id, identity, card.note_key], ensure_ascii=False))
-            if guid in used:
-                raise ValueError("笔记标识重复，请检查题面和答案。")
+            fields = [model_id, identity, card.note_key]
+            guid = genanki.guid_for(json.dumps(fields, ensure_ascii=False))
+            # 同一原题被多次改名并保留后，前几版可能已经分别占用了原标识和备用标识。
+            for revision in count(2):
+                if guid not in used:
+                    break
+                guid = genanki.guid_for(json.dumps([*fields, revision], ensure_ascii=False))
         used.add(guid)
         assigned[card.note_key] = (model_id, guid)
     return assigned
