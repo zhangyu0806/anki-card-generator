@@ -31,6 +31,7 @@ class KeyPoint:
     context: str
     page: int
     section: str
+    occurrences: int = 1
 
 
 class PDFParser:
@@ -180,17 +181,18 @@ class PDFParser:
             self._extract_key_sentences(pages)
         
         # 去重
-        seen = set()
-        unique_points = []
+        unique_points = {}
         for point in self.key_points:
-            if point.text not in seen:
-                seen.add(point.text)
-                unique_points.append(point)
-        
-        self.key_points = unique_points
+            if point.text in unique_points:
+                unique_points[point.text].occurrences += 1
+            else:
+                unique_points[point.text] = point
+        self.key_points = list(unique_points.values())
     
     def _extract_key_sentences(self, pages) -> None:
         """基于句子的知识点提取（当规则匹配不足时的补充方案）"""
+        # 同一句被两套提取规则命中，不代表原材料重复。
+        primary = {point.text for point in self.key_points}
         for i, text in enumerate(pages, 1):
             # 按句号、分号、换行分割
             # 已标注的整题不能再按分号拆成重复的半句。
@@ -202,7 +204,7 @@ class PDFParser:
             for sent in sentences:
                 sent = sent.strip()
                 # 过滤太短或太长的句子
-                if len(sent) < 15 or len(sent) > 200:
+                if sent in primary or len(sent) < 15 or len(sent) > 200:
                     continue
                 # 过滤纯数字、页码等噪音
                 if re.match(r'^[\d\s\-—]+$', sent):

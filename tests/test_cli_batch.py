@@ -53,6 +53,8 @@ class CliBatchTests(unittest.TestCase):
         marked = "首题{{c1::隐藏甲}}与{{c3::隐藏乙}}"
 
         def extract_text(page):
+            if page.page_number != 1:
+                return ""
             if Path(page.pdf.stream.name) == DEMO:
                 return marked
             return marked + "\n第二题{{c1::隐藏丙}}\n第三题{{c1::隐藏丁}}"

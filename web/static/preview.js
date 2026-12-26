@@ -3,11 +3,13 @@ function createQuestionPreview(openAt) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
+    const sameFront = byId('sameFrontOnly');
     const list = byId('previewCards');
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
     let data, matches, page = 0;
+    let repeated = [];
 
     function render() {
         const pages = Math.ceil(matches.length / size);
@@ -23,6 +25,10 @@ function createQuestionPreview(openAt) {
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
+            if (card.repeated) {
+                badge.classList.add('repeated');
+                badge.textContent += ' · 相同题面';
+            }
             const question = document.createElement('div');
             question.className = 'preview-card-front';
             question.textContent = card.front;
@@ -47,13 +53,25 @@ function createQuestionPreview(openAt) {
 
     function filter() {
         const term = search.value.trim().toLowerCase();
-        matches = data.preview.filter(card => (!type.value || card.type === type.value)
+        const candidates = sameFront.checked ? repeated : data.preview;
+        matches = candidates.filter(card => (!type.value || card.type === type.value)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
         render();
     }
 
     function update(result, edited) {
         data = result;
+        const groups = new Map();
+        for (const card of data.preview) {
+            const key = card.type + ':' + card.front;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(card);
+        }
+        repeated = [...groups.values()].filter(group => group.length > 1).flat();
+        for (const card of repeated) card.repeated = true;
+        byId('reviewFilter').hidden = !repeated.length;
+        byId('reviewCount').textContent = `只看相同题面（${repeated.length} 条，已保留供核对）`;
+        if (!repeated.length || !edited) sameFront.checked = false;
         if (!edited) {
             search.value = type.value = '';
             page = 0;
@@ -68,7 +86,7 @@ function createQuestionPreview(openAt) {
     }
     previous.onclick = () => go(-1);
     next.onclick = () => go(1);
-    search.oninput = type.onchange = () => {
+    search.oninput = type.onchange = sameFront.onchange = () => {
         page = 0;
         filter();
     };

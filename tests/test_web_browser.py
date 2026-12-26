@@ -83,3 +83,22 @@ class BrowserTests(unittest.TestCase):
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
+
+    def test_same_front_review_preserves_distinct_answers_and_rechecks_after_edits(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：同题？答：秘密甲\n问：不同题？答：秘密乙\n"
+                                         "问：同题？答：秘密丙\n问：同题？答：秘密甲")
+        page.locator("#generateBtn").click()
+        page.locator("#sameFrontOnly").check()
+        self.assertIn("跳过 1 条重复笔记", page.locator("#batchSummary").inner_text())
+        self.assertEqual(page.locator(".preview-card").count(), 2)
+        self.assertNotIn("秘密", page.locator("#preview").inner_text())
+        page.get_by_label("查看与编辑第 3 条笔记").click()
+        page.locator("#editor").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "秘密丙")
+        page.locator("#noteFront").fill("已区分的题面？")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertTrue(page.locator("#reviewFilter").is_hidden())
+        self.assertEqual(page.locator(".preview-card").count(), 3)

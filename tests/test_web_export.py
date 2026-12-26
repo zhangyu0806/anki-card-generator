@@ -98,7 +98,8 @@ class WebExportTests(unittest.TestCase):
             edited = batch(edits='{"0":null}')
         rows = result["stats"]["files"]
         self.assertEqual([row["notes_generated"] for row in rows], [1, 1])
-        self.assertEqual([row["duplicate_notes"] for row in rows], [0, 1])
+        # 一份 11 页的材料每页都返回相同的合成内容。第二份还有一条跨文件重复。
+        self.assertEqual([row["duplicate_notes"] for row in rows], [10, 3 * 10 + 1])
         self.assertEqual([row["limited_notes"] for row in rows], [0, 1])
         self.assertEqual(result["stats"]["total_pages"], 22)
         self.assertEqual(result["stats"]["cards_generated"], 3)
@@ -146,6 +147,18 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((second["duplicate_notes"], second["limited_notes"]), (1, 1))
         records = json.loads(self.download(data, "flashcards"))
         self.assertEqual([item["back"] for item in records], ["二", "三个"])
+
+    def test_repeat_count_includes_equivalent_questions_but_not_other_answers(self):
+        text = "问：第一题？答：甲\n问：第一题？答：乙\n问：第一题？答：乙\nQ: 第一题？ A: 甲"
+        result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        self.assertEqual(result["stats"]["files"][0]["duplicate_notes"], 2)
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([record["back"] for record in records], ["甲", "乙"])
+
+    def test_primary_and_fallback_extraction_dont_inflate_repeat_count(self):
+        data = {"text": "监督学习是指从标注数据中学习一个映射函数的机器学习方法。"}
+        stats = self.client.post("/upload", data=data).get_json()["stats"]
+        self.assertEqual((stats["notes_generated"], stats["files"][0]["duplicate_notes"]), (3, 0))
 
     def test_blank_and_oversized_text_produce_no_files(self):
         for text in ("  \n", "长" * 100001):

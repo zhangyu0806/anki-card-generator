@@ -389,6 +389,8 @@
 
         .preview-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
         #questionSearch { flex: 1 1 180px; min-width: 0; }
+        #reviewFilter:not([hidden]) { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
+        .preview-card-type.repeated { background: #fef3c7; color: #854d0e; }
         .preview-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
         .preview-footer small { color: #596579; }
         .preview-footer button { flex-shrink: 0; }
@@ -623,6 +625,9 @@
                             <option value="cloze">填空</option>
                         </select>
                     </div>
+                    <label id="reviewFilter" hidden>
+                        <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
+                    </label>
                     <div class="preview-cards" id="previewCards"></div>
                     <div id="previewPages" hidden>
                         <button type="button" class="editor-button" id="prevPage">上一页</button>
@@ -913,8 +918,9 @@
                     issues.appendChild(more);
                 }
             }
-            document.getElementById('batchStats').hidden = batch.length < 2;
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
+            document.getElementById('batchStats').hidden = batch.length < 2 && !duplicates
+                && !batch[0].limited_notes && !batch[0].excluded_notes;
             document.getElementById('batchSummary').textContent = `${batch.length} 份材料 · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
             const details = document.getElementById('batchDetails');
             details.replaceChildren();
