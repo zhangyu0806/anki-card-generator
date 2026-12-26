@@ -12,6 +12,7 @@ from .pdf_parser import PDFParser
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
+TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 
 
 class BatchReadError(ValueError):
@@ -35,6 +36,35 @@ def _read_text(path, name, max_chars):
     return content
 
 
+def _page_warnings(summary):
+    descriptions = {
+        "images": "有图片但未提取到文字。如为扫描件，请先做文字识别（OCR）。",
+        "other": "未提取到文字，请检查原页或改用可复制文字的 PDF。",
+        "blank": "未检测到页面内容，可能是空白页。",
+    }
+    for kind, pages in summary.get("pages_without_text", {}).items():
+        if pages:
+            positions = "、".join(map(str, pages[:5]))
+            suffix = f"等 {len(pages)} 页" if len(pages) > 5 else ""
+            yield f"第 {positions} 页{suffix}，{descriptions[kind]}"
+
+
+def _empty_reason(summary, is_pdf, table, content, available):
+    if available:
+        names = "、".join(name for kind, name in TYPE_NAMES.items() if kind in available)
+        return f"未匹配所选题型，请勾选{names}。"
+    if is_pdf:
+        if not summary["total_pages"]:
+            return "PDF 没有页面，请检查文件。"
+        if sum(map(len, summary["pages_without_text"].values())) == summary["total_pages"]:
+            return ""  # 页码和具体原因已单独列出。
+    elif not content.strip():
+        return "文件内容为空，请补充文本。"
+    if table:
+        return "表格没有有效数据行，请在表头下填写题面和答案。"
+    return "未识别到可制卡内容，请使用「问：… 答：…」格式或标出填空。"
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
@@ -47,7 +77,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
     for index, (path, name) in enumerate(sources):
         suffix = Path(name).suffix.lower() if path is not None else ".txt"
         is_pdf = suffix == ".pdf"
-        table, lines = None, 0
+        table, lines, content = None, 0, ""
         if not is_pdf:
             if suffix not in INPUT_SUFFIXES:
                 raise BatchReadError(f"「{name}」格式不支持，请选择 PDF、TXT、CSV 或 TSV。")
@@ -88,7 +118,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             issues.append(f"{page}第 {issue['line']} 行，{issue['message']}")
         row = {
             "name": name, "total_pages": summary["total_pages"], "key_points": summary["key_points"],
-            "text_lines": lines,
+            "is_pdf": is_pdf, "text_lines": lines, "warnings": list(_page_warnings(summary)),
             "issue_count": len(source_issues), "issues": issues,
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
@@ -108,6 +138,19 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
                 card.source_file = name
             cards.append(card)
             row["notes_generated"] += 1
+        matched = row["notes_generated"] or row["duplicate_notes"] or row["limited_notes"]
+        if not matched and (summary["key_points"] or not source_issues):
+            # 仅在整份材料没有产出时试算未选题型，不将试算结果计入去重和限量。
+            other_types = [kind for kind in TYPE_NAMES if kind not in card_types]
+            available = set()
+            if table:
+                available = {note.card_type for note in notes}
+            elif other_types:
+                available = {card.card_type for point in parser.get_key_points()
+                             for card in generator.generate_from_keypoints([vars(point)], other_types)}
+            reason = _empty_reason(summary, is_pdf, table, content, available)
+            if reason:
+                row["warnings"].append(reason)
         stats["files"].append(row)
     return cards, stats
 

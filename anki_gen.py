@@ -134,6 +134,8 @@ def main():
     for item in stats["files"]:
         print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
               f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
+        for warning in item["warnings"]:
+            print(f"   · {warning}")
         if item["issue_count"]:
             print(f"   跳过 {item['issue_count']} 处未能制卡的内容（最多显示 5 处）")
             for issue in item["issues"]:

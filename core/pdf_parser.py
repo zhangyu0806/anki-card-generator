@@ -49,11 +49,17 @@ class PDFParser:
         
         with pdfplumber.open(self.pdf_path) as pdf:
             pages = []
-            for page in pdf.pages:
-                pages.append(page.extract_text() or "")
+            no_text = {"images": [], "blank": [], "other": []}
+            for number, page in enumerate(pdf.pages, 1):
+                text = page.extract_text() or ""
+                pages.append(text)
+                if not text.strip():
+                    objects = page.objects
+                    kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
+                    no_text[kind].append(number)
                 page.close()
         print(f"   总页数: {len(pages)}")
-        return self.parse_pages(pages)
+        return dict(self.parse_pages(pages), pages_without_text=no_text)
 
     def parse_pages(self, pages: List[str]) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""

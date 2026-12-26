@@ -183,4 +183,5 @@ class CliBatchTests(unittest.TestCase):
             status, output = self.run_cli(DEMO, "--limit", 0)
         self.assertNotEqual(status, 0)
         self.assertIn("没有生成笔记", output)
+        self.assertIn("未提取到文字", output)
         self.assertFalse(self.output.exists())

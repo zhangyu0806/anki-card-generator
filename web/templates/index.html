@@ -519,6 +519,8 @@
         
         .error {
             display: none;
+            white-space: pre-line;
+            overflow-wrap: anywhere;
             margin-top: 20px;
             padding: 15px;
             background: #fef2f2;
@@ -863,6 +865,7 @@
         const preview = createQuestionPreview(editor.openAt);
 
         function materialsChanged() {
+            error.classList.remove('show');
             pendingUpload?.abort();
             pendingUpload = null;
             if (!editor.hasEdits()) {
@@ -939,7 +942,6 @@
             if (bytes >= 50 * 1024 * 1024) return showError('这批文件太大，请分批上传，每批小于 50 MB。');
             selectedFiles = files;
             materialsChanged();
-            error.classList.remove('show');
             const list = document.getElementById('fileList');
             list.replaceChildren();
             document.getElementById('fileOrderHint').hidden = files.length < 2;
@@ -1154,12 +1156,14 @@
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
             const batch = data.stats.files;
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
-            document.getElementById('inputIssues').hidden = !skipped;
-            document.getElementById('issuesSummary').textContent = `已跳过 ${skipped} 处内容 · 查看位置和原因`;
+            const warnings = batch.filter(row => row.warnings.length).length;
+            document.getElementById('inputIssues').hidden = !skipped && !warnings;
+            const counts = [skipped && `已跳过 ${skipped} 处内容`, warnings && `${warnings} 份材料有提示`];
+            document.getElementById('issuesSummary').textContent = counts.filter(Boolean).join(' · ') + ' · 查看位置和原因';
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             for (const row of batch) {
-                for (const message of row.issues) {
+                for (const message of [...row.warnings, ...row.issues]) {
                     const item = document.createElement('p');
                     item.textContent = row.name + ' · ' + message;
                     issues.appendChild(item);
@@ -1178,13 +1182,13 @@
             details.replaceChildren();
             batch.forEach((row, i) => {
                 const item = document.createElement('p');
-                const size = row.text_lines ? `${row.text_lines} 行` : `${row.total_pages} 页`;
+                const size = row.is_pdf ? `${row.total_pages} 页` : `${row.text_lines} 行`;
                 let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
                 if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;
                 if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
-                    text += ' · 未匹配所选题型';
+                    text += ' · 请查看上方提示';
                 }
                 item.textContent = text;
                 details.appendChild(item);
@@ -1213,7 +1217,6 @@
         function showError(message) {
             error.textContent = message;
             error.classList.add('show');
-            setTimeout(() => error.classList.remove('show'), 5000);
         }
     </script>
 </body>

@@ -140,10 +140,13 @@ def upload(editing):
         return jsonify(error=str(error)), 422
 
     if not cards:
-        for row in stats['files']:
-            if row['issues']:
-                return jsonify(error=f"没有生成笔记。{row['name']} {row['issues'][0]}"), 422
-        return jsonify(error='没有生成笔记。请检查题型和文本格式，或使用可复制文字的 PDF。'), 422
+        messages = ['没有生成笔记。']
+        for row in stats['files'][:5]:
+            reasons = row['issues'][:1] + row['warnings']
+            messages.append(f"{row['name']} · {' '.join(reasons)}")
+        if len(stats['files']) > 5:
+            messages.append('仅列出前 5 份材料，请分批检查。')
+        return jsonify(error='\n'.join(messages)), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:

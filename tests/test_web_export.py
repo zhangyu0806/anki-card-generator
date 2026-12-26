@@ -298,6 +298,43 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse((self.root / "output").exists())
 
+    def test_empty_batch_distinguishes_blank_files_and_unselected_formats(self):
+        files = [(io.BytesIO(data.encode()), name) for name, data in [
+            ("空.txt", "  \n"), ("表头.csv", "Front,Back"), ("问答.txt", "问：首题？答：保密"),
+            ("普通.txt", "没有格式的短句"), ("错题.tsv", "题目\t答案\n保密\t")]]
+        response = self.upload(file=files, card_types="cloze")
+        self.assertEqual(response.status_code, 422)
+        error = response.get_json()["error"]
+        for name, reason in [("空.txt", "文件内容为空"), ("表头.csv", "没有有效数据行"),
+                             ("问答.txt", "请勾选问答卡"), ("普通.txt", "未识别到可制卡内容"),
+                             ("错题.tsv", "第 2 行")]:
+            self.assertIn(name, error)
+            self.assertIn(reason, error)
+        self.assertNotIn("保密", error)
+        self.assertFalse((self.root / "output").exists())
+
+    def test_non_text_pages_do_not_hide_successful_pages_or_expose_answers(self):
+        def read(page):
+            return "问：原题？答：保密" if page.page_number == 3 else ""
+
+        def objects(page):
+            if page.page_number == 2:
+                return {"image": [{}]}
+            return {"rect": [{}]} if page.page_number == 4 else {}
+
+        with patch("pdfplumber.page.Page.extract_text", read), \
+                patch("pdfplumber.page.Page.objects", property(objects)):
+            result = self.upload().get_json()
+        [row] = result["stats"]["files"]
+        self.assertEqual((row["total_pages"], row["notes_generated"], row["issue_count"]), (11, 1, 0))
+        self.assertEqual(result["preview"][0]["source"], "第3页")
+        warnings = " ".join(row["warnings"])
+        self.assertIn("第 2 页，有图片", warnings)
+        self.assertIn("OCR", warnings)
+        self.assertIn("第 4 页，未提取到文字", warnings)
+        self.assertIn("等 8 页，未检测到页面内容", warnings)
+        self.assertNotIn("保密", str(result))
+
     def test_large_edit_field_is_allowed_but_the_total_request_limit_still_applies(self):
         text = "\n".join(f"问：第{i}题？答：原答案" for i in range(600))
         edits = {str(i): {"front": f"第{i}题？", "back": "改后的答案" * 60} for i in range(600)}
