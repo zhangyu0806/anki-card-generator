@@ -84,7 +84,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             [markedOnly, 'markedFilter', count],
             [sameFront, 'reviewFilter', repeated.length],
             [revisions, 'revisionFilter', hasRevisions],
-            [warnings, 'clozeFilter', risky]
+            [warnings, 'clozeFilter', risky && (data.files.apkg || warnings.checked)]
         ];
         for (const [toggle, id, available] of states) {
             if (!available && !keepEmpty) toggle.checked = false;
@@ -261,9 +261,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         for (const card of repeated) card.repeated = true;
         byId('reviewCount').textContent = `只看相同题面（${repeated.length} 条，已保留供核对）`;
         if (data.stats.answers_revised === undefined) revisions.checked = false;
-        if (!data.files.apkg) warnings.checked = false;
         hasRevisions = data.preview.some(card => card.answer_status);
-        risky = data.files.apkg ? data.preview.filter(card => card.cloze_warning).length : 0;
+        risky = data.preview.filter(card => card.cloze_warning).length;
         byId('clozeWarningCount').textContent = '只看可能提示答案的填空（' + risky + ' 条，已保留原编号）';
         if (!edited) {
             search.value = type.value = '';
@@ -294,5 +293,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     }
     search.oninput = refilter;
     for (const control of [...menus, ...toggles]) control.onchange = refilter;
-    return {update, clearSelection, hasMarks: () => data?.preview.some(card => card.marked)};
+    function clearComparison() {
+        comparison.value = '';
+        revisions.checked = false;
+    }
+    return {update, clearSelection, clearComparison};
 }

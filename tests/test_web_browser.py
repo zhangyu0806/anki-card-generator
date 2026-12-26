@@ -1,5 +1,6 @@
 """用本机已有的 Playwright Chromium 做可选的离线界面回归。"""
 
+import csv
 import json
 import os
 import re
@@ -933,6 +934,45 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("子牌组", page.locator("#batchSummary").inner_text())
         self.assertEqual(page.locator("#statCards").inner_text(), "3")
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    def test_format_switch_keeps_filtered_page_and_subset_before_opening_editor(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        rows = [f"问：目标{i}？答：答案{i}" for i in range(1, 8)]
+        page.locator("#sourceText").fill("\n".join(["目标{{c1::甲::甲}}", *rows, "问：其他？答：另答"]))
+        page.locator("#generateBtn").click()
+        page.locator("#questionSearch").fill("目标")
+        page.locator("#questionType").select_option("qa")
+        page.locator("#nextPage").click()
+        page.locator("#outputFormat").select_option("quizlet")
+        page.locator("#generateBtn").click()
+        page.get_by_text("下载 Quizlet CSV", exact=True).wait_for()
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["目标6？", "目标7？"])
+        with page.expect_response("**/upload") as response:
+            page.locator("#saveSelection").click()
+        result = response.value.json()
+        self.assertEqual(result["stats"]["notes_generated"], 7)
+        self.assertEqual(list(result["files"]), ["quizlet"])
+        with page.expect_download() as download:
+            page.locator("#selectionDownloads a").click()
+        with download.value.path().open(encoding="utf-8-sig", newline="") as stream:
+            self.assertEqual(list(csv.reader(stream))[1:], [[f"目标{i}？", f"答案{i}"] for i in range(1, 8)])
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#ankiCount").wait_for()
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["目标6？", "目标7？"])
+        page.locator("#clearFilter").click()
+        page.locator("#clozeWarningOnly").check()
+        page.locator("#outputFormat").select_option("flashcards")
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertTrue(page.locator("#clozeWarningOnly").is_checked())
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["目标［…］"])
+        page.locator("#cardLimit").fill("2")
+        page.locator("#generateBtn").click()
+        page.locator("#statNotes").filter(has_text="2").wait_for()
+        self.assertTrue(page.locator("#clozeFilter").is_hidden())
+        self.assertEqual(page.locator(".preview-card").count(), 2)
 
     def test_format_switch_preserves_corrections_and_excluded_notes(self):
         page = self.page

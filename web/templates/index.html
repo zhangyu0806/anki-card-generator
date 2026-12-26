@@ -1366,11 +1366,12 @@
                     editor.matchBatch(formData, data);
                     return;
                 }
-                const keepMarks = preview.hasMarks() && editor.matchesMaterials(formData.getAll('file'), text, formData.get('pages') || '')
-                    && editor.matchesSelection(formData.get('card_types'), formData.get('card_limit'));
+                if (reuse && !editor.matchesOptions({
+                    previous_pages: formData.get('previous_pages'), update_answers: formData.get('update_answers')
+                }, previous)) preview.clearComparison();
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
-                showResult(data, reuse || keepMarks);
+                showResult(data, reuse);
                 
             } catch (err) {
                 if (controller.signal.aborted) return;

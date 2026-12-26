@@ -107,9 +107,10 @@ function createNoteEditor(showResult) {
     }
 
     function prepare(body) {
-        if (!saved || !matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '')
+        // 是否沿用预览范围只取决于本批笔记，不依赖用户是否打开过编辑器。
+        if (!matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '')
             || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
-        appendEdits(body, saved);
+        if (saved) appendEdits(body, saved);
         return true;
     }
 
