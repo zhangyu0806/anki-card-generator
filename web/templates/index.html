@@ -47,6 +47,9 @@
         }
         
         .upload-area {
+            width: 100%;
+            background: white;
+            font: inherit;
             border: 3px dashed #e0e0e0;
             border-radius: 12px;
             padding: 40px;
@@ -56,7 +59,8 @@
             margin-bottom: 30px;
         }
         
-        .upload-area:hover, .upload-area.dragover {
+        .upload-area span { display: block; }
+        .upload-area:hover, .upload-area.dragover, .upload-area:focus-visible {
             border-color: #667eea;
             background: #f8f9ff;
         }
@@ -74,7 +78,7 @@
         
         .upload-hint {
             font-size: 0.9rem;
-            color: #999;
+            color: #606780;
         }
 
         .paste-area {
@@ -405,6 +409,30 @@
             color: #253047;
         }
 
+        .editor[open] {
+            display: flex;
+            flex-direction: column;
+            max-height: 94vh;
+            max-height: 94dvh;
+            overflow: hidden;
+        }
+        .editor-body {
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            overflow-wrap: anywhere;
+            margin: 8px -4px 0;
+            padding: 0 4px 6px;
+            min-height: 0;
+        }
+        .editor-nav {
+            margin-top: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+        }
+        .editor-nav label { display: flex; align-items: center; gap: 4px; }
+        .editor-actions { flex-shrink: 0; justify-content: flex-end; border-top: 1px solid #e2e8f0; padding-top: 12px; }
         .editor::backdrop { background: rgba(20, 24, 48, 0.55); }
         .editor-row {
             display: flex;
@@ -432,9 +460,20 @@
         #draftTools { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
         #draftTools summary { cursor: pointer; color: #4338ca; }
         #draftStatus { color: #166534; }
-        #noteIndex { width: 5em; font: inherit; padding: 4px; }
-        #editorError { color: #b91c1c; }
+        #noteIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
+        #editorError:not(:empty) { color: #b91c1c; max-height: 15vh; overflow: auto; flex-shrink: 0; }
+        #editorError:empty, #draftStatus:empty { display: none; }
         #openEditor { margin-top: 14px; }
+        @media (max-width: 440px), (max-height: 520px) {
+            .editor { padding: 14px; }
+            .editor h2 { font-size: 1.14rem; }
+            .editor-nav { margin-top: 8px; }
+            .editor-nav .editor-button { padding: 9px 7px; white-space: nowrap; }
+            .editor-nav label { font-size: 0.9rem; }
+            #noteIndex { width: 4.2em; font-size: 1rem; }
+            .editor label.option-label { margin-top: 10px; }
+            .editor-actions { margin-top: 6px; padding-top: 8px; }
+        }
         
         .preview-card-type {
             display: inline-block;
@@ -504,12 +543,12 @@
         </div>
         
         <div class="card">
-            <div class="upload-area" id="uploadArea">
-                <div class="upload-icon">📄</div>
-                <div class="upload-text">点击或拖入一份或多份 PDF</div>
-                <div class="upload-hint">合计最多 50 MB，按所选顺序去重并合并为一个牌组</div>
-                <input type="file" id="fileInput" accept=".pdf" multiple>
-            </div>
+            <button type="button" class="upload-area" id="uploadArea">
+                <span class="upload-icon" aria-hidden="true">📄</span>
+                <span class="upload-text">点击或拖入一份或多份 PDF</span>
+                <span class="upload-hint">合计最多 50 MB，按所选顺序去重并合并为一个牌组</span>
+            </button>
+            <input type="file" id="fileInput" accept=".pdf" multiple>
             
             <div class="file-info" id="fileInfo">
                 <div class="file-row">
@@ -663,35 +702,37 @@
     
     <dialog class="editor" id="editor" aria-labelledby="editorTitle">
         <h2 id="editorTitle">编辑笔记</h2>
-        <div class="editor-row">
+        <div class="editor-nav">
             <button type="button" class="editor-button" id="previousNote">上一条</button>
-            <label>第 <input id="noteIndex" type="number" min="1" aria-label="笔记序号"> / <span id="noteTotal"></span> 条</label>
+            <label><input id="noteIndex" type="number" min="1" aria-label="笔记序号"> / <span id="noteTotal"></span></label>
             <button type="button" class="editor-button" id="nextNote">下一条</button>
         </div>
-        <small id="noteInfo"></small>
-        <label class="option-label" for="noteFront">题面</label>
-        <textarea class="option-input" id="noteFront" rows="4"></textarea>
-        <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
-        <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
-        <textarea class="option-input" id="noteBack" rows="3"></textarea>
-        <div class="editor-row">
-            <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
-            <button type="button" class="editor-button" id="resetNote">还原本条</button>
-        </div>
-        <small id="editorCount" aria-live="polite"></small>
-        <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
-        <details id="draftTools">
-            <summary>保存或恢复本地草稿</summary>
-            <small>草稿包含改动或排除的原题、答案和修改内容，请妥善保管。恢复前请用相同材料、题型和上限生成笔记。</small>
+        <div class="editor-body" id="editorBody">
+            <small id="noteInfo" aria-live="polite"></small>
+            <label class="option-label" for="noteFront">题面</label>
+            <textarea class="option-input" id="noteFront" rows="4"></textarea>
+            <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
+            <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
+            <textarea class="option-input" id="noteBack" rows="3"></textarea>
             <div class="editor-row">
-                <button type="button" class="editor-button" id="exportDraft">下载草稿</button>
-                <button type="button" class="editor-button" id="importDraft">读取草稿</button>
-                <input type="file" id="draftFile" accept=".json" hidden>
+                <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
+                <button type="button" class="editor-button" id="resetNote">还原本条</button>
             </div>
-        </details>
+            <small id="editorCount" aria-live="polite"></small>
+            <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
+            <details id="draftTools">
+                <summary>保存或恢复本地草稿</summary>
+                <small>草稿包含改动或排除的原题、答案和修改内容，请妥善保管。恢复前请用相同材料、题型和上限生成笔记。</small>
+                <div class="editor-row">
+                    <button type="button" class="editor-button" id="exportDraft">下载草稿</button>
+                    <button type="button" class="editor-button" id="importDraft">读取草稿</button>
+                    <input type="file" id="draftFile" accept=".json" hidden>
+                </div>
+            </details>
+        </div>
         <small id="draftStatus" role="status"></small>
         <small id="editorError" role="alert"></small>
-        <div class="editor-row">
+        <div class="editor-row editor-actions">
             <button type="button" class="editor-button" id="cancelEdit">取消</button>
             <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
         </div>

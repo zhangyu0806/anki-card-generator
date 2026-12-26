@@ -177,3 +177,31 @@ class BrowserTests(unittest.TestCase):
         page.locator("#editor").wait_for(state="hidden")
         self.assertEqual(page.locator("#statNotes").inner_text(), "2")
         self.assertNotIn("本地修订", page.locator("#preview").inner_text())
+
+    def test_short_screen_keeps_navigation_and_save_visible_while_scrolling(self):
+        page = self.page
+        page.keyboard.press("Tab")
+        with page.expect_file_chooser() as chooser:
+            page.keyboard.press("Enter")
+        chooser.value.set_files([])
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("{{c1::第一道}}题\n{{c1::第二道}}题")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#editor").wait_for()
+        page.locator("#draftTools summary").click()
+        for width, height in [(320, 480), (375, 812), (700, 320), (1280, 720)]:
+            with self.subTest(width=width, height=height):
+                page.set_viewport_size({"width": width, "height": height})
+                page.locator("#editorBody").evaluate("el => el.scrollTop = el.scrollHeight")
+                self.assertTrue(page.locator("#editor").evaluate(
+                    "el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth"))
+                prev = page.locator("#previousNote").bounding_box()
+                nxt = page.locator("#nextNote").bounding_box()
+                save = page.locator("#saveNotes").bounding_box()
+                self.assertEqual(prev["y"], nxt["y"])
+                self.assertGreater(prev["y"], 0)
+                self.assertLess(save["y"] + save["height"], height)
+        page.locator("#nextNote").press("Enter")
+        self.assertEqual(page.locator("#noteIndex").input_value(), "2")
+        self.assertEqual(page.locator("#editorBody").evaluate("el => el.scrollTop"), 0)

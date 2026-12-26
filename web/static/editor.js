@@ -73,6 +73,7 @@ function createNoteEditor(showResult) {
 
     function display(position) {
         index = position;
+        byId('editorBody').scrollTop = 0;
         const note = draft[index];
         indexField.max = draft.length;
         indexField.value = index + 1;
