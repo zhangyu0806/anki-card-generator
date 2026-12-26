@@ -19,7 +19,10 @@ def editable_note(card):
     back = card.back
     if card.card_type == "cloze" and back == reveal_cloze(card.front):
         back = ""
-    return {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
+    note = {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
+    if card.card_type == "cloze":
+        note["cloze_count"] = len(cloze_numbers(card.front))
+    return note
 
 
 def _revise(card, edit, index=None):

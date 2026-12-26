@@ -13,12 +13,12 @@ function createNoteEditor(showResult) {
     const review = byId('review');
     const tryNote = byId('tryNote');
     let reviewPosition = 0;
-    let source, modified, notes, saved, draft, index;
+    let source, modified, notes, saved, draft, index, group;
     let edited = false;
 
     function reset() {
         source = modified = null;
-        notes = saved = draft = null;
+        notes = saved = draft = group = null;
         edited = false;
         front.value = back.value = '';
         index = 0;
@@ -113,11 +113,21 @@ function createNoteEditor(showResult) {
     }
 
     function refreshCount() {
-        const count = draft.filter(note => note.include).length;
-        byId('editorCount').textContent = `本次导出 ${count} 条笔记，排除 ${draft.length - count} 条。`;
+        const basicCount = source.get('bidirectional') === 'true' ? 2 : 1;
+        let count = 0, cards = 0;
+        for (const note of draft) {
+            if (!note.include) continue;
+            count++;
+            cards += note.cloze_count ?? basicCount;
+        }
         front.disabled = back.disabled = !include.checked;
         tryNote.disabled = !include.checked;
         tryNote.hidden = !['apkg', 'all'].includes(source.get('format'));
+        const estimate = tryNote.hidden ? '' : `，预计 ${cards} 张 Anki 卡`;
+        byId('editorCount').textContent = count
+            ? `导出 ${count} 条笔记${estimate}，排除 ${draft.length - count} 条。`
+            : '请至少保留一条笔记。';
+        byId('includeAll').hidden = count === draft.length;
         save.disabled = !count;
     }
 
@@ -132,7 +142,8 @@ function createNoteEditor(showResult) {
         byId('previousNote').disabled = index === 0;
         byId('nextNote').disabled = index === draft.length - 1;
         const type = {qa: '问答', concept: '概念', cloze: '填空'}[note.type];
-        byId('noteInfo').textContent = type + ' · ' + note.source;
+        const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
+        byId('noteInfo').textContent = type + ' · ' + note.source + match;
         byId('clozeHint').hidden = note.type !== 'cloze';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : '答案';
         front.value = note.front;
@@ -141,7 +152,7 @@ function createNoteEditor(showResult) {
         refreshCount();
     }
 
-    async function openAt(position) {
+    async function openAt(position, matches = null) {
         if (open.disabled) return;
         const current = source;
         open.disabled = true;
@@ -154,6 +165,9 @@ function createNoteEditor(showResult) {
                 saved = notes;
             }
             draft = saved.map(note => ({...note}));
+            group = matches;
+            byId('bulkTools').hidden = !group;
+            if (group) byId('bulkInfo').textContent = `匹配 ${group.size} 条笔记（所有预览页）`;
             status.textContent = '';
             byId('draftTools').open = false;
             byId('matchDraft').checked = false;
@@ -167,6 +181,16 @@ function createNoteEditor(showResult) {
         }
     }
     open.onclick = () => openAt(index);
+
+    function setIncluded(keepMatches) {
+        draft.forEach((note, i) => {
+            note.include = keepMatches === null || (saved[i].include && group.has(i) === keepMatches);
+        });
+        display(index);
+    }
+    byId('excludeMatches').onclick = () => setIncluded(false);
+    byId('keepMatches').onclick = () => setIncluded(true);
+    byId('includeAll').onclick = () => setIncluded(null);
 
     async function showReview(position, reveal = false) {
         const active = review.open ? review : dialog;

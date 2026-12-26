@@ -4,6 +4,7 @@ function createQuestionPreview(openAt) {
     const search = byId('questionSearch');
     const type = byId('questionType');
     const sameFront = byId('sameFrontOnly');
+    const batchEdit = byId('batchEdit');
     const list = byId('previewCards');
     const previous = byId('prevPage');
     const next = byId('nextPage');
@@ -56,6 +57,9 @@ function createQuestionPreview(openAt) {
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
+        byId('filterActions').hidden = !term && !type.value && !sameFront.checked;
+        batchEdit.hidden = !matches.length || matches.length === data.preview.length;
+        batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
         render();
     }
 
@@ -86,6 +90,14 @@ function createQuestionPreview(openAt) {
     }
     previous.onclick = () => go(-1);
     next.onclick = () => go(1);
+    batchEdit.onclick = () => openAt(matches[0].index, new Set(matches.map(card => card.index)));
+    byId('clearFilter').onclick = () => {
+        search.value = type.value = '';
+        sameFront.checked = false;
+        page = 0;
+        filter();
+        search.focus();
+    };
     search.oninput = type.onchange = sameFront.onchange = () => {
         page = 0;
         filter();

@@ -416,6 +416,9 @@
         .preview-footer small { color: #596579; }
         .preview-footer button { flex-shrink: 0; }
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+        #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+        #bulkTools { padding: 10px; border-radius: 8px; background: #f1f5ff; }
+        #editorCount { font-weight: 600; }
         
         .editor {
             margin: auto;
@@ -717,6 +720,10 @@
                     <label id="reviewFilter" hidden>
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
                     </label>
+                    <div id="filterActions" hidden>
+                        <button type="button" class="editor-button" id="batchEdit"></button>
+                        <button type="button" class="editor-button" id="clearFilter">清除筛选</button>
+                    </div>
                     <div class="preview-cards" id="previewCards"></div>
                     <div id="previewPages" hidden>
                         <button type="button" class="editor-button" id="prevPage">上一页</button>
@@ -758,6 +765,15 @@
             <button type="button" class="editor-button" id="nextNote">下一条</button>
         </div>
         <div class="editor-body" id="editorBody">
+            <div id="bulkTools" hidden>
+                <strong id="bulkInfo"></strong>
+                <small>按打开编辑器时的筛选结果重设勾选，保留之前已应用的排除项。</small>
+                <div class="editor-row">
+                    <button type="button" class="editor-button" id="excludeMatches">排除匹配项</button>
+                    <button type="button" class="editor-button" id="keepMatches">仅保留匹配项</button>
+                </div>
+            </div>
+            <small id="editorCount" aria-live="polite"></small>
             <small id="noteInfo" aria-live="polite"></small>
             <label class="option-label" for="noteFront">题面</label>
             <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
@@ -767,8 +783,8 @@
             <div class="editor-row">
                 <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
                 <button type="button" class="editor-button" id="resetNote">还原本条</button>
+                <button type="button" class="editor-button" id="includeAll" hidden>恢复全部排除项</button>
             </div>
-            <small id="editorCount" aria-live="polite"></small>
             <small>切换导出格式会保留编辑。排除笔记不会删除已导入 Anki 的内容。</small>
             <details id="draftTools">
                 <summary>保存或恢复本地草稿</summary>
