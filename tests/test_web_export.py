@@ -835,6 +835,25 @@ class WebExportTests(unittest.TestCase):
             for hidden in ("北京", "东京", "春", "秋", "终点", "不导出"):
                 self.assertNotIn(hidden, str(result))
 
+    def test_repeated_headers_do_not_take_slots_or_change_multiline_cells(self):
+        for sep, ext in [(",", "csv"), ("\t", "tsv")]:
+            text = ('Front|Back\n太阳|"Sun\nFront|Back\n结束"\n"Front"|"Back"\n月亮|Moon\n'
+                    'Front|Back\n季节|{{c1::春}}和{{c3::秋}}\n错行\n末条|超限').replace("|", sep)
+            for source in ({"text": text}, {"file": (io.BytesIO(text.encode()), "词汇." + ext)}):
+                result = self.client.post("/upload", data={**source, "card_limit": "3", "format": "all",
+                                                            "bidirectional": "true"}).get_json()
+                [row] = result["stats"]["files"]
+                self.assertEqual((row["notes_generated"], row["limited_notes"], row["duplicate_notes"]), (3, 1, 0))
+                self.assertEqual(result["stats"]["cards_generated"], 6)
+                self.assertIn("第 9 行", row["issues"][0])
+                records = json.loads(self.download(result, "flashcards"))
+                self.assertEqual([r["back"] for r in records], [f"Sun\nFront{sep}Back\n结束", "Moon", "季节\n春和秋"])
+        for prefix, expected in [("问：题？答：甲\n题目\t答案\n", ["题？", "太阳", "月亮"]),
+                                 ("", ["太阳", "题目", "月亮"])]:
+            text = prefix + "太阳\tSun\n题目\t答案\n月亮\tMoon"
+            result = self.client.post("/editor", data={"text": text}).get_json()
+            self.assertEqual([n["front"] for n in result["notes"]], expected)
+
     def test_explicit_table_imports_stay_two_column_even_with_question_labels(self):
         text = "Q: Word?\tone\nQ: Second?\nA: yes\nlast\ttwo"
         for data in [{"file": (io.BytesIO(text.encode()), "题库.tsv")}, {"text": "题面\t答案\n" + text}]:

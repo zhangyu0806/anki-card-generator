@@ -228,6 +228,8 @@ def parse_pasted_table(text, *, delimiter=None):
         delimiter = "\t" if quoted or question_first or "\t" in first else ","
     columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
     header = columns in HEADERS
+    # 只跳过与实际表头一致的整行。无表头词表中的 Front / Back 仍可以是普通数据。
+    table_header = tuple(s.strip().strip('"') for s in physical[offset - 1].split("\t")) if offset else None
     if detect and not (header or quoted or question_first or "\t" in first.strip()):
         return None
     first_pair = not offset
@@ -259,7 +261,10 @@ def parse_pasted_table(text, *, delimiter=None):
             if not row or (len(row) == 1 and not row[0].strip()):
                 continue
             if header:
+                table_header = tuple(s.strip() for s in row)
                 header = False
+                continue
+            if table_header and line == offset + reader.line_num and tuple(s.strip() for s in row) == table_header:
                 continue
             if question_first:
                 raw = physical[line - 1].strip()
@@ -271,6 +276,7 @@ def parse_pasted_table(text, *, delimiter=None):
                         return None
                     first_pair = False
                     if tuple(s.strip().lower() for s in row) in HEADERS:
+                        table_header = tuple(s.strip() for s in row)
                         continue
             try:
                 if len(row) != 2:
