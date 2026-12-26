@@ -7,6 +7,8 @@ function createNoteEditor(showResult) {
     const showClozeTools = attachClozeTools(front, byId('noteCloze'));
     const back = byId('noteBack');
     const include = byId('includeNote');
+    const undoSelection = byId('undoSelection');
+    let previousSelection = new Map();
     const indexField = byId('noteIndex');
     const matchesOnly = byId('matchesOnly');
     const scope = byId('materialScope');
@@ -152,6 +154,8 @@ function createNoteEditor(showResult) {
             ? `导出 ${count} 条笔记${estimate}，排除 ${draft.length - count} 条。`
             : '请至少保留一条笔记。';
         byId('includeAll').hidden = count === draft.length;
+        undoSelection.hidden = !previousSelection.size;
+        undoSelection.textContent = '撤销批量勾选（' + previousSelection.size + ' 条）';
         save.disabled = !count;
     }
 
@@ -233,6 +237,7 @@ function createNoteEditor(showResult) {
     }
 
     function showDraft(position, matches, message = '') {
+        previousSelection.clear();
         setGroup(matches);
         prepareScopes(matches);
         byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
@@ -271,13 +276,24 @@ function createNoteEditor(showResult) {
     open.onclick = () => openAt(index);
 
     function setIncluded(action) {
+        const changed = new Map();
         draft.forEach((note, i) => {
+            const before = note.include;
             if (action === 'all') note.include = true;
             else if (action === 'only') note.include = group.has(i);
             else if (group.has(i)) note.include = action === 'include';
+            if (before !== note.include) changed.set(i, before);
         });
+        if (changed.size) previousSelection = changed;
         display(index);
     }
+    // 只回退本次批量操作改动的勾选，保留题面、答案和后续逐条决定。
+    undoSelection.onclick = () => {
+        for (const [i, before] of previousSelection) draft[i].include = before;
+        previousSelection.clear();
+        display(index);
+        (group ? matchesOnly : include).focus({preventScroll: true});
+    };
     byId('excludeMatches').onclick = () => setIncluded('exclude');
     byId('includeMatches').onclick = () => setIncluded('include');
     byId('keepMatches').onclick = () => setIncluded('only');
@@ -313,10 +329,12 @@ function createNoteEditor(showResult) {
     back.oninput = () => { clearError(); draft[index].back = back.value; };
     include.onchange = () => {
         clearError();
+        previousSelection.delete(index);
         draft[index].include = include.checked;
         refreshCount();
     };
     byId('resetNote').onclick = () => {
+        previousSelection.delete(index);
         draft[index] = {...originals()[index]};
         display(index);
     };
@@ -433,6 +451,7 @@ function createNoteEditor(showResult) {
         try {
             if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
             const merged = mergeDraft(JSON.parse(await file.text()), originals(), draft, byId('matchDraft').checked);
+            previousSelection.clear();
             draft = merged.next;
             display(merged.first);
             status.textContent = merged.message;
@@ -451,6 +470,7 @@ function createNoteEditor(showResult) {
     byId('cancelEdit').onclick = cancelEdit;
     dialog.onclose = () => {
         if (dialog.open) return;
+        previousSelection.clear();
         scope.replaceChildren();
         scope.onchange = null;
         byId('oldAnswerBlock').hidden = true;
