@@ -570,26 +570,26 @@
     <div class="container">
         <div class="header">
             <h1>📚 Anki学习卡片生成器</h1>
-            <p>上传 PDF 或粘贴文本，生成 Anki 学习卡片</p>
+            <p>上传教材、题库或粘贴文本，生成 Anki 学习卡片</p>
         </div>
         
         <div class="card">
             <button type="button" class="upload-area" id="uploadArea">
                 <span class="upload-icon" aria-hidden="true">📄</span>
-                <span class="upload-text">点击或拖入一份或多份 PDF</span>
-                <span class="upload-hint">合计最多 50 MB，按所选顺序去重并合并为一个牌组</span>
+                <span class="upload-text">点击或拖入 PDF、TXT、CSV、TSV</span>
+                <span class="upload-hint">可多选，合计小于 50 MB。文本和两列表格请用 UTF-8，合计最多 10 万字符</span>
             </button>
-            <input type="file" id="fileInput" accept=".pdf" multiple>
+            <input type="file" id="fileInput" accept=".pdf,.txt,.csv,.tsv" multiple>
             
             <div class="file-info" id="fileInfo">
                 <div class="file-row">
                     <strong id="fileSummary"></strong>
                     <button type="button" class="file-remove" id="fileRemove">全部移除</button>
                 </div>
-                <p id="fileOrderHint" hidden>可调整 PDF 顺序。去重和数量上限都按此顺序处理，粘贴文本排在最后。</p>
+                <p id="fileOrderHint" hidden>可调整文件顺序。去重和数量上限都按此顺序处理，粘贴文本排在最后。</p>
                 <div id="fileList"></div>
-                <button type="button" class="editor-button" id="addFilesButton">继续添加 PDF</button>
-                <input type="file" id="addFiles" accept=".pdf" multiple hidden>
+                <button type="button" class="editor-button" id="addFilesButton">继续添加文件</button>
+                <input type="file" id="addFiles" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
             </div>
 
             <details class="paste-area" id="pasteArea">
@@ -597,7 +597,7 @@
                 <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
                     aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
                 <div class="file-row">
-                    <small id="pasteHint">最多 10 万字符。可直接粘贴两列表格（左题右答）或带表头的 Quizlet CSV，与 PDF 一起去重。</small>
+                    <small id="pasteHint">可粘贴两列表格（左题右答）或带表头的 Quizlet CSV。与文本文件合计最多 10 万字符。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
             </details>
@@ -671,7 +671,7 @@
                 <div class="progress-bar">
                     <div class="progress-fill" id="progressFill"></div>
                 </div>
-                <div class="progress-text" id="progressText">正在解析PDF...</div>
+                <div class="progress-text" id="progressText">正在读取材料...</div>
             </div>
             
             <div class="error" id="error" role="alert"></div>
@@ -926,8 +926,8 @@
         
         // 选择文件
         function selectFiles(files) {
-            if (files.some(file => !file.name.toLowerCase().endsWith('.pdf'))) {
-                return showError('只支持 PDF，请检查所选文件。');
+            if (files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
+                return showError('请选择 PDF、TXT、CSV 或 TSV 文件。');
             }
             const bytes = files.reduce((sum, file) => sum + file.size, 0);
             if (bytes >= 50 * 1024 * 1024) return showError('这批文件太大，请分批上传，每批小于 50 MB。');
@@ -1062,7 +1062,7 @@
             const previous = previousFiles();
             if (previous.some(file => !file.name.toLowerCase().endsWith('.pdf'))) return showError('旧版对照只支持 PDF。');
             if ([...selectedFiles, ...previous].reduce((size, file) => size + file.size, 0) >= 50 * 1024 * 1024) {
-                return showError('新旧 PDF 合计需小于 50 MB，请减少文件数量。');
+                return showError('所有文件合计需小于 50 MB，请减少文件数量。');
             }
             if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
@@ -1115,7 +1115,7 @@
                 progressFill.style.width = '100%';
                 progressText.textContent = '处理完成！';
                 if (!response.ok || !data?.success) {
-                    throw new Error(data?.error || '生成失败，请检查 PDF 后重试。');
+                    throw new Error(data?.error || '生成失败，请检查材料后重试。');
                 }
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;

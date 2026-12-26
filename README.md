@@ -25,7 +25,7 @@ Anki Card Generator 是一个自动化学习卡片生成工具，可以将PDF教
 
 访问在线演示站：[https://zhangyu0806.github.io/anki-card-generator/](https://zhangyu0806.github.io/anki-card-generator/)
 
-1. 上传PDF文件
+1. 上传 PDF、TXT、CSV、TSV 文件或粘贴文本
 2. 选择知识模式
 3. 点击生成
 4. 下载.apkg文件并导入Anki
@@ -50,8 +50,8 @@ python anki_gen.py textbook.pdf --types qa,cloze
 # 问答和概念卡双向复习，填空卡按不同的填空编号生成
 python anki_gen.py textbook.pdf --bidirectional
 
-# 多份 PDF 去重合并，整批最多 100 条笔记
-python anki_gen.py chapter1.pdf chapter2.pdf --limit 100 --deck-name 期末复习
+# 多份材料去重合并，整批最多 100 条笔记
+python anki_gen.py chapter1.pdf notes.txt questions.csv --limit 100 --deck-name 期末复习
 ```
 
 ### Web服务
@@ -63,7 +63,7 @@ python app.py
 ```
 
 选择「Anki 格式」或「全部格式」，勾选问答卡或概念卡后即可开启「双向复习」。
-可以一次选择多份 PDF，按文件顺序合并并去重。也可展开「粘贴文本制卡」，直接输入问答、定义或编号填空。
+可以混选 PDF、UTF-8 文本和两列 CSV、TSV 题库，按文件顺序合并并去重。也可展开「粘贴文本制卡」，直接输入问答、定义或编号填空。
 笔记数量留空表示不限制。结果页分别列出笔记条数和 Anki 卡片数。
 点击「查看答案与编辑笔记」可逐条修订或排除笔记，再应用修改并下载。详见[编辑与重复导入说明](USAGE.md#检查和编辑下载内容)。
 

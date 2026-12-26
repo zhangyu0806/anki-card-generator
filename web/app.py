@@ -21,10 +21,9 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.batch import PDFReadError, generate_batch, reuse_previous_ids
+from core.batch import INPUT_SUFFIXES, BatchReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
-from core.pasted_table import TableReadError
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -33,18 +32,13 @@ app.config['MAX_FORM_MEMORY_SIZE'] = app.config['MAX_CONTENT_LENGTH']
 app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, 'uploads')
 app.config['OUTPUT_FOLDER'] = os.path.join(app.root_path, 'output')
 
-ALLOWED_EXTENSIONS = {'pdf'}
+TEXT_LIMIT = 100000
 
 
-def allowed_file(filename):
-    """检查文件类型"""
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
-
-
-def save_pdfs(files, folder, prefix=''):
+def save_materials(files, folder, prefix=''):
     documents = []
     for index, file in enumerate(files):
-        path = os.path.join(folder, f'{prefix}{index}.pdf')
+        path = os.path.join(folder, f'{prefix}{index}{os.path.splitext(file.filename)[1].lower()}')
         file.save(path)
         name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
         documents.append((path, name))
@@ -91,24 +85,26 @@ def review():
 
 @app.errorhandler(RequestEntityTooLarge)
 def upload_too_large(_error):
-    return jsonify(error='请减少文件数量，或将 PDF、粘贴文本和编辑内容合计控制在 50 MB 以内。'), 413
+    return jsonify(error='请减少文件数量，或将文件、粘贴文本和编辑内容合计控制在 50 MB 以内。'), 413
 
 
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
 def upload(editing):
-    """处理 PDF 和粘贴文本，返回笔记预览和实际导出数量。"""
+    """处理上传材料和粘贴文本，返回笔记预览和实际导出数量。"""
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
     text = request.form.get('text', '').rstrip(' \r\n')
     if not text.strip():
         text = ''
     if not uploads and not text:
-        return jsonify(error='请选择 PDF 文件或粘贴文本。'), 400
-    if len(text) > 100000:
+        return jsonify(error='请选择文件或粘贴文本。'), 400
+    if len(text) > TEXT_LIMIT:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
-    if any(not allowed_file(file.filename) for file in uploads + references):
-        return jsonify(error='只支持 PDF 格式。'), 400
+    if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in uploads):
+        return jsonify(error='请选择 PDF、TXT、CSV 或 TSV 文件。'), 400
+    if any(os.path.splitext(file.filename)[1].lower() != '.pdf' for file in references):
+        return jsonify(error='旧版对照只支持 PDF。'), 400
 
     deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
     card_types = request.form.get('card_types', 'qa,cloze,concept').split(',')
@@ -134,12 +130,13 @@ def upload(editing):
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
-            documents = save_pdfs(uploads, folder)
-            cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text)
+            documents = save_materials(uploads, folder)
+            cards, stats = generate_batch(documents, card_types, limit=card_limit, text=text,
+                                          max_text_chars=TEXT_LIMIT)
             if cards and references and not editing:
-                previous = save_pdfs(references, folder, 'previous-')
+                previous = save_materials(references, folder, 'previous-')
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional)
-    except (PDFReadError, TableReadError) as error:
+    except BatchReadError as error:
         return jsonify(error=str(error)), 422
 
     if not cards:

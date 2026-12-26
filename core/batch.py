@@ -1,36 +1,75 @@
-"""按输入顺序合并多份 PDF，共用去重规则与笔记上限。"""
+"""按输入顺序合并 PDF、文本和两列表格，共用去重规则与笔记上限。"""
+
+from pathlib import Path
 
 from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCardGenerator
-from .pasted_table import parse_pasted_table
+from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser
 
 
-class PDFReadError(ValueError):
+INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
+DELIMITERS = {".csv": ",", ".tsv": "\t"}
+
+
+class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
 
 
-def generate_batch(documents, card_types, limit=0, *, text=""):
-    """PDF 使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
+class PDFReadError(BatchReadError):
+    """当前或旧版 PDF 解析失败。"""
+
+
+def _read_text(path, name, max_chars):
+    try:
+        with Path(path).open(encoding="utf-8-sig") as stream:
+            content = stream.read(max_chars + 1 if max_chars is not None else -1)
+    except (UnicodeDecodeError, OSError) as exc:
+        raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
+    if "\x00" in content:
+        raise BatchReadError(f"「{name}」不是有效的 UTF-8 文本，请检查文件格式。")
+    if max_chars is not None and len(content) > max_chars:
+        raise BatchReadError(f"「{name}」超出文本容量。文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
+    return content
+
+
+def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=None):
+    """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
-    table = parse_pasted_table(text) if text else None
     if text:
-        sources.append((None, "粘贴表格" if table else "粘贴文本"))
+        sources.append((None, "粘贴文本"))
+    remaining = max_text_chars - len(text) if max_text_chars is not None else None
     generator = AnkiCardGenerator()
     cards, seen = [], set()
-    stats = {"total_pages": 0, "text_lines": len(text.splitlines()),
-             "sections": 0, "key_points": 0, "files": []}
+    stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
-        if path is None and table:
+        suffix = Path(name).suffix.lower() if path is not None else ".txt"
+        is_pdf = suffix == ".pdf"
+        table, lines = None, 0
+        if not is_pdf:
+            if suffix not in INPUT_SUFFIXES:
+                raise BatchReadError(f"「{name}」格式不支持，请选择 PDF、TXT、CSV 或 TSV。")
+            content = text if path is None else _read_text(path, name, remaining)
+            if remaining is not None and path is not None:
+                remaining -= len(content)
+            lines = len(content.splitlines())
+            stats["text_lines"] += lines
+            try:
+                table = parse_pasted_table(content, delimiter=DELIMITERS.get(suffix))
+            except TableReadError as exc:
+                raise BatchReadError(f"「{name}」{exc}") from exc
+            if path is None and table:
+                name = "粘贴表格"
+        if table:
             notes, source_issues = table
             summary = {"total_pages": 0, "sections": 0, "key_points": len({c.note_key for c in notes})}
             generated = ((card, 1) for card in notes if card.card_type in card_types)
         else:
             parser = PDFParser(path)
-            if path is None:
-                summary = parser.parse_pages([text])
+            if not is_pdf:
+                summary = parser.parse_pages([content])
                 summary["total_pages"] = 0
             else:
                 try:
@@ -45,11 +84,11 @@ def generate_batch(documents, card_types, limit=0, *, text=""):
         # 只报告位置和修复方法，避免把未遮盖的原文放进摘要。
         issues = []
         for issue in source_issues[:5]:
-            page = f"第 {issue['page']} 页" if path is not None else ""
+            page = f"第 {issue['page']} 页" if is_pdf else ""
             issues.append(f"{page}第 {issue['line']} 行，{issue['message']}")
         row = {
             "name": name, "total_pages": summary["total_pages"], "key_points": summary["key_points"],
-            "text_lines": stats["text_lines"] if path is None else 0,
+            "text_lines": lines,
             "issue_count": len(source_issues), "issues": issues,
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
@@ -63,9 +102,9 @@ def generate_batch(documents, card_types, limit=0, *, text=""):
                 row["limited_notes"] += 1
                 continue
             card.source_index = index
-            if path is None:
+            if not is_pdf:
                 card.source = ""
-            if len(sources) > 1 or path is None:
+            if len(sources) > 1 or not is_pdf:
                 card.source_file = name
             cards.append(card)
             row["notes_generated"] += 1

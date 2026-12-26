@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 """
 Anki学习卡片生成器 - 主入口
-把PDF教材自动变成Anki卡片
+把 PDF、文本和表格变成 Anki 卡片
 
 Usage:
-    python anki_gen.py <pdf文件路径> [更多PDF文件路径 ...] [选项]
+    python anki_gen.py <文件路径> [更多文件路径 ...] [选项]
     
 Options:
     --output-dir DIR     输出目录 (默认: output)
@@ -27,18 +27,18 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
-from core.batch import PDFReadError, generate_batch, reuse_previous_ids
+from core.batch import BatchReadError, generate_batch, reuse_previous_ids
 
 
 def parse_args():
     """解析命令行参数"""
     parser = argparse.ArgumentParser(
-        description="Anki学习卡片生成器 - 把PDF教材自动变成Anki卡片"
+        description="Anki学习卡片生成器 - 把 PDF、文本和表格变成 Anki 卡片"
     )
     
     parser.add_argument(
-        "pdf_files", nargs="+", type=Path, metavar="PDF",
-        help="一个或多个 PDF 文件，按输入顺序合并为同一牌组"
+        "files", nargs="+", type=Path, metavar="FILE",
+        help="按顺序合并 PDF、UTF-8 TXT 或两列 CSV、TSV 文件"
     )
     
     parser.add_argument(
@@ -88,6 +88,8 @@ def parse_args():
         parser.error("--limit 不能为负数")
     if args.previous_pdf and args.format not in ("apkg", "all"):
         parser.error("--previous-pdf 仅适用于 apkg 或 all 格式")
+    if any(path.suffix.lower() != ".pdf" for path in args.previous_pdf):
+        parser.error("--previous-pdf 仅接受 PDF 文件")
     return args
 
 
@@ -95,7 +97,7 @@ def main():
     """主函数"""
     args = parse_args()
     
-    paths = args.pdf_files
+    paths = args.files
     for path in paths + args.previous_pdf:
         if not path.is_file():
             print(f"❌ 找不到输入文件 {path}")
@@ -111,14 +113,14 @@ def main():
     print("="*60)
     print("📚 Anki学习卡片生成器")
     print("="*60)
-    print(f"共 {len(paths)} 份 PDF")
+    print(f"共 {len(paths)} 份材料")
     print(f"牌组名称: {deck_name}")
     print(f"输出目录: {args.output_dir}")
     print(f"卡片类型: {args.types}")
     print(f"输出格式: {args.format}")
     print("="*60)
     
-    print("\n📖 [1/2] 解析 PDF 并生成笔记...")
+    print("\n📖 [1/2] 解析材料并生成笔记...")
     try:
         cards, stats = generate_batch([(str(path), path.name) for path in paths],
                                       card_types, limit=args.limit)
@@ -126,7 +128,7 @@ def main():
             previous = [(str(path), path.name) for path in args.previous_pdf]
             matched = reuse_previous_ids(cards, previous, card_types, args.bidirectional)
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
-    except PDFReadError as error:
+    except BatchReadError as error:
         print(f"❌ {error}")
         return 1
     for item in stats["files"]:
@@ -136,10 +138,10 @@ def main():
             print(f"   跳过 {item['issue_count']} 处未能制卡的内容（最多显示 5 处）")
             for issue in item["issues"]:
                 print(f"   · {issue}")
-    print(f"   共 {stats['total_pages']} 页，{stats['sections']} 个章节，"
+    print(f"   共 {stats['total_pages']} 页，{stats['text_lines']} 行文本，{stats['sections']} 个章节，"
           f"{stats['key_points']} 个知识点")
     if not cards:
-        print("❌ 没有生成笔记，请调整卡片类型或使用可复制文字的 PDF。")
+        print("❌ 没有生成笔记，请检查题型和文本格式，或使用可复制文字的 PDF。")
         return 1
 
     print(f"   ✅ 生成笔记 {len(cards)} 条")

@@ -120,13 +120,49 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(note["back"], "其次丙")
 
     def test_bad_file_in_batch_is_reported_without_exporting_a_partial_deck(self):
-        for name, status in (("损坏.pdf", 422), ("错误.txt", 400)):
+        for name, status in (("损坏.pdf", 422), ("错误.doc", 400)):
             files = [(io.BytesIO(DEMO.read_bytes()), "正常.pdf"), (io.BytesIO(b"broken"), name)]
             response = self.upload(file=files)
             self.assertEqual(response.status_code, status)
             if status == 422:
                 self.assertIn(name, response.get_json()["error"])
         self.assertFalse((self.root / "output").exists())
+
+    def test_invalid_text_materials_do_not_export_the_good_rows_of_a_batch(self):
+        for name, data, message in [
+                ("编码.TXT", b"\xff", "UTF-8"), ("二进制.tsv", b"q\0\ta\0", "UTF-8"),
+                ("引号.csv", b'a,"b\n', "第 1 行"), ("过长.txt", b"x" * 99999, "10 万")]:
+            files = [(io.BytesIO(b"q\ta"), "正常.tsv"), (io.BytesIO(data), name)]
+            response = self.upload(file=files)
+            self.assertEqual(response.status_code, 422)
+            self.assertIn(name, response.get_json()["error"])
+            self.assertIn(message, response.get_json()["error"])
+            self.assertFalse(any(self.uploads.glob("*")))
+        self.assertFalse((self.root / "output").exists())
+
+    def test_mixed_text_uploads_keep_line_numbers_sources_and_edits(self):
+        def batch(**fields):
+            files = [(io.BytesIO(body.encode("utf-8-sig")), name) for name, body in [
+                ("题库.TXT", "问：首题？答：甲"), ("词汇.csv", 'Front,Back\n首题？,甲\n"二,题","乙\n丙"'),
+                ("多空.tsv", "{{c2::隐藏}}和{{c5::答案}}\t补充\n漏答\t")]]
+            return self.upload(file=files, format="all", text="问：末题？答：丁", **fields).get_json()
+
+        result = batch()
+        rows = result["stats"]["files"]
+        self.assertEqual([row["text_lines"] for row in rows], [1, 4, 2, 1])
+        self.assertEqual(result["stats"]["text_lines"], 8)
+        self.assertEqual(rows[1]["duplicate_notes"], 1)
+        self.assertTrue(rows[2]["issues"][0].startswith("第 2 行"))
+        self.assertNotIn("隐藏", str(result))
+        self.assertEqual(result["stats"]["cards_generated"], 5)
+        notes = batch(endpoint="/editor")["notes"]
+        self.assertEqual(notes[1]["back"], "乙\n丙")
+        edits = {"0": None, "1": {"front": "二题", "back": "修订"}}
+        updated = batch(edits=json.dumps(edits))
+        records = json.loads(self.download(updated, "flashcards"))
+        self.assertEqual([row["source"] for row in records], ["词汇.csv", "多空.tsv", "粘贴文本"])
+        self.assertEqual(records[0]["back"], "修订")
+        self.assertFalse(any(self.uploads.glob("*")))
 
     def test_previous_pdf_must_be_readable_and_never_serves_as_current_input(self):
         for data, code in [

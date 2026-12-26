@@ -1,4 +1,4 @@
-"""命令行单份 PDF 与多份合并导出的回归测试。"""
+"""命令行单份 PDF 与多种材料合并导出的回归测试。"""
 
 import io
 import json
@@ -69,6 +69,56 @@ class CliBatchTests(unittest.TestCase):
         [path] = self.output.glob("*.json")
         notes = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([item["back"] for item in notes], ["首题隐藏甲与隐藏乙", "第二题隐藏丙"])
+
+    def test_mixed_files_keep_argument_order_and_count_distinct_clozes(self):
+        text, tsv, csv = (self.root / name for name in ("开头.txt", "填空.tsv", "结尾.csv"))
+        text.write_text("问：首题？答：甲", encoding="utf-8-sig")
+        tsv.write_text("四季{{c1::春}}、{{c1::夏}}、{{c2::秋}}和{{c4::冬}}\t补充\n", encoding="utf-8")
+        csv.write_text('Front,Back\n首题？,甲\n末题？,"乙,丙"\n超限题？,丁\n', encoding="utf-8-sig")
+
+        def extract_text(page):
+            return "问：纸质题？答：来自 PDF" if page.page_number == 1 else ""
+
+        with patch("pdfplumber.page.Page.extract_text", extract_text):
+            status, output = self.run_cli(text, DEMO, tsv, csv, "--limit", 4, "--bidirectional",
+                                          "--format", "all")
+        self.assertEqual(status, 0, output)
+        [path] = self.output.glob("*.json")
+        notes = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([item["front"] for item in notes],
+                         ["首题？", "纸质题？", "四季［…］、［…］、［…］和［…］", "末题？"])
+        self.assertIn(text.name, notes[0]["source"])
+        self.assertEqual(notes[-1]["back"], "乙,丙")
+        [package] = self.output.glob("*.apkg")
+        with ZipFile(package) as archive:
+            db = archive.extract("collection.anki2", self.root)
+        with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM notes").fetchone()[0], 4)
+            self.assertEqual(conn.execute("SELECT count(*) FROM cards").fetchone()[0], 9)
+
+    def test_headerless_csv_and_headered_tsv_preserve_first_data_row(self):
+        csv, tsv = self.root / "问题.csv", self.root / "词汇.tsv"
+        csv.write_text('第一题,"第一行\n第二行"\n', encoding="utf-8")
+        tsv.write_text("题面\t答案\n第二题\t第二个答案\n", encoding="utf-8-sig")
+        status, output = self.run_cli(csv, tsv, "--format", "flashcards")
+        self.assertEqual(status, 0, output)
+        [path] = self.output.glob("*.json")
+        notes = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([(n["front"], n["back"]) for n in notes],
+                         [("第一题", "第一行\n第二行"), ("第二题", "第二个答案")])
+
+    def test_invalid_utf8_reports_filename_and_aborts_entire_batch(self):
+        valid = self.root / "正常.txt"
+        valid.write_text("问：首题？答：甲", encoding="utf-8")
+        for suffix in ("txt", "tsv", "csv"):
+            with self.subTest(suffix=suffix):
+                invalid = self.root / f"无法解码.{suffix}"
+                invalid.write_bytes(b"\x80\x81")
+                status, output = self.run_cli(valid, invalid, "--format", "all")
+                self.assertNotEqual(status, 0)
+                self.assertIn(invalid.name, output)
+                self.assertIn("UTF-8", output.upper())
+                self.assertFalse(list(self.output.glob("*")))
 
     def test_previous_pdfs_reuse_only_unchanged_notes_after_repagination(self):
         first, second, latest = [self.root / name for name in ("旧版上.pdf", "旧版下.pdf", "新版.pdf")]

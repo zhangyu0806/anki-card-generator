@@ -35,13 +35,15 @@ def _note(front, back):
     return AnkiCard(front, back, kind, ["未知章节"], "")
 
 
-def parse_pasted_table(text):
-    """返回笔记和行号提示。普通教材或显式问答沿用原解析流程。"""
+def parse_pasted_table(text, *, delimiter=None):
+    """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = text.lstrip("\ufeff")
     first = next((line for line in text.splitlines() if line.strip()), "")
-    delimiter = "\t" if "\t" in first else ","
+    detect = delimiter is None
+    if detect:
+        delimiter = "\t" if "\t" in first else ","
     header = tuple(field.strip().strip('"').lower() for field in first.split(delimiter)) in HEADERS
-    if not header and (delimiter == "," or "\t" not in first.strip() or QUESTION.match(first.strip())):
+    if detect and not header and (delimiter == "," or "\t" not in first.strip() or QUESTION.match(first.strip())):
         return None
 
     reader = csv.reader(StringIO(text, newline=None), delimiter=delimiter, strict=True)
