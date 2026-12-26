@@ -930,9 +930,19 @@
         <small id="draftStatus" role="status"></small>
         <small id="editorError" role="alert"></small>
         <div class="editor-row editor-actions">
-            <button type="button" class="editor-button" id="cancelEdit">取消</button>
+            <button type="button" class="editor-button" id="cancelEdit" title="直接放弃本次未应用的修改">取消</button>
             <button type="button" class="editor-button primary" id="saveNotes">应用并更新下载</button>
         </div>
+    </dialog>
+    <dialog class="editor" id="discardReview" aria-labelledby="discardTitle" aria-describedby="discardImpact">
+        <form method="dialog" class="editor-body">
+            <h2 id="discardTitle">要放弃本次修改吗？</h2>
+            <p id="discardImpact"></p>
+            <div class="editor-row">
+                <button class="editor-button primary" autofocus>继续编辑</button>
+                <button class="editor-button" type="button" id="discardEdits">放弃修改</button>
+            </div>
+        </form>
     </dialog>
     <dialog class="editor" id="restoreReview" aria-labelledby="restoreTitle" aria-describedby="restoreImpact">
         <form method="dialog" class="editor-body">

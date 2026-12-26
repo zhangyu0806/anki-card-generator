@@ -26,6 +26,7 @@ function createNoteEditor(showResult) {
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
     let candidate = null;
     const originals = () => candidate?.notes ?? notes;
+    const baseline = () => candidate?.initialDraft ?? saved;
     const activeSource = () => candidate?.source ?? source;
     const activeBatchKey = () => candidate?.batchKey ?? batchKey;
 
@@ -482,7 +483,7 @@ function createNoteEditor(showResult) {
             const out = group && !group.has(i);
             const current = draft[i];
             // 手动还原到原题也可能是对上次应用结果的未保存修改。
-            const changed = !sameNote(current, initial[i]) || (!candidate && !sameNote(current, saved[i]));
+            const changed = !sameNote(current, initial[i]) || !sameNote(current, baseline()[i]);
             const conflict = changed && !sameNote(current, next[i]);
             if (out) outside++;
             if (conflict) conflicts++;
@@ -509,9 +510,10 @@ function createNoteEditor(showResult) {
     function matchBatch(body, data) {
         const initial = data.notes.map(note => ({...note, include: true}));
         const merged = mergeDraft(draftData(saved), initial, initial, true);
-        candidate = {source: body, notes: initial, batchKey: data.batch_key,
+        candidate = {source: body, notes: initial, initialDraft: merged.next, batchKey: data.batch_key,
                      previousIndex: index, previousAnswers: data.previous_answers ?? {}};
-        draft = merged.next;
+        // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
+        draft = merged.next.map(note => ({...note}));
         showDraft(merged.restored.values().next().value, null, restoreMessage(merged));
     }
 
@@ -547,16 +549,31 @@ function createNoteEditor(showResult) {
         candidate = draft = null;
     }
     byId('cancelEdit').onclick = cancelEdit;
+    const discard = byId('discardReview');
+    byId('discardEdits').onclick = () => {
+        discard.close();
+        cancelEdit();
+    };
+    dialog.oncancel = event => {
+        event.preventDefault();
+        if (dialog.inert) return;
+        const before = baseline();
+        const count = draft.reduce((total, note, i) => total + Number(!sameNote(note, before[i])), 0);
+        if (!count) return cancelEdit();
+        byId('discardImpact').textContent = '有 ' + count + ' 条笔记的修改尚未应用。放弃后，原下载保持不变。';
+        discard.showModal();
+    };
     dialog.onclose = () => {
         if (dialog.open) return;
         previousSelection.clear();
         scope.replaceChildren();
         scope.onchange = null;
+        front.value = back.value = '';
+        byId('noteInfo').textContent = '';
         byId('oldAnswerBlock').hidden = true;
         byId('oldAnswer').replaceChildren();
         byId('oldAnswerSource').replaceChildren();
     };
-    dialog.oncancel = event => { event.preventDefault(); cancelEdit(); };
     save.onclick = async () => {
         const body = copySource(activeSource());
         appendEdits(body, draft);
