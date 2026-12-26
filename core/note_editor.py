@@ -11,10 +11,11 @@ from .qa import split_qa
 
 class NoteEditError(ValueError):
     """标明原始笔记下标和需要修正的输入框。"""
-    def __init__(self, message, index, field="front"):
+    def __init__(self, message, index, field="front", *, duplicate_index=None):
         super().__init__(message)
         self.index = index
         self.field = field
+        self.duplicate_index = duplicate_index
 
 
 def editable_note(card):
@@ -104,7 +105,10 @@ def apply_edits(cards, edits, *, bidirectional=False):
             first = seen[card.note_key]
             # 若较早的一条被改成了原本就有的题，回到被修改的那一条。
             target = i if key in edits else first
-            raise NoteEditError(f"第 {i + 1} 条与第 {first + 1} 条重复，请修改或排除一条。", target)
+            other = first if target == i else i
+            field = "back" if cards[target].front == card.front else "front"
+            raise NoteEditError(f"第 {i + 1} 条与第 {first + 1} 条重复，请修改或排除一条。",
+                                target, field, duplicate_index=other)
         seen[card.note_key] = i
         result.append(replace(card, anki_identity=identity))
     if not result:

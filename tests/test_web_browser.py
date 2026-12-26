@@ -1070,6 +1070,40 @@ class BrowserTests(unittest.TestCase):
         page.locator("#outputFormat").select_option("apkg")
         self.assertFalse(reverse.is_checked())
 
+    def test_duplicate_links_cross_filters_and_return_without_changing_the_group_or_draft(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        rows = ["问：目标甲？答：一", "问：目标乙？答：二"] + [f"问：其他{i}？答：保留" for i in range(5)]
+        rows.append("问：同题？答：核对")
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("\n".join(rows))
+        page.locator("#generateBtn").click()
+        page.locator("#questionSearch").fill("目标")
+        page.locator("#batchEdit").click()
+        page.locator("#noteFront").fill("同题？")
+        page.locator("#noteBack").fill("核对")
+        page.locator("#nextNote").click()
+        page.locator("#noteBack").fill("保留修改")
+        page.locator("#saveNotes").click()
+        page.locator("#noteFront:focus[aria-invalid=true]").wait_for()
+        jump = page.locator("#duplicateNote")
+        self.assertIn("第 8 条（筛选外）", jump.inner_text())
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        for number in ("8", "1"):
+            jump.press("Enter")
+            self.assertEqual(page.locator("#noteIndex").input_value(), number)
+            self.assertEqual(page.locator("#matchesOnly").is_checked(), number == "1")
+            self.assertEqual(page.locator("#noteBack").input_value(), "核对")
+            self.assertEqual(page.evaluate("document.activeElement.id"), "duplicateNote")
+        page.locator("#includeNote").uncheck()
+        self.assertTrue(jump.is_hidden())
+        page.locator("#nextNote").click()
+        self.assertEqual(page.locator("#noteBack").input_value(), "保留修改")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator("#statNotes").inner_text(), "7")
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["目标乙？"])
+
     def test_invalid_changes_focus_the_original_field_and_keep_other_drafts(self):
         page = self.page
         page.locator("#pasteSummary").click()

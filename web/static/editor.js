@@ -16,6 +16,7 @@ function createNoteEditor(showResult) {
     const scope = byId('materialScope');
     const save = byId('saveNotes');
     const error = byId('editorError');
+    const duplicate = byId('duplicateNote');
     const status = byId('draftStatus');
     const review = createCardReview(send);
     const tryNote = byId('tryNote');
@@ -139,6 +140,7 @@ function createNoteEditor(showResult) {
         if (!response.ok || !data?.success) {
             const failure = new Error(data?.error || '处理失败，请重试。');
             failure.noteIndex = data?.note_index;
+            failure.duplicateIndex = data?.duplicate_index;
             failure.field = data?.field;
             throw failure;
         }
@@ -147,13 +149,33 @@ function createNoteEditor(showResult) {
 
     function clearError() {
         error.textContent = '';
+        duplicate.hidden = true;
+        duplicate.onclick = null;
         front.removeAttribute('aria-invalid');
         back.removeAttribute('aria-invalid');
     }
 
+    function offerDuplicate(other, message, followGroup) {
+        const outside = group && !group.has(other);
+        duplicate.textContent = '查看重复的第 ' + (other + 1) + ' 条' + (outside ? '（筛选外）' : '');
+        duplicate.hidden = false;
+        duplicate.onclick = () => {
+            const from = index;
+            matchesOnly.checked = followGroup && !outside;
+            display(other);
+            error.textContent = message;
+            offerDuplicate(from, message, followGroup);
+            duplicate.focus();
+        };
+    }
+
     function showEditError(err) {
+        const followGroup = matchesOnly.checked;
         if (Number.isInteger(err.noteIndex) && draft[err.noteIndex]) display(err.noteIndex);
         error.textContent = err.message;
+        if (Number.isInteger(err.duplicateIndex) && draft[err.duplicateIndex]) {
+            offerDuplicate(err.duplicateIndex, err.message, followGroup);
+        }
         const field = err.field === 'front' ? front : err.field === 'back' ? back : null;
         if (field) {
             field.setAttribute('aria-invalid', 'true');

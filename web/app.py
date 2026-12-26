@@ -85,7 +85,10 @@ def index():
 
 def edit_error(error):
     if isinstance(error, NoteEditError):
-        return jsonify(error=str(error), note_index=error.index, field=error.field), 400
+        data = dict(error=str(error), note_index=error.index, field=error.field)
+        if error.duplicate_index is not None:
+            data['duplicate_index'] = error.duplicate_index
+        return jsonify(data), 400
     return jsonify(error=str(error)), 400
 
 

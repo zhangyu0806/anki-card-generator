@@ -1383,6 +1383,17 @@ class WebExportTests(unittest.TestCase):
             error = result.get_json()
             self.assertNotIn("秘密", str(error))
             self.assertEqual((error["note_index"], error["field"]), (index, field))
+            if "重复" in error["error"]:
+                self.assertEqual(error["duplicate_index"], 1 - index)
+            else:
+                self.assertNotIn("duplicate_index", error)
+        for index in (0, 1):
+            other = 1 - index
+            change = {"front": "同题？", "back": f"秘密{other}"}
+            request = {"text": "问：同题？答：秘密0\n问：同题？答：秘密1", "edits": json.dumps({str(index): change})}
+            error = self.client.post("/upload", data=request).get_json()
+            self.assertEqual((error["note_index"], error["duplicate_index"], error["field"]), (index, other, "back"))
+            self.assertNotIn("秘密", str(error))
         self.assertFalse((self.root / "output").exists())
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
