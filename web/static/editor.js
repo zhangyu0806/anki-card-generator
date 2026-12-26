@@ -184,7 +184,7 @@ function createNoteEditor(showResult) {
         byId('clozeHint').hidden = note.type !== 'cloze';
         const old = (candidate?.previousAnswers ?? previousAnswers)[index];
         byId('oldAnswerBlock').hidden = !old;
-        byId('oldAnswerSource').textContent = old?.package ? '与旧版卡包题面相同，索引不含旧答案。请核对本次修订。'
+        byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? '旧版材料的答案 · ' + old.source : '';
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';

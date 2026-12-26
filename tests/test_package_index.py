@@ -63,6 +63,42 @@ class PackageIndexTests(unittest.TestCase):
                 if i not in matched:
                     self.assertNotIn(note.anki_identity, self.ids.values())
 
+    def test_final_exact_matches_win_over_swapped_answer_updates_even_after_exclusion(self):
+        index = PackageIndex(self.path)
+        text = "问：独立？答：原值\n问：另一题？答：旧答"
+        swapped = {"0": {"front": "另一题？", "back": "原值"}, "1": {"front": "独立？", "back": "旧答"}}
+        for edits, kept in [(swapped, [0, 1]), ({**swapped, "0": None}, [1])]:
+            updates = AnswerUpdates()
+            cards, _ = generate_batch([], self.types, text=text, answer_updates=updates)
+            matched = reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates)
+            self.assertEqual(updates.revised, {0: None, 1: None})
+            edited = apply_edits(cards, edits)
+            match_package_edits(edited, kept, matched, index, updates)
+            self.assertEqual(matched, set(kept))
+            for i, card in zip(kept, edited):
+                self.assertEqual(card.anki_identity, self.ids[card.note_key])
+                self.assertNotIn(i, updates.revised)
+                self.assertNotIn(i, updates.ambiguous)
+
+    def test_displaced_exact_or_answer_match_gets_a_separate_unreserved_id(self):
+        index = PackageIndex(self.path)
+        edits = {"0": {"front": "独立？", "back": "旧答"}, "1": {"front": "独立？", "back": "修订"}}
+        for answer in ["旧答", "修订"]:
+            text = f"问：改名前？答：旧答\n问：独立？答：{answer}\n问：新题？答：保留"
+            updates = AnswerUpdates()
+            cards, _ = generate_batch([], self.types, text=text, answer_updates=updates)
+            matched = reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates)
+            self.assertEqual(matched, {1})
+            edited = apply_edits(cards, edits)
+            match_package_edits(edited, range(3), matched, index, updates)
+            self.assertEqual(matched, {0})
+            self.assertEqual(edited[0].anki_identity, self.ids["独立？", "旧答"])
+            self.assertNotIn(edited[1].anki_identity[1], index.guids)
+            self.assertEqual(edited[2].anki_identity, cards[2].anki_identity)
+            self.assertEqual(len({c.anki_identity for c in edited}), 3)
+            self.assertEqual(updates.revised, {})
+            self.assertEqual(updates.ambiguous, {1})
+
     def test_repeated_renames_can_reserve_more_than_two_ids_for_one_original(self):
         original = "问：首都？答：北京"
         rows = []

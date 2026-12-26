@@ -369,6 +369,33 @@ class WebExportTests(unittest.TestCase):
             self.assertIn(["第二题？", "手工修改"], [note[:2] for note in fields])
         self.assertFalse(any(self.uploads.iterdir()))
 
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_restoring_chained_renames_in_reverse_order_keeps_both_imported_note_ids(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        originals = ["问：首都？答：巴黎", "问：法国首都？答：巴黎"]
+        changes = [{"front": "法国首都？", "back": "巴黎"}, {"front": "法国最大城市？", "back": "巴黎"}]
+        with closing(Collection(str(self.root / "rename.anki2"))) as db:
+            old = None
+            for order in [(0, 1), (1, 0), (0, 1)]:
+                data = {"text": "\n".join(originals[i] for i in order), "bidirectional": "true",
+                        "edits": json.dumps({str(pos): changes[i] for pos, i in enumerate(order)})}
+                if old:
+                    data["previous_pdf"] = (io.BytesIO(old), "原包.apkg")
+                result = self.client.post("/upload", data=data).get_json()
+                if old:
+                    self.assertEqual(result["stats"]["previous_matches"], 2)
+                package = self.root / "output" / result["files"]["apkg"]
+                db.import_anki_package(ImportAnkiPackageRequest(package_path=str(package),
+                                                               options=ImportAnkiPackageOptions()))
+                self.assertEqual((db.note_count(), db.card_count()), (2, 4))
+                current = {n: db.get_note(n).fields[:2] for n in db.find_notes("")}
+                if old:
+                    self.assertEqual(current, initial)
+                else:
+                    old = package.read_bytes()
+                    initial = current
+
     def test_previous_apkg_is_only_accepted_as_a_single_indexed_reference(self):
         for payload in [
             {"file": (io.BytesIO(b"bad"), "上次.apkg")},

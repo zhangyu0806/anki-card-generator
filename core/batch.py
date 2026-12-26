@@ -270,17 +270,33 @@ def reuse_package_ids(cards, index, bidirectional, updates):
 
 
 def match_package_edits(cards, indices, matched, index, updates):
-    """上次手改后的成品与原材料可能不同。重放相同编辑后再按成品匹配一次。"""
-    claimed = {card.anki_identity[1] for i, card in zip(indices, cards) if i in matched}
+    """先按编辑后的成品认领旧标识，再保留不冲突的原题匹配。"""
+    # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
+    # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
+    exact = {i: guid for i, card in zip(indices, cards) if (guid := index.exact(card))}
+    claimed = set(exact.values())
+    matched.intersection_update(indices)
+    displaced = []
     for i, card in zip(indices, cards):
-        guid = index.exact(card)
-        if guid and i not in matched and guid not in claimed:
-            card.anki_identity = card.anki_identity[0], guid
+        model, guid = card.anki_identity
+        if i in exact:
+            card.anki_identity = model, exact[i]
             matched.add(i)
-            claimed.add(guid)
-        if updates is not None and guid and card.anki_identity[1] == guid:
+        elif i in matched and guid in claimed:
+            matched.remove(i)
+            card.anki_identity = None
+            displaced.append(card)
+        else:
+            continue
+        if updates is not None:
             updates.revised.pop(i, None)
-            updates.ambiguous.discard(i)
+            if i in exact:
+                updates.ambiguous.discard(i)
+            elif card.card_type == "qa" and index.by_question.get(fingerprint(card.front)) == guid:
+                updates.ambiguous.add(i)
+    if displaced:
+        reserved = index.guids.union(c.anki_identity[1] for c in cards if c.anki_identity)
+        _assign_unmatched(displaced, set(), index.bidirectional, reserved)
 
 
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
