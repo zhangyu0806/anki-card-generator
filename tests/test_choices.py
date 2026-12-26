@@ -1,0 +1,59 @@
+"""选择题的干扰项不能单独变成知识点。"""
+
+import unittest
+
+from core import AnkiCard, AnkiExporter, PDFParser
+from core.batch import generate_batch
+from web.app import preview_note
+
+
+TYPES = ["qa", "cloze", "concept"]
+
+
+class ChoiceTests(unittest.TestCase):
+    def test_options_stay_with_the_stem_and_explanation_stays_on_the_back(self):
+        text = ("问：请选择正确答案：\nA. 地球是太阳系最大的行星。\nB. 木星是太阳系最大的行星。\n"
+                "【答案】B\n解析：这是一段背面说明。\n问：下一题？答：正常答案")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertEqual(stats["files"][0]["issue_count"], 0)
+        self.assertEqual([c.card_type for c in cards], ["qa", "qa"])
+        self.assertEqual(cards[0].front, text.split("\n【")[0][2:])
+        self.assertEqual(cards[0].back, "B. 木星是太阳系最大的行星。\n解析：这是一段背面说明。")
+        self.assertNotIn("背面说明", str(preview_note(cards[0], True, 0, True)))
+        self.assertEqual(cards[1].plain_sides(), ("下一题？", "正常答案"))
+
+    def test_inline_and_full_width_multi_answer_choices_normalize_and_deduplicate(self):
+        text = ("多选题：哪些是质数？ A: 4 B: 5 C: 7 答案：B、C\n"
+                "多选题：哪些是质数？\n（Ａ）4\n（Ｂ）5\n（Ｃ）7\n参考答案：ＢＣ\n"
+                "1. 请选出偶数（ ）\nA、2\nB、3\n答案：A\nQ: Which? A. Earth B. Sun Answer: B")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertEqual([c.back for c in cards], ["B. 5\nC. 7", "A. 2", "B. Sun"])
+        self.assertEqual(stats["files"][0]["duplicate_notes"], 1)
+        self.assertFalse(generate_batch([], ["cloze", "concept"], text=text)[0])
+
+    def test_invalid_keys_and_non_contiguous_labels_skip_the_whole_block(self):
+        for tail in ["B. 木星是太阳系最大的行星。", "C. 选项\n答案：C", "B. 选项\n答案：D",
+                     "B. 选项\n答案：AA", "B. 选项\n答案：A、B", "B. {{c1::乙}}\n答案：B"]:
+            text = "单选题：请选一项\nA. 地球是太阳系最大的行星。\n" + tail + "\n问：下一题？答：甲"
+            cards, stats = generate_batch([], TYPES, text=text)
+            self.assertEqual([c.plain_sides() for c in cards], [("下一题？", "甲")])
+            [issue] = stats["files"][0]["issues"]
+            self.assertIn("第 1 行", issue)
+            self.assertNotIn("地球", issue)
+
+    def test_separate_pages_do_not_supply_an_answer_or_change_normal_english_pairs(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：哪些正确？\nA: 甲\nB: 乙", "答案：B\nQ: City?\nA: Rome."])
+        self.assertEqual([point.text for point in parser.get_key_points()], ["Q: City?\nA: Rome."])
+        self.assertEqual([issue["page"] for issue in parser.issues], [1, 2])
+
+    def test_colon_option_updates_the_legacy_incorrect_answer_in_place(self):
+        text = "问：哪个是质数？\nA: 4\nB: 5\nC: 6\n答案：B"
+        [card] = generate_batch([], TYPES, text=text)[0]
+        self.assertEqual(card.plain_sides(), ("哪个是质数？\nA. 4\nB. 5\nC. 6", "B. 5"))
+        old = AnkiExporter(bidirectional=True)
+        old.add_cards([AnkiCard("哪个是质数？", "4", "qa", card.tags, card.source)])
+        now = AnkiExporter(bidirectional=True)
+        now.add_cards([card])
+        self.assertEqual(now.deck.notes[0].guid, old.deck.notes[0].guid)
+        self.assertEqual(now.get_stats()["card_count"], 2)

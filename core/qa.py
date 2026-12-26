@@ -2,11 +2,11 @@
 
 import re
 
+from .choices import QUESTION, choice_block
 from .cloze import (CLOZE_START, cloze_back, cloze_numbers, outside_cloze,
                     reveal_cloze, split_sentences)
 
 
-QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 _CHINESE_ANSWER = r"(?:答案?|(?:参考|正确)答案)"
 _PLAIN_ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
 # 中文答标可紧接题面，避开「请回答：」「请简答：」等提示语。
@@ -191,6 +191,15 @@ def page_entries(text, report=None):
     i = 0
     while i < len(lines):
         line = lines[i]
+        choice = choice_block(lines, i)
+        if choice:
+            if not choice.sides:
+                if report:
+                    report(i + 1, "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
+            else:
+                yield choice.text
+            i = choice.end
+            continue
         i += 1
         number = i
         judgment = is_judgment(line)

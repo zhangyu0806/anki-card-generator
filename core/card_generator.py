@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
+from .choices import choice_block
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment,
                  named_formula, previous_cloze_sides, split_qa, study_relation)
 
@@ -370,6 +371,14 @@ class AnkiCardGenerator:
         return {"qa": (question, text), "cloze": (cloze, text), "concept": ("📖 " + label, text)}
 
     def _generate(self, text, context, metadata, card_types):
+        lines = text.splitlines()
+        choice = choice_block(lines)
+        if choice:
+            if not choice.sides or "qa" not in card_types:
+                return []
+            # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
+            old = split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
+            return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
         pair = split_qa(text)
         if not pair and is_judgment(text):
             return []
