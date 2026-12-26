@@ -386,6 +386,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
     index = NoteIndex(bidirectional)
     for card in previous:
         index.add(*index_entry(card, identities[card.note_key][1]), original=card)
+    index.protect_concepts(fingerprint(card.front) for card in previous if card.card_type == "concept")
     return index
 
 

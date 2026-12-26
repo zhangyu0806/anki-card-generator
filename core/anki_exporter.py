@@ -24,7 +24,7 @@ import genanki
 
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
-from .package_index import index_entry, write_index
+from .package_index import fingerprint, index_entry, write_index
 from .plain_text import field_text
 
 
@@ -204,6 +204,7 @@ class AnkiExporter:
         self.subdecks = list(_source_decks(self.deck_name, source_names or []))
         self._seen = set()
         self._index = []
+        self._concept_prompts = set()
         self.export_timestamp = None
         
     def _decks(self):
@@ -235,6 +236,8 @@ class AnkiExporter:
             target = self.subdecks[card.source_index] if self.subdecks else self.deck
             target.add_note(note)
             self._index.append(index_entry(card, note.guid))
+            if card.card_type == "concept":
+                self._concept_prompts.add(fingerprint(card.front))
             self._seen.add(card.note_key)
     
     def export(self, output_path: str) -> str:
@@ -251,7 +254,8 @@ class AnkiExporter:
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
-                write_index(package, self._index, self.bidirectional, int(self.export_timestamp))
+                write_index(package, self._index, self.bidirectional, int(self.export_timestamp),
+                            self._concept_prompts)
         return output_path
     
     def get_stats(self) -> Dict:

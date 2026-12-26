@@ -22,8 +22,12 @@ def index_entry(card, guid):
     return [guid, card.card_type, fingerprint(card.note_key), prompt]
 
 
-def write_index(archive, entries, bidirectional, modified):
+def write_index(archive, entries, bidirectional, modified, concept_prompts=()):
     index = {"format": FORMAT, "bidirectional": bidirectional, "modified": modified, "notes": entries}
+    # 只标出已有问答摘要中与概念卡同题的部分。保留旧版四列索引，不写入其他概念题面。
+    conflicts = set(concept_prompts).intersection(row[3] for row in entries if row[1] == "qa")
+    if conflicts:
+        index["concept_conflicts"] = sorted(conflicts)
     archive.writestr(INDEX_FILE, json.dumps(index, separators=(",", ":")), compress_type=ZIP_STORED)
 
 
@@ -74,6 +78,12 @@ class NoteIndex:
     def exact(self, card):
         return self.by_note.get(_note_key(card.card_type, fingerprint(card.note_key)))
 
+    def protect_concepts(self, prompts):
+        # 完整匹配仍可用，只有依赖题面推断的答案修订需要暂停。
+        for prompt in prompts:
+            if prompt in self.by_question:
+                self.by_question[prompt] = None
+
 
 class PackageIndex(NoteIndex):
     """完整题目和可选的唯一问答匹配分开处理。拒绝重复标识和重复记录。"""
@@ -96,3 +106,9 @@ class PackageIndex(NoteIndex):
                     or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
                 raise ValueError(invalid)
             self.add(guid, kind, sides, prompt)
+        conflicts = data.get("concept_conflicts", [])
+        if (not isinstance(conflicts, list) or len(conflicts) > len(self.by_question)
+                or any(not isinstance(key, str) or key not in self.by_question for key in conflicts)
+                or len(set(conflicts)) != len(conflicts)):
+            raise ValueError(invalid)
+        self.protect_concepts(conflicts)

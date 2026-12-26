@@ -47,6 +47,39 @@ class PackageIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(BatchReadError, "单独"):
             reuse_previous_ids(cards, self.previous * 2, self.types)
 
+    def test_old_concept_with_another_answer_blocks_prompt_only_updates_but_not_exact_matches(self):
+        root = self.path.parent
+        book, table = root / "教材.txt", root / "摘录.tsv"
+        prompt = "📖 光合作用"
+        book.write_text("光合作用是植物制造有机物的过程。", encoding="utf-8")
+        table.write_text(prompt + "\t不同解释\n术语\t原答", encoding="utf-8")
+        for order in ((book, table), (table, book)):
+            sources = [(p, p.name) for p in order]
+            old, _ = generate_batch(sources, self.types)
+            ids = assign_note_ids(old)
+            exporter = AnkiExporter()
+            for note in old:
+                exporter.add_cards([note])
+            with patch("core.anki_exporter.time", return_value=1710000000):
+                exporter.export(str(self.path))
+            with ZipFile(self.path) as package:
+                raw = package.read(INDEX_FILE).decode("utf-8")
+            self.assertNotIn("光合作用", raw)
+            self.assertEqual(len(json.loads(raw)["concept_conflicts"]), 1)
+            for ref in (sources, self.previous):
+                for exact in (True, False):
+                    answer = "不同解释" if exact else "另一种解释"
+                    updates = AnswerUpdates()
+                    cards, _ = generate_batch([], self.types, text=f"{prompt}\t{answer}\n术语\t新答")
+                    matched = reuse_previous_ids(cards, ref, self.types, answer_updates=updates)
+                    self.assertEqual(matched, {0, 1} if exact else {1})
+                    self.assertEqual(updates.ambiguous, set() if exact else {0})
+                    self.assertEqual(set(updates.revised), {1})
+                    if exact:
+                        self.assertEqual(cards[0].anki_identity, ids[prompt, answer])
+                    else:
+                        self.assertNotIn(cards[0].anki_identity, ids.values())
+
     def test_answer_updates_stay_opt_in_and_count_all_candidates_before_limit(self):
         text = "第二章 复习\n问：独立？答：修正\n问：相同？答：新答\n问：另一题？答：新答\n问：另一题？答：别解"
         for updates in (None, AnswerUpdates()):
@@ -188,7 +221,9 @@ class PackageIndexTests(unittest.TestCase):
         with ZipFile(self.path) as package:
             index = json.loads(package.read(INDEX_FILE))
         duplicated = dict(index, notes=index["notes"] * 2)
+        invalid_conflicts = dict(index, concept_conflicts=[["not a question digest"]])
         for body, method in [(None, ZIP_STORED), (b"bad", ZIP_STORED), (json.dumps(duplicated), ZIP_STORED),
+                             (json.dumps(invalid_conflicts), ZIP_STORED),
                              (json.dumps(index), ZIP_DEFLATED), (json.dumps({"format": "other"}), ZIP_STORED)]:
             with self.subTest(body=body), ZipFile(self.path, "w") as package:
                 package.writestr("collection.anki2", b"unused")
