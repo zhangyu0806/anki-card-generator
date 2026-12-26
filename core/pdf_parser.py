@@ -13,6 +13,7 @@ import pdfplumber
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
+from .plain_text import material_text
 from .qa import (ANSWER, DEFINITION, QUESTION, is_exercise, is_judgment, labelled_definition,
                  list_statement, named_formula, numbered_entries, study_relation)
 
@@ -109,6 +110,7 @@ class PDFParser:
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""
+        pages = [material_text(text) for text in pages]
         self._extract_sections(pages)
         if selected is not None:
             # 前面的页仍提供章节上下文。保留原有下标，不能让范围外的题参与去重或提示。

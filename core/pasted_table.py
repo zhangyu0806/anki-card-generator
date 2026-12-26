@@ -8,6 +8,7 @@ from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
+from .plain_text import field_text, material_text
 from .qa import ANSWER, QUESTION, blank_sides, is_exercise, numbered_rows, split_qa
 
 
@@ -211,7 +212,7 @@ def _exercises_before_header(lines):
 
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
-    text = text.lstrip("\ufeff")
+    text = material_text(text).lstrip("\ufeff")
     first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
     detect = delimiter is None
     quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
@@ -274,7 +275,7 @@ def parse_pasted_table(text, *, delimiter=None):
             try:
                 if len(row) != 2:
                     raise ValueError("请保留两列，左列为题面，右列为答案。")
-                front, back = (value.strip() for value in row)
+                front, back = (field_text(value).strip() for value in row)
                 if question_first:
                     note = _after_question(front, back, raw)
                 else:

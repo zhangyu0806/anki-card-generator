@@ -872,6 +872,35 @@ class WebExportTests(unittest.TestCase):
         records = json.loads(self.download(result, "flashcards"))
         self.assertEqual([record["back"] for record in records], ["甲", "乙"])
 
+    def test_import_equivalent_text_deduplicates_across_files_and_masks_repeated_clozes(self):
+        table = "题目\t答案\n词形？\tCafe\u0301\n分隔？\t甲\x1f乙\n控制？\t甲\x07乙"
+        pasted = "问：词形？答：Café\n问：分隔？答：甲 乙\n问：控制？答：甲乙\n{{c1::Cafe\u0301}}等于Café"
+        result = self.client.post("/upload", data={"file": (io.BytesIO(table.encode()), "词表.tsv"),
+                                                   "text": pasted, "format": "all"}).get_json()
+        self.assertEqual(result["stats"]["files"][1]["duplicate_notes"], 3)
+        self.assertEqual(result["preview"][-1]["front"], "［…］等于［…］")
+        self.assertIn("未挖空", result["preview"][-1]["cloze_warning"])
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([record["back"] for record in records], ["Café", "甲 乙", "甲乙", "Café等于Café"])
+        filled = self.client.post("/editor/fill-repeats", json={"front": "{{c1::Café}}等于Cafe\u0301"})
+        self.assertEqual(filled.get_json()["front"], "{{c1::Café}}等于{{c1::Café}}")
+        old = io.BytesIO(self.download(result, "apkg"))
+        second = self.client.post("/upload", data={"text": pasted.replace("Cafe\u0301", "Café"),
+                                                   "previous_pdf": (old, "旧.apkg")}).get_json()
+        self.assertEqual(second["stats"]["previous_matches"], 4)
+
+    def test_edits_check_imported_content_before_review_or_export(self):
+        change = {"front": "英\x00文？", "back": "Cafe\u0301\r\n解释"}
+        side = self.client.post("/review", json={"type": "qa", "original_front": "甲", "edit": change,
+                                                "reveal": True}).get_json()
+        self.assertEqual((side["question"], side["answer"]), ("英文？", "Café\n解释"))
+        data = {"text": "问：英文？答：Café\n问：其他？答：其他"}
+        for back, field in (("Cafe\u0301", "front"), ("\x07", "back")):
+            change["back"] = back
+            result = self.client.post("/upload", data=dict(data, edits=json.dumps({"1": change})))
+            self.assertEqual(result.status_code, 400)
+            self.assertEqual(result.get_json()["field"], field)
+
     def test_primary_and_fallback_extraction_dont_inflate_repeat_count(self):
         data = {"text": "监督学习是指从标注数据中学习一个映射函数的机器学习方法。"}
         stats = self.client.post("/upload", data=data).get_json()["stats"]

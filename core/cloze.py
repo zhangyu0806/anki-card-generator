@@ -2,6 +2,8 @@
 
 import re
 
+from .plain_text import field_text
+
 
 # 单括号和全角标记也需要进入校验，不能把打错的答案当作普通题面。
 CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s*[:：]{2}", re.IGNORECASE)
@@ -125,7 +127,8 @@ def cloze_preview(text: str):
 
 def fill_repeated_clozes(text):
     """用户主动补空。保留原标记、提示、大小写与编号，无法确定编号的词留给用户处理。"""
-    if not isinstance(text, str) or not (numbers := cloze_numbers(text)):
+    text = field_text(text) if isinstance(text, str) else ""
+    if not (numbers := cloze_numbers(text)):
         raise ValueError("请先检查题面的填空标记。")
     parts, blanks, pattern = _cloze_parts(text)
     if not pattern:

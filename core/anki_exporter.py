@@ -25,6 +25,7 @@ import genanki
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
 from .package_index import index_entry, write_index
+from .plain_text import field_text
 
 
 # Anki模型ID (固定值，保证每次导入不会创建重复模型)
@@ -98,8 +99,7 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
 
 def _anki_field(text: str) -> str:
     """输入是纯文本。保留填空花括号，避免 HTML 和 Anki 字段分隔符改变原文。"""
-    text = text.replace("\x1f", " ").replace("\r\n", "\n").replace("\r", "\n")
-    text = escape(text, quote=False).replace("\n", "<br>")
+    text = escape(field_text(text), quote=False).replace("\n", "<br>")
     # Anki 在浏览器显示前会将这些标记转换为音频、朗读或图片。
     return re.sub(r"\[(?=/?(?:sound:|anki:|latex\]|\${1,2}\]))", "&#91;", text, flags=re.IGNORECASE)
 
