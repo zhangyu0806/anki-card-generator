@@ -50,7 +50,7 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
-def preview_note(card, bidirectional, index, full, updates=None, matched=None):
+def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=()):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -68,6 +68,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None):
         note['cloze_warning'] = warning
     if matched is not None:
         note['previous_match'] = index in matched
+        if index in changed:
+            note['previous_changed'] = True
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
@@ -241,13 +243,14 @@ def upload(editing):
         return response
 
     indices = range(len(cards))
+    changed = set(updates.revised) if updates else set()
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
             cards = apply_edits(cards, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:
-                match_package_edits(cards, indices, matched, previous_index, updates)
+                changed = match_package_edits(cards, indices, matched, previous_index, updates)
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
@@ -267,6 +270,7 @@ def upload(editing):
 
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
+        stats['matched_changes'] = len(changed.intersection(indices))
         if package:
             stats['previous_package'] = True
             if stats['previous_matches']:
@@ -307,7 +311,7 @@ def upload(editing):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[preview_note(card, bidirectional, index, full, updates, matched)
+        preview=[preview_note(card, bidirectional, index, full, updates, matched, changed)
                  for index, card in zip(indices, preview_cards)],
     )
 

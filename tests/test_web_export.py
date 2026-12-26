@@ -595,6 +595,7 @@ class WebExportTests(unittest.TestCase):
                     result = self.client.post("/upload", data=data).get_json()
                     self.assertEqual(entries(result), [a, c, b, d])
                     self.assertEqual(result["stats"]["previous_matches"], 4)
+                    self.assertEqual(result["stats"]["matched_changes"], 0)
                     self.assertEqual(result["stats"].get("previous_package", False), name.endswith(".apkg"))
                     self.assertTrue(all(r["previous_match"] and "answer_status" not in r for r in result["preview"]))
                     if enabled == "true":

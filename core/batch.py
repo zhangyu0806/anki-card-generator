@@ -289,7 +289,7 @@ def reuse_package_ids(cards, index, bidirectional, updates):
 
 
 def match_package_edits(cards, indices, matched, index, updates):
-    """先按编辑后的成品认领旧标识，再保留不冲突的原题匹配。"""
+    """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
     exact = {i: guid for i, card in zip(indices, cards) if (guid := index.exact(card))}
@@ -316,6 +316,7 @@ def match_package_edits(cards, indices, matched, index, updates):
     if displaced:
         reserved = index.guids.union(c.anki_identity[1] for c in cards if c.anki_identity)
         _assign_unmatched(displaced, set(), index.bidirectional, reserved)
+    return matched.difference(exact)
 
 
 def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,

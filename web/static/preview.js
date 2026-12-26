@@ -96,6 +96,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
+            else if (card.previous_changed) badge.textContent += ' · 内容已改动';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · 同题多答未合并';
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
             if (card.repeated) {
@@ -151,6 +152,11 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         focus?.closest('article').scrollIntoView({block: 'nearest'});
     }
 
+    function matchesPrevious(card, mode) {
+        if (mode === 'changes') return !card.previous_match || card.previous_changed;
+        return !mode || card.previous_match === (mode === 'matched');
+    }
+
     function filter() {
         const term = search.value.trim().toLowerCase();
         const file = sourceFilter.value;
@@ -158,7 +164,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
             && (!file || card.source_index === Number(file))
-            && (!matchStatus || card.previous_match === (matchStatus === 'matched'))
+            && matchesPrevious(card, matchStatus)
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
@@ -186,8 +192,10 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         comparison.hidden = count === undefined;
         if (!edited || comparison.hidden) comparison.value = '';
         if (!comparison.hidden) {
+            const unmatched = data.stats.notes_generated - count;
             comparison.options[1].text = '已匹配旧版（' + count + ' 条）';
-            comparison.options[2].text = '未匹配旧版（' + (data.stats.notes_generated - count) + ' 条）';
+            comparison.options[2].text = '未匹配旧版（' + unmatched + ' 条）';
+            comparison.options[3].text = '未匹配或已改动（' + (unmatched + data.stats.matched_changes) + ' 条）';
         }
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {

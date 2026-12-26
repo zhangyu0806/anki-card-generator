@@ -601,6 +601,13 @@
             .result { padding: 15px; }
             .download-btn { width: 100%; text-align: center; }
         }
+        @media (max-width: 400px) {
+            body { padding-inline: 8px; }
+            .card { padding-inline: 12px; }
+            .result, .download-btn { padding-inline: 10px; }
+            .preview-filters select { padding-inline: 6px; }
+            .preview-card-type { text-wrap: balance; }
+        }
     </style>
 </head>
 <body>
@@ -800,6 +807,7 @@
                             <option value="">旧版对照 · 全部</option>
                             <option value="matched">已匹配旧版</option>
                             <option value="unmatched">未匹配旧版</option>
+                            <option value="changes">未匹配或已改动</option>
                         </select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
@@ -1367,6 +1375,8 @@
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
             if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
+            const changed = data.stats.matched_changes - (data.stats.answers_revised || 0);
+            if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised

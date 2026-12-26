@@ -291,6 +291,41 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(match.is_hidden())
         self.assertNotIn("匹配旧版", page.locator("#previewCards").inner_text())
 
+    def test_changes_filter_includes_revisions_and_manual_edits_and_drops_reverted_notes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        old = "问：保留？答：原答\n问：修订？答：旧答\n季节{{c1::春}}与{{c3::秋}}"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill(old.replace("旧答", "新答") + "\n问：补充？答：新增")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(
+            {"name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+        page.locator("#updateAnswers").check()
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#previousMatchFilter").select_option(label="未匹配或已改动（2 条）")
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["修订？", "补充？"])
+        page.locator("#openEditor").click()
+        page.locator("#noteIndex").fill("3")
+        page.locator("#noteIndex").press("Tab")
+        page.locator("#noteFront").fill("季节{{c1::夏}}与{{c3::秋}}")
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertIn("3 条", page.locator("#previewTitle").inner_text())
+        self.assertIn("内容已改动", page.locator("#previewCards").inner_text())
+        self.assertNotIn("夏", page.locator("#preview").inner_text())
+        page.locator("#saveSelection").click()
+        with page.expect_download() as download:
+            page.locator("#selectionDownloads a[download$='.json']").click()
+        rows = json.loads(download.value.path().read_text("utf-8"))
+        self.assertEqual([r["back"] for r in rows], ["新答", "季节夏与秋", "新增"])
+        page.get_by_label("查看与编辑第 3 条笔记").click()
+        page.locator("#resetNote").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["修订？", "补充？"])
+        self.assertEqual(page.locator("#selectionDownloads a").count(), 0)
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})
