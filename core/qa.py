@@ -293,7 +293,11 @@ def previous_cloze_sides(text, question, back):
         return None
     else:
         if not start:
-            text = next((part.strip() for part in split_sentences(text) if CLOZE_START.search(part)), text)
+            marked = [part.strip() for part in split_sentences(text) if CLOZE_START.search(part)]
+            # 分句后只用第一句会把后续空的编号和答案都丢掉。即便同号也要保留完整身份。
+            if len(marked) != 1:
+                return None
+            text = marked[0]
         old = text, reveal_cloze(text)
     return old if old != (question, back) else None
 

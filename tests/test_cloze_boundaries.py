@@ -178,6 +178,25 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(wrapped, identity(first + second))
         self.assertNotEqual(wrapped, identity(first + "\n" + second.replace("c2::", "c3::")))
 
+    def test_multi_sentence_clozes_do_not_borrow_the_first_sentences_identity(self):
+        def identity(text):
+            [card], stats = generate_batch([], ["cloze"], text=text)
+            self.assertFalse(stats["files"][0]["issues"])
+            exporter = AnkiExporter()
+            exporter.add_cards([card])
+            return exporter.deck.notes[0].guid
+
+        first = "中国首都{{c1::北京}}"
+        identities = {identity(first)}
+        for number, answer in [(1, "巴黎"), (2, "巴黎"), (3, "巴黎"), (2, "里昂")]:
+            front = first + "。法国首都{{c" + str(number) + "::" + answer + "}}。"
+            keys = "北京、" + answer
+            expected = identity("题面\t答案\n" + front + "\t" + keys)
+            self.assertNotIn(expected, identities)
+            identities.add(expected)
+            for divider in ("【答案】", "答案：", "\n答案："):
+                self.assertEqual(identity(front + divider + keys), expected)
+
     def test_answered_underscores_become_one_numbered_note_without_answer_labels(self):
         text = ("人工智能的三大要素是___、___、___。\n参考答案：数据、算法、算力\n"
                 "填空：人工智能的三大要素是＿＿＿、＿＿＿、＿＿＿。【答案】数据、算法、算力")
