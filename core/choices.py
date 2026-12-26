@@ -17,7 +17,7 @@ _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     r"(?:【(?:参考|正确|标准)?答案】|\[(?:参考|正确|标准)?答案\])\s*[:：]?"
     r"|(?:(?:参考|正确|标准)?答案(?:是|为)?|(?<![回解作问抢简应对])答|\bAnswer)\s*[:：]", re.IGNORECASE)
-_EXPLANATION = re.compile(r"【解析】\s*[:：]?|(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
+EXPLANATION = re.compile(r"(?:【解析】|\[解析\])\s*[:：]?|(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
 _LABELED_VALUE = re.compile(r"([A-HＡ-Ｈ])(?:[.．、:：)）]\s*(.+)|\s+(.+)|（(.+)）|\((.+)\))", re.I)
 
@@ -91,7 +91,7 @@ def choice_block(lines, start=0):
             name_end = name.end()
     if len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
         return None
-    if key and end < len(lines) and _EXPLANATION.match(lines[end].strip()):
+    if key and end < len(lines) and EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
         end += 1
     result = ChoiceBlock(end, block, key="" if key else None)
@@ -106,7 +106,7 @@ def choice_block(lines, start=0):
     if not all(values):
         return result
     answer = block[key.end():].strip()
-    explanation = _EXPLANATION.search(answer)
+    explanation = EXPLANATION.search(answer)
     key_text = answer[:explanation.start()].strip() if explanation else answer
     letters = _answer_letters(key_text, labels, values)
     if (not letters or len(set(letters)) != len(letters) or not set(letters) <= set(labels)

@@ -13,7 +13,8 @@ import pdfplumber
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
-from .qa import ANSWER, DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries, study_relation
+from .qa import (ANSWER, DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries,
+                 split_explanation, study_relation)
 
 
 class PageRangeError(ValueError):
@@ -215,7 +216,8 @@ class PDFParser:
                 self.issues.append({"page": i, "line": line, "message": message})
 
             for sent, previous, line in numbered_entries(text, report, with_previous=True):
-                if (QUESTION.match(sent) or CLOZE_START.search(sent) or BLANK.search(sent) or is_judgment(sent)
+                if (QUESTION.match(sent) or CLOZE_START.search(sent) or BLANK.search(sent)
+                        or is_judgment(split_explanation(sent)[0])
                         or named_formula(sent) or study_relation(sent) or choice_block(sent.splitlines())):
                     self.key_points.append(self._point(sent, i, line, previous))
                     continue

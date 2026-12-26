@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment, join_answer_lines,
-                 label_question, named_formula, previous_cloze_sides, split_qa, study_relation)
+                 label_question, named_formula, previous_cloze_sides, split_explanation, split_qa, study_relation)
 
 
 @dataclass
@@ -398,6 +398,18 @@ class AnkiCardGenerator:
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
             old = split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
             return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
+        body, extra = split_explanation(text)
+        cards = self._generate_body(body, lines[:-1] if extra else lines, context, metadata, card_types)
+        if extra and len(cards) == 1 and not CLOZE_START.search(extra):
+            card = cards[0]
+            card.original_sides = card.original_sides or card.note_key
+            if card.card_type == "cloze" and card.back == reveal_cloze(card.front):
+                card.back = extra
+            else:
+                card.back += "\n" + extra
+        return cards
+
+    def _generate_body(self, text, lines, context, metadata, card_types):
         try:
             filled = blank_sides(text)
         except ValueError:

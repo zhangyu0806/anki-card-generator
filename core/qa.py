@@ -2,7 +2,7 @@
 
 import re
 
-from .choices import QUESTION, QUESTION_LABEL, choice_block
+from .choices import EXPLANATION, QUESTION, QUESTION_LABEL, choice_block
 from .cloze import (BLANK, CLOZE_START, cloze_back, cloze_numbers, fill_blanks, outside_cloze,
                     reveal_cloze, split_sentences)
 
@@ -299,7 +299,7 @@ def _answer_continuation(line, pair, lines, index):
         if index >= len(lines):
             return None, index
         following = lines[index]
-        if (not following or QUESTION.match(following) or ANSWER.match(following)
+        if (not following or QUESTION.match(following) or ANSWER.match(following) or EXPLANATION.match(following)
                 or _BOUNDARY.match(following) or is_judgment(following)
                 or (BLANK.search(following) and (_blank_divider(following)
                     or (index + 1 < len(lines) and ANSWER.match(lines[index + 1]))))
@@ -365,6 +365,23 @@ def inline_questions(line):
     return [*parts, line[start:].strip()]
 
 
+def split_explanation(text):
+    """解析行不参与题型判断或填空编号的提取。"""
+    question, separator, last = text.rpartition("\n")
+    if separator and EXPLANATION.match(last):
+        return question, last
+    return text, ""
+
+
+def _take_explanation(entry, lines, index):
+    if index < len(lines):
+        next_line = lines[index]
+        label = EXPLANATION.match(next_line)
+        if label and next_line[label.end():].strip() and not CLOZE_START.search(next_line):
+            return entry + "\n" + next_line, index + 1
+    return entry, index
+
+
 def page_entries(text, report=None, *, with_previous=False):
     """返回已配对的整道题或普通句子，跳过缺少配对的单独标记行。"""
     for value, original, _ in numbered_entries(text, report, with_previous=with_previous):
@@ -394,6 +411,11 @@ def numbered_entries(text, report=None, *, with_previous=False):
     while i < len(lines):
         line = lines[i]
         original = previous.get(i, "")
+        if EXPLANATION.match(line):
+            if report:
+                report(numbers[i], "请将完整解析紧接在已作答的题目下一行，解析中请勿使用填空标记。")
+            i += 1
+            continue
         choice = choice_block(lines, i)
         if choice:
             if not choice.sides:
@@ -411,6 +433,7 @@ def numbered_entries(text, report=None, *, with_previous=False):
                 i += 1
             try:
                 if blank_sides(line):
+                    line, i = _take_explanation(line, lines, i)
                     yield line, original, number
                     continue
             except ValueError as error:
@@ -460,7 +483,9 @@ def numbered_entries(text, report=None, *, with_previous=False):
             if i < len(lines) and _continues_definition(line, lines[i]):
                 line += lines[i]
                 i += 1
-            entries = split_sentences(line)
+            entries = [part.strip() for part in split_sentences(line) if part.strip()]
+        if entries and (pair or CLOZE_START.search(entries[-1])):
+            entries[-1], i = _take_explanation(entries[-1], lines, i)
         for entry in entries:
             if CLOZE_START.search(entry) and not cloze_numbers(entry):
                 if report:

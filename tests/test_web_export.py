@@ -804,6 +804,19 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], fronts)
         self.assertEqual([r[1] for r in rows], ["错误。解析：水星是行星。", "正确", "判断正误：太阳是恒星\n正确", "错"])
 
+    def test_explanation_sentences_do_not_generate_notes_or_disclose_cloze_answers(self):
+        text = ("最大行星是{{c2::木星}}。\n答案：木星\n解析：体积最大。木星是太阳系最大的行星。\n"
+                "Q: Capital?\nA: Paris\nExplanation: France.\n问：哪个季节？答：{{c1::春}}\n解释：气候温和。")
+        result = self.client.post("/upload", data={"text": text, "format": "all", "full_preview": "1"}).get_json()
+        self.assertEqual((result["stats"]["notes_generated"], result["stats"]["cards_generated"]), (3, 3))
+        for word in ("木星", "体积", "Paris", "France", "春", "气候"):
+            self.assertNotIn(word, str(result))
+        rows = list(csv.reader(io.StringIO(self.download(result, "quizlet").decode("utf-8-sig"))))[1:]
+        self.assertEqual([r[0] for r in rows], [note["front"] for note in result["preview"]])
+        self.assertEqual([r[1] for r in rows], ["最大行星是木星。\n解析：体积最大。木星是太阳系最大的行星。",
+                                               "Paris\nExplanation: France.", "问：哪个季节？答：春\n解释：气候温和。"])
+        self.check_deck(result, "学习卡片")
+
     def test_bad_uploads_return_actionable_errors_without_leaving_files(self):
         for opts in ({"card_types": ""}, {"card_limit": "-1"}, {"card_limit": "x"},
                      {"format": "unknown"}):

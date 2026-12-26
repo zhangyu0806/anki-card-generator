@@ -185,6 +185,35 @@ class ParserTests(unittest.TestCase):
         parser.parse_pages(["第六题：同页缺答？", "答案：跨页\n2. 未作答？\n\n答：跨空行\n问：正常？答：保留"])
         self.assertEqual([p.text for p in parser.key_points], ["问：正常？答：保留"])
 
+    def test_next_line_explanations_stay_on_back_without_changing_original_identity(self):
+        generator = AnkiCardGenerator()
+        for stem in ["问：最大行星？答：木星", "Which planet?\nAnswer: Jupiter", "木星是恒星（错）",
+                     "判断：木星是恒星\n答案：错误", "最大行星是___。\n答案：木星", "行星{{c1::木星}}",
+                     "最大行星是{{c2::木星}}。\n答案：木星", "问：哪颗行星？答：{{c1::木星}}",
+                     "问：有哪两颗？答：木星、\n火星", "问：{{c1::木星}}旁边？答：火星"]:
+            with self.subTest(stem=stem):
+                parser = PDFParser("")
+                parser.parse_pages([stem])
+                [old] = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+                extra = "【解析】体积最大。木星是太阳系最大的行星。"
+                parser.parse_pages([stem + "\n" + extra + "\n问：下一题？答：保留"])
+                self.assertFalse(parser.issues)
+                card, other = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+                self.assertEqual(other.note_key, ("下一题？", "保留"))
+                self.assertEqual(card.front, old.front)
+                self.assertEqual(card.plain_sides()[1], old.plain_sides()[1] + "\n" + extra)
+                self.assertEqual(card.original_sides, old.original_sides or old.note_key)
+                self.assertEqual(generator.generate_from_text(stem + "\n" + extra, ["qa", "cloze"])[0].note_key,
+                                 card.note_key)
+
+    def test_explanations_do_not_cross_pages_or_turn_into_answers(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：完整？答：甲", "解析：木星是太阳系最大的行星。\n问：缺答？答：\n解析：误答"
+                            "\n问：另一题？答：乙\n\nExplanation: missing\n问：最后？答：丙\n解析：{{c1::隐藏}}"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.back for c in cards], ["甲", "乙", "丙"])
+        self.assertEqual([(e["page"], e["line"]) for e in parser.issues], [(2, i) for i in (1, 2, 3, 6, 8)])
+
     def test_unanswered_heading_is_not_a_definition(self):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])
