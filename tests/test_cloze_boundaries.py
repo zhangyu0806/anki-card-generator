@@ -5,6 +5,7 @@ import unittest
 from core import AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
 from core.cloze import reveal_cloze
+from core.note_editor import NoteEditError, apply_edits, review_side
 from web.app import preview_note
 
 
@@ -35,6 +36,30 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertNotIn("Paris", preview["front"])
         self.assertEqual(card.plain_sides()[1].count("Paris"), 1)
         self.assertEqual(note.fields[1], "")
+
+    def test_partial_markers_cannot_expose_a_second_answer_in_input_or_edits(self):
+        original = "{{c1::甲}}与{{c1::乙}}"
+        card, _, _ = self.marked_note(original)
+        for bad in ("{c1::乙}", "｛｛c1::乙｝｝", "｛ｃ１：：乙｝", "{{c1::乙}}}", "{{{c1::乙}}"):
+            with self.subTest(marker=bad):
+                front = "{{c1::甲}}与" + bad
+                for text in (front, f"问：{bad}？答：补充", f"题面\t答案\n{front}\t补充"):
+                    cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=text)
+                    self.assertFalse(cards)
+                    self.assertEqual(stats["files"][0]["issue_count"], 1)
+                    self.assertNotIn("乙", str(stats))
+                edit = {"front": front, "back": ""}
+                with self.assertRaises(NoteEditError):
+                    apply_edits([card], {"0": edit})
+                with self.assertRaises(NoteEditError):
+                    review_side({"type": "cloze", "original_front": original, "edit": edit})
+
+    def test_empty_hint_and_math_braces_match_native_review(self):
+        front = "{{c1::甲::}}与{{c1::乙}}和{{c3::x^{2} }}"
+        data = {"type": "cloze", "original_front": front, "edit": {"front": front, "back": ""}}
+        self.assertEqual(review_side(data)["question"], "[]与[...]和x^{2} ")
+        self.assertEqual(review_side(dict(data, position=1))["question"], "甲与乙和[...]")
+        self.assertFalse(AnkiCardGenerator().generate_from_text("公式{{c1::x^{2}}}", ["cloze"]))
 
     def test_answer_list_after_cloze_is_not_part_of_the_question(self):
         text = "问：法国首都是{{c2::巴黎}}，德国首都是{{c3::柏林}}答：巴黎和柏林"

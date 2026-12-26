@@ -42,7 +42,7 @@ def _revise(card, edit, index=None):
     if card.card_type == "cloze":
         numbers = cloze_numbers(front)
         if not numbers or numbers != cloze_numbers(card.front):
-            raise NoteEditError(f"{label}笔记请保留原填空编号并填写完整答案，避免重导产生空卡。", index)
+            raise NoteEditError(f"{label}笔记请保留原填空编号，检查每处是否使用半角双花括号并填写完整答案。", index)
         back = back or reveal_cloze(front)
     return replace(card, front=front, back=back, original_sides=card.original_sides or card.note_key)
 
