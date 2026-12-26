@@ -153,6 +153,8 @@ def upload(editing):
                 matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
                                               answer_updates=updates)
     except BatchReadError as error:
+        if error.paste_table_line:
+            return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
         return jsonify(error=str(error)), 422
 
     report = stats.pop('issue_report', None)
@@ -164,7 +166,8 @@ def upload(editing):
         if len(stats['files']) > 5:
             messages.append('仅列出前 5 份材料。')
         return jsonify(error='\n'.join(messages), issue_report=report,
-                       paste_issue_lines=stats.get('paste_issue_lines', [])), 422
+                       paste_issue_lines=stats.get('paste_issue_lines', []),
+                       paste_is_table=stats.get('paste_is_table', False)), 422
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:

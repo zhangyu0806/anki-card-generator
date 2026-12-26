@@ -28,11 +28,14 @@ function attachClozeTools(field, tools) {
         const selected = text.slice(left, right);
         const word = selected.trim();
         if (!word) return '请先在上方选中要隐藏的词。';
-        if (/[\n\t{}｛｝]|::/.test(selected)) return '请选同一行内的文字，避开括号标记和双冒号。';
+        if (plainLineBreak.test(selected) || /[\t{}｛｝]|::/.test(selected)) {
+            return '请选同一行内的文字，避开括号标记和双冒号。';
+        }
         const start = left + selected.indexOf(word);
         const end = start + word.length;
-        const offset = text.lastIndexOf('\n', start - 1) + 1;
-        const line = text.slice(offset).split('\n', 1)[0];
+        let offset = start;
+        while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;
+        const line = text.slice(offset).split(plainLineBreak, 1)[0];
         const blanks = Array.from(line.matchAll(marker));
         if (blanks.some(m => start < offset + m.index + m[0].length && end > offset + m.index)) {
             return '选区已在填空内，不能嵌套挖空。';

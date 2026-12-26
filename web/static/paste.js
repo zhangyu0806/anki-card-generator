@@ -1,3 +1,6 @@
+// textarea 已将 CR 和 CRLF 统一为 LF，其余正文换行符与 Python splitlines() 对齐。
+const plainLineBreak = /[\n\v\f\x1c-\x1e\x85\u2028\u2029]/;
+
 // setSelectionRange 不保证滚到选区。用同宽文本框测量前文软换行后的高度，
 // 不改动原文，也不清除原输入框的撤销记录。
 function scrollToPasteLine(field, start) {
@@ -14,7 +17,8 @@ function scrollToPasteLine(field, start) {
 }
 
 // 提示区只展示位置。用户主动查看时才打开原文，选中问题所在的物理行。
-function offerPasteLocations(container, lines, area, field) {
+function offerPasteLocations(container, locations, area, field) {
+    const lines = locations?.paste_issue_lines;
     if (!lines?.length) return;
     const nav = document.createElement('div');
     nav.className = 'paste-locations';
@@ -26,7 +30,7 @@ function offerPasteLocations(container, lines, area, field) {
         button.textContent = '第 ' + line + ' 行';
         button.setAttribute('aria-label', '查看粘贴原文' + button.textContent);
         button.onclick = () => {
-            const rows = field.value.split('\n');
+            const rows = field.value.split(locations.paste_is_table ? '\n' : plainLineBreak);
             if (line < 1 || line > rows.length) return;
             let start = 0;
             for (let i = 0; i < line - 1; i++) start += rows[i].length + 1;
@@ -54,7 +58,7 @@ function attachBatchPaste(field, undo) {
         const data = event.data ?? event.dataTransfer?.getData('text/plain');
         if (!data || data.length < 200) return;
         const text = data.replace(/\r\n?/g, '\n');
-        if (text.split('\n', 201).length <= 200) return;
+        if (text.split(plainLineBreak, 201).length <= 200) return;
 
         event.preventDefault();
         const start = field.selectionStart;

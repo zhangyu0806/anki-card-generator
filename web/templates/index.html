@@ -1213,7 +1213,7 @@
                 if (!response.ok || !data?.success) {
                     const failure = new Error(data?.error || '生成失败，请检查材料后重试。');
                     failure.report = data?.issue_report;
-                    failure.lines = data?.paste_issue_lines;
+                    failure.locations = data;
                     failure.field = data?.field;
                     throw failure;
                 }
@@ -1235,7 +1235,7 @@
                     lastTitle = '上次生成的结果（本次未更新）';
                     updateAction();
                 }
-                showError(err.message, err.report, err.lines);
+                showError(err.message, err.report, err.locations);
                 if (err.field === 'deck_name' && deckName.value.trim() === formData.get('deck_name')) {
                     deckName.setCustomValidity(err.message);
                     deckName.reportValidity();
@@ -1310,7 +1310,7 @@
                     issues.appendChild(more);
                 }
             }
-            offerPasteLocations(issues, data.stats.paste_issue_lines, pasteArea, sourceText);
+            offerPasteLocations(issues, data.stats, pasteArea, sourceText);
             offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             document.getElementById('batchStats').hidden = batch.length < 2 && !duplicates
@@ -1353,9 +1353,9 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
-        function showError(message, report, lines) {
+        function showError(message, report, locations) {
             error.textContent = message;
-            offerPasteLocations(error, lines, pasteArea, sourceText);
+            offerPasteLocations(error, locations, pasteArea, sourceText);
             offerIssueReport(error, report);
             error.classList.add('show');
         }

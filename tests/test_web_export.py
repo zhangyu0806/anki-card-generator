@@ -438,8 +438,20 @@ class WebExportTests(unittest.TestCase):
         result = self.client.post("/upload", data={"text": bad})
         self.assertEqual(result.status_code, 422)
         self.assertIn("第 3 行", result.get_json()["error"])
+        self.assertEqual(result.get_json()["paste_issue_lines"], [3])
+        self.assertTrue(result.get_json()["paste_is_table"])
         self.assertNotIn("未闭合", str(result.get_json()))
+        result = self.client.post("/upload", data={"file": (io.BytesIO(bad.encode()), "题库.csv"), "text": bad})
+        self.assertEqual(result.status_code, 422)
+        self.assertNotIn("paste_issue_lines", result.get_json())
         self.assertFalse((self.root / "output").exists())
+
+    def test_table_line_count_and_locations_only_split_cr_or_lf(self):
+        text = '题面\t答案\r\n"首题\u2028补充"\t"一\f二\n三"\r无效行'
+        result = self.client.post("/upload", data={"text": text, "format": "flashcards"}).get_json()
+        self.assertTrue(result["stats"]["paste_is_table"])
+        self.assertEqual(result["stats"]["text_lines"], 4)
+        self.assertEqual(result["stats"]["paste_issue_lines"], [4])
 
     def test_quoted_first_cell_and_answer_lines_in_unprefixed_stems(self):
         text = ('\n"首都\n【答案】北京"\t补充\n"两行\n问题"\t正确\n'

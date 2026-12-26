@@ -19,6 +19,10 @@ HEADERS = {
 class TableReadError(ValueError):
     """引号不完整时无法安全确定下一行的起点。"""
 
+    def __init__(self, line):
+        self.line = line
+        super().__init__(f"无法读取表格第 {line} 行，请检查单元格的引号。")
+
 
 def _quoted_tsv(text):
     """复制的第一格可能有换行，列间的制表符要到引号结束后才出现。"""
@@ -148,7 +152,7 @@ def _note(front, back, *, was_text=False, literal=False):
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = text.lstrip("\ufeff")
-    first = next((line for line in text.splitlines() if line.strip()), "")
+    first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
     detect = delimiter is None
     quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
     if detect:
@@ -182,5 +186,5 @@ def parse_pasted_table(text, *, delimiter=None):
             except ValueError as error:
                 issues.append({"line": line, "message": str(error)})
     except csv.Error as error:
-        raise TableReadError(f"无法读取表格第 {line} 行，请检查单元格的引号。") from error
+        raise TableReadError(line) from error
     return notes, issues

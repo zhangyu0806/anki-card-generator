@@ -1,6 +1,7 @@
 """按输入顺序合并 PDF、文本和两列表格，共用去重规则与笔记上限。"""
 
 from collections import Counter, defaultdict
+from io import StringIO
 from pathlib import Path
 from time import sleep, time
 
@@ -19,6 +20,10 @@ TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 
 class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
+
+    def __init__(self, message, *, paste_table_line=None):
+        super().__init__(message)
+        self.paste_table_line = paste_table_line
 
 
 class PDFReadError(BatchReadError):
@@ -114,12 +119,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
             content = text if path is None else _read_text(path, name, remaining)
             if remaining is not None and path is not None:
                 remaining -= len(content)
-            lines = len(content.splitlines())
-            stats["text_lines"] += lines
             try:
                 table = parse_pasted_table(content, delimiter=DELIMITERS.get(suffix))
             except TableReadError as exc:
-                raise BatchReadError(f"「{name}」{exc}") from exc
+                raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if path is None else None) from exc
+            # csv.reader 只在 CR/LF 处换行。普通正文使用 splitlines，也识别换页符等分隔符。
+            lines = sum(1 for _ in StringIO(content, newline=None)) if table else len(content.splitlines())
+            stats["text_lines"] += lines
             if path is None and table:
                 name = "粘贴表格"
         if table:
@@ -152,6 +158,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", max_text_chars=No
         if path is None and source_issues:
             # 只提供粘贴区可定位的行号。同一行拆出的多道题可能分别报错。
             stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in source_issues[:5]))
+            stats["paste_is_table"] = bool(table)
         if is_pdf and page_range:
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]

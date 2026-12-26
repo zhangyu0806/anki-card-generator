@@ -893,14 +893,17 @@ class BrowserTests(unittest.TestCase):
         page.locator("#clearText").click()
 
         # 模拟浏览器粘贴事件，不访问本机剪贴板。换行统一后再计算撤销范围。
-        def paste():
+        def paste(separator="\r\n"):
             return field.evaluate("""(el, data) => {
                 const event = new InputEvent('beforeinput', {
                     data, inputType: 'insertFromPaste', bubbles: true, cancelable: true
                 });
                 return !el.dispatchEvent(event);
-            }""", rows.replace("\n", "\r\n"))
+            }""", rows.replace("\n", separator))
 
+        self.assertTrue(paste("\u2028"))
+        self.assertEqual(field.input_value(), rows.replace("\n", "\u2028"))
+        undo.click()
         self.assertTrue(paste())
         self.assertEqual(field.input_value(), rows)
         undo.click()
@@ -911,6 +914,36 @@ class BrowserTests(unittest.TestCase):
         page.locator("#result").wait_for()
         self.assertEqual(page.locator("#statNotes").inner_text(), "1")
         self.assertIn("499", page.locator("#batchSummary").inner_text())
+
+    def test_unusual_line_breaks_keep_paste_locations_and_cloze_numbers_in_sync(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        tools = page.locator("#pasteCloze")
+        field.fill("{{c1::春}}末\u2028夏初")
+        field.evaluate("t => t.setSelectionRange(t.value.indexOf('末'), t.value.length)")
+        tools.locator("[data-mark]").click()
+        self.assertIn("同一行", tools.inner_text())
+        field.evaluate("t => t.setSelectionRange(t.value.indexOf('夏'), t.value.length)")
+        tools.locator("[data-mark]").click()
+        self.assertEqual(field.input_value(), "{{c1::春}}末\u2028{{c1::夏初}}")
+        selection = "t => t.value.slice(t.selectionStart, t.selectionEnd)"
+        for text, line, expected, success in [
+                ("问：🌏？答：甲\f{{c0::隐}}\n问：末？答：乙", 2, "{{c0::隐}}", True),
+                ("问：🌏？答：甲\u2028{{c0::隐}}", 2, "{{c0::隐}}", True),
+                ("题面\t答案\n首题\t第一项\u2028第二项\n错误行", 3, "错误行", True),
+                ('题面,答案\n首题,一\f二\n坏行,"未闭合', 3, '坏行,"未闭合', False)]:
+            field.fill(text)
+            with page.expect_response("**/upload"):
+                page.locator("#generateBtn").press("Enter")
+            if success:
+                page.locator("#result").wait_for()
+                if not page.locator("#inputIssues").evaluate("e => e.open"):
+                    page.locator("#issuesSummary").click()
+            area = page.locator("#issuesDetails" if success else "#error")
+            area.get_by_role("button", name=f"查看粘贴原文第 {line} 行").click()
+            self.assertEqual(field.evaluate(selection), expected)
+            self.assertEqual(field.input_value(), text)
 
     def test_paste_issue_locations_select_the_original_line_and_expire_after_changes(self):
         page = self.page
