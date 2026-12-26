@@ -393,6 +393,23 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("未闭合", str(result.get_json()))
         self.assertFalse((self.root / "output").exists())
 
+    def test_quoted_first_cell_and_answer_lines_in_unprefixed_stems(self):
+        text = ('\n"首都\n【答案】北京"\t补充\n"两行\n问题"\t正确\n'
+                '"City\nAnswer: London"\t{{c1::London}}\n"首府\n答案：西安"\t{{c1::太原}}\n'
+                '作者【答案】李白\t\n"选项\nA: 甲\nB: 乙"\t乙')
+        for source in ({"text": text}, {"file": (io.BytesIO(text.encode()), "题库.tsv")}):
+            with self.subTest(kind=next(iter(source))):
+                result = self.client.post("/upload", data=dict(source, format="all")).get_json()
+                [file] = result["stats"]["files"]
+                self.assertEqual((file["notes_generated"], file["issue_count"]), (5, 1))
+                self.assertIn("第 8 行", file["issues"][0])
+                for hidden in ("北京", "London", "西安", "太原", "李白"):
+                    self.assertNotIn(hidden, str(result))
+                records = json.loads(self.download(result, "flashcards"))
+                self.assertEqual([(r["front"], r["back"]) for r in records], [
+                    ("首都", "北京\n补充"), ("两行\n问题", "正确"), ("City\n［…］", "City\nLondon"),
+                    ("作者", "李白"), ("选项\nA: 甲\nB: 乙", "乙")])
+
     def test_explicit_question_lines_followed_by_tabbed_cloze_do_not_expose_the_answer(self):
         text = "Q: colour?\tA: blue\n问：{{c1::北京}}是首都\t北京\n{{c1::甲}}\t甲"
         result = self.client.post("/upload", data={"text": text}).get_json()

@@ -1,6 +1,7 @@
 """识别从表格复制的两列文本或带表头的 CSV，不拆分单元格里的句子。"""
 
 import csv
+import re
 from io import StringIO
 
 from .card_generator import AnkiCard, AnkiCardGenerator
@@ -17,6 +18,33 @@ HEADERS = {
 
 class TableReadError(ValueError):
     """引号不完整时无法安全确定下一行的起点。"""
+
+
+def _quoted_tsv(text):
+    """复制的第一格可能有换行，列间的制表符要到引号结束后才出现。"""
+    if "\t" not in text:
+        return False
+    reader = csv.reader(StringIO(text, newline=None), delimiter="\t", strict=True)
+    try:
+        row = next((r for r in reader if r and (len(r) > 1 or r[0].strip())), [])
+    except csv.Error:
+        return False
+    return len(row) > 1
+
+
+def _unprefixed_pair(front):
+    """没有问标时，只信任问号后的答案、独立答行或带括号的答标。"""
+    if CLOZE_START.search(front):
+        return None  # 原生填空由 _plain_note 处理。
+    pair = split_qa("问：" + front)
+    if not pair:
+        return None
+    tail = front[len(pair[0]):].lstrip(" ，,\t")
+    if not pair[0].endswith(("？", "?")) and not tail.startswith(("\n", "【", "[")):
+        return None
+    if re.match(r"\s*A\s*[:：]", tail, re.I) and re.search(r"\n\s*B\s*[:：]", tail, re.I):
+        return None  # 题面中的 A:、B: 是并列选项。
+    return pair
 
 
 def _plain_note(front, back):
@@ -59,12 +87,13 @@ def _note(front, back, *, was_text=False, literal=False):
         raise ValueError("左列的选择题答案无效，请核对选项和答标。")
     if BLANK.search(front) and not CLOZE_START.search(front):
         return _plain_note(front, back)
-    pair = choice.sides if choice else split_qa(front)
-    if not prefix and not choice:
-        if CLOZE_START.search(front) or ("？" not in front and "?" not in front):
-            return _plain_note(front, back)
-        pair = split_qa("问：" + front)
-        if not pair or not pair[0].endswith(("？", "?")):
+    if choice:
+        pair = choice.sides
+    elif prefix:
+        pair = split_qa(front)
+    else:
+        pair = _unprefixed_pair(front)
+        if not pair:
             return _plain_note(front, back)
     if literal and (not pair or pair[1] == "［…］"):
         return _plain_note(front, back)
@@ -103,11 +132,12 @@ def parse_pasted_table(text, *, delimiter=None):
     text = text.lstrip("\ufeff")
     first = next((line for line in text.splitlines() if line.strip()), "")
     detect = delimiter is None
+    quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
     if detect:
-        delimiter = "\t" if "\t" in first else ","
+        delimiter = "\t" if quoted or "\t" in first else ","
     columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
     header = columns in HEADERS
-    if detect and not header and (delimiter == "," or "\t" not in first.strip()):
+    if detect and not header and not quoted and (delimiter == "," or "\t" not in first.strip()):
         return None
     was_text = detect and not header and bool(QUESTION.match(first.strip()))
     literal = columns in {("term", "definition"), ("术语", "定义")}
