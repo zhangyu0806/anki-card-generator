@@ -4,13 +4,33 @@ import unittest
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
-from core.cloze import cloze_warning, reveal_cloze
+from core.cloze import cloze_preview, cloze_warning, reveal_cloze
 from core.note_editor import NoteEditError, apply_edits, review_side
 from core.pasted_table import parse_pasted_table
 from web.app import preview_note
 
 
 class ClozeBoundaryTests(unittest.TestCase):
+    def test_plain_front_masks_unmarked_repeats_without_changing_the_anki_note(self):
+        cases = [
+            ("{{c1::巴黎}}是法国首都，巴黎位于塞纳河畔", "［…］是法国首都，［…］位于塞纳河畔"),
+            ("PARIS 与{{c2::Paris::城市}}", "［…］ 与［…］"),
+            ("语言{{c1::C++}}，熟悉C++语法", "语言［…］，熟悉［…］语法"),
+            ("{{c1::水}}能结冰，水能蒸发", "［…］能结冰，［…］能蒸发"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                card, note, preview = self.marked_note(raw)
+                self.assertEqual(card.plain_sides(), (expected, reveal_cloze(raw)))
+                self.assertEqual(preview["front"], expected)
+                self.assertIn("未挖空", preview["cloze_warning"])
+                self.assertEqual(note.fields[0], raw)
+                self.assertEqual(preview["card_count"], 1)
+        self.assertEqual(cloze_preview("{{c1::cat}} in category and cat2"), ("［…］ in category and cat2", ""))
+        self.assertEqual(cloze_preview("{{c2::1}} 与 10 或 x1"), ("［…］ 与 10 或 x1", ""))
+        self.assertEqual(cloze_preview("{{c1::A}} is a letter"), ("［…］ is a letter", ""))
+        self.assertEqual(cloze_preview("{{c2::…}}和{{c3::甲}}"), ("［…］和［…］", ""))
+
     def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
         for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
                      "{{c2::甲::乙}}和{{c5::乙}}"]:

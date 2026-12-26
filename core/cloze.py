@@ -72,27 +72,55 @@ def cloze_back(question: str, answer: str) -> str:
     return answer
 
 
-def mask_cloze(text: str) -> str:
-    return _CLOZE.sub("［…］", text)
+def _repeat_pattern(value):
+    # 英文和数字按完整词匹配，避免将 cat 从 category 中挖掉。单字母区分大小写。
+    def word(char):
+        return char.isascii() and (char.isalnum() or char == "_")
+    left = r"(?<![A-Za-z0-9_])" if word(value[0]) else ""
+    right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
+    literal = re.escape(value)
+    return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
 
 
-def cloze_warning(text: str) -> str:
-    """找出复习时会直接显示的同一答案。只返回原因，不改写用户的填空编号。"""
+def cloze_preview(text: str):
+    """遮盖普通题面中的答案和漏标的重复词。原生 Anki 仍按原编号出题。"""
     answers, hints = set(), set()
-    unique = set()
+    values = set()
+    parts = []
+    offset = 0
     for match in _CLOZE.finditer(text):
+        parts.append(text[offset:match.start()])
+        offset = match.end()
         value, _, hint = match[2].partition("::")
-        value = value.strip().casefold()
-        unique.add(value)
-        answers.add((match[1], value))
+        value = value.strip()
+        if value:
+            values.add(value)
+            answers.add((match[1], value.casefold()))
         if hint.strip():
             hints.add((match[1], hint.strip().casefold()))
+    parts.append(text[offset:])
     warnings = []
-    if len(answers) > len(unique):
+    if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
     if hints & answers:
         warnings.append("提示与同号的填空答案相同。")
-    return "".join(warnings)
+    # 先排除没有重复词的常见情况。对空白之间的原文逐段处理，避免匹配到遮罩符本身。
+    visible = " ".join(parts).casefold()
+    repeats = [v for v in values if v.casefold() in visible]
+    if repeats:
+        pattern = re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
+        if any(pattern.search(part) for part in parts):
+            warnings.append("题干中另有未挖空的相同答案，Anki 会直接显示。")
+            parts = [pattern.sub("［…］", part) for part in parts]
+    return "［…］".join(parts), "".join(warnings)
+
+
+def mask_cloze(text: str) -> str:
+    return cloze_preview(text)[0]
+
+
+def cloze_warning(text: str) -> str:
+    return cloze_preview(text)[1]
 
 
 def review_cloze(text: str, number: int) -> str:

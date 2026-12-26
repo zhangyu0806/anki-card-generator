@@ -965,6 +965,20 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(list(csv.reader(io.StringIO(csv_data)))[1:],
                          [[item["front"], item["back"]] for item in records])
 
+    def test_unmarked_echo_is_hidden_before_truncation_and_in_both_plain_downloads(self):
+        source = "北京" + "位于" * 60 + "{{c1::北京}}"
+        for full in ("0", "1"):
+            data = {"text": source, "format": "all", "full_preview": full}
+            result = self.client.post("/upload", data=data).get_json()
+            self.assertNotIn("北京", str(result))
+            self.assertIn("未挖空", result["preview"][0]["cloze_warning"])
+            self.assertEqual(result["stats"]["cards_generated"], 1)
+            [entry] = json.loads(self.download(result, "flashcards"))
+            self.assertEqual(entry["front"], "［…］" + "位于" * 60 + "［…］")
+            self.assertEqual(entry["back"].count("北京"), 2)
+            rows = list(csv.reader(io.StringIO(self.download(result, "quizlet").decode("utf-8-sig"))))
+            self.assertEqual(rows[1:], [[entry["front"], entry["back"]]])
+
     def test_explicit_questions_keep_short_answers_and_do_not_create_extra_notes(self):
         text = "\n".join([
             "问：离太阳最近的行星？答：水星",
