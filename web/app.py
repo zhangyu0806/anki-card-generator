@@ -5,6 +5,7 @@ Anki学习卡片生成器 - Web界面
 上传PDF → 下载.apkg文件
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -175,7 +176,11 @@ def upload(editing):
 
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
-        data = {'success': True, 'notes': [editable_note(card) for card in cards]}
+        notes = [editable_note(card) for card in cards]
+        # 单份 PDF 的来源只显示页码。用文件名和整批原题核对草稿，避免写入未修改的答案与章名。
+        batch = [[row['name'] for row in stats['files']], notes]
+        raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        data = {'success': True, 'notes': notes, 'batch_key': hashlib.sha256(raw).hexdigest()}
         if updates is not None:
             data['previous_answers'] = {
                 str(i): {'back': old.back, 'source': old.display_source}

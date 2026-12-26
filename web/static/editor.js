@@ -16,7 +16,7 @@ function createNoteEditor(showResult) {
     const review = byId('review');
     const tryNote = byId('tryNote');
     let reviewPosition = 0;
-    let source, modified, notes, saved, draft, index, group;
+    let source, modified, notes, batchKey, saved, draft, index, group;
     let order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
@@ -26,6 +26,7 @@ function createNoteEditor(showResult) {
     let candidate = null;
     const originals = () => candidate?.notes ?? notes;
     const activeSource = () => candidate?.source ?? source;
+    const activeBatchKey = () => candidate?.batchKey ?? batchKey;
 
     function cancelRead() {
         pendingRead?.abort();
@@ -36,7 +37,7 @@ function createNoteEditor(showResult) {
 
     function reset() {
         cancelRead();
-        source = modified = candidate = null;
+        source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = null;
         previousAnswers = {};
         edited = false;
@@ -253,6 +254,7 @@ function createNoteEditor(showResult) {
                 if (controller.signal.aborted) return;
                 previousAnswers = data.previous_answers ?? {};
                 if (!notes) {
+                    batchKey = data.batch_key;
                     notes = data.notes.map(note => ({...note, include: true}));
                     saved = notes;
                 }
@@ -340,7 +342,7 @@ function createNoteEditor(showResult) {
     };
 
     // 草稿只在用户点击下载时生成，不把题库写入浏览器存储。
-    const draftFormat = 'anki-card-generator/edits-v1';
+    const draftFormat = 'anki-card-generator/edits-v2';
     const maxDraftBytes = 8 * 1024 * 1024;
     function draftData(items) {
         const initial = originals();
@@ -349,7 +351,7 @@ function createNoteEditor(showResult) {
             const {headings, source_index, ...original} = initial[key];
             return {index: Number(key), original, front, back, include};
         });
-        return {format: draftFormat, count: initial.length, entries};
+        return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
     }
     byId('exportDraft').onclick = () => {
         clearError();
@@ -380,12 +382,16 @@ function createNoteEditor(showResult) {
 
     function mergeDraft(file, initial, currentDraft, match) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
-        if (file?.format !== draftFormat || !Number.isSafeInteger(file.count)
+        const legacy = file?.format === 'anki-card-generator/edits-v1';
+        const current = file?.format === draftFormat && typeof file.batch_key === 'string'
+            && /^[a-f0-9]{64}$/.test(file.batch_key);
+        if ((!legacy && !current) || !Number.isSafeInteger(file.count)
             || !Array.isArray(file.entries) || !file.entries.length || file.entries.length > file.count) {
             throw new Error(invalid);
         }
-        const mismatch = '草稿与当前笔记不匹配。请核对材料顺序、题型和上限。';
-        if (!match && file.count !== initial.length) throw new Error(mismatch);
+        const mismatch = '草稿与当前笔记不匹配。请核对文件名、顺序、原题、题型和上限。';
+        if (!match && legacy) throw new Error('旧版草稿无法核对整批材料，请勾选「换页或重排后按原题恢复」并逐条核对。');
+        if (!match && (file.batch_key !== activeBatchKey() || file.count !== initial.length)) throw new Error(mismatch);
         const positions = new Map();
         if (match) {
             initial.forEach((note, i) => {
@@ -426,10 +432,11 @@ function createNoteEditor(showResult) {
         return {next, first: restored.values().next().value, message};
     }
 
-    function matchBatch(body, items, comparisons = {}) {
-        const initial = items.map(note => ({...note, include: true}));
+    function matchBatch(body, data) {
+        const initial = data.notes.map(note => ({...note, include: true}));
         const merged = mergeDraft(draftData(saved), initial, initial, true);
-        candidate = {source: body, notes: initial, previousIndex: index, previousAnswers: comparisons};
+        candidate = {source: body, notes: initial, batchKey: data.batch_key,
+                     previousIndex: index, previousAnswers: data.previous_answers ?? {}};
         draft = merged.next;
         showDraft(merged.first, null, merged.message);
     }
@@ -484,6 +491,7 @@ function createNoteEditor(showResult) {
             if (candidate) {
                 source = candidate.source;
                 notes = candidate.notes;
+                batchKey = candidate.batchKey;
                 previousAnswers = candidate.previousAnswers;
                 candidate = null;
             }

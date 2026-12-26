@@ -629,6 +629,39 @@ class BrowserTests(unittest.TestCase):
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([record["back"] for record in records], ["已补全", "元素甲", "尾答已修改"])
 
+    def test_draft_requires_original_batch_even_when_edited_question_and_page_match(self):
+        page = self.page
+
+        def open_material(name, subject, answer):
+            page.locator("#fileInput").set_input_files({
+                "name": name, "mimeType": "text/plain",
+                "buffer": f"第一章 {subject}\n问：你好怎么说？答：待补充\n问：谢谢怎么说？答：{answer}".encode(),
+            })
+            page.locator("#generateBtn").click()
+            page.locator("#openEditor").click()
+            page.locator("#draftTools summary").click()
+
+        open_material("法语.txt", "法语", "Merci")
+        page.locator("#noteBack").fill("Bonjour")
+        with page.expect_download() as download:
+            page.locator("#exportDraft").click()
+        draft = self.root / "lesson.json"
+        download.value.save_as(str(draft))
+        self.assertNotIn("Merci", draft.read_text(encoding="utf-8"))
+        for material in [("法语.txt", "法语", "Gracias"), ("法语.txt", "西语", "Merci"),
+                         ("西语.txt", "西语", "Gracias")]:
+            page.reload()
+            open_material(*material)
+            page.locator("#draftFile").set_input_files(draft)
+            page.locator("#editorError").filter(has_text="不匹配").wait_for()
+            self.assertEqual(page.locator("#noteBack").input_value(), "待补充")
+        page.reload()
+        open_material("法语新版.txt", "法语", "Merci")
+        page.locator("#matchDraft").check()
+        page.locator("#draftFile").set_input_files(draft)
+        page.locator("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "Bonjour")
+
     def test_local_draft_round_trip_checks_all_originals_before_restore(self):
         page = self.page
         source = "问：第一题？答：原始答案\n问：第二题？答：待排除\n问：第三题？答：保持不变"
@@ -834,7 +867,6 @@ class BrowserTests(unittest.TestCase):
         page.locator("#nextNote").click()
         page.locator("#noteBack").fill("本次修订")
         page.locator("#draftTools summary").click()
-        page.locator("#matchDraft").check()
 
         def entry(i, front, back, replacement, include=True):
             original = {"front": front, "back": back, "type": "qa" if back else "cloze", "source": "第7页"}
@@ -844,6 +876,10 @@ class BrowserTests(unittest.TestCase):
                    entry(2, "同题？", "旧答案", "不覆盖新答案"), entry(3, "已有？", "原答", "不覆盖本次修订")]
         file = self.root / "old-draft.json"
         file.write_text(json.dumps({"format": "anki-card-generator/edits-v1", "count": 4, "entries": entries}))
+        page.locator("#draftFile").set_input_files(file)
+        page.locator("#editorError").filter(has_text="旧版草稿").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "本次修订")
+        page.locator("#matchDraft").check()
         page.locator("#draftFile").set_input_files(file)
         page.locator("#draftStatus").filter(has_text="已恢复 2 条修改。跳过 2 条").wait_for()
         self.assertEqual(page.locator("#noteIndex").input_value(), "4")

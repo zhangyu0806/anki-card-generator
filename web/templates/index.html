@@ -1250,7 +1250,7 @@
                 if (matching) {
                     progress.classList.remove('show');
                     result.classList.toggle('show', hadResult);
-                    editor.matchBatch(formData, data.notes, data.previous_answers);
+                    editor.matchBatch(formData, data);
                     return;
                 }
                 editor.accept(formData, data.modified, reuse);
