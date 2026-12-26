@@ -274,6 +274,9 @@ PDF 中已有的单层填空可以直接制卡。例如 `元素包括{{c2::甲}}
 | Quizlet | .csv | 导入到Quizlet网站 |
 | Flashcards | .json | 通用JSON格式 |
 
+导出的 APKG 按纯文本保留教材中的 `[sound:…]`、`[anki:tts …]` 和 `[latex]…[/latex]` 等示例。
+这些标记不会触发播放、朗读或生成公式图片，牌组也不附带音频或图片。
+
 ## 导入到Anki
 
 1. 下载生成的.apkg文件

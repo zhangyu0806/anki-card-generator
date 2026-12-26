@@ -7,6 +7,7 @@ import re
 import sqlite3
 import unittest
 from contextlib import closing
+from html import unescape
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -437,6 +438,33 @@ class WebExportTests(unittest.TestCase):
                 self.assertNotIn("补充说明", str(side))
                 answer = self.client.post("/review", json=dict(data, reveal=True)).get_json()["answer"]
                 self.assertEqual(answer, "元素包括甲、乙和丙\n补充说明")
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_plain_text_examples_do_not_create_media_in_reverse_or_cloze_cards(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        examples = ["[sound:foo.mp3]", "[anki:tts lang=en_US]hi[/anki:tts]", "[$$]x^2[/$$]"]
+        text = "\n".join([f"问：示例{i}？答：{answer}" for i, answer in enumerate(examples)] +
+                         ["提示{{c2::中文::[sound:hint.mp3]}}", "符号{{c1::[latex]x^2[/latex]}}"])
+        result = self.client.post("/upload", data={"text": text, "bidirectional": "on"}).get_json()
+        path = self.root / result["files"]["apkg"]
+        path.write_bytes(self.download(result, "apkg"))
+        with closing(Collection(str(self.root / "literal.anki2"))) as collection:
+            for _ in range(2):
+                collection.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((collection.note_count(), collection.card_count()), (5, 8))
+            rendered = {}
+            for cid in collection.find_cards(""):
+                card = collection.get_card(cid)
+                question = unescape(re.sub(r"<[^>]*>", "", card.question().split("</style>")[-1]).strip())
+                rendered[question] = unescape(re.sub(r"<[^>]*>", "", card.answer()))
+                self.assertFalse(card.question_av_tags())
+                self.assertFalse(card.answer_av_tags())
+            for example in examples:
+                self.assertIn(example, rendered)
+            self.assertIn("中文", rendered["提示[[sound:hint.mp3]]"])
+            self.assertIn("[latex]x^2[/latex]", rendered["符号[...]"])
 
     def test_numbered_clozes_are_single_notes_with_masked_previews(self):
         marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"

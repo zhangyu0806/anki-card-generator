@@ -65,7 +65,9 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
 def _anki_field(text: str) -> str:
     """输入是纯文本。保留填空花括号，避免 HTML 和 Anki 字段分隔符改变原文。"""
     text = text.replace("\x1f", " ").replace("\r\n", "\n").replace("\r", "\n")
-    return escape(text, quote=False).replace("\n", "<br>")
+    text = escape(text, quote=False).replace("\n", "<br>")
+    # Anki 在浏览器显示前会将这些标记转换为音频、朗读或图片。
+    return re.sub(r"\[(?=/?(?:sound:|anki:|latex\]|\${1,2}\]))", "&#91;", text, flags=re.IGNORECASE)
 
 
 class AnkiModel:

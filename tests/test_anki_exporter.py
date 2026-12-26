@@ -5,6 +5,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
+from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -177,6 +178,17 @@ class AnkiExportTests(unittest.TestCase):
             self.assertEqual(list(csv.reader(csv_file))[1], [card.front, card.back])
         data = json.loads(Path(paths["flashcards"]).read_text(encoding="utf-8"))
         self.assertEqual(data[0]["front"], card.front)
+
+    def test_literal_anki_markup_survives_as_plain_text_without_altering_other_brackets(self):
+        answer = "[sound:foo.mp3] [anki:tts lang=en_US]hi[/anki:tts] [LaTeX]x[/latex] [$]a[/$] [$$]b[/$$]"
+        card = AnkiCard("[1] a[i] < b", answer, "qa", [], "")
+        paths = export_cards([card], output_dir=str(self.folder), output_format="all")
+        [(_, fields, _, _)] = self.read_package(paths["apkg"])
+        self.assertEqual(fields[0], "[1] a[i] &lt; b")
+        self.assertNotIn("[", fields[1])
+        self.assertEqual(unescape(fields[1]), answer)
+        data = json.loads(Path(paths["flashcards"]).read_text(encoding="utf-8"))
+        self.assertEqual(data[0]["back"], answer)
 
     def test_invalid_cloze_is_not_silently_dropped(self):
         for front in ("没有标记", "{{c1::}}", "{{c0::甲}}", "{{c501::甲}}",
