@@ -2059,6 +2059,50 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#markedFilter").is_hidden())
         self.assertEqual(page.locator("#previewCards article").count(), 5)
 
+    def test_combined_filters_never_offer_other_notes_after_last_match_disappears(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 570})
+        for toggle, first, second in [
+            ("markedOnly", "问：目标甲？答：一", "问：目标乙？答：二"),
+            ("sameFrontOnly", "问：目标甲？答：一", "问：目标甲？答：二"),
+            ("clozeWarningOnly", "目标{{c2::甲::甲}}", "问：目标乙？答：二"),
+            ("revisionOnly", "问：目标甲？答：一", "问：目标乙？答：二"),
+        ]:
+            with self.subTest(toggle=toggle):
+                page.reload()
+                page.locator("#pasteSummary").click()
+                page.locator("#sourceText").fill(first + "\n" + second + "\n问：目标丙？答：三\n问：其他？答：四")
+                if toggle == "revisionOnly":
+                    page.locator("#previousLabel").click()
+                    page.locator("#previousFiles").set_input_files(
+                        {"name": "旧.txt", "mimeType": "text/plain", "buffer": "问：目标甲？答：旧".encode()})
+                    page.locator("#updateAnswers").check()
+                page.locator("#generateBtn").click()
+                page.locator("#questionSearch").fill("目标")
+                if toggle == "markedOnly":
+                    page.get_by_label("第 1 条笔记待复习", exact=True).check()
+                condition = page.locator("#" + toggle)
+                condition.check()
+                page.locator("#batchEdit").click()
+                page.locator("#editor").wait_for()
+                page.locator("#includeNote").uncheck()
+                page.locator("#saveNotes").click()
+                page.locator("#editor").wait_for(state="hidden")
+                self.assertTrue(condition.is_checked())
+                self.assertEqual(page.locator(".preview-card").count(), 0)
+                self.assertTrue(page.locator("#batchEdit").is_hidden())
+                self.assertTrue(page.locator("#saveSelection").is_hidden())
+                self.assertTrue(page.locator("#clearFilter").is_visible())
+                page.locator("#questionSearch").clear()
+                page.locator("#questionSearch").fill("目标")
+                self.assertTrue(condition.is_checked())
+                self.assertTrue(page.locator("#saveSelection").is_hidden())
+                condition.uncheck()
+                self.assertTrue(condition.is_hidden())
+                with page.expect_response("**/upload") as response:
+                    page.locator("#saveSelection").click()
+                self.assertEqual([row["index"] for row in response.value.json()["preview"]], [1, 2])
+
     def test_preview_marks_survive_format_changes_but_never_follow_new_material(self):
         page = self.page
         page.locator("#pasteSummary").click()

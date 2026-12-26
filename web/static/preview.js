@@ -32,7 +32,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
-    let data, matches, filtered, page = 0;
+    let data, matches, filtered, hasRevisions, risky, page = 0;
     let repeated = [];
     let pending;
 
@@ -72,11 +72,24 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         return new Set(items.map(card => card.index));
     }
 
-    function updateMarks() {
+    function updateToggles() {
         const count = data.preview.filter(card => card.marked).length;
-        byId('markedFilter').hidden = !count;
         byId('markedCount').textContent = '只看待复习（' + count + ' 条）';
-        if (!count) markedOnly.checked = false;
+        // 组合筛选有一项归零时，不能放宽范围后让用户另存或批量编辑其他题。
+        // 已经是空列表时，清空再重输搜索词也不应取消勾选。
+        const active = Number(!!search.value.trim()) + menus.filter(menu => menu.value).length
+            + toggles.filter(toggle => toggle.checked).length;
+        const keepEmpty = active > 1 || matches?.length === 0;
+        const states = [
+            [markedOnly, 'markedFilter', count],
+            [sameFront, 'reviewFilter', repeated.length],
+            [revisions, 'revisionFilter', hasRevisions],
+            [warnings, 'clozeFilter', risky]
+        ];
+        for (const [toggle, id, available] of states) {
+            if (!available && !keepEmpty) toggle.checked = false;
+            byId(id).hidden = !available && !toggle.checked;
+        }
     }
 
     function startStudy(card) {
@@ -86,7 +99,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             if (marksChanged && markedOnly.checked) {
                 filter(items[cursor], cursor);
             } else {
-                if (marksChanged) updateMarks();
+                if (marksChanged) updateToggles();
                 page = Math.floor(cursor / size);
                 render(items[cursor]);
             }
@@ -127,7 +140,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
             mark.onchange = () => {
                 card.marked = mark.checked;
                 if (markedOnly.checked) filter(card, matches.indexOf(card), true);
-                else updateMarks();
+                else updateToggles();
             };
             if (card === focusCard) focus = mark;
             label.append(mark, '待复习');
@@ -187,7 +200,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
     }
 
     function filter(focusCard, cursor, focusMark = false) {
-        updateMarks();
+        updateToggles();
         const term = search.value.trim().toLowerCase();
         const file = sourceFilter.value;
         const matchStatus = comparison.value;
@@ -215,7 +228,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
 
     function update(result, edited) {
         const marks = edited ? matchedIndices(data.preview.filter(card => card.marked)) : new Set();
-        if (!edited) markedOnly.checked = false;
+        if (!edited) for (const toggle of toggles) toggle.checked = false;
         data = result;
         // 文件名和页码都可能相同。沿用生成时的材料序号，排除整份后也不能切到其他文件。
         const selected = edited ? sourceFilter.value : '';
@@ -246,16 +259,12 @@ function createQuestionPreview({openAt, studyAt, exportSelection}) {
         }
         repeated = [...groups.values()].filter(group => group.length > 1).flat();
         for (const card of repeated) card.repeated = true;
-        byId('reviewFilter').hidden = !repeated.length;
         byId('reviewCount').textContent = `只看相同题面（${repeated.length} 条，已保留供核对）`;
-        if (!repeated.length || !edited) sameFront.checked = false;
-        const hasRevisions = data.preview.some(card => card.answer_status);
-        byId('revisionFilter').hidden = !hasRevisions;
-        if (!edited || !hasRevisions) revisions.checked = false;
-        const risky = data.files.apkg ? data.preview.filter(card => card.cloze_warning).length : 0;
-        byId('clozeFilter').hidden = !risky;
+        if (data.stats.answers_revised === undefined) revisions.checked = false;
+        if (!data.files.apkg) warnings.checked = false;
+        hasRevisions = data.preview.some(card => card.answer_status);
+        risky = data.files.apkg ? data.preview.filter(card => card.cloze_warning).length : 0;
         byId('clozeWarningCount').textContent = '只看可能提示答案的填空（' + risky + ' 条，已保留原编号）';
-        if (!edited || !risky) warnings.checked = false;
         if (!edited) {
             search.value = type.value = '';
             page = 0;
