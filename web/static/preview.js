@@ -4,9 +4,12 @@ function createQuestionPreview(openAt, studyAt) {
     const search = byId('questionSearch');
     const type = byId('questionType');
     const sourceFilter = byId('questionSource');
+    const comparison = byId('previousMatchFilter');
     const sameFront = byId('sameFrontOnly');
     const revisions = byId('revisionOnly');
     const warnings = byId('clozeWarningOnly');
+    const menus = [sourceFilter, comparison, type];
+    const toggles = [sameFront, revisions, warnings];
     const batchEdit = byId('batchEdit');
     const list = byId('previewCards');
     const previous = byId('prevPage');
@@ -58,6 +61,9 @@ function createQuestionPreview(openAt, studyAt) {
             const source = document.createElement('small');
             const number = sourceFilter.hidden ? '' : (card.source_index + 1) + '. ';
             source.textContent = `第 ${card.index + 1} 条 · ${number}${card.source}`;
+            if (card.previous_match !== undefined) {
+                source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
+            }
             const edit = document.createElement('button');
             edit.className = 'editor-button';
             edit.textContent = '查看与编辑';
@@ -98,13 +104,16 @@ function createQuestionPreview(openAt, studyAt) {
 
     function filter() {
         const term = search.value.trim().toLowerCase();
+        const file = sourceFilter.value;
+        const matchStatus = comparison.value;
         const candidates = sameFront.checked ? repeated : data.preview;
         matches = candidates.filter(card => (!type.value || card.type === type.value)
-            && (!sourceFilter.value || card.source_index === Number(sourceFilter.value))
+            && (!file || card.source_index === Number(file))
+            && (!matchStatus || card.previous_match === (matchStatus === 'matched'))
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
             && (!term || card.front.toLowerCase().includes(term) || card.source.toLowerCase().includes(term)));
-        filtered = Boolean(term || type.value || sourceFilter.value || sameFront.checked || revisions.checked || warnings.checked);
+        filtered = Boolean(term || menus.some(menu => menu.value) || toggles.some(toggle => toggle.checked));
         byId('filterActions').hidden = !filtered;
         batchEdit.hidden = !matches.length || matches.length === data.preview.length;
         batchEdit.textContent = `查看答案并批量处理 ${matches.length} 条`;
@@ -122,6 +131,13 @@ function createQuestionPreview(openAt, studyAt) {
                 sourceFilter.add(new Option((i + 1) + '. ' + row.name + '（' + row.notes_generated + ' 条）', String(i)));
             });
             sourceFilter.value = selected;
+        }
+        const count = data.stats.previous_matches;
+        comparison.hidden = count === undefined;
+        if (!edited || comparison.hidden) comparison.value = '';
+        if (!comparison.hidden) {
+            comparison.options[1].text = '已匹配旧版（' + count + ' 条）';
+            comparison.options[2].text = '未匹配旧版（' + (data.stats.notes_generated - count) + ' 条）';
         }
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {
@@ -158,15 +174,18 @@ function createQuestionPreview(openAt, studyAt) {
     next.onclick = () => go(1);
     batchEdit.onclick = () => openAt(matches[0].index, matchedIndices());
     byId('clearFilter').onclick = () => {
-        search.value = type.value = sourceFilter.value = '';
-        sameFront.checked = revisions.checked = warnings.checked = false;
+        search.value = '';
+        for (const menu of menus) menu.value = '';
+        for (const toggle of toggles) toggle.checked = false;
         page = 0;
         filter();
         search.focus();
     };
-    search.oninput = type.onchange = sourceFilter.onchange = sameFront.onchange = revisions.onchange = warnings.onchange = () => {
+    function refilter() {
         page = 0;
         filter();
-    };
+    }
+    search.oninput = refilter;
+    for (const control of [...menus, ...toggles]) control.onchange = refilter;
     return {update};
 }

@@ -50,7 +50,7 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
-def preview_note(card, bidirectional, index, full, updates=None):
+def preview_note(card, bidirectional, index, full, updates=None, matched=None):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -66,6 +66,8 @@ def preview_note(card, bidirectional, index, full, updates=None):
     }
     if warning:
         note['cloze_warning'] = warning
+    if matched is not None:
+        note['previous_match'] = index in matched
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
@@ -182,6 +184,7 @@ def upload(editing):
     )
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     package_index = None
+    matched = None
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
@@ -289,7 +292,7 @@ def upload(editing):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
-        preview=[preview_note(card, bidirectional, index, full, updates)
+        preview=[preview_note(card, bidirectional, index, full, updates, matched)
                  for index, card in zip(indices, preview_cards)],
     )
 

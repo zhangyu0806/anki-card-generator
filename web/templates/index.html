@@ -428,13 +428,14 @@
         }
 
         .preview-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
-        #questionSearch { flex: 1 1 180px; min-width: 0; }
-        #questionSource { flex: 1 1 240px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+        #questionSearch { flex: 2 1 166px; min-width: 0; }
+        #questionType { flex: 1 1 115px; }
+        #questionSource, #previousMatchFilter { flex: 1 1 270px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
         #reviewFilter:not([hidden]), #revisionFilter:not([hidden]), #clozeFilter:not([hidden]),
         .cloze-warning { display: block; font-size: 0.92rem; color: #854d0e; margin: 10px 0; }
         .preview-card-type.repeated { background: #fef3c7; color: #854d0e; }
         .preview-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-        .preview-footer small { color: #596579; margin-right: auto; overflow-wrap: anywhere; }
+        .preview-footer small { color: #596579; margin-right: auto; overflow-wrap: anywhere; text-wrap: balance; word-break: keep-all; }
         .preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
         #previewPages:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
         #filterActions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
@@ -794,6 +795,11 @@
                     <div class="preview-title" id="previewTitle" aria-live="polite">题面预览</div>
                     <div class="preview-filters">
                         <select id="questionSource" class="option-input" aria-label="筛选材料" hidden></select>
+                        <select id="previousMatchFilter" class="option-input" aria-label="筛选旧版匹配状态" hidden>
+                            <option value="">旧版对照 · 全部</option>
+                            <option value="matched">已匹配旧版</option>
+                            <option value="unmatched">未匹配旧版</option>
+                        </select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
                             <option value="">全部题型</option>

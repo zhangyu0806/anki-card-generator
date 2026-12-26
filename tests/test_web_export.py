@@ -357,6 +357,7 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(b["stats"]["answers_revised"], 1)
         self.assertTrue(c["stats"]["previous_package"])
         self.assertEqual(c["stats"]["previous_matches"], 3)
+        self.assertEqual([item["previous_match"] for item in c["preview"]], [True, True, True])
         self.assertNotIn("手工修改", str(c))
         with closing(Collection(str(self.root / "three.anki2"))) as db:
             for data, expected in [(a, 1), (b, 3), (c, 3), (c, 3)]:
@@ -501,6 +502,8 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(after["modified"], before["modified"] + 1)
         stats = after["stats"]
         self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["answers_ambiguous"]), (1, 1, 1))
+        self.assertNotIn("previous_match", before["preview"][0])
+        self.assertEqual([row["previous_match"] for row in after["preview"]], [True, False])
         self.assertEqual([row["answer_status"] for row in after["preview"]], ["revised", "ambiguous"])
         for secret in ("旧错答", "更正答案", "新义"):
             self.assertNotIn(secret, str(after))

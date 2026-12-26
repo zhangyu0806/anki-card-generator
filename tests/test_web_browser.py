@@ -264,6 +264,10 @@ class BrowserTests(unittest.TestCase):
         page.locator("#generateBtn").click()
         page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
         self.assertTrue(page.locator("#revisionFilter").is_hidden())
+        match = page.get_by_label("筛选旧版匹配状态")
+        match.select_option(label="已匹配旧版（1 条）")
+        self.assertEqual(page.locator(".preview-card-front").inner_text(), "保留？")
+        self.assertIn("已匹配旧版", page.locator(".preview-footer").inner_text())
         revise.check()
         self.assertIn("新选项尚未应用", page.locator(".result-title").inner_text())
         page.locator("#generateBtn").click()
@@ -273,11 +277,58 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#previewCards article").count(), 2)
         self.assertNotIn("保留？", page.locator("#previewCards").inner_text())
         self.assertNotIn("新答案", page.locator("#result").inner_text())
+        match.select_option(label="已匹配旧版（2 条）")
+        self.assertEqual(page.locator(".preview-card-front").inner_text(), "修改？")
+        match.select_option(label="未匹配旧版（1 条）")
+        self.assertEqual(page.locator(".preview-card-front").inner_text(), "多义？")
         page.locator("#clearFilter").click()
         self.assertEqual(page.locator("#previewCards article").count(), 3)
         page.locator("#clearPrevious").click()
         self.assertTrue(revise.is_hidden())
         self.assertFalse(revise.is_checked())
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertTrue(match.is_hidden())
+        self.assertNotIn("匹配旧版", page.locator("#previewCards").inner_text())
+
+    def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 550})
+        page.locator("#pasteSummary").click()
+        original = "问：原题？答：旧答\n春{{c1::去}}秋{{c3::来}}"
+        page.locator("#sourceText").fill(original)
+        page.locator("#generateBtn").click()
+        with page.expect_download() as event:
+            page.locator("a.download-btn").first.click()
+        old = self.root / "original.apkg"
+        event.value.save_as(str(old))
+        page.locator("#pasteSummary").click()
+        additions = [f"问：新题{i}？答：新答{i}" for i in range(6)]
+        page.locator("#sourceText").fill("\n".join([additions[0], original, *additions[1:]]))
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(old)
+        page.locator("#generateBtn").click()
+        match = page.get_by_label("筛选旧版匹配状态")
+        match.select_option(label="未匹配旧版（6 条）")
+        self.assertEqual(page.locator("#statCards").inner_text(), "9")
+        page.locator("#nextPage").click()
+        self.assertEqual(page.locator(".preview-card-front").inner_text(), "新题5？")
+        page.locator("#batchEdit").click()
+        page.locator("#keepMatches").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        self.assertEqual(match.input_value(), "unmatched")
+        self.assertEqual(page.locator("#statCards").inner_text(), "6")
+        self.assertIn("匹配 0 条", page.locator("#previousSummary").inner_text())
+        self.assertNotIn("新答", page.locator("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        with page.expect_download() as download:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "unmatched.json"
+        download.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([r["front"] for r in records], [f"新题{i}？" for i in range(6)])
 
     def test_previous_package_is_exclusive_and_explains_what_the_index_can_compare(self):
         page = self.page
