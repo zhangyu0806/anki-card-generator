@@ -5,7 +5,7 @@ import re
 from io import StringIO
 
 from .card_generator import AnkiCard, AnkiCardGenerator
-from .choices import choice_block
+from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text
@@ -163,7 +163,7 @@ def _note(front, back, *, was_text=False, literal=False):
     return note
 
 
-def _aligned_questions(rows, start, notes, issues):
+def _aligned_questions(rows, start, notes, issues, *, old_choices=None):
     """只在无表头的制表符文本中，处理相邻的独立问答行。"""
     def report(line, message):
         issues.append({"line": start + line - 1, "message": message})
@@ -178,6 +178,8 @@ def _aligned_questions(rows, start, notes, issues):
         point = {"text": entry, "previous_text": previous, "section": "未知章节"}
         for note in generator.generate_from_keypoints([point]):
             note.source = ""
+            if old_choices and note.card_type == "qa":
+                note.original_sides = old_choices.pop(number, None) or note.original_sides
             notes.append(note)
     return exercises_only
 
@@ -210,6 +212,19 @@ def _exercises_before_header(lines):
     return [], 0
 
 
+def _old_choice_sides(row, raw, question_first, was_text):
+    """旧版可能把题干和第一个选项作为正面，另一个选项当成答案。"""
+    if len(row) != 2 or not choice_block([raw]):
+        return None
+    front, back = (field_text(value).strip() for value in row)
+    try:
+        old = _after_question(front, back, raw) if question_first else _note(front, back, was_text=was_text)
+    except ValueError:
+        return None
+    if old.card_type == "qa":
+        return old.original_sides or old.note_key
+
+
 def parse_pasted_table(text, *, delimiter=None):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = material_text(text).lstrip("\ufeff")
@@ -240,22 +255,34 @@ def parse_pasted_table(text, *, delimiter=None):
     rows = physical[offset:] if question_first else StringIO(text, newline=None)
     reader = csv.reader(rows, delimiter=delimiter, strict=True)
     pending = []
+    old_choices = {}
     legacy_text = False
     multiline = {}
     try:
         while True:
             line = offset + reader.line_num + 1
             row = next(reader, None)
+            if (aligned and not table_header and row and line == offset + reader.line_num
+                    and tabbed_options(row, pending[-1] if pending else "")):
+                raw = "\t".join(row)
+                old_choices[len(pending) + 1] = _old_choice_sides(row, raw, question_first, was_text)
+                pending.append(raw)
+                continue
             if aligned and row and len(row) == 1 and row[0].strip() and line == offset + reader.line_num:
                 pending.append(row[0])
                 if was_text and (QUESTION.match(row[0].strip()) or ANSWER.match(row[0].strip())):
                     legacy_text = True
                 continue
             if pending:
-                exercises_only = _aligned_questions(pending, line - len(pending), notes, issues)
+                after_choices = bool(old_choices)
+                exercises_only = _aligned_questions(pending, line - len(pending), notes, issues, old_choices=old_choices)
                 if question_first and not offset and not exercises_only:
                     return None
+                if after_choices and exercises_only and row and tuple(s.strip().lower() for s in row) in HEADERS:
+                    header = True
+                    first_pair = False
                 pending.clear()
+                old_choices.clear()
             if row is None:
                 break
             if not row or (len(row) == 1 and not row[0].strip()):
@@ -268,8 +295,8 @@ def parse_pasted_table(text, *, delimiter=None):
                 continue
             if question_first:
                 raw = physical[line - 1].strip()
-                if not offset and (len(row) != 2 or not row[0].strip() or CHAPTER.match(raw)
-                                   or re.fullmatch(r"目\s*录|(?:Table of )?Contents", row[0].strip(), re.I)):
+                if not table_header and (len(row) != 2 or not row[0].strip() or CHAPTER.match(raw)
+                                         or re.fullmatch(r"目\s*录|(?:Table of )?Contents", row[0].strip(), re.I)):
                     return None
                 if first_pair:
                     if not notes or issues or not (row[1].strip() or CLOZE_START.search(row[0])):

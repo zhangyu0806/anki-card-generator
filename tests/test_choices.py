@@ -11,6 +11,30 @@ TYPES = ["qa", "cloze", "concept"]
 
 
 class ChoiceTests(unittest.TestCase):
+    def test_auto_detected_tabbed_options_use_the_key_and_keep_existing_note_ids(self):
+        rows = ("问：哪个是偶数？ A. 4\tB. 5\n答案：A\n"
+                "1. 颜色？ A. 白\tB. 黑 答案：B\n"
+                "多选题：质数？\tA. 5\tB. 4\tC. 7\n答案：A、C\n"
+                "题目\t答案\n太阳\tSun\n题目\t答案\n月亮\tMoon")
+        cards, stats = generate_batch([], TYPES, text=rows)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([c.back for c in cards], ["A. 4", "B. 黑", "A. 5\nC. 7", "Sun", "Moon"])
+        self.assertEqual(cards[0].front, "哪个是偶数？\nA. 4\nB. 5")
+        self.assertEqual(cards[0].original_sides, ("哪个是偶数？ A. 4", "B. 5"))
+        self.assertEqual(cards[1].original_sides, ("1. 颜色？ A. 白", "B. 黑 答案：B"))
+
+    def test_tabbed_choices_keep_later_table_rows_and_reject_missing_or_invalid_keys(self):
+        stem = "问：偶数？ A. 4\tB. 5"
+        for key in ("", "\n答案：D"):
+            text = "问：前题？答：甲\n" + stem + key + "\n题目\t答案\n后题\t乙"
+            cards, stats = generate_batch([], TYPES, text=text)
+            self.assertEqual([c.note_key for c in cards], [("前题？", "甲"), ("后题", "乙")])
+            self.assertEqual(stats["paste_issue_lines"], [2])
+        text = "太阳\tSun\n下列哪个是偶数？\nA. 4\tB. 5\n答案：A\n选择？ A. 甲 B. 乙\tB. 乙\n问：作者？\tA. Smith"
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertEqual([c.back for c in cards], ["Sun", "A. 4", "B. 乙", "A. Smith"])
+        self.assertFalse(stats["files"][0]["issues"])
+
     def test_options_stay_with_the_stem_and_explanation_stays_on_the_back(self):
         text = ("问：请选择正确答案：\nA. 地球是太阳系最大的行星。\nB. 木星是太阳系最大的行星。\n"
                 "【答案】B\n解析：这是一段背面说明。\n问：下一题？答：正常答案")

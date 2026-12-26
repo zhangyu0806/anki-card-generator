@@ -861,6 +861,15 @@ class WebExportTests(unittest.TestCase):
             [row] = result["stats"]["files"]
             self.assertEqual((row["notes_generated"], row["issue_count"]), (2, 2))
 
+    def test_tabs_between_choices_are_recognized_only_in_automatic_text_mode(self):
+        text = "问：选出偶数？ A. 4\tB. 5\n答案：A\n太阳\tSun"
+        for source in ({"text": text}, {"file": (io.BytesIO(text.encode()), "练习.txt")}):
+            rows = self.client.post("/editor", data=source).get_json()["notes"]
+            self.assertEqual([r["back"] for r in rows], ["A. 4", "Sun"])
+        for source in ({"text": "题目\t答案\n" + text}, {"file": (io.BytesIO(text.encode()), "练习.tsv")}):
+            rows = self.client.post("/editor", data=source).get_json()["notes"]
+            self.assertEqual([r["back"] for r in rows], ["B. 5", "Sun"])
+
     def test_exported_choices_and_multiple_masked_clozes_round_trip_as_plain_csv_sides(self):
         text = ("问：___是___。\nA. 行星\nB. 恒星\n答案：A\n问：半径___？\nA. 1\nB. 2\n答案：B\n"
                 "Q: Two? A: {{c1::Rome}} and {{c2::London}}\n问：首都？答：{{c1::北京}}和{{c2::巴黎}}")

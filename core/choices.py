@@ -57,6 +57,20 @@ def _answer_letters(key, labels, values):
     return labels[values.index(key)] if values.count(key) == 1 else ""
 
 
+def tabbed_options(row, previous):
+    """表格自动识别时，仅将选项之间的制表符当作题内分隔符。"""
+    if len(row) < 2 or not _OPTION.match(row[1].lstrip()) or any("\t" in part for part in row):
+        return False
+    # 若左列已有一整组选项，右列的 B. … 仍是单独的答案。
+    if len(list(_OPTION.finditer(row[0]))) > 1:
+        return False
+    line = "\t".join(row)
+    if _OPTION.match(line.strip()):
+        block = choice_block([previous, line]) if previous else None
+        return bool(block and block.end == 2)
+    return bool(choice_block([line]))
+
+
 def choice_block(lines, start=0):
     """非选择题返回 None。残缺选择题保留行范围，避免把干扰项当成独立定义。"""
     if start >= len(lines):
