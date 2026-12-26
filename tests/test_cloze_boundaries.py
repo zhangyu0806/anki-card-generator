@@ -148,6 +148,15 @@ class ClozeBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(NoteEditError, "补充说明"):
             apply_edits(cards, {"0": edit})
 
+    def test_wrapped_numbered_answers_share_one_note_and_the_original_guid(self):
+        previous = "问：过渡季节？\n答案：{{c1::春季}}和"
+        cards, stats = generate_batch([], ["qa", "cloze"], text=previous + "\n{{c2::秋季}}")
+        self.assertFalse(stats["files"][0]["issues"])
+        [card] = cards
+        self.assertEqual(card.original_sides, (previous, reveal_cloze(previous)))
+        self.assertEqual(card.plain_sides(), ("问：过渡季节？\n答案：［…］和［…］", "问：过渡季节？\n答案：春季和秋季"))
+        self.assertEqual(preview_note(card, True, 0, True)["card_count"], 2)
+
     def test_cloze_in_answer_keeps_question_context_and_explicit_hint(self):
         card, note, preview = self.marked_note("问：法国首都？答：{{c1::巴黎::城市}}")
         self.assertIn("法国首都", preview["front"])

@@ -185,6 +185,55 @@ def previous_cloze_sides(text, question, back):
     return old if old != (question, back) else None
 
 
+_UNFINISHED = re.compile(r"[、，,]$|}}\s*(?:和|与|或|及|and|or)$", re.IGNORECASE)
+_BOUNDARY = re.compile(r"^(?:第[一二三四五六七八九十百零\d]+[章节讲]|Chapter\s+\d+|"
+                       r"[一二三四五六七八九十\d]+[、.．)]|(?:单|多)?(?:选|选择)题?\s*[:：])", re.IGNORECASE)
+
+
+def _answer_continuation(line, pair, lines, index):
+    """只接在明确的答标或未完的并列答案之后，不跨题、空行或章节。"""
+    if not pair:
+        divider = _DIVIDER.search(outside_cloze(line))
+        if not divider or divider.end() != len(line):
+            return line, index
+    start = index
+    tail = pair[1] if pair else ""
+    while not tail or _UNFINISHED.search(tail):
+        if index >= len(lines):
+            return None, index
+        following = lines[index]
+        if (not following or QUESTION.match(following) or ANSWER.match(following)
+                or _BOUNDARY.match(following) or is_judgment(following)
+                or re.search(r"[?？]", outside_cloze(following)) or choice_block(lines, index)
+                or (tail and (DEFINITION.match(following) or study_relation(following.rstrip("。"))
+                              or named_formula(following.rstrip("。"))))):
+            return None, index
+        tail = following
+        index += 1
+    if index > start:
+        line = "\n".join([line, *lines[start:index]])
+    return line, index
+
+
+def join_answer_lines(text, lines):
+    """合并已配对的答案续行，同时保留原先被截短的笔记供重导。"""
+    if len(lines) < 2:
+        return text, None
+    stop = 2 if ANSWER.match(lines[1]) and not split_qa(lines[0]) else 1
+    prefix = "\n".join(lines[:stop])
+    if stop == len(lines) or not split_qa(text):
+        return text, None
+    divider = _DIVIDER.search(outside_cloze(prefix))
+    if not divider or not (divider.end() == len(prefix) or _UNFINISHED.search(prefix)):
+        return text, None
+    parts = [prefix]
+    for line in lines[stop:]:
+        if re.search(r"(?:,| and| or)$", parts[-1], re.IGNORECASE):
+            parts.append(" ")
+        parts.append(line.strip())
+    return "".join(parts), prefix
+
+
 def page_entries(text, report=None):
     """返回已配对的整道题或普通句子，跳过缺少配对的单独标记行。"""
     lines = [line.strip() for line in text.splitlines()]
@@ -217,6 +266,15 @@ def page_entries(text, report=None):
                 line += "\n" + lines[i]
                 i += 1
                 pair = split_qa(line)
+            if not judgment:
+                before = i
+                line, i = _answer_continuation(line, pair, lines, i)
+                if not line:
+                    if report:
+                        report(number, "答案似乎未写完，请补全同页的答案或检查末尾标点。")
+                    continue
+                if i > before:
+                    pair = split_qa(line)
             if pair and all(CLOZE_START.search(side) for side in pair):
                 if report:
                     report(number, "题面和答案都含填空，请将标记放在其中一侧，避免提前显示答案。")

@@ -59,6 +59,29 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(cloze.plain_sides()[1], term + predicate)
                 self.assertEqual(concept.front, "📖 " + term)
 
+    def test_explicit_qa_joins_only_clear_answer_continuations(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：四季？答：春、夏、\n秋、冬。\nQ: Colours?\nA: Red, green,\nand blue.\n"
+                            "问：大小？\n答：\n小、中、大。\n问：{{c1::北京}}是首都？\n答案：补充说明，\n第二部分。"])
+        self.assertFalse(parser.issues)
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points])
+        self.assertEqual([c.plain_sides() for c in cards], [
+            ("四季？", "春、夏、秋、冬。"), ("Colours?", "Red, green, and blue."),
+            ("大小？", "小、中、大。"), ("［…］是首都？", "北京是首都？\n补充说明，第二部分。")])
+        self.assertEqual(cards[0].original_sides, ("四季？", "春、夏、"))
+        self.assertEqual(cards[1].original_sides, ("Colours?", "Red, green,"))
+
+    def test_answer_continuations_never_cross_pages_or_consume_another_entry(self):
+        for following in ("问：后一题？答：乙", "单选题：哪项？\nA. 甲\nB. 乙\n答案：B",
+                          "损失函数用于衡量预测误差。", "数据库是一种存储数据的软件系统。"):
+            with self.subTest(following=following):
+                parser = PDFParser("")
+                parser.parse_pages(["问：前题？答：甲、\n" + following, "问：第三题？\n答：春、夏、", "秋、冬。"])
+                self.assertEqual([(r["page"], r["line"]) for r in parser.issues], [(1, 1), (2, 1)])
+                [point] = parser.key_points
+                self.assertTrue(following.startswith(point.text))
+                self.assertNotIn("前题", point.text)
+
     def test_unanswered_heading_is_not_a_definition(self):
         cards = AnkiCardGenerator().generate_from_text("什么是机器学习算法？", ["qa", "concept", "cloze"])
         self.assertEqual(cards, [])

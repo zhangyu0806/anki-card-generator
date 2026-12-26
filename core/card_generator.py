@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
-from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment,
+from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment, join_answer_lines,
                  named_formula, previous_cloze_sides, split_qa, study_relation)
 
 
@@ -379,6 +379,15 @@ class AnkiCardGenerator:
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
             old = split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
             return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
+        joined, previous = join_answer_lines(text, lines)
+        cards = self._from_statement(joined, context, metadata, card_types)
+        if previous and len(cards) == 1:
+            old = self._from_statement(previous, context, metadata, card_types)
+            if old and old[0].card_type == cards[0].card_type:
+                cards[0].original_sides = old[0].original_sides or old[0].note_key
+        return cards
+
+    def _from_statement(self, text, context, metadata, card_types):
         pair = split_qa(text)
         if not pair and is_judgment(text):
             return []
