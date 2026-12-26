@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment,
-                 join_answer_lines, label_question, labelled_definition, method_effect, named_formula,
+                 join_answer_lines, label_question, labelled_definition, list_statement, method_effect, named_formula,
                  previous_cloze_sides, split_explanation, split_qa, study_relation)
 
 
@@ -449,7 +449,17 @@ class AnkiCardGenerator:
             return [AnkiCard(front, back, "cloze", original_sides=original, **metadata)] if "cloze" in card_types else []
         labeled = label_question(text)
         joined, previous = join_answer_lines(labeled, lines if labeled == text else labeled.splitlines())
-        cards = self._from_statement(joined, context, metadata, card_types)
+        statement = list_statement(joined)
+        cards = self._from_statement(statement or joined, context, metadata, card_types)
+        if statement:
+            # 之前生成过带序号的题面。按题型对应同一陈述，沿用已导入的笔记标识。
+            old = self._from_statement(joined, context, metadata, card_types)
+            for kind in card_types:
+                revised = (c for c in cards if c.card_type == kind)
+                prior = (c for c in old if c.card_type == kind)
+                for card, before in zip(revised, prior):
+                    if kind != "cloze" or cloze_numbers(card.front) == cloze_numbers(before.front):
+                        card.original_sides = before.original_sides or before.note_key
         if previous and len(cards) == 1:
             old = self._from_statement(previous, context, metadata, card_types)
             if old and old[0].card_type == cards[0].card_type:

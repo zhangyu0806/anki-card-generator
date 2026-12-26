@@ -13,8 +13,8 @@ import pdfplumber
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
-from .qa import (ANSWER, DEFINITION, QUESTION, is_exercise, is_judgment, labelled_definition, named_formula,
-                 numbered_entries, study_relation)
+from .qa import (ANSWER, DEFINITION, QUESTION, is_exercise, is_judgment, labelled_definition,
+                 list_statement, named_formula, numbered_entries, study_relation)
 
 CHAPTER = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
 
@@ -48,7 +48,7 @@ def _non_heading(line, lines, index):
         re.fullmatch(r"[\d\s/／\-–—]+", line)
         or re.search(r"[.．·…]\s*[.．·…]\s*\d+$", line)
         or re.search(r"[?？]|[（(]\s*[)）]", line)
-        or (re.match(r"^\d+\s+", line) and DEFINITION.match(line))
+        or (re.match(r"^\d+\s+", line) and DEFINITION.match(line)) or list_statement(line)
         or (index + 1 < len(lines) and ANSWER.match(lines[index + 1].strip()))
         or ANSWER.search(line) or is_judgment(line) or choice_block(lines, index)
     )
@@ -217,7 +217,8 @@ class PDFParser:
                 self.issues.append({"page": i, "line": line, "message": message})
 
             for sent, previous, line in numbered_entries(text, report, with_previous=True):
-                if is_exercise(sent) or labelled_definition(sent) or named_formula(sent) or study_relation(sent):
+                if (is_exercise(sent) or labelled_definition(sent) or list_statement(sent)
+                        or named_formula(sent) or study_relation(sent)):
                     self.key_points.append(self._point(sent, i, line, previous))
                     continue
                 if len(sent) < 8 or len(sent) > 300:

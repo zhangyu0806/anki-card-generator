@@ -21,6 +21,7 @@ _QUESTION_NUMBER = re.compile(
     r"^(?:第[一二三四五六七八九十百零\d]+题\s*[:：、]?|[（(]\d{1,4}[）)]"
     r"|\d{1,4}(?:[.．](?!\d)|[、)）])|[一二三四五六七八九十百零]+、)\s*"
 )
+_BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
@@ -171,8 +172,24 @@ def study_relation(text):
     return match
 
 
+def list_statement(text):
+    """只去掉已识别教材陈述的列表序号。小数、章节编号和显式练习题不在这里改写。"""
+    marker = _QUESTION_NUMBER.match(text) or _BULLET.match(text)
+    if not marker or CLOZE_START.search(text):
+        return None
+    body = text[marker.end():].strip()
+    if (not body or body.endswith(("?", "？")) or body.startswith(("什么", "如何", "为什么"))
+            or QUESTION.match(body) or ANSWER.match(body) or is_judgment(body)):
+        return None
+    if DEFINITION.match(body) or labelled_definition(body) or study_relation(body) or named_formula(body):
+        return body
+    return None
+
+
 def ambiguous_statement(text):
     """只看首个关系，保留「集合是指不包括重复元素的…」等肯定定义。"""
+    if marker := _QUESTION_NUMBER.match(text) or _BULLET.match(text):
+        text = text[marker.end():]
     if prefix := _DEFINITION_PREFIX.match(text):
         text = text[prefix.end():]
         if text.endswith(("?", "？", "吗", "呢")) or text.startswith(("如果", "假如", "请解释", "什么是", "是否")):

@@ -257,6 +257,30 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(concept.front, "📖 " + label)
             self.assertEqual(qa.back, cloze.plain_sides()[1])
 
+    def test_list_numbers_are_not_terms_or_headings_and_equal_facts_are_deduplicated(self):
+        parser = PDFParser("")
+        parser.parse_pages(["第一章 导论\n一、基础知识\n1. 梯度下降是常用的优化算法。\n2、梯度下降是常用的优化算法。\n"
+                            "一、细胞膜的主要功能是控制物质进出细胞\n（4）定义：光年是长度单位。\n"
+                            "• 水的化学式是H2O。\n（五）鱼类不是哺乳动物。\n问：尾题？答：尾答"])
+        self.assertEqual([issue["line"] for issue in parser.issues], [8])
+        self.assertEqual([section.title for section in parser.sections], ["第一章 导论", "一、基础知识"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertTrue(all(c.tags == ["第一章 导论", "一、基础知识"] for c in cards))
+        self.assertEqual([c.front for c in cards if c.card_type == "qa"],
+                         ["什么是梯度下降？", "细胞膜的主要功能是什么？", "光年的定义是什么？", "水的化学式是什么？", "尾题？"])
+        self.assertEqual(cards[0].original_sides[0], "什么是1. 梯度下降？")
+        self.assertEqual(cards[1].front, "{{c1::梯度下降}}是常用的优化算法")
+        self.assertEqual(cards[2].front, "📖 梯度下降")
+
+    def test_decimal_terms_and_explicit_exercises_keep_their_numbers(self):
+        parser = PDFParser("")
+        parser.parse_pages(["1.5T 磁共振是常用的成像方法。\n3D 建模是建立三维模型的过程。\n"
+                            "1.2 版本是首个稳定发布的版本。\n6. 太阳是{{c1::恒星}}。\n7. 哪个是质数？ A. 4 B. 5 答案：B"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.front for c in cards if c.card_type == "qa"],
+                         ["什么是1.5T 磁共振？", "什么是3D 建模？", "什么是1.2 版本？", "7. 哪个是质数？\nA. 4\nB. 5"])
+        self.assertTrue(any(c.front == "6. 太阳是{{c1::恒星}}" for c in cards))
+
     def test_labelled_definitions_include_single_character_terms_and_mask_only_the_explanation(self):
         cases = [
             ("定义：光年是长度单位", "光年", "长度单位"),
