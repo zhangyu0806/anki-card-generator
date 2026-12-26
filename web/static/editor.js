@@ -267,15 +267,18 @@ function createNoteEditor(showResult) {
     }
     open.onclick = () => openAt(index);
 
-    function setIncluded(keepMatches) {
+    function setIncluded(action) {
         draft.forEach((note, i) => {
-            note.include = keepMatches === null || (saved[i].include && group.has(i) === keepMatches);
+            if (action === 'all') note.include = true;
+            else if (action === 'only') note.include = group.has(i);
+            else if (group.has(i)) note.include = action === 'include';
         });
         display(index);
     }
-    byId('excludeMatches').onclick = () => setIncluded(false);
-    byId('keepMatches').onclick = () => setIncluded(true);
-    byId('includeAll').onclick = () => setIncluded(null);
+    byId('excludeMatches').onclick = () => setIncluded('exclude');
+    byId('includeMatches').onclick = () => setIncluded('include');
+    byId('keepMatches').onclick = () => setIncluded('only');
+    byId('includeAll').onclick = () => setIncluded('all');
 
     async function showReview(position, reveal = false) {
         const active = review.open ? review : dialog;

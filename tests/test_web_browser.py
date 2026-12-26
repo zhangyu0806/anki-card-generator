@@ -360,6 +360,45 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual([(r["front"], r["back"]) for r in records], [("城市乙？", "已修改"), ("城市丙？", "东京")])
         self.assertEqual(records[0]["tags"], ["第一章 词汇", "第一节 城市"])
 
+    def test_chapter_inclusion_and_exclusion_accumulate_until_apply(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 600})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("第一章 甲\n问：甲题？答：一\n第二章 乙\n问：乙题？答：二\n"
+                                         "第三章 丙\n问：丙题？答：三\n问：丁题？答：四")
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        scope = page.locator("#materialScope")
+        scope.wait_for()
+        count = page.locator("#editorCount")
+        scope.select_option(label="第一章 甲（1 条）")
+        page.locator("#noteBack").fill("修订后")
+        page.locator("#excludeMatches").click()
+        scope.select_option(label="第二章 乙（1 条）")
+        page.locator("#excludeMatches").click()
+        self.assertIn("导出 2 条笔记", count.inner_text())
+        scope.select_option(label="第三章 丙（2 条）")
+        page.locator("#includeNote").uncheck()
+        scope.select_option(label="第一章 甲（1 条）")
+        page.locator("#includeMatches").click()
+        self.assertIn("导出 2 条笔记", count.inner_text())
+        self.assertEqual(page.locator("#noteBack").input_value(), "修订后")
+        page.locator("#keepMatches").click()
+        self.assertIn("导出 1 条笔记", count.inner_text())
+        scope.select_option(label="第二章 乙（1 条）")
+        page.locator("#includeMatches").click()
+        self.assertIn("导出 2 条笔记", count.inner_text())
+        self.assertTrue(page.locator("#editor").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        with page.expect_download() as event:
+            page.get_by_text("下载 Flashcards JSON").click()
+        path = self.root / "chapters.json"
+        event.value.save_as(str(path))
+        records = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([(r["front"], r["back"]) for r in records], [("甲题？", "修订后"), ("乙题？", "二")])
+
     def test_editor_steps_through_filtered_results_across_pages_and_keeps_original_indices(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

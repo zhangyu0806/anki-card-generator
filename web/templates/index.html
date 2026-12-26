@@ -840,8 +840,9 @@
             <div id="bulkTools" hidden>
                 <strong id="bulkInfo"></strong>
                 <label id="matchNavigation"><input type="checkbox" id="matchesOnly"> 仅在匹配项间切换</label>
-                <small>按当前匹配范围重设勾选，保留之前已应用的排除项。</small>
+                <small>加入或排除只改动匹配项。仅保留会取消其他勾选。</small>
                 <div class="editor-row">
+                    <button type="button" class="editor-button" id="includeMatches">加入匹配项</button>
                     <button type="button" class="editor-button" id="excludeMatches">排除匹配项</button>
                     <button type="button" class="editor-button" id="keepMatches">仅保留匹配项</button>
                 </div>
