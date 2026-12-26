@@ -43,7 +43,8 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
 
     for card in sorted(cards, key=priority):
         model_id = CLOZE_MODEL_ID if card.card_type == "cloze" else basic_id
-        identity = [*(card.original_sides or card.note_key), ", ".join(card.tags), card.source]
+        chapter = card.identity_section or ", ".join(card.tags)
+        identity = [*(card.original_sides or card.note_key), chapter, card.source]
         if model_id != MODEL_ID:
             identity.insert(0, str(model_id))
         saved = getattr(card, "anki_identity", None)

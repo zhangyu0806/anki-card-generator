@@ -29,6 +29,7 @@ class AnkiCard:
     source_file: str = ""
     source_index: int = 0
     anki_identity: Optional[Tuple[int, str]] = None  # 编辑或排除前确定的模型 ID 和 GUID
+    identity_section: str = ""  # 兼容旧版按整页分章的导入标识
 
     @property
     def display_source(self):
@@ -478,10 +479,14 @@ class AnkiCardGenerator:
                 "tags": [kp.get("section", "")],
                 "source": f"第{kp.get('page', '')}页"
             }
+            if kp.get("subsection"):
+                metadata["tags"].append(kp["subsection"])
             
             generated = self._generate(text, context, metadata, card_types)
             if generated and kp.get("previous_text"):
                 self._reuse_inline_identity(generated, kp["previous_text"], context, metadata, card_types)
+            for card in generated:
+                card.identity_section = kp.get("identity_section", "")
             all_cards.extend(generated)
 
         return unique_cards(all_cards)

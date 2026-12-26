@@ -348,6 +348,12 @@ def inline_questions(line):
 
 def page_entries(text, report=None, *, with_previous=False):
     """返回已配对的整道题或普通句子，跳过缺少配对的单独标记行。"""
+    for value, original, _ in numbered_entries(text, report, with_previous=with_previous):
+        yield (value, original) if with_previous else value
+
+
+def numbered_entries(text, report=None, *, with_previous=False):
+    """同时保留每道题开始的物理行号，续行、选项和同行多题不会偏移位置。"""
     lines, numbers, previous = [], [], {}
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
@@ -375,7 +381,7 @@ def page_entries(text, report=None, *, with_previous=False):
                 if report:
                     report(numbers[i], "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
             else:
-                yield (choice.text, original) if with_previous else choice.text
+                yield choice.text, original, numbers[i]
             i = choice.end
             continue
         i += 1
@@ -386,7 +392,7 @@ def page_entries(text, report=None, *, with_previous=False):
                 i += 1
             try:
                 if blank_sides(line):
-                    yield (line, original) if with_previous else line
+                    yield line, original, number
                     continue
             except ValueError as error:
                 if report:
@@ -442,4 +448,4 @@ def page_entries(text, report=None, *, with_previous=False):
                 if report:
                     report(number, "否定或疑问句不自动转为定义，请写成「问：… 答：…」或标出填空。")
             elif entry.strip():
-                yield (entry.strip(), original) if with_previous else entry.strip()
+                yield entry.strip(), original, number

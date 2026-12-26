@@ -6,13 +6,14 @@ PDF解析器 - 从PDF中提取文本内容
 """
 
 import re
+from bisect import bisect_right
 from typing import List, Dict
 from dataclasses import dataclass
 import pdfplumber
 
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
-from .qa import DEFINITION, QUESTION, is_judgment, named_formula, page_entries, study_relation
+from .qa import DEFINITION, QUESTION, is_judgment, named_formula, numbered_entries, study_relation
 
 
 @dataclass
@@ -34,6 +35,8 @@ class KeyPoint:
     section: str
     occurrences: int = 1
     previous_text: str = ""
+    subsection: str = ""
+    identity_section: str = ""
 
 
 class PDFParser:
@@ -83,6 +86,9 @@ class PDFParser:
     def _extract_sections(self, pages) -> None:
         """提取章节结构"""
         self.sections = []
+        self._heading_positions = []
+        self._headings = [("未知章节", "")]
+        self._legacy_chapters = {}
         
         chapter_pattern = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
         section_pattern = re.compile(r'^(?:\d+\.\d+\s+|[一二三四五六七八九十百零]+、)')
@@ -91,22 +97,28 @@ class PDFParser:
         current_section = None
         
         for i, text in enumerate(pages, 1):
-            lines = text.split('\n')
+            # 旧版将整页归入本页第一个章标题，若没有新章则沿用上页的章。
+            # 只在构造导入标识时复用这一信息，不再把它当作笔记的实际出处。
+            self._legacy_chapters[i] = current_chapter.title if current_chapter else "未知章节"
+            lines = text.splitlines()
             if any(re.fullmatch(r"目\s*录|(?:Table of )?Contents", s.strip(), re.I)
                    for s in lines[:4]):
                 continue
             
-            for line in lines:
+            first = next((n for n, line in enumerate(lines, 1) if line.strip()), None)
+            for number, line in enumerate(lines, 1):
                 line = line.strip()
                 if not line or CLOZE_START.search(line) or BLANK.search(line) or line.endswith(("。", "！", "？")):
                     continue
                 
                 # 检测章标题
                 if chapter_pattern.match(line):
+                    if not current_chapter or current_chapter.page_start < i:
+                        self._legacy_chapters[i] = line
                     if current_chapter:
-                        current_chapter.page_end = max(current_chapter.page_start, i - 1)
+                        current_chapter.page_end = i - 1 if number == first else i
                     if current_section:
-                        current_section.page_end = max(current_section.page_start, i - 1)
+                        current_section.page_end = current_chapter.page_end
                     current_chapter = Section(
                         title=line,
                         level=1,
@@ -120,7 +132,7 @@ class PDFParser:
                 # 检测节标题
                 elif section_pattern.match(line) and current_chapter:
                     if current_section:
-                        current_section.page_end = max(current_section.page_start, i - 1)
+                        current_section.page_end = i - 1 if number == first else i
                     current_section = Section(
                         title=line,
                         level=2,
@@ -129,6 +141,15 @@ class PDFParser:
                         page_end=len(pages)
                     )
                     self.sections.append(current_section)
+                else:
+                    continue
+                self._heading_positions.append((i, number))
+                self._headings.append((current_chapter.title, current_section.title if current_section else ""))
+
+    def _point(self, text, page, line, previous=""):
+        chapter, section = self._headings[bisect_right(self._heading_positions, (page, line))]
+        return KeyPoint(text, text, page, chapter, previous_text=previous, subsection=section,
+                        identity_section=self._legacy_chapters[page])
     
     def _extract_key_points(self, pages) -> None:
         """提取知识点（基于完整句子）"""
@@ -136,15 +157,13 @@ class PDFParser:
         self.issues = []
         
         for i, text in enumerate(pages, 1):
-            section_name = self._find_section_for_page(i)
-            
             def report(line, message):
                 self.issues.append({"page": i, "line": line, "message": message})
 
-            for sent, previous in page_entries(text, report, with_previous=True):
+            for sent, previous, line in numbered_entries(text, report, with_previous=True):
                 if (QUESTION.match(sent) or CLOZE_START.search(sent) or BLANK.search(sent) or is_judgment(sent)
                         or named_formula(sent) or study_relation(sent) or choice_block(sent.splitlines())):
-                    self.key_points.append(KeyPoint(sent, sent, i, section_name, previous_text=previous))
+                    self.key_points.append(self._point(sent, i, line, previous))
                     continue
                 if len(sent) < 8 or len(sent) > 300:
                     continue
@@ -178,12 +197,7 @@ class PDFParser:
                         break
                 
                 if is_keypoint:
-                    self.key_points.append(KeyPoint(
-                        text=sent,
-                        context=sent,
-                        page=i,
-                        section=section_name
-                    ))
+                    self.key_points.append(self._point(sent, i, line))
         
         # 如果基于规则提取的知识点太少，使用句子级提取作为补充
         if len(self.key_points) < 5:
@@ -205,12 +219,11 @@ class PDFParser:
         for i, text in enumerate(pages, 1):
             # 按句号、分号、换行分割
             # 已标注的整题不能再按分号拆成重复的半句。
-            sentences = (part for line in page_entries(text)
+            sentences = ((part, number) for line, _, number in numbered_entries(text)
                          if line not in primary and not QUESTION.match(line) and not CLOZE_START.search(line)
                          for part in line.split('；'))
-            section_name = self._find_section_for_page(i)
-            
-            for sent in sentences:
+
+            for sent, number in sentences:
                 sent = sent.strip()
                 # 过滤太短或太长的句子
                 if sent in primary or len(sent) < 15 or len(sent) > 200:
@@ -226,19 +239,7 @@ class PDFParser:
                     '优点', '缺点', '区别', '联系', '意义',
                     '概念', '定义', '理论', '规律', '公式',
                 ]):
-                    self.key_points.append(KeyPoint(
-                        text=sent,
-                        context=sent,
-                        page=i,
-                        section=section_name
-                    ))
-    
-    def _find_section_for_page(self, page_num: int) -> str:
-        """找到页面对应的章节"""
-        for section in self.sections:
-            if section.page_start <= page_num <= section.page_end:
-                return section.title
-        return "未知章节"
+                    self.key_points.append(self._point(sent, i, number))
     
     def get_sections(self) -> List[Section]:
         """获取所有章节"""

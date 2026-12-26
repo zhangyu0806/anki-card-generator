@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from pdfplumber.page import Page
 
-from core import AnkiCardGenerator, PDFParser
+from core import AnkiCardGenerator, AnkiExporter, PDFParser
 
 
 DEMO = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
@@ -35,6 +35,31 @@ class ParserTests(unittest.TestCase):
             ("第二章 标题", 3, 4), ("2.1 内容", 3, 4),
         ])
         self.assertEqual(parser.key_points[-1].section, "第二章 标题")
+
+    def test_headings_apply_from_their_own_line_and_do_not_change_existing_note_ids(self):
+        parser = PDFParser("")
+        parser.parse_pages([
+            "问：序言？答：甲\n第一章 开始\n问：开篇？答：乙\n1.1 细节\n问：细节？\n答：丙\n"
+            "第二章 进阶\n一、操作\n问：甲题？答：丁 问：乙题？答：戊",
+            "问：继续？答：己\n第三章 末尾\n问：选择？\nA. 甲\nB. 乙\n答案：A",
+        ])
+        points = parser.get_key_points()
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in points])
+        self.assertEqual([c.tags for c in cards], [
+            ["未知章节"], ["第一章 开始"], ["第一章 开始", "1.1 细节"],
+            ["第二章 进阶", "一、操作"], ["第二章 进阶", "一、操作"],
+            ["第二章 进阶", "一、操作"], ["第三章 末尾"],
+        ])
+        self.assertEqual([s.page_end for s in parser.sections], [1, 1, 2, 2, 2])
+        old = AnkiCardGenerator().generate_from_keypoints([
+            dict(vars(p), section="第一章 开始" if p.page == 1 else "第三章 末尾",
+                 subsection="", identity_section="") for p in points])
+        for reverse in (False, True):
+            prior = AnkiExporter(bidirectional=reverse)
+            prior.add_cards(old)
+            current = AnkiExporter(bidirectional=reverse)
+            current.add_cards(cards)
+            self.assertEqual([n.guid for n in current.deck.notes], [n.guid for n in prior.deck.notes])
 
     def test_wrapping_does_not_consume_next_definition_or_explicit_question(self):
         parser = PDFParser("")
