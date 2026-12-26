@@ -25,6 +25,7 @@ from core.anki_exporter import normalize_deck_name
 from core.batch import INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
+from core.pasted_table import HEADERS
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
@@ -70,7 +71,7 @@ def preview_note(card, bidirectional, index, full, updates=None):
 @app.route('/')
 def index():
     """首页"""
-    return render_template('index.html')
+    return render_template('index.html', table_headers=sorted(','.join(h) for h in HEADERS))
 
 
 def edit_error(error):

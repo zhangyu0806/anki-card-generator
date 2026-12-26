@@ -1,6 +1,43 @@
+// 与 parse_pasted_table 共用表头。双引号内的换行和分隔符属于同一单元格。
+function pasteClozeScope(text, start, end, headers) {
+    let offset = text.match(/^\ufeff*/)[0].length;
+    const first = text.slice(offset).split('\n').find(row => row.trim()) || '';
+    const header = first.split(',').map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(',');
+    const csv = !first.includes('\t') && headers.has(header);
+    const tsv = first.trim().includes('\t') || (first.startsWith('"') && text.includes('\t'));
+    if (!csv && !tsv) {
+        offset = start;
+        while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;
+        return {offset, line: text.slice(offset).split(plainLineBreak, 1)[0]};
+    }
+
+    const separator = csv ? ',' : '\t';
+    let quoted = false;
+    for (let i = offset; i <= text.length; i++) {
+        if (text[i] === '"' && (quoted || i === offset)) {
+            if (quoted && text[i + 1] === '"') {
+                if (start === i + 1 || end === i + 1) return null;
+                i++;
+            } else quoted = !quoted;
+            continue;
+        }
+        if (i < text.length && (quoted || (text[i] !== separator && text[i] !== '\n'))) continue;
+        if (start < i) {
+            const wrapped = text[offset] === '"';
+            if (wrapped) offset++;
+            const limit = wrapped ? i - 1 : i;
+            if (quoted || start < offset || end > limit) return null;
+            return {offset, line: text.slice(offset, limit)};
+        }
+        offset = i + 1;
+    }
+    return null;
+}
+
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
 function attachClozeTools(field, tools) {
     const select = tools.querySelector('select');
+    const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const status = tools.querySelector('[role=status]');
@@ -33,9 +70,9 @@ function attachClozeTools(field, tools) {
         }
         const start = left + selected.indexOf(word);
         const end = start + word.length;
-        let offset = start;
-        while (offset > 0 && !plainLineBreak.test(text[offset - 1])) offset--;
-        const line = text.slice(offset).split(plainLineBreak, 1)[0];
+        const scope = select ? {offset: 0, line: text} : pasteClozeScope(text, start, end, headers);
+        if (!scope) return '请选同一单元格内的文字，避开表格两端的引号。';
+        const {offset, line} = scope;
         const blanks = Array.from(line.matchAll(marker));
         if (blanks.some(m => start < offset + m.index + m[0].length && end > offset + m.index)) {
             return '选区已在填空内，不能嵌套挖空。';

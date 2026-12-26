@@ -935,6 +935,47 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statCards").inner_text(), "3")
         self.assertEqual(page.locator("#preview").inner_text().count("［…］"), 4)
 
+    def test_selection_cloze_numbers_follow_quoted_table_cells_across_lines(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        field = page.locator("#sourceText")
+        tools = page.locator("#pasteCloze")
+
+        def mark(word, button="mark"):
+            field.evaluate("""(el, w) => {
+                const i = el.value.lastIndexOf(w);
+                el.setSelectionRange(i, i + w.length);
+            }""", word)
+            tools.locator("[data-" + button + "]").click()
+
+        front = '"{{c1::France}} has capital {{c2::Paris::city}}.\nParis is on the ""Seine""."'
+        csv = 'Front,Back\n' + front + ',Extra'
+        field.fill(csv)
+        for selection in ['"Seine', '.",Extra', '."']:
+            mark(selection)
+            self.assertEqual(field.input_value(), csv)
+            self.assertIn("单元格", tools.inner_text())
+        for header, sep in [("", "\t"), ("Front\tBack\n", "\t"), ('"题面","答案"\n', ",")]:
+            with self.subTest(header=header):
+                text = header + front + sep + "Extra\nBerlin" + sep + "Details"
+                field.fill(text)
+                mark("Paris")
+                self.assertIn("\n{{c2::Paris}} is", field.input_value())
+                mark("Seine", "same")
+                self.assertIn('""{{c2::Seine}}""', field.input_value())
+                tools.locator("[data-undo]").click()
+                mark("Seine")
+                self.assertIn('""{{c3::Seine}}""', field.input_value())
+                mark("Berlin")
+                self.assertIn("\n{{c1::Berlin}}", field.input_value())
+        page.locator("#generateBtn").click()
+        page.locator("#openEditor").click()
+        page.locator("#tryNote").click()
+        page.locator("#nextReview").click()
+        page.locator("#reviewTitle").filter(has_text="c2").wait_for()
+        self.assertEqual(page.locator("#reviewQuestion").inner_text(),
+                         'France has capital [city].\n[...] is on the "Seine".')
+
     def test_paste_cloze_selection_guards_invalid_ranges_and_reuses_repeated_answers(self):
         page = self.page
         page.locator("#pasteSummary").click()
