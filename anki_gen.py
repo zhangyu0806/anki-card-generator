@@ -12,7 +12,8 @@ Options:
     --deck-name NAME     牌组名称 (默认: PDF文件名)
     --types TYPES        卡片类型 (qa,cloze,concept，默认: all)
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
-    --limit NUM          最多生成卡片数 (默认: 无限制)
+    --limit NUM          最多生成笔记数 (默认: 无限制)
+    --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --help               显示帮助
 """
 
@@ -67,7 +68,13 @@ def parse_args():
         "--limit", "-l",
         type=int,
         default=None,
-        help="最多生成卡片数 (默认: 无限制)"
+        help="最多生成笔记数 (默认: 无限制)"
+    )
+
+    parser.add_argument(
+        "--bidirectional",
+        action="store_true",
+        help="为 Anki 问答卡和概念卡同时生成反向卡，填空卡保持原方向"
     )
     
     return parser.parse_args()
@@ -131,11 +138,11 @@ def main():
     generator = AnkiCardGenerator()
     cards = generator.generate_from_keypoints(key_points_data, card_types)
     
-    # 限制卡片数量
+    # 同一条笔记可能生成多张 Anki 卡片。
     if args.limit and len(cards) > args.limit:
         cards = cards[:args.limit]
     
-    print(f"   ✅ 生成卡片: {len(cards)}张")
+    print(f"   ✅ 生成笔记: {len(cards)}条")
     
     if cards:
         print(f"\n   📋 卡片预览 (前3张):")
@@ -151,7 +158,8 @@ def main():
         cards,
         deck_name=deck_name,
         output_format=args.format,
-        output_dir=args.output_dir
+        output_dir=args.output_dir,
+        bidirectional=args.bidirectional,
     )
     
     print("   ✅ 导出完成:")

@@ -15,7 +15,7 @@ Anki Card Generator 是一个自动化学习卡片生成工具，可以将PDF教
 |------|------|
 | **PDF解析** | 自动提取PDF中的知识点、定义、公式 |
 | **8种知识模式** | 定义、枚举、对比、因果、公式、填空、判断、应用 |
-| **双向卡片** | 问题→答案 + 答案→问题，记忆效率提升100% |
+| **双向卡片** | 命令行加 `--bidirectional`，为 Anki 问答卡和概念卡生成正反两张卡 |
 | **AI增强** | 使用智谱GLM-4-Flash（免费API）智能提取 |
 | **Web界面** | Flask Web App，上传PDF即可下载.apkg文件 |
 
@@ -42,13 +42,13 @@ pip install -r requirements.txt
 
 ```bash
 # 基础用法
-python -m core generate textbook.pdf --output cards.apkg
+python anki_gen.py textbook.pdf --output-dir output
 
-# 指定知识模式
-python -m core generate textbook.pdf --modes definition enumeration comparison --output cards.apkg
+# 只生成问答和填空
+python anki_gen.py textbook.pdf --types qa,cloze
 
-# AI增强模式
-python -m core generate textbook.pdf --ai --output cards.apkg
+# 问答和概念卡双向复习，填空卡按不同的填空编号生成
+python anki_gen.py textbook.pdf --bidirectional
 ```
 
 ### Web服务
@@ -66,7 +66,8 @@ anki-card-generator/
 ├── core/
 │   ├── pdf_parser.py         # PDF解析
 │   ├── card_generator.py     # 卡片生成
-│   └── export.py             # .apkg导出
+│   └── anki_exporter.py      # .apkg导出
+├── anki_gen.py               # 命令行入口
 ├── web/
 │   ├── app.py                # Flask Web App
 │   └── templates/            # HTML模板

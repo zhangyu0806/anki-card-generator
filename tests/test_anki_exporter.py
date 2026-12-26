@@ -1,0 +1,72 @@
+"""用合成笔记检查真实 .apkg 内的模型、字段与复习卡。"""
+
+import csv
+import json
+import sqlite3
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from core import AnkiCard, AnkiCardGenerator, AnkiExporter, export_cards
+
+
+class AnkiExportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def read_package(self, path):
+        with ZipFile(path) as package:
+            db = package.extract("collection.anki2", self.folder)
+        with closing(sqlite3.connect(db)) as conn:
+            models = json.loads(conn.execute("SELECT models FROM col").fetchone()[0])
+            rows = conn.execute(
+                "SELECT mid, flds, tags, ord FROM notes JOIN cards ON notes.id = cards.nid "
+                "ORDER BY notes.id, ord"
+            ).fetchall()
+        return [(models[str(mid)], fields.split("\x1f"), tags.strip(), ordinal)
+                for mid, fields, tags, ordinal in rows]
+
+    def test_mixed_deck_uses_cloze_model_and_counts_distinct_ordinals(self):
+        cards = AnkiCardGenerator().generate_from_text(
+            "大连是指辽宁省的沿海城市。", ["qa", "cloze"]
+        )
+        cards.append(AnkiCard("{{c1::甲}}、{{c1::乙}}、{{c2::丙}}", "甲乙丙", "cloze", [], ""))
+        exporter = AnkiExporter()
+        exporter.add_cards(cards)
+        rows = self.read_package(exporter.export(str(self.folder / "mixed.apkg")))
+        self.assertEqual(exporter.get_stats()["card_count"], len(rows))
+        self.assertEqual([(model["type"], ordinal) for model, _, _, ordinal in rows],
+                         [(0, 0), (1, 0), (1, 0), (1, 1)])
+        self.assertEqual(rows[1][0]["tmpls"][0]["qfmt"], "{{cloze:Text}}")
+        self.assertEqual(rows[1][1][:2], [cards[1].front, cards[1].back])
+
+    def test_reverse_template_only_applies_to_basic_notes(self):
+        cards = [AnkiCard("问", "答", "qa", [], ""), AnkiCard("词", "释义", "concept", [], ""),
+                 AnkiCard("{{c1::甲}}", "甲", "cloze", [], "")]
+        paths = export_cards(cards, output_dir=str(self.folder), bidirectional=True)
+        rows = self.read_package(paths["apkg"])
+        self.assertEqual([ordinal for _, _, _, ordinal in rows], [0, 1, 0, 1, 0])
+        reverse = rows[1][0]["tmpls"][1]
+        self.assertIn("{{Back}}", reverse["qfmt"])
+        self.assertIn("{{Front}}", reverse["afmt"])
+        self.assertNotIn("{{Front}}", reverse["qfmt"])
+
+    def test_plain_text_keeps_fields_separate_and_csv_json_unchanged(self):
+        card = AnkiCard("a < b & c\n<code>", "甲\x1f乙", "qa", ["第一 章", "a\tb"], "第1页")
+        paths = export_cards([card], output_dir=str(self.folder), output_format="all")
+        [(model, fields, tags, ordinal)] = self.read_package(paths["apkg"])
+        self.assertEqual(len(model["tmpls"]), 1)
+        self.assertEqual(fields, ["a &lt; b &amp; c<br>&lt;code&gt;", "甲 乙", "第一 章, a\tb", "第1页"])
+        self.assertEqual(tags, "第一_章 a_b")
+        with open(paths["quizlet"], encoding="utf-8-sig", newline="") as csv_file:
+            self.assertEqual(list(csv.reader(csv_file))[1], [card.front, card.back])
+        data = json.loads(Path(paths["flashcards"]).read_text(encoding="utf-8"))
+        self.assertEqual(data[0]["front"], card.front)
+
+    def test_invalid_cloze_is_not_silently_dropped(self):
+        with self.assertRaisesRegex(ValueError, "填空"):
+            AnkiExporter().add_cards([AnkiCard("没有标记", "答案", "cloze", [], "")])

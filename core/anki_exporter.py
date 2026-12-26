@@ -5,11 +5,12 @@ Anki导出器
 生成Anki .apkg文件
 """
 
-import genanki
-import random
-import hashlib
 from datetime import datetime
+from html import escape
 from typing import List, Dict
+
+import genanki
+
 from .card_generator import AnkiCard
 
 
@@ -18,15 +19,21 @@ MODEL_ID = 1607392319
 DECK_ID = 2059400110
 
 
+def _anki_field(text: str) -> str:
+    """输入是纯文本。保留填空花括号，避免 HTML 和 Anki 字段分隔符改变原文。"""
+    text = text.replace("\x1f", " ").replace("\r\n", "\n").replace("\r", "\n")
+    return escape(text, quote=False).replace("\n", "<br>")
+
+
 class AnkiModel:
     """Anki卡片模型"""
     
     @staticmethod
-    def get_basic_model():
+    def get_basic_model(bidirectional: bool = False):
         """基础问答模型"""
-        return genanki.Model(
-            MODEL_ID,
-            "AnkiCardGenerator Model",
+        model = genanki.Model(
+            MODEL_ID + 2 if bidirectional else MODEL_ID,
+            "AnkiCardGenerator Reversed" if bidirectional else "AnkiCardGenerator Model",
             fields=[
                 {"name": "Front"},
                 {"name": "Back"},
@@ -66,6 +73,14 @@ class AnkiModel:
 }
             """
         )
+        if bidirectional:
+            forward = model.templates[0]
+            model.templates.append({
+                "name": "Reverse",
+                "qfmt": forward["qfmt"].replace("{{Front}}", "{{Back}}"),
+                "afmt": forward["afmt"].replace("{{Back}}", "{{Front}}"),
+            })
+        return model
     
     @staticmethod
     def get_cloze_model():
@@ -100,42 +115,27 @@ class AnkiModel:
 class AnkiExporter:
     """Anki导出器"""
     
-    def __init__(self, deck_name: str = "Anki学习卡片"):
+    def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False):
         self.deck_name = deck_name
-        self.model = AnkiModel.get_basic_model()
+        self.model = AnkiModel.get_basic_model(bidirectional)
+        self.cloze_model = AnkiModel.get_cloze_model()
         self.deck = genanki.Deck(DECK_ID, deck_name)
         
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
         for card in cards:
-            # Anki tags不能包含空格，替换为下划线
-            safe_tags = [t.replace(" ", "_").replace("\t", "_") for t in card.tags if t]
-            
-            # 处理填空题
-            if card.card_type == "cloze":
-                note = genanki.Note(
-                    model=self.model,
-                    fields=[
-                        card.front,  # 填空文本
-                        card.back,   # 完整文本
-                        ", ".join(card.tags),
-                        card.source
-                    ],
-                    tags=safe_tags
-                )
-            else:
-                # 问答卡和概念卡
-                note = genanki.Note(
-                    model=self.model,
-                    fields=[
-                        card.front,
-                        card.back,
-                        ", ".join(card.tags),
-                        card.source
-                    ],
-                    tags=safe_tags
-                )
-            
+            model = self.cloze_model if card.card_type == "cloze" else self.model
+            fields = [card.front, card.back, ", ".join(card.tags), card.source]
+            # 保留旧问答笔记的 GUID。不同模型不能用同一 GUID 覆盖已导入的笔记。
+            identity = fields if model.model_id == MODEL_ID else [str(model.model_id), *fields]
+            note = genanki.Note(
+                model=model,
+                fields=[_anki_field(value) for value in fields],
+                tags=["_".join(t.split()) for t in card.tags if t.strip()],
+                guid=genanki.guid_for(*identity),
+            )
+            if card.card_type == "cloze" and not note.cards:
+                raise ValueError("填空卡正面需要有效的填空标记，例如 {{c1::答案}}")
             self.deck.add_note(note)
     
     def export(self, output_path: str) -> str:
@@ -147,7 +147,7 @@ class AnkiExporter:
         """获取统计信息"""
         return {
             "deck_name": self.deck_name,
-            "card_count": len(self.deck.notes),
+            "card_count": sum(len(note.cards) for note in self.deck.notes),
             "export_time": datetime.now().isoformat()
         }
 
@@ -197,7 +197,8 @@ def export_cards(
     cards: List[AnkiCard],
     deck_name: str = "Anki学习卡片",
     output_format: str = "apkg",
-    output_dir: str = "output"
+    output_dir: str = "output",
+    bidirectional: bool = False,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -207,6 +208,7 @@ def export_cards(
         deck_name: 牌组名称
         output_format: 输出格式 (apkg, quizlet, flashcards, all)
         output_dir: 输出目录
+        bidirectional: 为 Anki 问答卡和概念卡增加反向模板
     
     Returns:
         导出文件路径字典
@@ -219,7 +221,7 @@ def export_cards(
     
     if output_format in ["apkg", "all"]:
         apkg_path = f"{output_dir}/{deck_name}_{timestamp}.apkg"
-        exporter = AnkiExporter(deck_name)
+        exporter = AnkiExporter(deck_name, bidirectional=bidirectional)
         exporter.add_cards(cards)
         exporter.export(apkg_path)
         results["apkg"] = apkg_path
