@@ -705,13 +705,14 @@
             
             <details class="paste-area" id="previousTools">
                 <summary id="previousLabel">换页或重排后重导 · 对照旧版材料（可选）</summary>
-                <small>按首次生成时的顺序添加旧版 PDF、TXT、CSV 或 TSV，保持原题型和复习方向。原题与答案都相同的笔记沿用旧标识。旧版内容不会加入新牌组。</small>
+                <small>单独选择本工具上次导出的带索引 APKG，或按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
                 <div class="file-row">
-                    <input id="previousFiles" type="file" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
+                    <input id="previousFiles" type="file" accept=".apkg,.pdf,.txt,.csv,.tsv" multiple hidden>
                     <button type="button" class="editor-button" id="pickPrevious">添加旧版文件</button>
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
                 <div id="previousNames" aria-live="polite"></div>
+                <small id="packageHint" hidden>只使用自己保存的原始导出包。索引只对照上次已导出的笔记，不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。</small>
                 <div class="page-options" id="previousPageOptions" hidden>
                     <label class="option-label" for="previousPages">旧版 PDF 页码范围</label>
                     <input class="option-input" id="previousPages" type="text" aria-describedby="previousPageHint"
@@ -1030,7 +1031,11 @@
         
         // 选择文件
         function selectFiles(files, previous = false) {
-            if (files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
+            const packageSelected = previous && files.some(file => /\.apkg$/i.test(file.name));
+            if (packageSelected && files.length !== 1) {
+                return showError('请单独选择一份旧 APKG 对照，先移除其他旧版文件。');
+            }
+            if (!packageSelected && files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
                 return showError('请选择 PDF、TXT、CSV 或 TSV 文件。');
             }
             const bytes = files.reduce((sum, file) => sum + file.size, 0);
@@ -1039,8 +1044,10 @@
             const prefix = previous ? '旧版' : '';
             if (previous) {
                 references = files;
+                document.getElementById('packageHint').hidden = !packageSelected;
                 document.getElementById('previousLabel').textContent = files.length
-                    ? '重导时对照 ' + files.length + ' 份旧版材料' : '换页或重排后重导 · 对照旧版材料（可选）';
+                    ? (packageSelected ? '重导时对照上一版卡包' : '重导时对照 ' + files.length + ' 份旧版材料')
+                    : '换页或重排后重导 · 对照旧版材料（可选）';
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
                 if (!files.some(file => /\.pdf$/i.test(file.name))) previousPages.value = '';
@@ -1320,6 +1327,7 @@
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
+            if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised

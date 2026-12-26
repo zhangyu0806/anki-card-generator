@@ -208,6 +208,47 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(revise.is_hidden())
         self.assertFalse(revise.is_checked())
 
+    def test_previous_package_is_exclusive_and_explains_what_the_index_can_compare(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 600})
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：修订？答：保密旧答\n问：不变？答：同答")
+        page.locator("#generateBtn").click()
+        with page.expect_download() as event:
+            page.locator("a.download-btn").first.click()
+        old = self.root / "旧版.apkg"
+        event.value.save_as(str(old))
+        page.reload()
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("第一章 更新\n问：修订？答：新值\n问：不变？答：同答")
+        page.locator("#previousLabel").click()
+        previous = page.locator("#previousFiles")
+        previous.set_input_files(old)
+        self.assertTrue(page.locator("#packageHint").is_visible())
+        self.assertTrue(page.locator("#previousPages").is_hidden())
+        previous.set_input_files({"name": "另一个.txt", "mimeType": "text/plain", "buffer": b"more"})
+        page.locator("#error").filter(has_text="单独选择").wait_for()
+        self.assertNotIn("另一个", page.locator("#previousNames").inner_text())
+        page.locator("#outputFormat").select_option("quizlet")
+        self.assertTrue(page.locator("#previousTools").is_hidden())
+        page.locator("#outputFormat").select_option("apkg")
+        page.locator("#updateAnswers").check()
+        page.locator("#generateBtn").click()
+        summary = page.locator("#previousSummary")
+        summary.filter(has_text="与旧版匹配 2 条").wait_for()
+        self.assertIn("修订答案 1 条", summary.inner_text())
+        self.assertNotIn("保密旧答", page.locator("#result").inner_text())
+        page.locator("#openEditor").click()
+        page.locator("#oldAnswerBlock").filter(has_text="索引不含旧答案").wait_for()
+        self.assertEqual(page.locator("#noteBack").input_value(), "新值")
+        self.assertEqual(page.locator("#oldAnswer").text_content(), "")
+        page.locator("#nextNote").click()
+        self.assertTrue(page.locator("#oldAnswerBlock").is_hidden())
+        page.locator("#cancelEdit").click()
+        page.locator("#clearPrevious").click()
+        self.assertTrue(page.locator("#packageHint").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_editor_compares_answers_without_saving_references_or_losing_applied_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()

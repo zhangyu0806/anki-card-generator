@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from time import sleep, time
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 
@@ -78,3 +79,9 @@ class PackageIndex:
 
     def exact(self, card):
         return self.by_note.get((card.card_type, fingerprint(card.note_key)))
+
+    def wait_for_newer_timestamp(self):
+        # 同秒导出的新包需要更新来源或手工修订时，Anki 会忽略时间相同的字段。
+        now = time()
+        if self.modified == int(now):
+            sleep(int(now) + 1 - now)

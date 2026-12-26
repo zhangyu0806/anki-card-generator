@@ -332,6 +332,56 @@ class WebExportTests(unittest.TestCase):
         self.assertFalse((self.root / "output").exists())
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_previous_package_reuses_actual_edited_notes_through_three_editions(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        def build(text, *, previous=None, updates=False, edits=None):
+            data = {"text": text, "bidirectional": "true", "format": "all"}
+            if previous:
+                data["previous_pdf"] = (io.BytesIO(self.download(previous, "apkg")), "上次导出.APKG")
+            if updates:
+                data["update_answers"] = "true"
+            if edits:
+                data["edits"] = json.dumps(edits)
+            result = self.client.post("/upload", data=data)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        revised = "问：首题？答：新答\n问：次题？答：原答\n四季{{c2::春}}和{{c5::秋}}\n问：排除？答：最后"
+        change = {"front": "第二题？", "back": "手工修改"}
+        with patch("core.anki_exporter.time", side_effect=[1750000001, 1750000002, 1750000003]):
+            a = build("第一章 原始\n问：首题？答：旧答")
+            b = build("第二章 改版\n" + revised, previous=a, updates=True, edits={"1": change, "3": None})
+            c = build("第三章 新版\n问：另题？答：先排除\n" + revised, previous=b,
+                      edits={"0": None, "2": change, "4": None})
+        self.assertEqual(b["stats"]["answers_revised"], 1)
+        self.assertTrue(c["stats"]["previous_package"])
+        self.assertEqual(c["stats"]["previous_matches"], 3)
+        self.assertNotIn("手工修改", str(c))
+        with closing(Collection(str(self.root / "three.anki2"))) as db:
+            for data, expected in [(a, 1), (b, 3), (c, 3), (c, 3)]:
+                package = self.root / "output" / data["files"]["apkg"]
+                db.import_anki_package(ImportAnkiPackageRequest(package_path=str(package),
+                                                               options=ImportAnkiPackageOptions()))
+                self.assertEqual((db.note_count(), db.card_count()), (expected, expected * 2))
+            fields = [db.get_note(n).fields for n in db.find_notes("")]
+            self.assertTrue(all("第三章" in note[2] for note in fields))
+            self.assertIn(["第二题？", "手工修改"], [note[:2] for note in fields])
+        self.assertFalse(any(self.uploads.iterdir()))
+
+    def test_previous_apkg_is_only_accepted_as_a_single_indexed_reference(self):
+        for payload in [
+            {"file": (io.BytesIO(b"bad"), "上次.apkg")},
+            {"previous_pdf": [(io.BytesIO(b"bad"), "上次.apkg"), (io.BytesIO(b""), "另一个.txt")]},
+            {"previous_pdf": (io.BytesIO(b"bad"), "上次.apkg")},
+        ]:
+            result = self.client.post("/upload", data={"text": "问：哪题？答：保密", **payload})
+            self.assertIn(result.status_code, {400, 422})
+            self.assertNotIn("保密", str(result.get_json()))
+        self.assertFalse(any(self.uploads.glob("*")))
+        self.assertFalse((self.root / "output").exists())
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_previous_pdf_matches_before_edits_across_pages_without_exporting_old_notes(self):
         from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
 

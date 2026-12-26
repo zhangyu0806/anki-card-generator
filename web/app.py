@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, reuse_previous_ids
+from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, load_previous_package,
+                        match_package_edits, reuse_package_ids, reuse_previous_ids)
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core.pasted_table import HEADERS
@@ -123,7 +124,11 @@ def upload(editing):
         return jsonify(error='请选择文件或粘贴文本。'), 400
     if len(text) > TEXT_LIMIT:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
-    if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in uploads + references):
+    package = any(os.path.splitext(file.filename)[1].lower() == '.apkg' for file in references)
+    if package and len(references) != 1:
+        return jsonify(error='请单独选择一份旧 APKG 对照，先移除其他旧版文件。'), 400
+    materials = uploads if package else uploads + references
+    if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in materials):
         return jsonify(error='请选择 PDF、TXT、CSV 或 TSV 文件。'), 400
 
     deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
@@ -160,6 +165,7 @@ def upload(editing):
         and request.form.get('bidirectional', '').lower() in {'1', 'true', 'on'}
     )
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+    package_index = None
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
@@ -168,8 +174,12 @@ def upload(editing):
                                           answer_updates=updates, page_range=request.form.get('pages', ''))
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
-                matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
-                                              answer_updates=updates, previous_pages=previous_pages)
+                if package:
+                    package_index = load_previous_package(previous, previous_pages)
+                    matched = reuse_package_ids(cards, package_index, bidirectional, updates)
+                else:
+                    matched = reuse_previous_ids(cards, previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
+                                                  answer_updates=updates, previous_pages=previous_pages)
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
@@ -196,7 +206,7 @@ def upload(editing):
         data = {'success': True, 'notes': notes, 'batch_key': hashlib.sha256(raw).hexdigest()}
         if updates is not None:
             data['previous_answers'] = {
-                str(i): {'back': old.back, 'source': old.display_source}
+                str(i): {'back': old.back, 'source': old.display_source} if old else {'package': True}
                 for i, old in updates.revised.items()
             }
         response = jsonify(data)
@@ -209,6 +219,8 @@ def upload(editing):
             edits = json.loads(request.form['edits'])
             cards = apply_edits(cards, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
+            if package_index:
+                match_package_edits(cards, indices, matched, package_index, updates)
         except json.JSONDecodeError:
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
@@ -221,6 +233,10 @@ def upload(editing):
 
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
+        if package_index:
+            stats['previous_package'] = True
+            if stats['previous_matches']:
+                package_index.wait_for_newer_timestamp()
         if previous_pages:
             stats['previous_pages'] = previous_pages
         if updates is not None:

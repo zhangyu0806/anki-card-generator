@@ -218,7 +218,18 @@ def _assign_unmatched(cards, matched, bidirectional, reserved):
             card.anki_identity = fresh[card.note_key]
 
 
-def _reuse_package(cards, index, bidirectional, updates):
+def load_previous_package(previous_documents, previous_pages=""):
+    if not any(Path(name).suffix.lower() == ".apkg" for _, name in previous_documents):
+        return None
+    if len(previous_documents) != 1 or previous_pages:
+        raise BatchReadError("请单独选择一份旧 APKG 对照，不要同时添加其他文件或指定旧版页码。")
+    try:
+        return PackageIndex(previous_documents[0][0])
+    except ValueError as error:
+        raise BatchReadError(str(error)) from error
+
+
+def reuse_package_ids(cards, index, bidirectional, updates):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
@@ -239,25 +250,33 @@ def _reuse_package(cards, index, bidirectional, updates):
             card.anki_identity = model, guid
             matched.add(i)
     _assign_unmatched(cards, matched, bidirectional, index.guids)
-    # 同秒导出的新包需要更新来源或手工修订时，Anki 会忽略时间相同的字段。
-    now = time()
-    if matched and index.modified == int(now):
-        sleep(int(now) + 1 - now)
     return matched
+
+
+def match_package_edits(cards, indices, matched, index, updates):
+    """上次手改后的成品与原材料可能不同。重放相同编辑后再按成品匹配一次。"""
+    claimed = {card.anki_identity[1] for i, card in zip(indices, cards) if i in matched}
+    for i, card in zip(indices, cards):
+        guid = index.exact(card)
+        if guid and i not in matched and guid not in claimed:
+            card.anki_identity = card.anki_identity[0], guid
+            matched.add(i)
+            claimed.add(guid)
+        if updates is not None and guid and card.anki_identity[1] == guid:
+            updates.revised.pop(i, None)
+            updates.ambiguous.discard(i)
 
 
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
                        answer_updates=None, previous_pages=""):
     """优先匹配原题型、题面和答案。显式开启时，允许两版中均唯一的问答题修订答案。"""
     previous_documents = list(previous_documents)
-    if any(Path(name).suffix.lower() == ".apkg" for _, name in previous_documents):
-        if len(previous_documents) != 1 or previous_pages:
-            raise BatchReadError("请单独选择一份旧 APKG 对照，不要同时添加其他文件或指定旧版页码。")
-        try:
-            index = PackageIndex(previous_documents[0][0])
-        except ValueError as error:
-            raise BatchReadError(str(error)) from error
-        return _reuse_package(cards, index, bidirectional, answer_updates)
+    index = load_previous_package(previous_documents, previous_pages)
+    if index:
+        matched = reuse_package_ids(cards, index, bidirectional, answer_updates)
+        if matched:
+            index.wait_for_newer_timestamp()
+        return matched
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
                                          page_range=previous_pages)
