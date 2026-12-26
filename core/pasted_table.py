@@ -5,7 +5,7 @@ from io import StringIO
 
 from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
-from .qa import QUESTION
+from .qa import QUESTION, split_qa
 
 
 HEADERS = {
@@ -25,6 +25,7 @@ def _note(front, back):
     if marked and CLOZE_START.search(back):
         raise ValueError("题面和答案都含填空，请将标记放在其中一侧。")
     kind = "qa"
+    original = None
     if marked or CLOZE_START.search(back):
         kind = "cloze"
         if not marked:
@@ -32,7 +33,17 @@ def _note(front, back):
         if not cloze_numbers(front):
             raise ValueError("请检查填空括号、答案和编号（1 至 500），不支持嵌套。")
         back = cloze_back(front, back) if back else reveal_cloze(front)
-    return AnkiCard(front, back, kind, ["未知章节"], "")
+        pair = split_qa(front)
+        if pair and CLOZE_START.search(pair[0]):
+            if CLOZE_START.search(pair[1]):
+                raise ValueError("题面和答案都含填空，请将标记放在其中一侧。")
+            original = front, back
+            extra = "" if back == reveal_cloze(front) else back
+            front, answer = pair
+            back = cloze_back(front, answer)
+            if extra and extra != back:
+                back = extra if back == reveal_cloze(front) else back + "\n" + extra
+    return AnkiCard(front, back, kind, ["未知章节"], "", original_sides=original)
 
 
 def parse_pasted_table(text, *, delimiter=None):

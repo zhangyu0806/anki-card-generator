@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .qa import (DEFINITION, SUBJECT, TERM, ambiguous_statement, is_judgment,
-                 named_formula, split_qa, study_relation)
+                 named_formula, previous_cloze_sides, split_qa, study_relation)
 
 
 @dataclass
@@ -381,7 +381,9 @@ class AnkiCardGenerator:
                     question, answer = pair
                     if CLOZE_START.search(answer) or not cloze_numbers(question):
                         return []
-                    return [AnkiCard(question, cloze_back(question, answer), "cloze", **metadata)]
+                    back = cloze_back(question, answer)
+                    original = previous_cloze_sides(text, question, back)
+                    return [AnkiCard(question, back, "cloze", original_sides=original, **metadata)]
                 return [AnkiCard(text, reveal_cloze(text), "cloze", **metadata)]
             return []
 

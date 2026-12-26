@@ -2,15 +2,26 @@
 
 import re
 
-from .cloze import CLOZE_START, cloze_numbers, outside_cloze, split_sentences
+from .cloze import (CLOZE_START, cloze_back, cloze_numbers, outside_cloze,
+                    reveal_cloze, split_sentences)
 
 
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
 _CHINESE_ANSWER = r"(?:答案?|(?:参考|正确)答案)"
-ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
+_PLAIN_ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
 # 中文答标可紧接题面，避开「请回答：」「请简答：」等提示语。
-_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + ANSWER.pattern +
-                      r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
+_PLAIN_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + _PLAIN_ANSWER.pattern +
+                            r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
+_KEYWORD = r"(?:参考|正确|标准)?答案"
+_LABEL = (r"(?:【\s*" + _KEYWORD + r"\s*】|\[\s*" + _KEYWORD + r"\s*\])\s*[:：]?\s*"
+          r"|" + _KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*")
+ANSWER = re.compile(_LABEL + "|" + _PLAIN_ANSWER.pattern, re.IGNORECASE)
+_DIVIDER = re.compile(_LABEL + "|" + _PLAIN_DIVIDER.pattern, re.IGNORECASE)
+# 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
+_CLOZE_DIVIDER = re.compile(
+    _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
+    r"|【解析】\s*[:：]?\s*|(?<=[\s?？。.!！;；,，}])解析\s*[:：]\s*", re.IGNORECASE
+)
 _JUDGMENT = re.compile(r"^判断(?:题|正误|对错)?\s*[:：]\s*")
 _VERDICT = r"正确|错误|[对错√✓×✗]"
 _MARK = re.compile(r"[（(]\s*(" + _VERDICT + r"|对\s*[/／]\s*错|正确\s*[/／]\s*错误)?\s*[)）]\s*[。.]*$")
@@ -127,18 +138,51 @@ def split_qa(text):
         return None
     # 没有「问：」前缀时，只拆分已有填空后面单独标注的答案。
     begin = start.end() if start else 0
-    offset = begin if start else blank.end()
     visible = outside_cloze(text) if blank else text
-    divider = _DIVIDER.search(visible, offset)
+    divider = _DIVIDER.search(visible, begin) if start else None
+    if blank:
+        # 「问：…答：{{c1::…}}【答案】…」第二个答标才是填空背面的起点。
+        trailing = _CLOZE_DIVIDER.search(visible, blank.end())
+        if trailing:
+            if divider and divider.start() < blank.start():
+                begin = 0
+            divider = trailing
     if divider:
         question = text[begin:divider.start()].strip().rstrip("，,")
         answer = text[divider.end():].strip()
+        if (question[-1:], answer[-1:]) in (("（", "）"), ("(", ")")):
+            question, answer = question[:-1].rstrip(" ，,"), answer[:-1].strip()
     elif blank and (tab := visible.find("\t", blank.end())) >= 0:
         # 普通问答之间偶有从表格复制的填空行，右列也不能进入题面。
         question, answer = text[begin:tab].strip(), text[tab + 1:].strip()
     else:
         return None
     return (question, answer) if question and answer else None
+
+
+def previous_cloze_sides(text, question, back):
+    """对照旧版未拆出的答案标签，让重新生成的填空更新原笔记。"""
+    if is_judgment(text):
+        return None
+    start = QUESTION.match(text)
+    first, newline, following = text.partition("\n")
+    if newline and not (start and _PLAIN_ANSWER.match(following)):
+        text = first
+    begin = start.end() if start else 0
+    blank = CLOZE_START.search(text)
+    if not blank:
+        return None
+    divider = _PLAIN_DIVIDER.search(outside_cloze(text), begin if start else blank.end())
+    if divider and divider.start() > blank.start():
+        front = text[begin:divider.start()].strip().rstrip("，,")
+        old = front, cloze_back(front, text[divider.end():])
+    elif "\t" in text:
+        return None
+    else:
+        if not start:
+            text = next((part.strip() for part in split_sentences(text) if CLOZE_START.search(part)), text)
+        old = text, reveal_cloze(text)
+    return old if old != (question, back) else None
 
 
 def page_entries(text, report=None):
@@ -158,8 +202,9 @@ def page_entries(text, report=None):
             if report:
                 report(number, "请每行写一道判断题并标明结果，例如「判断：题干（对）」或在下一行写「答案：错」。")
             continue
-        if pair or QUESTION.match(line):
-            if not pair and i < len(lines) and ANSWER.match(lines[i]):
+        next_answer = i < len(lines) and ANSWER.match(lines[i])
+        if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
+            if not pair and next_answer:
                 line += "\n" + lines[i]
                 i += 1
                 pair = split_qa(line)

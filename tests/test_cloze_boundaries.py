@@ -2,7 +2,7 @@
 
 import unittest
 
-from core import AnkiCardGenerator, AnkiExporter
+from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
 from core.cloze import reveal_cloze
 from core.note_editor import NoteEditError, apply_edits, review_side
@@ -109,6 +109,44 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(preview["front"], "请回答：［…］是代号？")
         self.assertEqual(note.fields[:2], [question, "额外说明"])
         self.assertEqual(card.plain_sides()[1], "请回答：A 答：甲是代号？\n额外说明")
+
+    def test_annotated_keys_leave_the_front_and_update_legacy_notes(self):
+        for text in ("问：法国首都{{c1::巴黎}}。参考答案是：巴黎", "{{c1::巴黎}}，【答案】巴黎",
+                     "{{c1::巴黎}}[正确答案]：巴黎", "首都{{c1::巴黎}}，答案为巴黎",
+                     "问：首都？答：{{c1::巴黎}}【答案】巴黎"):
+            with self.subTest(text=text):
+                card, note, preview = self.marked_note(text)
+                original = AnkiExporter()
+                original.add_cards([AnkiCard(text, reveal_cloze(text), "cloze", [], "手动输入")])
+                self.assertEqual(note.guid, original.deck.notes[0].guid)
+                self.assertNotIn("巴黎", str(preview))
+                self.assertEqual(card.plain_sides()[1].count("巴黎"), 1)
+                self.assertEqual(note.fields[1], "")
+
+    def test_existing_answer_labels_after_a_period_keep_their_original_identity(self):
+        for label in ("答：", "答案：", "参考答案："):
+            card, _, _ = self.marked_note("水是{{c1::化合物}}。" + label + "说明")
+            self.assertIsNone(card.original_sides)
+            self.assertEqual(card.front, "水是{{c1::化合物}}。")
+
+    def test_answer_explanations_are_preserved_without_moving_prompts_or_hints(self):
+        text = ("{{c1::地球}}\n【答案】第三颗行星\n问：答案是什么？【标准答案】甲\n"
+                "问：{{c1::乙::【答案】}}的答案是什么？答：补充\n首都{{c1::北京}}（答案：北京）")
+        cards, stats = generate_batch([], ["qa", "cloze"], text=text)
+        self.assertEqual(stats["files"][0]["issue_count"], 0)
+        self.assertEqual([c.plain_sides() for c in cards], [
+            ("［…］", "地球\n第三颗行星"), ("答案是什么？", "甲"),
+            ("［…］的答案是什么？", "乙的答案是什么？\n补充"), ("首都［…］", "首都北京")])
+        self.assertIn("::【答案】", cards[2].front)
+
+    def test_extra_labels_in_tables_and_edits_cannot_reveal_answers(self):
+        text = "题面\t答案\n{{c1::甲}}【答案】甲\t说明\n{{c1::乙}}【解析】解析内容\t第二行"
+        cards, _ = generate_batch([], ["cloze"], text=text)
+        self.assertEqual([c.plain_sides() for c in cards], [
+            ("［…］", "甲\n说明"), ("［…］", "乙\n解析内容\n第二行")])
+        edit = {"front": "{{c1::甲}}【答案】甲", "back": ""}
+        with self.assertRaisesRegex(NoteEditError, "补充说明"):
+            apply_edits(cards, {"0": edit})
 
     def test_cloze_in_answer_keeps_question_context_and_explicit_hint(self):
         card, note, preview = self.marked_note("问：法国首都？答：{{c1::巴黎::城市}}")
