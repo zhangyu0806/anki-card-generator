@@ -45,9 +45,17 @@ class ClozeBoundaryTests(unittest.TestCase):
     def test_ambiguous_two_sided_cloze_is_reported_before_export(self):
         from core.batch import generate_batch
 
-        cards, stats = generate_batch([], ["qa", "cloze"], text="问：{{c1::甲}}是什么？答：甲是{{c2::乙}}")
-        self.assertFalse(cards)
-        self.assertIn("其中一侧", stats["files"][0]["issues"][0])
+        for prefix in ("问：{{c1::甲}}是什么？", "问：{{c1::甲}}是代号", "{{c1::甲}}是代号"):
+            cards, stats = generate_batch([], ["qa", "cloze"], text=prefix + "答：甲是{{c2::乙}}")
+            self.assertFalse(cards)
+            self.assertIn("其中一侧", stats["files"][0]["issues"][0])
+
+    def test_answer_labels_inside_a_prompt_or_blank_are_not_dividers(self):
+        question = "请回答：{{c1::A 答：甲::提示 答：乙}}是代号？"
+        card, note, preview = self.marked_note(f"问：{question}\n参考答案：额外说明")
+        self.assertEqual(preview["front"], "请回答：［…］是代号？")
+        self.assertEqual(note.fields[:2], [question, "额外说明"])
+        self.assertEqual(card.plain_sides()[1], "请回答：A 答：甲是代号？\n额外说明")
 
     def test_cloze_in_answer_keeps_question_context_and_explicit_hint(self):
         card, note, preview = self.marked_note("问：法国首都？答：{{c1::巴黎::城市}}")

@@ -48,10 +48,15 @@ def review_cloze(text: str, number: int) -> str:
     return _CLOZE.sub(render, text)
 
 
+def outside_cloze(text: str) -> str:
+    """保留字符位置，避免把答案或提示里的分隔符当作题目边界。"""
+    return _CLOZE.sub(lambda m: "}" * len(m[0]), text)
+
+
 def split_sentences(text: str):
     """填空答案或提示内部的句号不作为分隔符。"""
     if "。" not in text or not CLOZE_START.search(text):
         return text.split("。")
-    outside = _CLOZE.sub(lambda m: " " * len(m[0]), text)
+    outside = outside_cloze(text)
     boundaries = [-1, *(i for i, ch in enumerate(outside) if ch == "。"), len(text)]
     return [text[left + 1:right] for left, right in zip(boundaries, boundaries[1:])]

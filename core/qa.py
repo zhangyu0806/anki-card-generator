@@ -2,12 +2,15 @@
 
 import re
 
-from .cloze import CLOZE_START, cloze_numbers, split_sentences
+from .cloze import CLOZE_START, cloze_numbers, outside_cloze, split_sentences
 
 
 QUESTION = re.compile(r"^(?:问题?|Q(?:uestion)?)\s*[:：]\s*", re.IGNORECASE)
-ANSWER = re.compile(r"(?:答案?|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
-_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；}])" + ANSWER.pattern, re.IGNORECASE)
+_CHINESE_ANSWER = r"(?:答案?|(?:参考|正确)答案)"
+ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[:：]\s*", re.IGNORECASE)
+# 中文答标可紧接题面，避开「请回答：」「请简答：」等提示语。
+_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + ANSWER.pattern +
+                      r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
 # 术语可含空格和技术词常用符号，遇到第一个匹配的谓语即停止。
 TERM = r"(\w[\w .+#/-]{0,38}?[\w+#])"
 SUBJECT = "^" + TERM + r"[ \t]*"
@@ -26,13 +29,18 @@ def _continues_definition(line, following):
 
 def split_qa(text):
     start = QUESTION.match(text)
-    if start:
-        divider = _DIVIDER.search(text, start.end())
-        if divider:
-            question = text[start.end():divider.start()].strip()
-            answer = text[divider.end():].strip()
-            if question and answer:
-                return question, answer
+    blank = CLOZE_START.search(text)
+    if not start and not blank:
+        return None
+    # 没有「问：」前缀时，只拆分已有填空后面单独标注的答案。
+    begin = start.end() if start else 0
+    offset = begin if start else blank.end()
+    divider = _DIVIDER.search(outside_cloze(text) if blank else text, offset)
+    if divider:
+        question = text[begin:divider.start()].strip().rstrip("，,")
+        answer = text[divider.end():].strip()
+        if question and answer:
+            return question, answer
     return None
 
 
@@ -44,8 +52,8 @@ def page_entries(text, report=None):
         line = lines[i]
         i += 1
         number = i
-        if QUESTION.match(line):
-            pair = split_qa(line)
+        pair = split_qa(line)
+        if pair or QUESTION.match(line):
             if not pair and i < len(lines) and ANSWER.match(lines[i]):
                 line += "\n" + lines[i]
                 i += 1

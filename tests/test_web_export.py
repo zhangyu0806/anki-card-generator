@@ -314,6 +314,22 @@ class WebExportTests(unittest.TestCase):
                          ["水星", "固态、液态和气态。还有其他形态。", "Rome.", "2"])
         self.assertEqual(records[3]["front"], "一加一等于几？")
 
+    def test_tightly_joined_answers_are_never_in_cloze_questions(self):
+        text = ("问：{{c1::北京}}是中国首都答：北京\n{{c2::巴黎}}是法国首都，答案：巴黎\n"
+                "问题：{{c1::罗马}}是意大利首都参考答案：罗马\n问：英国首都答：伦敦")
+        result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+        expected = ["［…］是中国首都", "［…］是法国首都", "［…］是意大利首都", "英国首都"]
+        self.assertEqual([item["front"] for item in result["preview"]], expected)
+        records = json.loads(self.download(result, "flashcards"))
+        self.assertEqual([item["front"] for item in records], expected)
+        rows = list(csv.reader(io.StringIO(self.download(result, "quizlet").decode("utf-8-sig"))))
+        self.assertEqual([row[0] for row in rows[1:]], expected)
+        self.check_deck(result, "学习卡片")
+        with closing(sqlite3.connect(self.root / "collection.anki2")) as conn:
+            fronts = [fields.split("\x1f")[0] for fields, in conn.execute("SELECT flds FROM notes ORDER BY id")]
+        self.assertEqual(fronts, ["{{c1::北京}}是中国首都", "{{c2::巴黎}}是法国首都",
+                                  "{{c1::罗马}}是意大利首都", "英国首都"])
+
     def test_bad_uploads_return_actionable_errors_without_leaving_files(self):
         for opts in ({"card_types": ""}, {"card_limit": "-1"}, {"card_limit": "x"},
                      {"format": "unknown"}):
