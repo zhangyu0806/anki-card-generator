@@ -5,14 +5,14 @@ Anki学习卡片生成器 - 主入口
 把PDF教材自动变成Anki卡片
 
 Usage:
-    python anki_gen.py <pdf文件路径> [选项]
+    python anki_gen.py <pdf文件路径> [更多PDF文件路径 ...] [选项]
     
 Options:
     --output-dir DIR     输出目录 (默认: output)
-    --deck-name NAME     牌组名称 (默认: PDF文件名)
+    --deck-name NAME     牌组名称 (单文件默认使用文件名，多文件默认使用「学习卡片」)
     --types TYPES        卡片类型 (qa,cloze,concept，默认: all)
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
-    --limit NUM          最多生成笔记数 (默认: 无限制)
+    --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --help               显示帮助
 """
@@ -25,7 +25,8 @@ from pathlib import Path
 # 添加当前目录到路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import PDFParser, AnkiCardGenerator, export_cards
+from core import export_cards
+from core.batch import PDFReadError, generate_batch
 
 
 def parse_args():
@@ -35,8 +36,8 @@ def parse_args():
     )
     
     parser.add_argument(
-        "pdf_file",
-        help="PDF文件路径"
+        "pdf_files", nargs="+", type=Path, metavar="PDF",
+        help="一个或多个 PDF 文件，按输入顺序合并为同一牌组"
     )
     
     parser.add_argument(
@@ -48,7 +49,7 @@ def parse_args():
     parser.add_argument(
         "--deck-name", "-d",
         default=None,
-        help="牌组名称 (默认: PDF文件名)"
+        help="牌组名称 (单文件默认使用文件名，多文件默认使用「学习卡片」)"
     )
     
     parser.add_argument(
@@ -67,8 +68,8 @@ def parse_args():
     parser.add_argument(
         "--limit", "-l",
         type=int,
-        default=None,
-        help="最多生成笔记数 (默认: 无限制)"
+        default=0,
+        help="全部文件去重后的笔记数上限 (0 或省略表示不限制)"
     )
 
     parser.add_argument(
@@ -77,91 +78,73 @@ def parse_args():
         help="为 Anki 问答卡和概念卡同时生成反向卡，填空卡保持原方向"
     )
     
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.limit < 0:
+        parser.error("--limit 不能为负数")
+    return args
 
 
 def main():
     """主函数"""
     args = parse_args()
     
-    # 检查PDF文件
-    pdf_path = args.pdf_file
-    if not os.path.exists(pdf_path):
-        print(f"❌ 错误: 文件不存在: {pdf_path}")
+    paths = args.pdf_files
+    for path in paths:
+        if not path.is_file():
+            print(f"❌ 找不到输入文件 {path}")
+            return 1
+
+    card_types = (["qa", "cloze", "concept"] if args.types == "all"
+                  else [kind.strip() for kind in args.types.split(",")])
+    if not set(card_types) <= {"qa", "cloze", "concept"}:
+        print("❌ --types 请选择 qa、cloze、concept 或 all")
         return 1
-    
-    # 确定牌组名称
-    deck_name = args.deck_name or Path(pdf_path).stem
+    deck_name = args.deck_name or (paths[0].stem if len(paths) == 1 else "学习卡片")
     
     print("="*60)
     print("📚 Anki学习卡片生成器")
     print("="*60)
-    print(f"PDF文件: {pdf_path}")
+    print(f"共 {len(paths)} 份 PDF")
     print(f"牌组名称: {deck_name}")
     print(f"输出目录: {args.output_dir}")
     print(f"卡片类型: {args.types}")
     print(f"输出格式: {args.format}")
     print("="*60)
     
-    # 步骤1: 解析PDF
-    print("\n📖 [1/3] 解析PDF...")
-    parser = PDFParser(pdf_path)
-    result = parser.parse()
-    
-    print(f"   ✅ 总页数: {result['total_pages']}")
-    print(f"   ✅ 章节数: {result['sections']}")
-    print(f"   ✅ 知识点: {result['key_points']}")
-    
-    if result['key_points'] == 0:
-        print("\n⚠️  警告: 未检测到知识点，可能需要调整PDF解析规则")
-    
-    # 步骤2: 生成卡片
-    print("\n🎴 [2/3] 生成卡片...")
-    
-    # 确定卡片类型
-    if args.types == "all":
-        card_types = ["qa", "cloze", "concept"]
-    else:
-        card_types = args.types.split(",")
-    
-    # 准备知识点数据
-    key_points_data = []
-    for kp in parser.get_key_points():
-        key_points_data.append({
-            "text": kp.text,
-            "context": kp.context,
-            "page": kp.page,
-            "section": kp.section
-        })
-    
-    # 生成卡片
-    generator = AnkiCardGenerator()
-    cards = generator.generate_from_keypoints(key_points_data, card_types)
-    
-    # 同一条笔记可能生成多张 Anki 卡片。
-    if args.limit and len(cards) > args.limit:
-        cards = cards[:args.limit]
-    
-    print(f"   ✅ 生成笔记: {len(cards)}条")
-    
-    if cards:
-        print(f"\n   📋 卡片预览 (前3张):")
-        for i, card in enumerate(cards[:3], 1):
-            print(f"      [{i}] {card.card_type.upper()}")
-            print(f"         问: {card.front[:50]}...")
-            print(f"         答: {card.back[:50]}...")
-    
-    # 步骤3: 导出
-    print(f"\n📦 [3/3] 导出卡片 ({args.format})...")
-    
+    print("\n📖 [1/2] 解析 PDF 并生成笔记...")
+    try:
+        cards, stats = generate_batch([(str(path), path.name) for path in paths],
+                                      card_types, limit=args.limit)
+    except PDFReadError as error:
+        print(f"❌ {error}")
+        return 1
+    for item in stats["files"]:
+        print(f"   {item['name']}  收录 {item['notes_generated']} 条，"
+              f"跳过重复 {item['duplicate_notes']} 条，超出上限 {item['limited_notes']} 条")
+    print(f"   共 {stats['total_pages']} 页，{stats['sections']} 个章节，"
+          f"{stats['key_points']} 个知识点")
+    if not cards:
+        print("❌ 没有生成笔记，请调整卡片类型或使用可复制文字的 PDF。")
+        return 1
+
+    print(f"   ✅ 生成笔记 {len(cards)} 条")
+    print("\n   📋 题面预览（最多 3 条）")
+    for i, card in enumerate(cards[:3], 1):
+        front, _ = card.plain_sides()
+        print(f"      [{i}] {card.card_type.upper()}  {front[:50]}{'…' if len(front) > 50 else ''}")
+
+    print(f"\n📦 [2/2] 导出卡片 ({args.format})...")
+    anki_stats = {}
     output_paths = export_cards(
         cards,
         deck_name=deck_name,
         output_format=args.format,
         output_dir=args.output_dir,
         bidirectional=args.bidirectional,
+        anki_stats=anki_stats,
     )
-    
+    if anki_stats:
+        print(f"   ✅ Anki 卡片 {anki_stats['card_count']} 张")
     print("   ✅ 导出完成:")
     for format_type, path in output_paths.items():
         file_size = os.path.getsize(path) / 1024  # KB

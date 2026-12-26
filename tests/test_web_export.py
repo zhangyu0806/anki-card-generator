@@ -81,6 +81,44 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["cards_generated"], 3)
                 self.assertFalse(any(note["bidirectional"] for note in result["preview"]))
 
+    def test_batch_counts_sources_duplicates_exclusions_and_global_limit(self):
+        common = "共有{{c1::甲}}与{{c3::乙}}"
+
+        def extract_text(page):
+            if Path(page.pdf.stream.name).stem == "0":
+                return common
+            return common + "\n其次{{c1::丙}}\n最后{{c2::丁}}"
+
+        def batch(**options):
+            files = [(io.BytesIO(DEMO.read_bytes()), name) for name in ("甲卷.pdf", "乙卷.pdf")]
+            return self.upload(file=files, format="all", card_limit="2", **options).get_json()
+
+        with patch("pdfplumber.page.Page.extract_text", extract_text):
+            result = batch()
+            edited = batch(edits='{"0":null}')
+        rows = result["stats"]["files"]
+        self.assertEqual([row["notes_generated"] for row in rows], [1, 1])
+        self.assertEqual([row["duplicate_notes"] for row in rows], [0, 1])
+        self.assertEqual([row["limited_notes"] for row in rows], [0, 1])
+        self.assertEqual(result["stats"]["total_pages"], 22)
+        self.assertEqual(result["stats"]["cards_generated"], 3)
+        self.check_deck(result, "学习卡片")
+        self.assertEqual(edited["stats"]["files"][0]["excluded_notes"], 1)
+        self.assertEqual(edited["stats"]["notes_generated"], 1)
+        self.assertEqual(edited["stats"]["cards_generated"], 1)
+        [note] = json.loads(self.download(edited, "flashcards"))
+        self.assertEqual(note["source"], "乙卷.pdf · 第1页")
+        self.assertEqual(note["back"], "其次丙")
+
+    def test_bad_file_in_batch_is_reported_without_exporting_a_partial_deck(self):
+        for name, status in (("损坏.pdf", 422), ("错误.txt", 400)):
+            files = [(io.BytesIO(DEMO.read_bytes()), "正常.pdf"), (io.BytesIO(b"broken"), name)]
+            response = self.upload(file=files)
+            self.assertEqual(response.status_code, status)
+            if status == 422:
+                self.assertIn(name, response.get_json()["error"])
+        self.assertFalse((self.root / "output").exists())
+
     def test_numbered_clozes_are_single_notes_with_masked_previews(self):
         marked = "元素包括{{c2::甲}}、{{c2::乙}}和{{c3::丙::提示}}"
         long_answer = "不可提前显示" * 25

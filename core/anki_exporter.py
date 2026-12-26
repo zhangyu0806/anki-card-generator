@@ -136,6 +136,8 @@ class AnkiExporter:
             identity = [*(card.original_sides or card.note_key), *fields[2:]]
             if model.model_id != MODEL_ID:
                 identity.insert(0, str(model.model_id))
+            # 单独导出与合并导出的同一页使用相同 GUID，文件名只用于展示。
+            fields[3] = card.display_source
             if card.card_type == "cloze":
                 # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
                 if not cloze_numbers(card.front):
@@ -197,7 +199,10 @@ class FlashcardsExporter:
         data = []
         for card in cards:
             front, back = card.plain_sides()
-            data.append({"front": front, "back": back, "tags": card.tags})
+            record = {"front": front, "back": back, "tags": card.tags}
+            if card.source_file:
+                record["source"] = card.display_source
+            data.append(record)
         
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)

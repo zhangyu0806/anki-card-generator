@@ -90,10 +90,20 @@
         }
         
         .file-info.show {
+            display: block;
+        }
+
+        .file-row {
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
+            padding: 5px 0;
         }
+        #fileList { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
+        #batchStats { margin-bottom: 16px; font-size: 0.92rem; color: #166534; }
+        #batchStats summary { cursor: pointer; font-weight: 600; }
+        #batchStats p { margin-top: 8px; line-height: 1.55; overflow-wrap: anywhere; }
         
         .file-name {
             font-weight: 500;
@@ -102,7 +112,10 @@
         }
         
         .file-remove {
-            color: #f56565;
+            border: 0;
+            background: transparent;
+            padding: 5px;
+            color: #b91c1c;
             cursor: pointer;
             font-size: 0.9rem;
             flex-shrink: 0;
@@ -457,14 +470,19 @@
         <div class="card">
             <div class="upload-area" id="uploadArea">
                 <div class="upload-icon">📄</div>
-                <div class="upload-text">点击或拖拽上传PDF文件</div>
-                <div class="upload-hint">支持最大50MB的PDF文件</div>
-                <input type="file" id="fileInput" accept=".pdf">
+                <div class="upload-text">点击或拖入一份或多份 PDF</div>
+                <div class="upload-hint">合计最多 50 MB，按所选顺序去重并合并为一个牌组</div>
+                <input type="file" id="fileInput" accept=".pdf" multiple>
             </div>
             
             <div class="file-info" id="fileInfo">
-                <span class="file-name" id="fileName"></span>
-                <span class="file-remove" id="fileRemove">移除</span>
+                <div class="file-row">
+                    <strong id="fileSummary"></strong>
+                    <button type="button" class="file-remove" id="fileRemove">全部移除</button>
+                </div>
+                <div id="fileList"></div>
+                <button type="button" class="editor-button" id="addFilesButton">继续添加 PDF</button>
+                <input type="file" id="addFiles" accept=".pdf" multiple hidden>
             </div>
             
             <div class="options">
@@ -499,7 +517,7 @@
                 </div>
                 
                 <div class="option-group">
-                    <label class="option-label" for="cardLimit">笔记数量限制</label>
+                    <label class="option-label" for="cardLimit">笔记数量限制（整批）</label>
                     <input type="number" class="option-input" id="cardLimit" placeholder="不限制" min="1">
                 </div>
                 <div class="option-group review-option">
@@ -544,6 +562,10 @@
                         <div class="stat-label">Anki 卡片数</div>
                     </div>
                 </div>
+                <details id="batchStats" hidden>
+                    <summary id="batchSummary"></summary>
+                    <div id="batchDetails"></div>
+                </details>
                 <div class="download-buttons" id="downloadButtons"></div>
                 <div class="preview" id="preview"></div>
                 <button type="button" id="openEditor" class="editor-button">查看答案与编辑笔记</button>
@@ -599,7 +621,7 @@
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
         const fileInfo = document.getElementById('fileInfo');
-        const fileName = document.getElementById('fileName');
+        const addFiles = document.getElementById('addFiles');
         const fileRemove = document.getElementById('fileRemove');
         const generateBtn = document.getElementById('generateBtn');
         const progress = document.getElementById('progress');
@@ -614,7 +636,7 @@
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
         );
         
-        let selectedFile = null;
+        let selectedFiles = [];
         let pendingUpload = null;
         const editor = createNoteEditor(showResult);
 
@@ -628,13 +650,17 @@
         
         // 上传区域点击
         uploadArea.addEventListener('click', () => fileInput.click());
+        document.getElementById('addFilesButton').onclick = () => addFiles.click();
         
         // 文件选择
-        fileInput.addEventListener('change', (e) => {
-            if (e.target.files.length > 0) {
-                selectFile(e.target.files[0]);
-            }
-        });
+        for (const input of [fileInput, addFiles]) {
+            input.addEventListener('change', () => {
+                if (input.files.length) {
+                    selectFiles(input === addFiles ? [...selectedFiles, ...input.files] : [...input.files]);
+                }
+                input.value = '';
+            });
+        }
         
         // 拖拽上传
         uploadArea.addEventListener('dragover', (e) => {
@@ -650,33 +676,43 @@
             e.preventDefault();
             uploadArea.classList.remove('dragover');
             if (e.dataTransfer.files.length > 0) {
-                selectFile(e.dataTransfer.files[0]);
+                selectFiles([...e.dataTransfer.files]);
             }
         });
         
         // 选择文件
-        function selectFile(file) {
-            if (!file.name.toLowerCase().endsWith('.pdf')) {
-                showError('请选择PDF文件');
-                return;
+        function selectFiles(files) {
+            if (files.some(file => !file.name.toLowerCase().endsWith('.pdf'))) {
+                return showError('只支持 PDF，请检查所选文件。');
             }
-            selectedFile = file;
+            const bytes = files.reduce((sum, file) => sum + file.size, 0);
+            if (bytes >= 50 * 1024 * 1024) return showError('这批文件太大，请分批上传，每批小于 50 MB。');
+            selectedFiles = files;
             clearResult();
             error.classList.remove('show');
-            fileName.textContent = file.name;
-            fileInfo.classList.add('show');
-            generateBtn.disabled = false;
+            const list = document.getElementById('fileList');
+            list.replaceChildren();
+            document.getElementById('fileSummary').textContent = `已选 ${files.length} 份 · ${(bytes / 1048576).toFixed(2)} MB`;
+            files.forEach((file, i) => {
+                const row = document.createElement('div');
+                row.className = 'file-row';
+                const name = document.createElement('span');
+                name.className = 'file-name';
+                name.textContent = `${i + 1}. ${file.name}`;
+                const remove = document.createElement('button');
+                remove.className = 'file-remove';
+                remove.textContent = '移除';
+                remove.setAttribute('aria-label', '移除 ' + file.name);
+                remove.onclick = () => selectFiles(files.filter((_, index) => i !== index));
+                row.append(name, remove);
+                list.appendChild(row);
+            });
+            fileInfo.classList.toggle('show', !!files.length);
+            generateBtn.disabled = !files.length;
         }
         
         // 移除文件
-        fileRemove.addEventListener('click', (e) => {
-            e.stopPropagation();
-            selectedFile = null;
-            clearResult();
-            fileInput.value = '';
-            fileInfo.classList.remove('show');
-            generateBtn.disabled = true;
-        });
+        fileRemove.addEventListener('click', () => selectFiles([]));
         
         function updateOptions() {
             const hasAnki = ['apkg', 'all'].includes(outputFormat.value);
@@ -699,7 +735,7 @@
         generateBtn.addEventListener('click', generateCards);
         
         async function generateCards() {
-            if (!selectedFile) return;
+            if (!selectedFiles.length) return;
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
             const controller = new AbortController();
@@ -730,7 +766,7 @@
             
             // 准备表单数据
             const formData = new FormData();
-            formData.append('file', selectedFile);
+            selectedFiles.forEach(file => formData.append('file', file));
             formData.append('deck_name', document.getElementById('deckName').value || '学习卡片');
             formData.append('card_types', cardTypes().join(','));
             formData.append('format', outputFormat.value);
@@ -773,6 +809,24 @@
             document.getElementById('statNotes').textContent = data.stats.notes_generated;
             document.getElementById('ankiCount').hidden = !data.files.apkg;
             document.getElementById('statCards').textContent = data.stats.cards_generated;
+            const batch = data.stats.files;
+            document.getElementById('batchStats').hidden = batch.length < 2;
+            const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
+            document.getElementById('batchSummary').textContent = `${batch.length} 份 PDF · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
+            const details = document.getElementById('batchDetails');
+            details.replaceChildren();
+            batch.forEach((row, i) => {
+                const item = document.createElement('p');
+                let text = `${i + 1}. ${row.name} · ${row.total_pages} 页 · 导出 ${row.notes_generated} 条`;
+                if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
+                if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
+                if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;
+                if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
+                    text += ' · 未匹配所选题型';
+                }
+                item.textContent = text;
+                details.appendChild(item);
+            });
             
             // 生成下载按钮
             const downloadButtons = document.getElementById('downloadButtons');

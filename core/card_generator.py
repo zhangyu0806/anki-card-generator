@@ -23,6 +23,12 @@ class AnkiCard:
     tags: List[str]  # 标签
     source: str  # 来源页/章节
     original_sides: Optional[Tuple[str, str]] = None
+    source_file: str = ""
+    source_index: int = 0
+
+    @property
+    def display_source(self):
+        return f"{self.source_file} · {self.source}" if self.source_file else self.source
 
     @property
     def note_key(self):

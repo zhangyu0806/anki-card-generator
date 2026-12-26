@@ -9,7 +9,7 @@ def editable_note(card):
     back = card.back
     if card.card_type == "cloze" and back == reveal_cloze(card.front):
         back = ""
-    return {"type": card.card_type, "front": card.front, "back": back, "source": card.source}
+    return {"type": card.card_type, "front": card.front, "back": back, "source": card.display_source}
 
 
 def _revise(card, edit, number):

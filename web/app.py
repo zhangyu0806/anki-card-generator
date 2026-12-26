@@ -9,18 +9,19 @@ import json
 import os
 import sys
 import uuid
+from collections import Counter
 from datetime import datetime
 from tempfile import TemporaryDirectory
 from time import sleep, time
 
 from flask import Flask, jsonify, render_template, request, send_from_directory, url_for
-from pdfplumber.utils.exceptions import PdfminerException
 from werkzeug.exceptions import RequestEntityTooLarge
 
 # 添加父目录到路径
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import PDFParser, AnkiCardGenerator, export_cards
+from core import export_cards
+from core.batch import PDFReadError, generate_batch
 from core.cloze import cloze_numbers, mask_cloze
 from core.note_editor import apply_edits, editable_note
 
@@ -58,17 +59,17 @@ def index():
 
 @app.errorhandler(RequestEntityTooLarge)
 def upload_too_large(_error):
-    return jsonify(error='文件太大，请选择小于 50 MB 的 PDF。'), 413
+    return jsonify(error='上传内容过大，请将所有 PDF 和编辑内容合计控制在 50 MB 以内。'), 413
 
 
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
 def upload(editing):
     """上传并处理 PDF，返回笔记预览和实际导出数量。"""
-    file = request.files.get('file')
-    if not file or not file.filename:
+    uploads = request.files.getlist('file')
+    if not uploads or any(not file.filename for file in uploads):
         return jsonify(error='请选择 PDF 文件。'), 400
-    if not allowed_file(file.filename):
+    if any(not allowed_file(file.filename) for file in uploads):
         return jsonify(error='只支持 PDF 格式。'), 400
 
     deck_name = request.form.get('deck_name', '').strip() or '学习卡片'
@@ -93,17 +94,16 @@ def upload(editing):
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
-            upload_path = os.path.join(folder, 'source.pdf')
-            file.save(upload_path)
-            parser = PDFParser(upload_path)
-            parse_result = parser.parse()
-            key_points = [vars(kp) for kp in parser.get_key_points()]
-    except PdfminerException:
-        return jsonify(error='无法读取此 PDF，请检查文件是否损坏或受到密码保护。'), 422
+            documents = []
+            for index, file in enumerate(uploads):
+                path = os.path.join(folder, f'{index}.pdf')
+                file.save(path)
+                name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
+                documents.append((path, name))
+            cards, stats = generate_batch(documents, card_types, limit=card_limit)
+    except PDFReadError as error:
+        return jsonify(error=str(error)), 422
 
-    cards = AnkiCardGenerator().generate_from_keypoints(key_points, card_types)
-    if card_limit:
-        cards = cards[:card_limit]
     if not cards:
         return jsonify(error='没有生成笔记。请调整卡片类型，或改用可复制文字的 PDF。'), 422
 
@@ -126,6 +126,10 @@ def upload(editing):
         if output_format in {'apkg', 'all'} and request.form.get('previous_mod') == str(int(now)):
             sleep(int(now) + 1 - now)
 
+    counts = Counter(card.source_index for card in cards)
+    for index, row in enumerate(stats['files']):
+        row['excluded_notes'] = row['notes_generated'] - counts[index]
+        row['notes_generated'] = counts[index]
     anki_stats = {}
     output_paths = export_cards(
         cards,
@@ -140,13 +144,8 @@ def upload(editing):
     return jsonify(
         success=True,
         modified=anki_stats.get('modified'),
-        stats={
-            'total_pages': parse_result['total_pages'],
-            'sections': parse_result['sections'],
-            'key_points': parse_result['key_points'],
-            'notes_generated': anki_stats.get('note_count', len(cards)),
-            'cards_generated': anki_stats.get('card_count', len(cards)),
-        },
+        stats=dict(stats, notes_generated=anki_stats.get('note_count', len(cards)),
+                   cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional) for card in cards[:5]],
