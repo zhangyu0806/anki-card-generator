@@ -4426,6 +4426,44 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(download(), ["公开", "改动乙"])
 
+    def test_skipped_cloze_exclusion_checks_the_original_and_revised_prompts_without_auto_matching(self):
+        page = self.page
+        loc = page.locator
+        old = "旧编号{{c1::旧答案::旧提示}}和{{c2::另一项}}？"
+        updated = "旧编号{{c4::新答案::新提示}}和{{c4::更新}}？"
+        renamed = "改名编号{{c2::保密}}和{{c8::修改}}？"
+        public = "问：旧编号［…］和［…］？答：公开同文"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old + "\n" + public)
+        loc("#outputFormat").select_option("flashcards")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteFront").fill(old.replace("旧编号", "改名编号"))
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        before = set((self.root / "output").iterdir())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("\n".join((updated, public, renamed, "其他{{c1::公开}}")))
+        loc("#matchEdits").click()
+        loc("#draftStatus").filter(has_text="有 2 条与未恢复的排除项同题面").wait_for()
+        self.assertIn("排除 0 条", loc("#editorCount").inner_text())
+        loc("#saveNotes").click()
+        loc("#exclusionReview").wait_for()
+        self.assertNotIn("新答案", loc("#exclusionReview").inner_text())
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        loc('#exclusionReview [value="review"]').click()
+        self.assertEqual(loc("#noteFront").input_value(), updated)
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteFront").input_value(), renamed)
+        loc("#excludeMatches").click()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        notes = json.loads(event.value.path().read_bytes())
+        self.assertEqual([n["back"] for n in notes], ["公开同文", "其他公开"])
+
     def test_optional_draft_matching_skips_changed_answers_and_current_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()

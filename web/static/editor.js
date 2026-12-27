@@ -614,6 +614,13 @@ function createNoteEditor(showResult, readyToEdit) {
         return JSON.stringify([note.type, note.front, note.back]);
     }
 
+    // 仅提示核对旧排除项。更换填空答案、提示或编号后，仍可能是同一道私有题。
+    function exclusionPrompt({type, front}) {
+        const cloze = type === 'cloze';
+        const prompt = cloze ? front.replace(clozeMarkers(), '［…］') : front;
+        return (cloze ? 'cloze:' : 'plain:') + prompt.normalize('NFC').trim();
+    }
+
     function mergeDraft(file, initial, currentDraft, match) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
         const legacy = file?.format === 'anki-card-generator/edits-v1';
@@ -656,7 +663,8 @@ function createNoteEditor(showResult, readyToEdit) {
                 if (!original || !current.include || originalKey(current) !== key) {
                     skipped.push(entry.index + 1);
                     if (!entry.include && (!original || current.include)) {
-                        skippedExclusions.add(entry.original.front.normalize('NFC').trim());
+                        skippedExclusions.add(exclusionPrompt(entry.original));
+                        skippedExclusions.add(exclusionPrompt({type: entry.original.type, front: entry.front}));
                     }
                     continue;
                 }
@@ -670,7 +678,8 @@ function createNoteEditor(showResult, readyToEdit) {
         const reviewItems = [];
         if (skippedExclusions.size) {
             initial.forEach((note, i) => {
-                if (next[i].include && skippedExclusions.has(note.front.normalize('NFC').trim())) reviewItems.push(i);
+                if (next[i].include && (skippedExclusions.has(exclusionPrompt(note))
+                        || skippedExclusions.has(exclusionPrompt(next[i])))) reviewItems.push(i);
             });
         }
         if (!restored.size && !reviewItems.length) throw new Error('没有可恢复的原题。请核对题型、原答案和已有修改。');

@@ -40,6 +40,10 @@ function pasteClozeScope(text, start, end, headers, format) {
     return null;
 }
 
+function clozeMarkers() {
+    return /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
+}
+
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
 function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
@@ -51,7 +55,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const stop = tools.querySelector('[data-stop]');
     const status = tools.querySelector('[role=status]');
     let pending;
-    const marker = /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
+    const marker = clozeMarkers();
 
     function setPending(controller) {
         pending = controller;
