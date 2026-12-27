@@ -28,6 +28,9 @@ INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-�
                               + _INDEX_SEPARATOR + r"[ \t]*", re.I)
 _SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
+# OCR 丢了「答」或识错冒号，后面的另一条答案不能再把这段文字挤进题面。
+# 保留程序片段中的半角连写 ?:，例如 (?:abc) 和 x?:y。
+_EXTRA_ANSWER = re.compile(r"(?:？|\?(?!:))\s*(?:[：:·]\s*\S|" + _SUSPECT_ANSWER.pattern + r")[^?？]*$")
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
 # Q2 常被识别成 02。排除 01:20 这样的时间，只有问号后紧接答标才提示。
 _ZERO_QUESTION = re.compile(r"^[0０]([1-9１-９][0-9０-９]{0,3})\s*[:：](?!\d{2}(?!\d))\s*\S")
@@ -904,6 +907,10 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     continue
                 if i > before:
                     pair = split_qa(line)
+            if pair and not judgment and _EXTRA_ANSWER.search(outside_cloze(pair[0])):
+                if report:
+                    report(number, "问号后可能已有答案，又出现另一处答标。请对照原页核对题面和答案的对应关系。")
+                continue
             if pair and all(CLOZE_START.search(side) for side in pair):
                 if report:
                     report(number, "题面和答案都含填空，请将标记放在其中一侧，避免提前显示答案。")

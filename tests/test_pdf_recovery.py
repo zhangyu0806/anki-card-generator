@@ -916,6 +916,26 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 4)
         self.assertEqual(list(report["issues"].values()), [[5]])
 
+    def test_misread_inline_answer_cannot_become_the_prompt_for_another_answer(self):
+        text = ("问：质量？： 2 ， 5 kg\n答： 35 ％\n问题：地点？答 · 私藏地点\n答案：私有内容\n"
+                "Q1: Place? : Private\nA1: Redacted\n问：名称？ 答案， 私密名称 答：其他文字\n"
+                "问：路线？ 甲→乙\n答：丙\n问：检查？：表示冒号吗？\n答：是的\n问：正常？答：正常 · 保存\n"
+                "问：比较 (?:abc) 和 x?:y\n答：示例\n问：口令{{c1::甲？：乙}}\n答：补充")
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (5, 9))
+        self.assertEqual(list(report["issues"].values()), [[1, 3, 5, 7]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all", bidirectional="true").get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 5)
+        self.assertIn("另一处答标", data["issue_report"])
+        output = self.root / "output"
+        exported = (output / data["files"]["flashcards"]).read_text("utf8")
+        csv = (output / data["files"]["quizlet"]).read_text("utf8")
+        self.assertEqual([row["back"] for row in json.loads(exported)],
+                         ["丙", "是的", "正常 · 保存", "示例", "口令甲？：乙\n补充"])
+        for value in ("5 kg", "35 ％", "私藏", "私有", "Private", "Redacted", "私密", "其他文字"):
+            self.assertNotIn(value, str(report) + str(data) + exported + csv)
+
     def test_symbol_checks_locate_suspect_answers_without_changing_counts_or_exposing_them(self):
         text = ("问：水的化学式？答：H20\r\n问：二氧化碳的分子式？\u2028答： C０2\n"
                 "问：温度？答：10 。 C\n问：小数？答：2 · 54\n问：编号？答：P101\n"
