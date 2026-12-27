@@ -24,7 +24,7 @@ import genanki
 
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
-from .package_index import fingerprint, index_entry, write_index
+from .package_index import PackageIndex, fingerprint, index_entry, write_index, write_reference
 from .plain_text import field_text
 
 
@@ -240,7 +240,7 @@ class AnkiExporter:
                 self._concept_prompts.add(fingerprint(card.front))
             self._seen.add(card.note_key)
     
-    def export(self, output_path: str) -> str:
+    def export(self, output_path: str, *, scope=(), reference_path=None, previous_index=None) -> str:
         """导出为.apkg文件"""
         self.export_timestamp = time()
         # genanki 0.13.0 的 write_to_file 会遗留包含答案的 SQLite 文件。
@@ -255,7 +255,10 @@ class AnkiExporter:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
                 write_index(package, self._index, self.bidirectional, int(self.export_timestamp),
-                            self._concept_prompts)
+                            self._concept_prompts, scope)
+            if reference_path is not None:
+                write_reference(reference_path, previous_index, self._index, self.bidirectional,
+                                int(self.export_timestamp), self._concept_prompts)
         return output_path
     
     def get_stats(self) -> Dict:
@@ -321,6 +324,8 @@ def export_cards(
     filename_prefix: Optional[str] = None,
     anki_stats: Optional[Dict] = None,
     source_names: Optional[List[str]] = None,
+    package_scope=(),
+    previous_index=None,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -334,6 +339,8 @@ def export_cards(
         filename_prefix: 文件名前缀，与导入 Anki 后的牌组名分开
         anki_stats: 如提供，写入实际导出的 Anki 复习卡统计
         source_names: 如提供，按原始材料顺序为有笔记的来源创建 Anki 子牌组
+        package_scope: 部分导出的范围，仅作用于 APKG 及其对照文件
+        previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
     
     Returns:
         导出文件路径字典
@@ -355,7 +362,11 @@ def export_cards(
             staged["apkg"] = Path(folder) / f"{stem}.apkg"
             exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names)
             exporter.add_cards(cards)
-            exporter.export(str(staged["apkg"]))
+            prior = isinstance(previous_index, PackageIndex)
+            if (package_scope and (prior or previous_index is None)) or (prior and previous_index.is_reference):
+                staged["reference"] = Path(folder) / f"{stem}.ankiref"
+            exporter.export(str(staged["apkg"]), scope=package_scope,
+                            reference_path=staged.get("reference"), previous_index=previous_index)
         if output_format in ("quizlet", "all"):
             staged["quizlet"] = Path(folder) / f"{stem}_quizlet.csv"
             QuizletExporter.export(cards, str(staged["quizlet"]))

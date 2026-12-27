@@ -18,7 +18,7 @@ Options:
     --page-draft N JSON  读取第 N 份材料的网页补录稿
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
-    --previous-file FILE 对照本工具上一版 APKG 或首次导入的材料，复用相同笔记的标识
+    --previous-file FILE 对照本工具的完整 APKG、累计 .ankiref 或首次导入的材料
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
     --changes-only       只导出未匹配旧版和明确修订答案的笔记，再应用数量上限
@@ -130,7 +130,7 @@ def parse_args():
     )
     parser.add_argument(
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
-        help="单独指定本工具生成的旧 APKG，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV，复用相同笔记的标识"
+        help="单独指定本工具生成的完整 APKG 或累计 .ankiref，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV"
     )
     args = parser.parse_args()
     if args.limit < 0:
@@ -325,15 +325,23 @@ def main():
 
     print(f"\n📦 [2/2] 导出卡片 ({args.format})...")
     anki_stats = {}
-    output_paths = export_cards(
-        cards,
-        deck_name=deck_name,
-        output_format=args.format,
-        output_dir=args.output_dir,
-        bidirectional=args.bidirectional,
-        anki_stats=anki_stats,
-        source_names=[item["name"] for item in stats["files"]] if args.subdecks else None,
-    )
+    scope = ["changes"] if args.changes_only else []
+    if any(item["limited_notes"] for item in stats["files"]):
+        scope.append("limited")
+    try:
+        output_paths = export_cards(
+            cards,
+            deck_name=deck_name,
+            output_format=args.format,
+            output_dir=args.output_dir,
+            bidirectional=args.bidirectional,
+            anki_stats=anki_stats,
+            source_names=[item["name"] for item in stats["files"]] if args.subdecks else None,
+            package_scope=scope, previous_index=previous_index,
+        )
+    except (ValueError, OSError) as error:
+        print(f"❌ 无法导出卡片，{error}")
+        return 1
     if anki_stats:
         print(f"   ✅ Anki 卡片 {anki_stats['card_count']} 张")
         for index, name in anki_stats.get("subdecks", {}).items():
@@ -348,6 +356,11 @@ def main():
     print("="*60)
     print(f"\n💡 提示:")
     print(f"   - 将.apkg文件导入到Anki桌面版或AnkiMobile")
+    if "reference" in output_paths:
+        print("   - 确认历次卡包都已导入后，下次用 --previous-file 指定同名 .ankiref 继续对照。"
+              "该文件含历史笔记摘要，仅供自己保管，请勿导入或分享。")
+    elif scope and "apkg" in output_paths:
+        print("   - 旧材料无法确认历史导出范围，未生成累计对照。连续增量请从已导入的完整 APKG 开始。")
     print(f"   - Quizlet CSV可直接导入到Quizlet网站")
     print(f"   - JSON格式可用于其他记忆卡片应用")
     

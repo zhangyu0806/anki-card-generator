@@ -518,7 +518,22 @@ python anki_gen.py 题库.tsv 讲义.pdf --page-text 2 3 第三页.txt --format 
 若同时开启 `--update-answers`，符合下面条件的答案修订也计入这 50 条，并沿用旧标识。
 不开启时，同题不同答案按独立笔记处理。仅页码或章节变动的旧题会跳过，若想更新来源请导出完整批次。
 如果生成的笔记全部未变，命令会成功退出且不写入新文件。仍请检查跳过的行和材料提示。
-增量包只记录本次导出的笔记。下次核对全量材料时不要把增量包当成完整旧包。
+
+**连续增量时要保留同名 `.ankiref` 文件。** 从已导入的完整 APKG 开始，按以下顺序操作。
+
+1. 例如，运行 `python anki_gen.py deck.tsv --previous-file V2.apkg --update-answers --changes-only`。
+   输出目录里会有同名的 `.apkg` 和 `.ankiref`，下文用 V3 代称实际文件名。
+2. 只把 `V3.apkg` 导入 Anki。确认导入成功，且此前的包均已导入，再用
+   `python anki_gen.py deck.tsv --previous-file V3.ankiref --update-answers --changes-only` 继续。
+   没有新文件时沿用这份对照。若导入失败或放弃导入，请退回上一次成功导入时的对照文件。
+3. 用 `--limit` 分批时，先只导入第一批，然后每次都用最新对照文件加 `--changes-only --limit 50`。
+   例如，实际打包了 50 条，余下的 20 条不会提前记进对照文件，下次仍会收录。
+
+增量包或实际截断的限量包只含本次打包的笔记，不能单独作为完整对照。
+累计文件只保存标识、题型、摘要、时间和复习方向等信息，没有题目、答案原文或复习记录。
+请自己保管，不要分享或导入 Anki。工具不会读取个人库，也无法确认导入是否成功。
+旧材料只能推算笔记，无法确定以前打包的范围，用原材料对照生成部分包时不会生成累计文件。
+旧版工具生成的部分卡包没有范围标记，仍可能被读成完整包，请从确认已导入的完整包开始。
 
 #### 选择是否修订已有答案
 
@@ -671,7 +686,7 @@ python anki_gen.py 题库.tsv 讲义.pdf --page-text 2 3 第三页.txt --format 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
 | `--output-dir` | 输出目录 | 当前目录下的 `output/` |
-| `--previous-file` | 上一版带索引的 APKG，或按原顺序每份指定一次旧版材料。兼容 `--previous-pdf` | 无 |
+| `--previous-file` | 已导入的完整 APKG、对应的累计 .ankiref，或按原顺序每份指定一次旧版材料。兼容 `--previous-pdf` | 无 |
 | `--deck-name` | 牌组名称 | 单份使用文件名，多份使用「学习卡片」 |
 | `--types` | 卡片类型 (qa,cloze,concept,all) | all |
 | `--format` | 输出格式 (apkg,quizlet,flashcards,all) | apkg |

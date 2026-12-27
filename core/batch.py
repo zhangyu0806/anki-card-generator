@@ -9,7 +9,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
-from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
+from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextRangeError
 from .plain_text import material_text
@@ -442,14 +442,20 @@ def _assign_unmatched(cards, matched, bidirectional, reserved):
 
 
 def load_previous_package(previous_documents, previous_pages=""):
-    if not any(Path(name).suffix.lower() == ".apkg" for _, name in previous_documents):
+    if not any(Path(name).suffix.lower() in (".apkg", ".ankiref") for _, name in previous_documents):
         return None
     if len(previous_documents) != 1 or previous_pages:
-        raise BatchReadError("请单独选择一份旧 APKG 对照，不要同时添加其他文件或指定旧版页码。")
+        raise BatchReadError("请单独选择一份旧 APKG 或 .ankiref 对照，不要同时添加其他文件或指定旧版页码。")
+    path, name = previous_documents[0]
     try:
-        return PackageIndex(previous_documents[0][0])
+        index = PackageIndex(path, reference=Path(name).suffix.lower() == ".ankiref")
     except ValueError as error:
         raise BatchReadError(str(error)) from error
+    if index.scope:
+        label = "、".join(SCOPES[s] for s in index.scope)
+        raise BatchReadError(f"这份{label}卡包只含本次导出的笔记，不能单独作为完整对照。"
+                             "请确认已导入后改选同名 .ankiref 文件，或使用最近一次导入的完整卡包。")
+    return index
 
 
 def reuse_package_ids(cards, index, bidirectional, updates):

@@ -5,6 +5,7 @@ __pycache__/
 output/
 uploads/
 *.apkg
+*.ankiref
 *.csv
 *.json
 .env

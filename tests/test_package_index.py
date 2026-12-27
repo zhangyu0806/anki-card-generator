@@ -11,7 +11,7 @@ from core import AnkiExporter
 from core.anki_exporter import assign_note_ids
 from core.batch import AnswerUpdates, BatchReadError, generate_batch, match_package_edits, reuse_previous_ids
 from core.note_editor import apply_edits
-from core.package_index import INDEX_FILE, PackageIndex
+from core.package_index import INDEX_FILE, PARTIAL_FORMAT, REFERENCE_FORMAT, PackageIndex
 
 
 class PackageIndexTests(unittest.TestCase):
@@ -215,6 +215,26 @@ class PackageIndexTests(unittest.TestCase):
             self.assertEqual(matched, {concept} if answer == "制造有机物" else set())
             self.assertFalse(updates.revised)
             self.assertEqual(updates.ambiguous, {0})
+
+    def test_reference_cannot_be_a_renamed_package_index_or_an_invalid_partial_index(self):
+        with ZipFile(self.path) as package:
+            index = json.loads(package.read(INDEX_FILE))
+        path = self.path.with_suffix(".ankiref")
+        valid = dict(index, format=REFERENCE_FORMAT)
+        for data in (index, dict(valid, scope=["changes"]), dict(valid, notes=valid["notes"] * 2),
+                     dict(index, format=PARTIAL_FORMAT, scope=["changes"]), {"format": REFERENCE_FORMAT}):
+            path.write_text(json.dumps(data), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "ankiref"):
+                PackageIndex(path)
+        path.write_text(json.dumps(valid), encoding="utf8")
+        with patch("core.package_index.MAX_INDEX_BYTES", 16), self.assertRaisesRegex(ValueError, "32 MB"):
+            PackageIndex(path)
+        for scope in ([], ["limited", "limited"], ["bad"], [["changes"]], True):
+            with ZipFile(self.path, "w") as package:
+                package.writestr("collection.anki2", b"unused")
+                package.writestr(INDEX_FILE, json.dumps(dict(index, format=PARTIAL_FORMAT, scope=scope)))
+            with self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.path)
 
     def test_bad_or_missing_index_never_falls_back_to_guessing_or_opens_the_database(self):
         notes, _ = generate_batch([], self.types, text=self.text)

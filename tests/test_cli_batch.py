@@ -6,12 +6,14 @@ import sqlite3
 import sys
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from anki_gen import main
+from core.package_index import INDEX_FILE, PackageIndex, fingerprint
 from quick_demo import demo_complete_workflow, demo_web_usage
 
 
@@ -290,6 +292,101 @@ class CliBatchTests(unittest.TestCase):
             self.assertNotIn(front, notes)
             notes[front] = guid, back, source
         return notes
+
+    def test_limited_reference_only_remembers_actual_exports_and_rejects_the_small_package(self):
+        path = self.root / "deck.tsv"
+        path.write_text("planet\told answer\nriver\ta flow of water\n", encoding="utf8")
+        self.export_notes("first", path, "--limit", 1)
+        [first] = self.output.glob("*.apkg")
+        ref = first.with_suffix(".ankiref")
+        self.assertEqual(PackageIndex(first).scope, ("limited",))
+        self.assertEqual(PackageIndex(ref).entries, PackageIndex(first).entries)
+        self.assertNotIn(fingerprint("river"), ref.read_text())
+        self.output = self.root / "bad"
+        status, log = self.run_cli(path, "--previous-file", first)
+        self.assertEqual(status, 1)
+        self.assertIn("限量", log)
+        self.assertIn(".ankiref", log)
+        self.assertFalse(self.output.exists())
+        delta = self.export_notes("second", path, "--previous-file", ref, "--changes-only", "--limit", 2)
+        self.assertEqual(list(delta), ["river"])
+        [second] = self.output.glob("*.apkg")
+        with ZipFile(second) as package:
+            self.assertEqual(set(package.namelist()), {"collection.anki2", "media", INDEX_FILE})
+            self.assertNotIn(fingerprint("planet"), package.read(INDEX_FILE).decode())
+        second_ref = second.with_suffix(".ankiref")
+        self.assertEqual(PackageIndex(second).scope, ("changes",))
+        self.assertEqual(len(PackageIndex(second_ref).entries), 2)
+        for term in ("deck.tsv", "planet", "old answer", "a flow of water"):
+            self.assertNotIn(term, second_ref.read_text())
+        self.output = self.root / "unchanged"
+        status, log = self.run_cli(path, "--previous-file", second_ref, "--changes-only")
+        self.assertEqual(status, 0, log)
+        self.assertIn("没有需要导出", log)
+        self.assertFalse(self.output.exists())
+        self.export_notes("full", path, "--limit", 2)
+        self.assertFalse(list(self.output.glob("*.ankiref")))
+        old = self.root / "source.tsv"
+        old.write_text("river\ta flow of water", encoding="utf8")
+        self.export_notes("raw", path, "--previous-file", old, "--changes-only")
+        self.assertFalse(list(self.output.glob("*.ankiref")))
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_consecutive_deltas_preserve_review_history_after_revising_the_same_answer_twice(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from anki.scheduler_pb2 import CardAnswer
+
+        path = self.root / "deck.tsv"
+        with closing(Collection(str(self.root / "test.anki2"))) as db:
+            def build(folder, text, previous=None, *options):
+                path.write_text(text, encoding="utf8")
+                args = ["--previous-file", previous, "--update-answers"] if previous else []
+                rows = self.export_notes(folder, path, *args, *options)
+                [package] = self.output.glob("*.apkg")
+                for _ in range(2):
+                    db.import_anki_package(ImportAnkiPackageRequest(
+                        package_path=str(package), options=ImportAnkiPackageOptions()))
+                return package, rows
+
+            initial = "planet\told answer\nriver\ta flow of water\n"
+            one, rows = build("a", initial)
+            guid = rows["planet"][0]
+            cid, did = db.db.first("SELECT c.id,c.did FROM cards c JOIN notes n ON n.id=c.nid WHERE n.guid=?", guid)
+            db.decks.select(did)
+            item = db.sched.get_queued_cards().cards[0]
+            self.assertEqual(item.card.id, cid)
+            card = db.get_card(cid)
+            card.start_timer()
+            db.sched.answer_card(db.sched.build_answer(card=card, states=item.states, rating=CardAnswer.EASY))
+            review = "SELECT id,nid,reps,ivl,due FROM cards WHERE id=?"
+            state = db.db.first(review, cid)
+            history = db.db.all("SELECT * FROM revlog")
+            self.assertEqual(len(history), 1)
+
+            revised = initial.replace("old answer", "new answer")
+            two, rows = build("b", revised, one)
+            self.assertEqual(rows["planet"][0], guid)
+            added = revised + "apple\tfruit\n"
+            three, rows = build("c", added, two, "--changes-only")
+            self.assertEqual(list(rows), ["apple"])
+            self.output = self.root / "no-change"
+            self.assertEqual(self.run_cli(path, "--previous-file", three, "--changes-only")[0], 1)
+            ref = three.with_suffix(".ankiref")
+            status, log = self.run_cli(path, "--previous-file", ref, "--update-answers", "--changes-only")
+            self.assertEqual(status, 0, log)
+            self.assertFalse(self.output.exists())
+            latest = added.replace("new answer", "last answer") + "melon\tanother fruit\n"
+            four, rows = build("d", latest, ref, "--changes-only", "--limit", 1)
+            self.assertEqual(list(rows), ["planet"])
+            self.assertEqual(PackageIndex(four).scope, ("changes", "limited"))
+            self.assertEqual(rows["planet"][0], guid)
+            _, rows = build("e", latest, four.with_suffix(".ankiref"), "--changes-only")
+            self.assertEqual(list(rows), ["melon"])
+            self.assertEqual(db.note_count(), 4)
+            self.assertEqual(db.card_count(), 4)
+            self.assertIn("last answer", db.db.scalar("SELECT flds FROM notes WHERE guid=?", guid))
+            self.assertEqual(db.db.first(review, cid), state)
+            self.assertEqual(db.db.all("SELECT * FROM revlog"), history)
 
     def test_future_package_time_only_blocks_exports_that_reuse_its_notes(self):
         path = self.root / "样本.txt"

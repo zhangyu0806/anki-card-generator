@@ -3,11 +3,16 @@
 import hashlib
 import json
 import re
+from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 
 INDEX_FILE = "anki-card-generator.index.json"
 FORMAT = "anki-card-generator/index-v1"
+PARTIAL_FORMAT = "anki-card-generator/partial-v1"
+REFERENCE_FORMAT = "anki-card-generator/reference-v1"
+SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选"}
+MAX_INDEX_BYTES = 32 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -22,13 +27,40 @@ def index_entry(card, guid):
     return [guid, card.card_type, fingerprint(card.note_key), prompt]
 
 
-def write_index(archive, entries, bidirectional, modified, concept_prompts=()):
-    index = {"format": FORMAT, "bidirectional": bidirectional, "modified": modified, "notes": entries}
+def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=()):
+    index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
+    if scope:
+        index["scope"] = list(scope)
     # 只标出已有问答摘要中与概念卡同题的部分。保留旧版四列索引，不写入其他概念题面。
     conflicts = set(concept_prompts).intersection(row[3] for row in entries if row[1] == "qa")
     if conflicts:
         index["concept_conflicts"] = sorted(conflicts)
-    archive.writestr(INDEX_FILE, json.dumps(index, separators=(",", ":")), compress_type=ZIP_STORED)
+    content = json.dumps(index, separators=(",", ":")).encode("utf-8")
+    if len(content) > MAX_INDEX_BYTES:
+        raise ValueError("对照索引超过 32 MB，请按牌组分批处理。")
+    return content
+
+
+def write_index(archive, entries, bidirectional, modified, concept_prompts=(), scope=()):
+    # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
+    content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
+                            modified, concept_prompts, scope)
+    archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
+
+
+def write_reference(path, previous, entries, bidirectional, modified, concept_prompts=()):
+    """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
+    merged = {}
+    prompts = set(concept_prompts)
+    if previous is not None:
+        merged.update((row[0], row) for row in previous.entries)
+        prompts.update(previous.conflicts)
+        modified = max(previous.modified, modified)
+        if all(row[1] == "cloze" for row in entries):
+            bidirectional = previous.bidirectional
+    merged.update((row[0], row) for row in entries)
+    content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts)
+    Path(path).write_bytes(content)
 
 
 def _read_index(path):
@@ -40,7 +72,7 @@ def _read_index(path):
             info = archive.getinfo(INDEX_FILE)
             if (archive.namelist().count(INDEX_FILE) != 1 or "collection.anki2" not in archive.namelist()
                     or info.compress_type != ZIP_STORED or info.file_size != info.compress_size
-                    or info.file_size > 32 * 1024 * 1024 or info.flag_bits & 1):
+                    or info.file_size > MAX_INDEX_BYTES or info.flag_bits & 1):
                 raise ValueError("旧卡包索引异常或超过 32 MB，请改用首次制卡的原材料。")
             content = archive.read(info)
     except (OSError, BadZipFile, NotImplementedError, RuntimeError) as error:
@@ -49,6 +81,17 @@ def _read_index(path):
         return json.loads(content.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise ValueError("无法解析旧卡包索引，请重新选择文件。") from error
+
+
+def _read_reference(path):
+    try:
+        with open(path, "rb") as stream:
+            content = stream.read(MAX_INDEX_BYTES + 1)
+        if len(content) > MAX_INDEX_BYTES:
+            raise ValueError
+        return json.loads(content.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise ValueError("无法读取对照文件或超过 32 MB，请选择原始 .ankiref 文件。") from error
 
 
 def _note_key(kind, sides):
@@ -88,13 +131,23 @@ class NoteIndex:
 class PackageIndex(NoteIndex):
     """完整题目和可选的唯一问答匹配分开处理。拒绝重复标识和重复记录。"""
 
-    def __init__(self, path):
-        data = _read_index(path)
-        invalid = "旧卡包索引无效或包含重复笔记，请选择本工具生成的原始 APKG。"
-        if (not isinstance(data, dict) or data.get("format") != FORMAT
+    def __init__(self, path, *, reference=None):
+        self.is_reference = Path(path).suffix.lower() == ".ankiref" if reference is None else reference
+        data = _read_reference(path) if self.is_reference else _read_index(path)
+        invalid = ("对照文件无效或包含重复笔记，请选择本工具生成的原始 .ankiref。" if self.is_reference
+                   else "旧卡包索引无效或包含重复笔记，请选择本工具生成的原始 APKG。")
+        if (not isinstance(data, dict)
                 or type(data.get("bidirectional")) is not bool or type(data.get("modified")) is not int
                 or not isinstance(data.get("notes"), list) or not data["notes"]):
             raise ValueError(invalid)
+        scope = data.get("scope", [])
+        expected = REFERENCE_FORMAT if self.is_reference else (PARTIAL_FORMAT if scope else FORMAT)
+        if (data.get("format") != expected or not isinstance(scope, list) or (scope and self.is_reference)
+                or any(not isinstance(s, str) or s not in SCOPES for s in scope)
+                or len(set(scope)) != len(scope)):
+            raise ValueError(invalid)
+        self.scope = tuple(scope)
+        self.entries = data["notes"]
         super().__init__(data["bidirectional"], data["modified"])
         for row in data["notes"]:
             if not isinstance(row, list) or len(row) != 4 or not all(isinstance(v, str) for v in row):
@@ -111,4 +164,5 @@ class PackageIndex(NoteIndex):
                 or any(not isinstance(key, str) or key not in self.by_question for key in conflicts)
                 or len(set(conflicts)) != len(conflicts)):
             raise ValueError(invalid)
+        self.conflicts = set(conflicts)
         self.protect_concepts(conflicts)
