@@ -98,7 +98,11 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
             .replace(/[\uff01-\uff5e]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
-        if (reading) return reading[1] + reading[2].replaceAll(' ', '');
+        if (reading) {
+            const unit = reading[2].replaceAll(' ', '').replace('µ', 'μ').replace('℃', '°C').replace('℉', '°F');
+            return reading[1].replace('−', '-') + unit;
+        }
+        if (/^−[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return '-' + plain.slice(1);
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 

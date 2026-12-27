@@ -126,8 +126,9 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
 _READING = r"[+−-]?[0-9]+(?:[.,][0-9]+)?"
 _UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|[kmμu]?g|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
-         r"[kMm]?Pa|dB|[mμu]?s|min|h|°[CF]|℃|℉|%|‰")
+         r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
 MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
+_TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+−.-])(?<![0-9],)"
 
 
@@ -188,8 +189,17 @@ def _repeat_key(value):
     # 仅用于查重，不重排下划线题或旧包中已有的编号。
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
-        return reading[1] + reading[2].replace(" ", "")
+        unit = reading[2].replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
+        return reading[1].replace("−", "-") + unit
+    if re.fullmatch(_READING, value):
+        return value.replace("−", "-")
     return _answer_key(value)
+
+
+def _number_forms(value):
+    if value.startswith(("-", "−")):
+        return ("-" + value[1:], "−" + value[1:])
+    return (value,)
 
 
 def _repeat_forms(value):
@@ -198,12 +208,18 @@ def _repeat_forms(value):
         unit = reading[2].replace(" ", "")
         # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
         units = [unit]
+        # 只对完整读数枚举等价字形，保留微、毫、兆等前缀的区别。
+        if unit in _TEMPERATURE_FORMS:
+            units.append(_TEMPERATURE_FORMS[unit])
+        elif unit.startswith(("µ", "μ")):
+            units.append(("μ" if unit[0] == "µ" else "µ") + unit[1:])
+        units += ["° " + u[1:] for u in units if u.startswith("°")]
         if "/" in unit:
             units += [unit.replace("/", sep) for sep in ("/ ", " /", " / ")]
         if unit.endswith(("²", "³")):
             units += [u[:-1] + " " + u[-1] for u in units]
-        return tuple(reading[1] + gap + variant for gap in ("", " ") for variant in units)
-    return (value,)
+        return tuple(n + gap + variant for n in _number_forms(reading[1]) for gap in ("", " ") for variant in units)
+    return _number_forms(value) if re.fullmatch(_READING, value) else (value,)
 
 
 def _repeat_pattern(value):

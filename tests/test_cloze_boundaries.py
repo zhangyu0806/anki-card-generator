@@ -98,6 +98,33 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(cloze_warning(other), "")
         self.assertEqual(fill_repeated_clozes(other), (other, 0, 0))
 
+    def test_equivalent_minus_temperature_and_micro_signs_do_not_give_away_a_reading(self):
+        pairs = [("−35", "-35"), ("−3.5 V", "-3.5V"), ("−5 ℃", "－５°C"), ("20℉", "20 °F"),
+                 ("−5 ℃", "-5 ° C"), ("20℉", "20° F"),
+                 ("13 µm", "13 μm"), ("-20 μA", "−20µA"), ("−1µm²", "-1 μm ²"), ("−1,5", "-1,5")]
+        for left, right in pairs:
+            for answer, repeated in ((left, right), (right, left)):
+                with self.subTest(answer=answer):
+                    raw = "读数{{c2::" + answer + "::" + repeated + "}}，标牌" + repeated + "。"
+                    front, warning = cloze_preview(raw)
+                    self.assertEqual(front, "读数［…］，标牌［…］。")
+                    self.assertIn("同号", warning)
+                    self.assertIn("未挖空", warning)
+                    original, removed = remove_revealing_hints(raw)
+                    updated, count, skipped = fill_repeated_clozes(original)
+                    self.assertEqual((removed, count, skipped), (1, 1, 0))
+                    self.assertEqual(reveal_cloze(updated), reveal_cloze(raw))
+                    self.assertEqual(cloze_warning(updated), "")
+                    marked = "{{c2::" + answer + "}}和{{c1::" + repeated + "}}，另有" + answer
+                    self.assertIn("不同编号", cloze_warning(marked))
+                    self.assertEqual(fill_repeated_clozes(marked), (marked, 0, 1))
+        for value in ("5°C", "+5℃", "−5°F", "−5°c", "15−5℃", "-5.2℃", "1.5℃", "-5℃/h", "-5°\nC"):
+            text = "{{c2::−5 ℃}}，" + value
+            self.assertEqual(cloze_warning(text), "")
+            self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
+        for other in ("10 mm", "10 Mm", "10um", "10μm²"):
+            self.assertEqual(cloze_warning("{{c2::10µm}}，" + other), "")
+
     def test_standalone_numbers_can_repeat_before_units_but_not_inside_a_different_reading(self):
         text = "电压{{c2::3::3V}} V，铭牌 ３Ｖ、13V、3.25V、-3V，备用 3 mV。"
         self.assertEqual(cloze_preview(text)[0], "电压［…］ V，铭牌 ［…］Ｖ、13V、3.25V、-3V，备用 ［…］ mV。")
