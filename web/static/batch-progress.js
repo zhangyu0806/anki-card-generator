@@ -62,7 +62,7 @@ async function fetchBatch(path, options, onProgress, onStopped) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const key = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
     const headers = {'X-Anki-Batch': key};
-    let finished = false, timer;
+    let finished = false, timer, polling;
     async function stop() {
         let accepted = false;
         try {
@@ -73,12 +73,25 @@ async function fetchBatch(path, options, onProgress, onStopped) {
     }
     async function poll() {
         if (finished || signal.aborted) return;
+        // 进度请求单独超时。查询失败只能重试查询，不能重发整份材料。
+        polling = new AbortController();
+        const timeout = setTimeout(() => polling.abort(), 3000);
+        const retry = '暂时无法读取进度，正在重新查询…';
+        let message;
         try {
-            const response = await fetch('/batch/progress', {method: 'POST', headers, signal, cache: 'no-store'});
-            const message = response.ok && batchStatus(await response.json());
-            if (!finished && !signal.aborted && message) onProgress(message);
-        } catch { return; }
-        if (!finished && !signal.aborted) timer = setTimeout(poll, 900);
+            const response = await fetch('/batch/progress', {
+                method: 'POST', headers, signal: polling.signal, cache: 'no-store'
+            });
+            message = response.ok ? batchStatus(await response.json()) : retry;
+        } catch {
+            message = retry;
+        } finally {
+            clearTimeout(timeout);
+            polling = null;
+        }
+        if (finished || signal.aborted) return;
+        if (message) onProgress(message);
+        timer = setTimeout(poll, 900);
     }
     signal.addEventListener('abort', stop, {once: true});
     if (onProgress) timer = setTimeout(poll, 800);
@@ -87,6 +100,7 @@ async function fetchBatch(path, options, onProgress, onStopped) {
     } finally {
         finished = true;
         clearTimeout(timer);
+        polling?.abort();
         signal.removeEventListener('abort', stop);
     }
 }

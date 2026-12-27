@@ -144,6 +144,51 @@ class BrowserTests(unittest.TestCase):
             loc("#checkResult").filter(has_text="未套用上次编辑").wait_for()
             self.assertEqual(loc("#downloadButtons a").get_attribute("href"), url)
 
+    def test_table_progress_recovers_from_transport_failure_without_reposting_the_batch(self):
+        from core import pasted_table
+
+        page, loc = self.page, self.page.locator
+        checks, polls = [], []
+        resume = threading.Event()
+        original = pasted_table._track_answers
+
+        def hold(questions, row, literal, group):
+            if row[0] == "private510":
+                resume.wait(12)
+            return original(questions, row, literal, group)
+
+        def interrupt(route):
+            polls.append(route.request.headers["x-anki-batch"])
+            if len(polls) == 1:
+                route.abort()
+            elif len(polls) == 2:
+                route.fulfill(body="private failure", content_type="application/json")
+            else:
+                route.continue_()
+
+        raw = "Front\tBack\n" + "".join(f"private{i}\t" + "x" * 110 + "\n" for i in range(1200))
+        loc("#fileInput").set_input_files({"name": "练习.tsv", "mimeType": "text/plain", "buffer": raw.encode()})
+        page.on("request", lambda req: checks.append(req) if req.url.endswith("/check") else None)
+        page.route("**/batch/progress", interrupt)
+        with patch.object(pasted_table, "_track_answers", hold):
+            loc("#checkBtn").click()
+            try:
+                progress = loc("#progress .progress-text")
+                progress.filter(has_text="重新查询").wait_for()
+                progress.filter(has_text="读至第 501 行").wait_for()
+                self.assertNotIn("private", progress.inner_text())
+                self.assertEqual(len(checks), 1)
+                self.assertGreaterEqual(len(polls), 3)
+                self.assertEqual(set(polls), {checks[0].headers["x-anki-batch"]})
+                loc("#stopWaiting").click()
+                loc("#stopStatus").filter(has_text="后台已收到停止请求").wait_for()
+            finally:
+                resume.set()
+        loc("#checkBtn").click()
+        loc("#tableBatches select").select_option("0")
+        self.assertEqual(len(checks), 2)
+        self.assertFalse((self.root / "output").exists())
+
     def test_stop_waiting_interrupts_real_pdf_extraction_and_retries_from_the_same_page_range(self):
         from pdfplumber.page import Page
 
