@@ -165,6 +165,55 @@ class LauncherTests(unittest.TestCase):
                 start_web.os.environ["_ANKI_CARD_ENV"] = name
                 self.assertEqual(start_web._environment_name(), "venv")
 
+    def test_gap_in_recovery_numbers_probes_in_order_without_creating_or_rebuilding_environments(self):
+        fallback = self.root / "venv-recovery"
+        for suffix in ("10", "2", "4", "6", "00", "04", "backup"):
+            candidate = self.root / ("venv-recovery-" + suffix)
+            (candidate / "Scripts").mkdir(parents=True)
+            (candidate / "Scripts" / "python.exe").touch()
+            if suffix != "4":
+                (candidate / "pyvenv.cfg").touch()
+        args = ["start_web.py", "--no-browser"]
+        with patch.multiple(start_web, RECOVERY=True, ENV=fallback, PYTHON=fallback / "Scripts" / "python.exe"), \
+                patch.object(sys, "argv", args), patch.object(start_web.subprocess, "call", return_value=7) as run, \
+                patch.object(start_web.subprocess, "run", side_effect=[
+                    OSError(), MagicMock(returncode=1), MagicMock(returncode=0)]) as probe:
+            self.assertEqual(start_web.main(), 7)
+            self.assertEqual([call.kwargs["env"]["_ANKI_CARD_ENV"] for call in probe.call_args_list],
+                             ["venv-recovery-2", "venv-recovery-6", "venv-recovery-10"])
+            for call in probe.call_args_list:
+                self.assertIn("-I", call.args[0])
+                self.assertEqual(call.args[0][-1], "--check")
+                self.assertEqual(call.kwargs["env"]["_ANKI_RECOVERY_PROBE"], "1")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["env"]["_ANKI_CARD_ENV"], "venv-recovery-10")
+            self.assertEqual(run.call_args.args[0][-1], "--no-browser")
+            self.assertNotIn("_ANKI_RECOVERY_PROBE", run.call_args.kwargs["env"])
+            self.assertFalse(fallback.exists())
+
+    def test_recovery_only_checks_later_candidates_for_missing_dependencies_and_never_recurses(self):
+        fallback = self.root / "venv-recovery-2"
+        fallback.mkdir()
+        for folder in (self.root / "venv-recovery-1", self.root / "venv-recovery-3"):
+            (folder / "Scripts").mkdir(parents=True)
+            (folder / "Scripts" / "python.exe").touch()
+            (folder / "pyvenv.cfg").touch()
+        with patch.multiple(start_web, RECOVERY=True, ENV=fallback), \
+                patch.object(start_web, "_in_project_env", return_value=True), \
+                patch.object(start_web, "_check_packages") as packages, \
+                patch.object(start_web.subprocess, "call") as run, \
+                patch.object(start_web.subprocess, "run", return_value=MagicMock(returncode=103)) as probe:
+            self.assertIsNone(start_web._reuse_recovery())
+            packages.assert_called_once_with(True)
+            packages.side_effect = RuntimeError("缺少依赖")
+            with patch.dict(start_web.os.environ, {"_ANKI_RECOVERY_PROBE": "1"}):
+                self.assertIsNone(start_web._reuse_recovery())
+            probe.assert_not_called()
+            self.assertIsNone(start_web._reuse_recovery())
+            probe.assert_called_once()
+            self.assertEqual(probe.call_args.kwargs["env"]["_ANKI_CARD_ENV"], "venv-recovery-3")
+            run.assert_not_called()
+
     def test_existing_environment_must_match_project_before_install(self):
         self.python.parent.mkdir(parents=True)
         self.python.touch()

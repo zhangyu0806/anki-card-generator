@@ -34,6 +34,42 @@ def _in_project_env():
             and (ENV / "pyvenv.cfg").is_file())
 
 
+def _reuse_recovery():
+    """编号有空缺或备用环境缺包时，先自检已有的更高编号。探测进程不再向后查找。"""
+    if os.environ.get("_ANKI_RECOVERY_PROBE") or (ENV.exists() and not _in_project_env()):
+        return
+    current = int(ENV.name.removeprefix("venv-recovery-")) if ENV.name != "venv-recovery" else 1
+    candidates = []
+    for folder in ROOT.glob("venv-recovery-*"):
+        match = re.fullmatch(r"venv-recovery-([1-9][0-9]*)", folder.name)
+        if match and int(match[1]) > current:
+            candidates.append((int(match[1]), folder))
+    if not candidates:
+        return
+    if ENV.exists():
+        try:
+            _check_packages(True)
+            return  # 当前备用环境已就绪。
+        except RuntimeError:
+            pass
+    for _, folder in sorted(candidates):
+        python = folder / "Scripts" / "python.exe"
+        config = folder / "pyvenv.cfg"
+        if not python.is_file() or not config.is_file():
+            continue
+        command = [str(python), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve())]
+        env = dict(os.environ, _ANKI_CARD_ENV=folder.name)
+        try:
+            if python.resolve() != python or config.resolve() != config:
+                continue
+            probe = subprocess.run([*command, "--check"], env=dict(env, _ANKI_RECOVERY_PROBE="1"),
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0:
+            return subprocess.call([*command, *sys.argv[1:]], env=env)
+
+
 def _prepare(check):
     """首次准备独立环境，已有环境不重建。自检不安装或下载任何东西。"""
     if not PYTHON.is_file():
@@ -194,6 +230,10 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         raise RuntimeError("请使用 Python 3.11 或更新版本。")
+    if RECOVERY:
+        status = _reuse_recovery()
+        if status is not None:
+            return status
     if not _in_project_env():
         if Path(sys.executable).absolute() == PYTHON:
             raise RuntimeError("无法确认项目虚拟环境。请参考 QUICKSTART.md，检查 venv 目录。")
