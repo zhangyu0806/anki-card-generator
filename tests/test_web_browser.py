@@ -512,6 +512,49 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#pageCheckResult").is_hidden())
         self.assertTrue(page.locator("#checkPageText").is_disabled())
 
+    def test_fix_only_selected_ocr_answer_marker_and_undo_without_rewriting_other_lines(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 500})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, undo = loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        raw = "笔记 📖\u2028问：甲？\n  答 · 北京\n问题：乙？\n答案 ． Paris  ·  原文  "
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        loc("#pageCheckLine").select_option("4")
+        self.assertIn("第 5 行", fix.inner_text())
+        self.assertNotIn("Paris", fix.inner_text())
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答案 ． ", "答案："))
+        undo.click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答 · ", "答："))
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertTrue(undo.is_visible())
+        field.fill("问：单位？\n答．5 cm\n问：已有？答：是\n答 · 保留")
+        self.assertTrue(undo.is_hidden())
+        loc("#checkPageText").click()
+        loc("#pageCheckLine").wait_for()
+        self.assertTrue(fix.is_hidden())
+        field.fill(raw)
+        loc("#checkPageText").click()
+        fix.click()
+        undo.wait_for()
+        loc("#pageTextNumber").fill("2")
+        self.assertTrue(undo.is_hidden())
+        self.assertEqual(field.input_value(), "")
+
     def test_resized_ocr_can_be_compared_before_replacing_and_resets_at_next_file(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

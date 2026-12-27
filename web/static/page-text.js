@@ -21,6 +21,7 @@ function createPageTexts(onChange, options) {
     const fileInput = byId('pageTextFile');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
+    const fixMark = byId('fixAnswerMark'), undoMark = byId('undoAnswerMark');
     let active, pending, controller, candidateInfo;
     const rotation = byId('pageRotation');
     const original = createPageImage(dialog, page, () => active.file, rotation);
@@ -39,6 +40,7 @@ function createPageTexts(onChange, options) {
 
     function renderCheck() {
         const report = active.checks.get(page.valueAsNumber);
+        fixMark.hidden = true;
         result.hidden = !report;
         if (!report) return;
         const messages = new Map();
@@ -54,9 +56,41 @@ function createPageTexts(onChange, options) {
         line.onchange = () => {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
+            const mark = answerMark();
+            fixMark.hidden = !mark;
+            if (mark) fixMark.textContent = '第 ' + mark.number + ' 行「' + mark.before.trim()
+                + '」改为「' + mark.after + '」';
         };
         line.onchange();
     }
+
+    // 仅在待核对的明确问句之后提示观察到的两种错标。数字开头的内容可能是小数。
+    function answerMark() {
+        const n = Number(line.value);
+        if (!n || line.hidden) return;
+        const rows = text.value.split(plainLineBreak);
+        if (!/^\s*问题?\s*[:：].+[?？]\s*$/.test(rows[n - 1])) return;
+        const match = /^(\s*)(答案|答)\s*[·．]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(rows[n] || '');
+        if (!match) return;
+        const start = rows.slice(0, n).reduce((offset, row) => offset + row.length + 1, 0) + match[1].length;
+        return {number: n + 1, start, before: match[0].slice(match[1].length), after: match[2] + '：'};
+    }
+
+    function changeMark(start, before, after) {
+        text.setRangeText(after, start, start + before.length, 'select');
+        text.dispatchEvent(new Event('input'));
+        scrollToPasteLine(text, start);
+        check.click();
+    }
+
+    fixMark.onclick = () => {
+        const mark = answerMark();
+        if (!mark || result.hidden) return;
+        changeMark(mark.start, mark.before, mark.after);
+        undoMark.textContent = '撤销第 ' + mark.number + ' 行答标修正';
+        undoMark.onclick = () => changeMark(mark.start, mark.after, mark.before);
+        undoMark.hidden = false;
+    };
 
     locate.onclick = () => {
         const rows = text.value.split(plainLineBreak);
@@ -116,6 +150,7 @@ function createPageTexts(onChange, options) {
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
+        fixMark.disabled = undoMark.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
         advance.disabled = submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
@@ -128,6 +163,11 @@ function createPageTexts(onChange, options) {
         byId('candidateCheck').textContent = '';
         preview.value = '';
         updateActions();
+    }
+
+    function resetMark() {
+        undoMark.hidden = true;
+        undoMark.onclick = null;
     }
 
     function useText(value, {report, source}) {
@@ -447,6 +487,7 @@ function createPageTexts(onChange, options) {
 
     function showPage() {
         original.reset();
+        resetMark();
         resetOcr();
         const number = page.valueAsNumber;
         const valid = page.validity.valid;
@@ -595,6 +636,7 @@ function createPageTexts(onChange, options) {
     };
     text.oninput = () => {
         // 换页或继续打字时，迟到的识别稿不得覆盖新内容。
+        resetMark();
         resetOcr();
         const number = page.valueAsNumber;
         if (!page.validity.valid) return;
@@ -613,6 +655,7 @@ function createPageTexts(onChange, options) {
 
     function close() {
         original.reset();
+        resetMark();
         resetOcr();
         text.value = '';
         list.replaceChildren();
