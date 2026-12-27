@@ -295,6 +295,7 @@ function createPageTexts(onChange, options) {
     function updateActions() {
         const busy = !!controller;
         stop.hidden = !busy;
+        byId('cancelPageText').disabled = busy;
         layer.disabled = busy || !candidate.hidden || !page.validity.valid;
         range.disabled = setRange.disabled = resetRange.disabled = busy || !candidate.hidden;
         move.disabled = moveTo.disabled = busy || !candidate.hidden;
