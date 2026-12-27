@@ -60,6 +60,9 @@ class BrowserTests(unittest.TestCase):
         self.page.set_default_timeout(6000)
         self.addCleanup(open_local_app(self.page).close)
 
+    def can_leave(self):
+        return self.page.evaluate("() => dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+
     def test_check_batch_can_repair_before_export_and_recheck_while_retaining_edits(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})
@@ -220,8 +223,7 @@ class BrowserTests(unittest.TestCase):
         loc = page.locator
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
 
-        def can_leave():
-            return page.evaluate("() => dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+        can_leave = self.can_leave
 
         loc("#fileInput").set_input_files(pdf)
         loc("#fileList .page-text-open").click()
@@ -2333,6 +2335,7 @@ class BrowserTests(unittest.TestCase):
         file.set_input_files(draft)
         page.locator("#restoreSafe").click()
         page.locator("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertFalse(self.can_leave())  # 范围内仍有未应用、未备份的修改。
         self.assertEqual(page.locator("#noteBack").input_value(), "旧稿3")
         self.assertTrue(page.locator("#nextNote").is_disabled())
         page.locator("#saveNotes").click()
@@ -2349,6 +2352,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("覆盖 3 条", page.locator("#restoreImpact").inner_text())
         page.locator("#restoreAll").click()
         page.locator("#draftStatus").filter(has_text="已恢复 4 条").wait_for()
+        self.assertTrue(self.can_leave())
         self.assertEqual(page.locator("#materialScope").input_value(), "restored")
         page.locator("#nextNote").click()
         self.assertEqual(page.locator("#noteBack").input_value(), "旧稿1")
@@ -2394,6 +2398,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#noteIndex").input_value(), "7")
         self.assertEqual(page.locator("#noteBack").input_value(), "答案7")
         self.assertTrue(page.locator("#stopReading").is_hidden())
+
+    def test_editor_refresh_warning_follows_unsaved_changes_through_preview_and_download(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：题面？答：原答\n第二道{{c1::填空}}")
+        loc("#generateBtn").click()
+        page.get_by_label("从第 1 条笔记开始自测").click()
+        loc("#editReview").click()
+        loc("#editor").wait_for()
+        self.assertTrue(self.can_leave())
+        loc("#noteBack").fill("未应用")
+        loc("#tryNote").click()
+        loc("#reviewQuestion").wait_for()
+        self.assertFalse(self.can_leave())
+        loc("#closeReview").click()
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        self.assertTrue(self.can_leave())
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        self.assertFalse(self.can_leave())
+        loc("#includeNote").check()
+        self.assertTrue(self.can_leave())
+        loc("#cancelEdit").click()
+        loc("#openEditor").click()
+        loc("#draftFile").set_input_files(saved.value.path())
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertTrue(self.can_leave())
+        loc("#noteBack").fill("二次修改")
+        self.assertFalse(self.can_leave())
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(self.can_leave())
 
     def test_cancel_pending_save_keeps_draft_and_old_download_until_successful_retry(self):
         page = self.page

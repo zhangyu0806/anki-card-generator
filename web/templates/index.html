@@ -1256,17 +1256,18 @@
         );
         
         let selectedFiles = [];
-        window.addEventListener('beforeunload', event => {
-            if (!selectedFiles.some(pageTexts.unbacked) && !references.some(pageTexts.unbacked)) return;
-            event.preventDefault();
-            event.returnValue = true;
-        });
         let pendingUpload = null;
         let pendingCheck = null;
         const lastPackage = createLastPackage(file => selectFiles([file], true),
             () => !previousInput.disabled && !references.length && !pendingUpload);
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
+        window.addEventListener('beforeunload', event => {
+            if (!editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
+                && !references.some(pageTexts.unbacked)) return;
+            event.preventDefault();
+            event.returnValue = true;
+        });
         const preview = createQuestionPreview(editor);
         const sameMaterials = () => editor.matchesMaterials(selectedFiles, pastedText(), selectedPages(),
             pasteFormat.value, pageTexts.value(selectedFiles));

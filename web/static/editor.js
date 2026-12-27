@@ -18,6 +18,7 @@ function createNoteEditor(showResult) {
     const include = byId('includeNote');
     const undoSelection = byId('undoSelection');
     let previousSelection = new Map();
+    const draftCopies = new Map();
     const indexField = byId('noteIndex');
     const matchesOnly = byId('matchesOnly');
     const scope = byId('materialScope');
@@ -369,6 +370,7 @@ function createNoteEditor(showResult) {
 
     function showDraft(position, matches, message = '') {
         previousSelection.clear();
+        draftCopies.clear();
         previewMatches = matches;
         prepareScopes();
         byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
@@ -516,6 +518,7 @@ function createNoteEditor(showResult) {
         link.href = URL.createObjectURL(blob);
         link.download = 'anki-edits-' + Date.now() + '.json';
         link.click();
+        for (const entry of file.entries) draftCopies.set(entry.index, entry);
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
     };
@@ -586,6 +589,13 @@ function createNoteEditor(showResult) {
         return a.include === b.include && a.front === b.front && a.back === b.back;
     }
 
+    function hasPendingEdits() {
+        if (!dialog.open || !draft) return false;
+        const before = baseline();
+        return draft.some((note, i) => !sameNote(note, before[i])
+            && (!draftCopies.has(i) || !sameNote(note, draftCopies.get(i))));
+    }
+
     // 同批草稿可能比当前编辑旧。缩小范围或已有修改时，先说明整批恢复的影响。
     async function selectRestored({restored, next}) {
         const safe = new Set();
@@ -644,7 +654,10 @@ function createNoteEditor(showResult) {
             const selected = await selectRestored(merged);
             if (!selected) return;
             previousSelection.clear();
-            for (const i of selected) draft[i] = merged.next[i];
+            for (const i of selected) {
+                draft[i] = merged.next[i];
+                draftCopies.set(i, {...draft[i]});
+            }
             prepareScopes(selected);
             display(order[0]);
             status.textContent = restoreMessage(merged, selected);
@@ -678,6 +691,7 @@ function createNoteEditor(showResult) {
     };
     dialog.onclose = () => {
         if (dialog.open) return;
+        draftCopies.clear();
         clozeTools.cancel();
         previousSelection.clear();
         scope.replaceChildren();
@@ -726,5 +740,5 @@ function createNoteEditor(showResult) {
         byId('downloadButtons').scrollIntoView({block: 'center'});
     };
     return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, matchBatch,
-        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits};
+        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasPendingEdits};
 }
