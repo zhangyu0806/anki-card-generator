@@ -416,6 +416,48 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_continue_repair_wraps_within_current_batch_and_cancel_only_discards_active_file(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files([pdf, pdf, pdf])
+        page.locator("#pageRange").fill("1-2|3|4")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(pdf)
+        page.locator("#previousPages").fill("1-2")
+        uploads = []
+        page.on("request", lambda r: uploads.append(r.url) if r.url.endswith("/upload") else None)
+        with patch("pdfplumber.page.Page.extract_text", lambda p: "问：已有？答：隐答" if p.page_number == 1 else ""):
+            page.locator("#generateBtn").click()
+            page.locator("#issuesSummary").click()
+            links = page.locator("#issuesDetails .pdf-issue-link")
+            self.assertEqual(links.count(), 4)
+            links.nth(3).click()
+            self.assertTrue(page.locator("#nextPageText").is_hidden())
+            page.locator("#cancelPageText").click()
+            links.nth(1).click()
+            for index, n in [(2, 3), (3, 4), (1, 2)]:
+                self.assertTrue(page.locator("#pageTextSource").inner_text().startswith(f"第 {index} 份"))
+                self.assertEqual(page.locator("#pageTextNumber").input_value(), str(n))
+                self.assertEqual(page.locator("#pageTextValue").input_value(), "")
+                page.locator("#pageTextValue").fill(f"问：题目{n}？答：人工{n}")
+                if index != 1:
+                    tops = page.locator("#pageTextDialog .editor-actions button").evaluate_all(
+                        "buttons=>buttons.map(b=>b.getBoundingClientRect().top)")
+                    self.assertEqual(len(set(tops)), 1)
+                    page.locator("#nextPageText").click()
+            self.assertTrue(page.locator("#nextPageText").is_hidden())
+            page.locator("#cancelPageText").click()
+            self.assertEqual(len(uploads), 1)
+            self.assertEqual(page.locator("#fileList .page-text-open").all_inner_texts(),
+                             ["按页补录", "已补录 1 页", "已补录 1 页"])
+            self.assertNotIn("已补录", page.locator("#previousNames").inner_text())
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertEqual(page.locator("#statNotes").inner_text(), "3")
+            self.assertEqual(links.count(), 2)
+            self.assertNotIn("人工", page.locator("#result").inner_text())
+
     def test_repair_links_open_the_right_same_named_pdf_and_only_selected_problem_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

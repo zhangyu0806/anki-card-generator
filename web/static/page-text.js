@@ -9,7 +9,7 @@ function createPageTexts(onChange, options) {
     const list = byId('pageTextList');
     const targets = byId('pageTextTargets');
     const status = byId('pageTextStatus');
-    const submit = byId('applyPageText');
+    const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
@@ -107,7 +107,7 @@ function createPageTexts(onChange, options) {
         byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
-        submit.disabled = busy || !candidate.hidden || !page.validity.valid;
+        advance.disabled = submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
 
     function resetOcr() {
@@ -409,23 +409,37 @@ function createPageTexts(onChange, options) {
         updateActions();
     }
 
-    function offer(container, file, issues, valid) {
+    function issueLinks(container) {
+        const group = [];
+        return (file, issues, valid) => offer(container, group, file, issues, valid);
+    }
+
+    function offer(container, group, file, issues, valid) {
         if (!file || !issues || !openers.has(file)) return;
         const labels = {failed: '提取失败', images: '图片页', sparse: '文字少', damaged: '疑似乱码',
             other: '无文字', questions: '题目待校对'};
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
             (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
         if (!pages.length) return;
+        const item = {file, pages, valid};
+        group.push(item);
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'editor-button pdf-issue-link';
         button.textContent = '核对' + openers.get(file).label + '（' + pages.length + ' 页）';
         button.onclick = () => {
-            if (valid()) openers.get(file).start(pages);
-            else {
+            if (!valid()) {
                 button.textContent = '材料或选页已改变，请重新生成';
                 button.disabled = true;
+                return;
             }
+            // 先核对整组是否仍对应本次结果。应用第一份后原结果会失效，后续只跟随同一批原文件。
+            const opener = openers.get(file);
+            const i = group.indexOf(item);
+            const rest = [...group.slice(i + 1), ...group.slice(0, i)]
+                .filter(other => openers.get(other.file)?.previous === opener.previous && other.valid())
+                .map(other => ({...openers.get(other.file), pages: other.pages}));
+            opener.start(pages, rest);
         };
         container.appendChild(button);
     }
@@ -437,8 +451,10 @@ function createPageTexts(onChange, options) {
         open.className = 'editor-button page-text-open';
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
-        const start = (pages = []) => {
-            active = {file, open, previous, pages, errors: new Map(), checks: new Map()};
+        const start = (pages = [], rest = []) => {
+            active = {file, open, previous, pages, rest, errors: new Map(), checks: new Map()};
+            advance.hidden = !rest.length;
+            advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
             targets.hidden = !pages.length;
@@ -449,7 +465,7 @@ function createPageTexts(onChange, options) {
             dialog.showModal();
             page.select();
         };
-        openers.set(file, {label, start});
+        openers.set(file, {label, start, open, previous});
         open.onclick = () => start();
         return open;
     }
@@ -489,14 +505,23 @@ function createPageTexts(onChange, options) {
         dialog.close();
     }
 
-    submit.onclick = () => {
+    submit.onclick = advance.onclick = event => {
         if (!page.reportValidity()) return;
-        if (!changed()) return close();
-        const {file, open, previous} = active;
-        saved.set(file, pending);
-        updateLabel(open, file);
+        const {file, open, previous, rest} = active;
+        const next = event.currentTarget === advance && rest[0];
+        if (next && !next.open.isConnected) {
+            advance.hidden = true;
+            status.textContent = '下一份材料有变化，请应用本份补录后重新生成。';
+            return;
+        }
+        const modified = changed();
+        if (modified) {
+            saved.set(file, pending);
+            updateLabel(open, file);
+        }
         close();
-        onChange(previous);
+        if (modified) onChange(previous);
+        if (next) next.start(next.pages, rest.slice(1));
     };
     byId('cancelPageText').onclick = close;
     dialog.oncancel = event => {
@@ -506,5 +531,5 @@ function createPageTexts(onChange, options) {
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
-    return {button, value, restore, offer};
+    return {button, value, restore, issueLinks};
 }

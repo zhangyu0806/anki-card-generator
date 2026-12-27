@@ -576,6 +576,8 @@
             #noteIndex { width: 4.2em; font-size: 1rem; }
             .editor label.option-label { margin-top: 10px; }
             .editor-actions { margin-top: 6px; padding-top: 8px; }
+            #pageTextDialog .editor-actions { gap: 6px; }
+            #pageTextDialog .editor-actions .editor-button { padding: 10px 8px; min-width: 44px; }
         }
         
         .preview-card-type {
@@ -1007,6 +1009,7 @@
         <small role="status" id="pageTextStatus"></small>
         <div class="editor-row editor-actions">
             <button class="editor-button" type="button" id="cancelPageText">放弃</button>
+            <button class="editor-button" type="button" id="nextPageText" hidden>应用并继续</button>
             <button class="editor-button primary" type="button" id="applyPageText">应用补录</button>
         </div>
     </dialog>
@@ -1539,11 +1542,12 @@
                 }
                 showError(err.message, err.report, err.locations);
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
+                const offerRepair = pageTexts.issueLinks(error);
                 for (const item of err.locations?.pdf_issues || []) {
                     const key = item.previous ? 'previous_pdf' : 'file';
                     const file = formData.getAll(key)[item.index];
                     const spec = formData.get(item.previous ? 'previous_pages' : 'pages');
-                    pageTexts.offer(error, file, item.page_issues, () =>
+                    offerRepair(file, item.page_issues, () =>
                         (item.previous ? previousFiles() : selectedFiles)[item.index] === file
                         && (item.previous ? previousRanges : ranges).value() === spec);
                 }
@@ -1624,6 +1628,7 @@
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             const originals = editor.materials();
+            const offerRepair = pageTexts.issueLinks(issues);
             lastPackage.remember(data, originals.bidirectional);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
@@ -1638,7 +1643,7 @@
                     more.textContent = `${label} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
                     issues.appendChild(more);
                 }
-                pageTexts.offer(issues, file, row.page_issues, valid);
+                offerRepair(file, row.page_issues, valid);
             }
             batch.forEach((row, index) => describe(row, row.name, originals.files[index], sameMaterials));
             for (const row of referencesWithIssues) {
