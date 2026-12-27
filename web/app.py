@@ -31,7 +31,7 @@ from core.console import prepare_console
 from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
-from core.package_index import recover_reference
+from core.package_index import fingerprint, recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
 from web.batch_progress import batch_progress, track_batch
@@ -649,6 +649,8 @@ def upload(editing, checking=False, progress=None):
             anki_stats=anki_stats,
             source_names=[row['name'] for row in stats['files']] if subdecks else None,
             package_scope=scope, previous_index=previous_index, private_reference=True,
+            edited_keys={fingerprint(c.note_key) for i, c in zip(indices, cards)
+                         if c.note_key != originals[i].note_key} if table_parts else (),
             checkpoint=progress,
             before_publish=(lambda: progress(stage='publishing')) if progress else None,
         )

@@ -294,7 +294,7 @@ class AnswerUpdates:
             # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
             prompt, sides = self.before_edits[i]
             repeated = self.shared_prompts is None or key in self.shared_prompts
-            if prompt != key or (repeated and card.note_key != sides):
+            if guid in index.batch_edits or prompt != key or (repeated and card.note_key != sides):
                 self.ambiguous.add(i)
                 self.unverified_edits.add(i)
                 return None

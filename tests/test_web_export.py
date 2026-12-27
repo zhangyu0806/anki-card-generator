@@ -1079,6 +1079,51 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(next_round["stats"]["matched_changes"], 0)
         self.assertEqual(ids(self.download(next_round, "apkg")), migrated)
 
+    def test_only_exported_batch_edits_are_protected_in_the_next_slice_and_private_reference(self):
+        from core.package_index import INDEX_FILE, fingerprint, recover_reference
+
+        def part(text, line, previous=None, **options):
+            meta = dict(file=1, line=line, header=False, multiple_answers=[], shared_prompts=[])
+            if previous:
+                options.update(previous_pdf=(io.BytesIO(previous), "上一批.ankiref"),
+                               update_answers="true", update_cloze_answers="true")
+            data = self.upload(file=(io.BytesIO(text.encode()), "大表.tsv"), table_parts=json.dumps([meta]),
+                               **options).get_json()
+            raw = self.download(data, "apkg")
+            path = self.root / f"{line}.apkg"
+            path.write_bytes(raw)
+            with self.client.get(data["reference"]["url"]) as reply:
+                reference = reply.get_data()
+            with ZipFile(io.BytesIO(raw)) as archive:
+                index = json.loads(archive.read(INDEX_FILE))
+                contents = b"".join(archive.read(name) for name in archive.namelist())
+            return path, data["stats"], index, reference, contents
+
+        source = "other\t11\n距离 ___ 米\t23\nhidden\tprivate\nskip\tsecret\ncity\told"
+        edits = {"0": {"front": "planet", "back": "99"}, "1": {"front": "距离 {{c1::88}} 米", "back": ""},
+                 "2": {"front": "hidden", "back": "withheld"}, "3": None}
+        first, _, index, ref, contents = part(source, 1, edits=json.dumps(edits), export_indices="[0,1,4]")
+        ids = [row[0] for row in index["notes"][:2]]
+        self.assertEqual(index["batch_edits"], ids)
+        self.assertEqual(json.loads(ref)["batch_edits"], ids)
+        self.assertEqual(recover_reference([first], from_empty=True), (ref, 3))
+        for term in ("hidden", "private", "withheld", "secret", fingerprint("hidden"), fingerprint(("skip", "secret"))):
+            self.assertNotIn(term.encode(), contents + ref)
+
+        text = "planet\t12\n距离 ___ 米\t13\ncity\tnew"
+        second, stats, small, next_ref, contents = part(text, 6, ref)
+        self.assertEqual((stats["answers_revised"], stats["unverified_edits"]), (1, 2))
+        self.assertNotIn("batch_edits", small)
+        for guid in ids:
+            self.assertNotIn(guid.encode(), contents)
+        self.assertEqual(json.loads(next_ref)["batch_edits"], ids)
+        self.assertEqual(recover_reference([first, second], from_empty=True), (next_ref, 5))
+        exact = "planet\t99\n距离 ___ 米\t88"
+        _, stats, again, _, _ = part(exact, 9, next_ref)
+        self.assertEqual(again["batch_edits"], ids)
+        self.assertEqual(stats["previous_matches"], 2)
+        self.assertEqual(stats["answers_ambiguous"], 0)
+
     def test_selection_reference_continues_only_importable_edits_without_disclosing_other_notes(self):
         from core.package_index import INDEX_FILE, fingerprint
 

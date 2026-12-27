@@ -142,6 +142,24 @@ class RecoveryTests(unittest.TestCase):
             previous = PackageIndex(self.out)
             self.assertEqual(recover_reference(history), (self.out.read_bytes(), len(previous.guids)))
 
+    def test_batch_edits_survive_history_and_exact_repeats_until_the_content_changes(self):
+        first = self.package("marked", 101, [self.planet, self.river], batch_edits=["first"])
+        previous = PackageIndex(first)
+        history = [first]
+        for stamp, rows, marked, expected in (
+                (102, [self.apple], ["third"], {"first", "third"}),
+                (103, [self.planet], [], {"first", "third"}),
+                (104, [self.revised], [], {"third"})):
+            history.append(self.package(str(stamp), stamp, rows, batch_edits=marked,
+                                        scope=["rows"], format=PARTIAL_FORMAT))
+            write_reference(self.out, previous, rows, False, stamp, {}, batch_edits=marked)
+            previous = PackageIndex(self.out)
+            self.assertEqual(set(previous.batch_edits), expected)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), 3))
+        for invalid in (None, "first", [1], [[]], ["third"], ["first", "first"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PackageIndex(self.package("invalid", 101, [self.planet], batch_edits=invalid))
+
     def test_legacy_history_cannot_leave_a_stale_cloze_layout_for_changed_contents(self):
         first = entry("cloze", "距离{{c1::12}}千米", "距离12千米", "cloze")
         revised = entry("cloze", "速度{{c1::40}}千米每小时", "速度40千米每小时", "cloze")

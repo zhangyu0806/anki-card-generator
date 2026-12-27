@@ -365,10 +365,16 @@ class AnkiExporter:
             entries.append(row)
         return entries, concepts
     
-    def export(self, output_path: str, *, scope=(), reference_path=None, previous_index=None) -> str:
+    def export(self, output_path: str, *, scope=(), reference_path=None, previous_index=None,
+               edited_keys=()) -> str:
         """导出为.apkg文件"""
         self.export_timestamp = time()
         entries, concepts = self._index_for_export(previous_index)
+        # 延续未变的手改内容。完整重导明确改答后，旧版保护不再跟随该标识。
+        protected = previous_index.batch_edits if previous_index else {}
+        edited = set()
+        if edited_keys or protected:
+            edited = {guid for guid, _, sides, _ in entries if sides in edited_keys or protected.get(guid) == sides}
         # genanki 0.13.0 的 write_to_file 会遗留包含答案的 SQLite 文件。
         # 仍由 genanki 创建数据表和记录，文本牌组在受管目录中完成打包。
         with TemporaryDirectory() as folder:
@@ -401,14 +407,14 @@ class AnkiExporter:
                 package.writestr("media", "{}")
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
                             note_versions=versions, no_previous=previous_index is None,
-                            cloze_prompts=self._cloze_prompts)
+                            cloze_prompts=self._cloze_prompts, batch_edits=edited)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
                     int(self.export_timestamp), concepts, note_versions=versions,
-                    cloze_prompts=self._cloze_prompts)
+                    cloze_prompts=self._cloze_prompts, batch_edits=edited)
         return output_path
     
     def get_stats(self) -> Dict:
@@ -476,6 +482,7 @@ def export_cards(
     source_names: Optional[List[str]] = None,
     package_scope=(),
     previous_index=None,
+    edited_keys=(),
     private_reference=False,
     checkpoint=None,
     before_publish=None,
@@ -494,6 +501,7 @@ def export_cards(
         source_names: 如提供，按原始材料顺序为有笔记的来源创建 Anki 子牌组
         package_scope: 部分导出的范围，仅作用于 APKG 及其对照文件
         previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
+        edited_keys: 分批手改后实际导出的题答摘要
         private_reference: 为网页的对照文件分配独立下载地址
         checkpoint: 分批写入时检查取消请求，取消时抛出异常并丢弃暂存文件
         before_publish: 从暂存区移出文件前最后一次检查取消请求
@@ -528,7 +536,7 @@ def export_cards(
                 token = f"{uuid4().hex}-" if private_reference else ""
                 staged["reference"] = Path(folder) / f"{token}{stem}.ankiref"
             exporter.export(str(staged["apkg"]), scope=package_scope,
-                            reference_path=staged.get("reference"), previous_index=previous_index)
+                            reference_path=staged.get("reference"), previous_index=previous_index, edited_keys=edited_keys)
         if output_format in ("quizlet", "all"):
             staged["quizlet"] = Path(folder) / f"{stem}_quizlet.csv"
             QuizletExporter.export(_checked(cards, checkpoint), str(staged["quizlet"]))
