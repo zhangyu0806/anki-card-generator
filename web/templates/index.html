@@ -166,6 +166,7 @@
         #checkResult { margin: 14px 0 0; line-height: 1.6; overflow-wrap: anywhere; }
         #checkResult p { margin-top: 6px; color: #854d0e; }
         #checkResult .check-counts { color: #3730a3; }
+        #editBeforeExport { display: block; margin-top: 8px; }
         .issue-download { display: block; margin-top: 10px; }
         .paste-locations:not([hidden]) {
             display: flex;
@@ -412,6 +413,7 @@
             overflow-wrap: anywhere;
         }
         .reference-info a { display: inline-block; padding: 8px 0; font-weight: 600; }
+        #appliedDraft small { display: block; margin-top: 4px; }
         
         .preview {
             margin-top: 20px;
@@ -586,6 +588,7 @@
         #originalNote .original-text { margin: 6px 0 10px; }
         .editor small:not([hidden]) { display: block; line-height: 1.6; margin-top: 8px; }
         #draftTools, #originalNote { margin-top: 12px; padding: 10px; background: #f1f5ff; border-radius: 8px; }
+        #draftTools:first-child { margin-top: 0; margin-bottom: 8px; }
         #draftTools summary, #originalNote summary { cursor: pointer; color: #4338ca; }
         #draftStatus { color: #166534; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #noteIndex, #issueIndex { width: 5em; font: inherit; padding: 5px; border: 1px solid #a5b4fc; border-radius: 6px; }
@@ -845,7 +848,7 @@
                     <button type="button" class="editor-button" id="recoverHistory">确认首份完整且均已导入，恢复对照</button>
                 </details>
                 <div class="reference-info" id="historyResult" role="status"></div>
-                <small id="packageHint" hidden>只使用自己保存的原始导出包。索引只对照上次已导出的笔记，不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。</small>
+                <small id="packageHint" hidden>只使用自己保存的原始导出包。对照不含被排除的题，不能恢复手工编辑。重新打开网页后，可先检查材料，再读取编辑草稿。</small>
                 <div class="page-options" id="previousPageOptions" hidden>
                     <label class="range-toggle" hidden><input type="checkbox" id="perPreviousPages" data-prefix="旧版"> 每份旧版 PDF 分别选页</label>
                     <label class="option-label" for="previousPages">旧版 PDF 页码范围</label>
@@ -872,8 +875,6 @@
             </div>
             <small id="comparisonNotice" role="status" hidden>
                 重导对照或答案修订选项已变更。现有下载仍沿用原对照。请先重新生成并核对匹配数，再编辑或另存筛选包。
-                <button type="button" class="editor-button" id="backupApplied" hidden>下载已应用的编辑草稿（含答案）</button>
-                <span id="backupAppliedStatus"></span>
             </small>
             <small id="stopStatus" role="status"></small>
             <section class="paste-area" id="checkResult" aria-label="材料检查结果" aria-live="polite" hidden></section>
@@ -922,6 +923,11 @@
                 </details>
                 <div class="download-buttons" id="downloadButtons"></div>
                 <div id="batchReference" class="reference-info"></div>
+                <div id="appliedDraft" class="reference-info" hidden>
+                    <button type="button" class="editor-button" id="backupApplied">备份已应用的编辑草稿</button>
+                    <small>含答案和排除项，仅供本人恢复。下次先检查材料，再读取草稿。</small>
+                    <span id="backupAppliedStatus" role="status"></span>
+                </div>
                 <section class="preview" id="preview" aria-labelledby="previewTitle">
                     <div class="preview-title" id="previewTitle" aria-live="polite">题面预览</div>
                     <div class="preview-filters">
@@ -1600,7 +1606,7 @@
             updateAction();
         }
         function updateAction() {
-            // 预检只对应点击时的材料和选项。改动后不显示过期的数量和定位链接。
+            // 检查与导出前的编辑只对应点击时的材料和选项。
             if (pendingCheck && pendingCheck === pendingUpload) {
                 pendingCheck.abort();
                 pendingUpload = null;
@@ -1625,13 +1631,12 @@
                 const options = selectedOptions(), previous = previousFiles();
                 const stale = preview.setComparisonCurrent(sameComparison(options, previous));
                 comparisonNotice.hidden = !stale;
-                document.getElementById('backupApplied').hidden = !editor.hasEdits();
+                document.getElementById('appliedDraft').hidden = !editor.hasEdits();
                 if (stale) editor.cancelRead();
                 if (changed) title = '上次的结果（使用更改前的材料）';
                 else if (!editor.matchesOptions(options, previous)) title = '上次的结果（新选项尚未应用）';
                 result.querySelector('.result-title').textContent = title;
             } else comparisonNotice.hidden = true;
-            if (comparisonNotice.hidden) document.getElementById('backupAppliedStatus').textContent = '';
             if (!editor.hasEdits()) {
                 generateBtn.textContent = '🚀 生成学习卡片';
             } else if (changed) {
@@ -1647,9 +1652,9 @@
         updateOptions();
         
         // 生成按钮
-        generateBtn.onclick = () => generateCards(false);
-        checkBtn.onclick = () => generateCards(false, true);
-        matchEdits.onclick = () => generateCards(true);
+        generateBtn.onclick = () => generateCards('generate');
+        checkBtn.onclick = () => generateCards('check');
+        matchEdits.onclick = () => generateCards('match');
         document.getElementById('stopWaiting').onclick = () => {
             if (!pendingUpload) return;
             stoppedBatch = pendingUpload;
@@ -1664,7 +1669,9 @@
             generateBtn.focus();
         };
 
-        async function generateCards(matching, checking = false) {
+        async function generateCards(action) {
+            const checking = action === 'check';
+            const editing = action === 'match' || action === 'edit';
             if (lastPackage.reading()) return showError('正在读取上次卡包，请等待读取完成或取消后再生成。');
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
@@ -1683,7 +1690,7 @@
             pendingUpload = controller;
             stoppedBatch = null;
             stopStatus.textContent = '';
-            pendingCheck = checking ? controller : null;
+            pendingCheck = checking || editing ? controller : null;
             checkResult.hidden = true;
             checkResult.replaceChildren();
             lastPackage.refresh();
@@ -1693,8 +1700,9 @@
             error.classList.remove('show');
             result.classList.remove('show');
             progress.classList.add('show');
-            progress.querySelector('.progress-text').textContent = checking ? '正在检查材料，不生成文件…' : matching
-                ? '正在按原题匹配已应用的编辑…' : '正在处理材料并生成文件…';
+            progress.querySelector('.progress-text').textContent = checking ? '正在检查材料，不生成文件…'
+                : action === 'match' ? '正在按原题匹配已应用的编辑…'
+                : editing ? '正在读取笔记，不生成文件…' : '正在处理材料并生成文件…';
             checkBtn.disabled = generateBtn.disabled = matchEdits.disabled = true;
             
             // 准备表单数据
@@ -1709,10 +1717,10 @@
             for (const [key, value] of Object.entries(options)) formData.append(key, value);
             formData.append('full_preview', '1');
             formData.append('all_issues', '1');
-            const reuse = !matching && editor.prepare(formData);
+            const reuse = !editing && editor.prepare(formData);
             
             try {
-                const response = await fetchBatch(checking ? '/check' : matching ? '/editor' : '/upload', {
+                const response = await fetchBatch(checking ? '/check' : editing ? '/editor' : '/upload', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal
@@ -1738,10 +1746,10 @@
                     showCheck(data, formData, reuse);
                     return;
                 }
-                if (matching) {
+                if (editing) {
                     progress.classList.remove('show');
                     result.classList.toggle('show', hadResult);
-                    editor.matchBatch(formData, data);
+                    editor.editBatch(formData, data, action === 'match');
                     return;
                 }
                 if (reuse && !sameComparison(options, previous)) preview.clearComparison();
@@ -1808,6 +1816,15 @@
             const title = document.createElement('strong');
             title.textContent = `预计导出 ${stats.notes_generated} 条笔记${count}。本次仅检查，未生成文件。`;
             checkResult.replaceChildren(title);
+            if (!editor.hasEdits()) {
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.id = 'editBeforeExport';
+                edit.className = 'editor-button';
+                edit.textContent = '先查看答案、编辑或读取草稿';
+                edit.onclick = () => generateCards('edit');
+                checkResult.append(edit);
+            }
             function note(message, warning = false) {
                 const p = document.createElement('p');
                 p.textContent = message;
@@ -1867,7 +1884,8 @@
             pasteIssues.clear();
             progress.classList.remove('show');
             if (replacing) pasteArea.open = false;
-            lastTitle = edited ? '✅ 下载内容已更新' : '✅ 生成成功！';
+            lastTitle = edited && lastTitle ? '✅ 下载内容已更新' : '✅ 生成成功！';
+            document.getElementById('backupAppliedStatus').textContent = '';
             
             // 更新统计
             const textOnly = !data.stats.total_pages && data.stats.text_lines;

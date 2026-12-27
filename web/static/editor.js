@@ -419,16 +419,19 @@ function createNoteEditor(showResult, readyToEdit) {
         else restoredEdits.delete(i);
     }
 
-    function showDraft(position, matches, message = '') {
+    function showDraft(position, matches, message = '', beforeExport = false) {
         restoredEdits.clear();
         if (candidate) draft.forEach((_, i) => rememberRestored(i));
         previousSelection.clear();
         draftCopies.clear();
         previewMatches = matches;
         prepareScopes();
-        byId('editorTitle').textContent = candidate ? '核对新一批笔记' : '编辑笔记';
+        byId('editorTitle').textContent = beforeExport ? '导出前编辑' : candidate ? '核对新一批笔记' : '编辑笔记';
         status.textContent = message;
-        byId('draftTools').open = false;
+        const tools = byId('draftTools');
+        tools.open = false;
+        if (beforeExport) byId('editorBody').prepend(tools);
+        else byId('editorBody').append(tools);
         byId('matchDraft').checked = false;
         display(position);
         dialog.showModal();
@@ -700,14 +703,15 @@ function createNoteEditor(showResult, readyToEdit) {
         return null;
     }
 
-    function matchBatch(body, data) {
+    function editBatch(body, data, match) {
         const initial = data.notes.map(note => ({...note, include: true}));
-        const merged = mergeDraft(draftData(saved), initial, initial, true);
-        candidate = {source: body, notes: initial, initialDraft: merged.next, batchKey: data.batch_key,
+        const merged = match ? mergeDraft(draftData(saved), initial, initial, true) : null;
+        candidate = {source: body, notes: initial, initialDraft: merged?.next ?? initial, batchKey: data.batch_key,
                      previousIndex: index, previousAnswers: data.previous_answers ?? {}};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
-        draft = merged.next.map(note => ({...note}));
-        showDraft(merged.restored.values().next().value, null, restoreMessage(merged));
+        draft = candidate.initialDraft.map(note => ({...note}));
+        if (merged) showDraft(merged.restored.values().next().value, null, restoreMessage(merged));
+        else showDraft(0, null, '确认前不会生成文件。', true);
     }
 
     const draftFile = byId('draftFile');
@@ -829,6 +833,6 @@ function createNoteEditor(showResult, readyToEdit) {
         showResult(data, true, replacing);
         byId('downloadButtons').scrollIntoView({block: 'center'});
     };
-    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, matchBatch,
+    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasPendingEdits, rememberMatches};
 }

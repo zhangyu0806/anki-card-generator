@@ -161,6 +161,106 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(page.locator("#error").is_hidden())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_restore_edits_and_exclusions_before_the_first_export_after_reload(self):
+        from zipfile import ZipFile
+        from core.package_index import INDEX_FILE
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        loc = page.locator
+        outputs = self.root / "output"
+        package, backup = self.root / "首版.apkg", self.root / "个人.json"
+        original = "问：原题？答：初答\n问：私下练习？答：个人答案\n地名{{c2::北京}}{{c4::南京}}"
+
+        def open_checked(previous=False):
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(original)
+            if previous:
+                loc("#previousLabel").click()
+                loc("#previousFiles").set_input_files(package)
+            before = set(outputs.glob("*"))
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="预计导出 3 条").wait_for()
+            self.assertNotIn("个人答案", loc("#checkResult").inner_text())
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+            self.assertTrue(loc("#draftTools").evaluate(
+                "e => e.getBoundingClientRect().bottom <= e.parentElement.getBoundingClientRect().bottom"))
+            loc("#draftTools summary").click()
+            self.assertTrue(loc("#importDraft").is_visible())
+            self.assertTrue(loc("#result").is_hidden())
+            self.assertEqual(set(outputs.glob("*")), before)
+
+        def export(path):
+            with page.expect_response("**/upload") as response:
+                loc("#saveNotes").click()
+            data = response.value.json()
+            loc("#result").wait_for()
+            self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (2, 3))
+            self.assertNotIn("个人答案", str(data))
+            self.assertNotIn("私下练习", loc("#result").inner_text())
+            with page.expect_download() as event:
+                loc("#downloadButtons a").click()
+            event.value.save_as(path)
+            with ZipFile(path) as archive:
+                self.assertNotIn("个人答案".encode(), archive.read("collection.anki2"))
+                return [item[0] for item in json.loads(archive.read(INDEX_FILE))["notes"]]
+
+        open_checked()
+        loc("#noteFront").fill("重新命名？")
+        loc("#noteBack").fill("手改")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        self.assertFalse(self.can_leave())
+        self.assertFalse(any(outputs.glob("*")))
+        ids = export(package)
+        self.assertEqual(len(ids), 2)
+        self.assertIn("含答案和排除项", loc("#appliedDraft").inner_text())
+        with page.expect_download() as event:
+            loc("#backupApplied").click()
+        event.value.save_as(backup)
+        entries = json.loads(backup.read_bytes())["entries"]
+        self.assertEqual([(e["index"], e["include"]) for e in entries], [(0, True), (1, False)])
+        self.assertEqual(entries[1]["original"]["back"], "个人答案")
+        before = set(outputs.glob("*"))
+        page.reload()
+        open_checked(previous=True)
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="已恢复 2 条").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "手改")
+        loc("#noteBack").fill("再修订")
+        self.assertIn("排除 1 条", loc("#editorCount").inner_text())
+        self.assertEqual(set(outputs.glob("*")), before)
+        self.assertEqual(export(self.root / "修订.apkg"), ids)
+        self.assertEqual(len(list(outputs.glob("*.apkg"))), 2)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_cancel_before_export_or_change_materials_while_reading_does_not_create_files(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：原题？答：初答")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("未应用")
+        loc("#cancelEdit").click()
+        self.assertTrue(loc("#result").is_hidden())
+        self.assertTrue(self.can_leave())
+        waiting = []
+        self.page.route("**/editor", lambda r: waiting.append(r))
+        for selector in ("#bidirectional", "#sourceText"):
+            loc("#checkBtn").click()
+            with self.page.expect_request("**/editor"):
+                loc("#editBeforeExport").click()
+            if selector == "#sourceText":
+                loc(selector).fill("问：已更换？答：新材料")
+            else:
+                loc(selector).click()
+            waiting.pop().fulfill(status=422, json={"error": "过期请求"})
+            self.assertTrue(loc("#checkBtn").is_enabled())
+            self.assertTrue(loc("#editor").is_hidden())
+            self.assertTrue(loc("#error").is_hidden())
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_fill_retry_pages_separately_without_exporting_or_replacing_changed_ranges(self):
         from pdfplumber.utils.exceptions import PdfminerException
 
