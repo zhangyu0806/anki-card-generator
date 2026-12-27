@@ -30,6 +30,16 @@ function createPageImage(dialog, page, currentFile, rotation) {
         image.parentElement.scrollTo(0, 0);
     };
 
+    // 窄屏上只滚动到另一处，不重新载图，也不改变图片内部的缩放、滚动和文字选区。
+    byId('toPageText').onclick = () => {
+        byId('pageTextValue').focus({preventScroll: true});
+        byId('pageTextHeading').scrollIntoView({block: 'start'});
+    };
+    byId('toPageImage').onclick = () => {
+        byId('pageImageViewport').focus({preventScroll: true});
+        panel.scrollIntoView({block: 'start'});
+    };
+
     toggle.onclick = async () => {
         if (controller || url) return reset();
         if (!page.reportValidity()) return;

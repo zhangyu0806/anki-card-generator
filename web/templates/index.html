@@ -555,6 +555,12 @@
         }
         #pageImage { display: block; width: 100%; }
         #pageImage.expanded { width: auto; min-width: 180%; }
+        #toPageText, #toPageImage { display: none; }
+        @media (max-width: 819px) {
+            .with-image #toPageText, .with-image #toPageImage { display: inline-block; padding: 9px; }
+            .with-image #pageTextHeading { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 10px 0 6px; }
+            .with-image #pageTextHeading label { margin: 0; }
+        }
         @media (min-width: 820px) {
             #pageTextDialog.with-image { width: min(1100px, 94vw); }
             .with-image #pageTextContent { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
@@ -1007,6 +1013,7 @@
                     <div class="editor-row">
                         <strong>原页对照</strong>
                         <button type="button" id="zoomPageImage" class="editor-button" aria-pressed="false">放大</button>
+                        <button type="button" id="toPageText" class="editor-button" aria-controls="pageTextValue">去校对</button>
                     </div>
                     <div id="pageImageViewport" tabindex="0" role="region" aria-label="原页图像，可滚动查看">
                         <img id="pageImage" alt="">
@@ -1037,7 +1044,10 @@
                             <button class="editor-button" type="button" id="useOcr">用识别稿替换</button>
                         </div>
                     </div>
-                    <label class="option-label" for="pageTextValue">本页完整文字</label>
+                    <div id="pageTextHeading">
+                        <label class="option-label" for="pageTextValue">本页完整文字</label>
+                        <button type="button" id="toPageImage" class="editor-button" aria-controls="pageImageViewport">回到原图</button>
+                    </div>
                     <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"
                         placeholder="问：离太阳最近的行星？&#10;答：水星"></textarea>
                     <div class="editor-row">
