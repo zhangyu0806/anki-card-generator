@@ -549,14 +549,15 @@ function createPageTexts(onChange, options) {
         status.textContent = '补录稿超过 8 MB，已按原页码分为 ' + groups.length + ' 份，请逐份下载。';
     }
 
-    async function transfer(file) {
+    async function transfer(files = []) {
         if (!active || controller || !candidate.hidden) return;
-        if (!file && !pending.size) {
+        if (!files.length && !pending.size) {
             status.textContent = '还没有要保存的补录。';
             return;
         }
-        if (file && file.size > maxDraft) {
-            status.textContent = '补录稿超过 8 MB，请检查文件。';
+        const oversized = files.findIndex(file => file.size > maxDraft);
+        if (oversized !== -1) {
+            status.textContent = '第 ' + (oversized + 1) + ' 份补录稿超过 8 MB，请检查文件。本次未合并。';
             return;
         }
         clearParts();
@@ -564,27 +565,38 @@ function createPageTexts(onChange, options) {
         controller = current;
         updateActions();
         status.textContent = '正在本机核对原 PDF…';
+        let part = '';
         try {
             const bytes = await active.file.arrayBuffer();
             const hash = await crypto.subtle.digest('SHA-256', bytes);
             const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
             if (controller !== current) return;
-            if (!file) return downloadDraft(digest);
-            const data = JSON.parse(await file.text());
-            if (controller !== current) return;
-            if (data?.format !== draftFormat || !Array.isArray(data.pages) || !data.pages.length) {
-                throw new Error();
-            }
-            if (data.pdf_sha256 !== digest) {
-                status.textContent = '补录稿与当前 PDF 不匹配，请选择原文件。';
-                return;
-            }
+            if (!files.length) return downloadDraft(digest);
+            // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             const additions = new Map();
-            for (const row of data.pages) {
-                if (!Number.isInteger(row?.page) || row.page < 1 || row.page > 999999999 ||
-                    typeof row.text !== 'string' || !row.text.trim() || row.text.includes('\0') ||
-                    additions.has(row.page)) throw new Error();
-                additions.set(row.page, row.text);
+            const decoder = new TextDecoder('utf-8', {fatal: true});
+            for (const [i, file] of files.entries()) {
+                part = files.length > 1 ? '第 ' + (i + 1) + '/' + files.length + ' 份' : '';
+                status.textContent = '正在读取' + part + '补录稿…';
+                const raw = await file.arrayBuffer();
+                if (controller !== current) return;
+                const data = JSON.parse(decoder.decode(raw));
+                if (data?.format !== draftFormat || !Array.isArray(data.pages) || !data.pages.length) {
+                    throw new Error();
+                }
+                if (data.pdf_sha256 !== digest) {
+                    status.textContent = part + '补录稿与当前 PDF 不匹配，请选择原文件。本次未合并。';
+                    return;
+                }
+                for (const row of data.pages) {
+                    if (!Number.isInteger(row?.page) || row.page < 1 || row.page > 999999999 ||
+                        typeof row.text !== 'string' || !row.text.trim() || row.text.includes('\0')) throw new Error();
+                    if (additions.has(row.page)) {
+                        status.textContent = '无法读取' + part + '补录稿，第 ' + row.page + ' 页重复。请只保留一份。本次未合并。';
+                        return;
+                    }
+                    additions.set(row.page, row.text);
+                }
             }
             // 只向本机发送原 PDF 和固定的选页参数，核对页数时不传补录稿。
             const bounds = await selectPages('1', current).catch(() => null);
@@ -597,7 +609,7 @@ function createPageTexts(onChange, options) {
             active.differences.clear();
             let skipped = 0, restored = 0;
             const known = backed.get(active.file) || new Map();
-            for (const [n, value] of additions) {
+            for (const [n, value] of entries(additions)) {
                 if (n > bounds.total) outside.push(n);
                 else if (pending.has(n)) {
                     skipped++;
@@ -619,10 +631,11 @@ function createPageTexts(onChange, options) {
                 ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
             const compare = active.differences.size
                 ? '其中 ' + active.differences.size + ' 页不同，可在上方「对照补录稿」逐页选择。' : '';
-            status.textContent = warning + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare + '请核对后应用。';
+            const total = files.length > 1 ? '共 ' + files.length + ' 份，' : '';
+            status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare + '请核对后应用。';
         } catch {
-            if (controller === current) status.textContent = file
-                ? '无法读取补录稿，请选择本工具下载的补录 JSON 文件。'
+            if (controller === current) status.textContent = files.length
+                ? '无法读取' + part + '补录稿，请检查 JSON 格式与 UTF-8 编码。本次未合并。'
                 : '备份失败，请在本机页面重试或另存文字。';
         } finally {
             if (controller === current) {
@@ -635,9 +648,9 @@ function createPageTexts(onChange, options) {
     backup.onclick = () => transfer();
     restoreFile.onclick = () => fileInput.click();
     fileInput.onchange = () => {
-        const file = fileInput.files[0];
+        const files = [...fileInput.files];
         fileInput.value = '';
-        if (file) transfer(file);
+        if (files.length) transfer(files);
     };
 
     function entries(pages) {

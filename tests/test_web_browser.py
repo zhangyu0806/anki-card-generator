@@ -1121,6 +1121,59 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_restore_multiple_draft_parts_checks_all_before_merging_and_keeps_each_difference(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 530})
+        loc = page.locator
+        pdf = self.root / "校对.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        first, second = self.root / "前半.json", self.root / "后半.json"
+        for path, numbers in ((first, (1, 2)), (second, (3, 4))):
+            write_draft(pdf, path, [{"page": i, "text": f"问：题目{i}？答：复核{i}"} for i in numbers])
+        broken, other = self.root / "损坏.json", self.root / "不符.json"
+        broken.write_bytes(second.read_bytes().replace("复核".encode(), b"\xff"))
+        other.write_text(json.dumps(dict(json.loads(second.read_bytes()), pdf_sha256="0" * 64)), encoding="utf8")
+        requests = []
+        page.on("request", lambda req: requests.append(req.post_data_buffer)
+                if req.url.endswith("/pdf/selected-pages") else None)
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field = loc("#pageTextValue")
+        for n in (1, 3):
+            loc("#pageTextNumber").fill(str(n))
+            field.fill(f"问：题目{n}？答：手工{n}")
+        drafts, status = loc("#pageTextFile"), loc("#pageTextStatus")
+        for bad, reason in ((broken, "UTF-8"), (other, "不匹配"), (first, "第 1 页重复")):
+            drafts.set_input_files([first, bad])
+            status.filter(has_text=reason).wait_for()
+            self.assertIn("第 2/2 份", status.inner_text())
+            self.assertIn("未合并", status.inner_text())
+            self.assertEqual(loc("#pageTextList option").count(), 3)
+            self.assertEqual(field.input_value(), "问：题目3？答：手工3")
+            self.assertEqual(requests, [])
+        drafts.set_input_files([second, first])
+        status.filter(has_text="共 2 份，已读取 2 页，跳过已有补录 2 页").wait_for()
+        self.assertEqual(len(requests), 1)
+        for word in ("复核", "手工"):
+            self.assertNotIn(word.encode(), requests[0])
+        self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+        self.assertEqual(loc("#draftDifferences option").evaluate_all("os=>os.map(o=>o.value)"), ["", "1", "3"])
+        drafts.set_input_files([first, broken])
+        status.filter(has_text="UTF-8").wait_for()
+        loc("#draftDifferences").select_option("3")
+        loc("#keepPageText").click()
+        loc("#draftDifferences").select_option("1")
+        loc("#useOcr").click()
+        self.assertEqual(field.input_value(), "问：题目1？答：复核1")
+        loc("#pageTextNumber").fill("3")
+        self.assertEqual(field.input_value(), "问：题目3？答：手工3")
+        loc("#applyPageText").click()
+        self.assertIn("已补录 4 页", loc("#fileList").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

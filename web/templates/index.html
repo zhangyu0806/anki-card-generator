@@ -1115,10 +1115,10 @@
                     <div class="editor-row">
                         <button class="editor-button" type="button" id="exportPageText">下载补录稿</button>
                         <button class="editor-button" type="button" id="importPageText">读取补录稿</button>
-                        <input type="file" id="pageTextFile" accept=".json" hidden>
+                        <input type="file" id="pageTextFile" accept=".json" multiple hidden>
                     </div>
                     <div id="pageDraftParts" role="group" aria-label="分份下载补录稿" hidden></div>
-                    <small>仅保存这份 PDF 的补录文字，可能包含答案。读取时核对原文件，不覆盖本页及其他页已有的补录。</small>
+                    <small>补录稿可能包含答案。可同时读取同一 PDF 的多份 JSON，页码不能重复。已有补录会保留，可逐页对照。</small>
                     </div>
                 </div>
         </div>
