@@ -1,6 +1,7 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
 function createPageTexts(onChange, options) {
     const saved = new WeakMap();
+    const serialized = new WeakMap();
     const backed = new WeakMap();
     const openers = new WeakMap();
     const byId = id => document.getElementById(id);
@@ -658,8 +659,15 @@ function createPageTexts(onChange, options) {
     }
 
     function value(files) {
-        return JSON.stringify(files.flatMap((file, i) => entries(saved.get(file) || []).map(
+        // 输入牌组名等选项时也要比对材料。补录只在副本中编辑，应用或恢复时整份换新。
+        const versions = files.map(file => saved.get(file));
+        const cached = serialized.get(files);
+        if (cached && cached.versions.length === versions.length
+            && versions.every((version, i) => version === cached.versions[i])) return cached.data;
+        const data = JSON.stringify(versions.flatMap((pages, i) => entries(pages || []).map(
             ([page, text]) => ({file: i + 1, page, text}))));
+        serialized.set(files, {versions, data});
+        return data;
     }
 
     function decode(files, data) {

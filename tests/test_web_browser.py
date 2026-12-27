@@ -313,6 +313,57 @@ class BrowserTests(unittest.TestCase):
         for key in (b"private01", b"private12", b"private22"):
             self.assertNotIn(key, body)
 
+    def test_option_typing_reuses_transcripts_but_applying_a_revision_changes_the_request(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf = {"name": "讲义.pdf", "mimeType": "application/pdf", "buffer": synthetic_pdf([SCAN])}
+        loc("#fileInput").set_input_files(pdf)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+
+        def transcript(group, answer):
+            loc(group + " .page-text-open").click()
+            loc("#pageTextValue").fill(f"问：首题？答：{answer}".ljust(42000))
+            loc("#applyPageText").click()
+
+        transcript("#fileList", "原答")
+        transcript("#previousNames", "原答")
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+        # 检查重复序列化次数，不依赖浏览器速度或计时精度。
+        count = page.evaluate("""() => {
+            const deck = document.querySelector('#deckName');
+            const stringify = JSON.stringify;
+            let pages = 0;
+            try {
+                JSON.stringify = function(value, ...args) {
+                    if (Array.isArray(value) && value[0]?.page && value[0].text) pages++;
+                    return stringify(value, ...args);
+                };
+                for (const char of '新的牌组名') {
+                    deck.value += char;
+                    deck.dispatchEvent(new Event('input', {bubbles: true}));
+                }
+            } finally {
+                JSON.stringify = stringify;
+            }
+            return pages;
+        }""")
+        self.assertEqual(count, 0)
+        self.assertIn("新选项尚未应用", loc(".result-title").inner_text())
+        transcript("#previousNames", "另一答")
+        with page.expect_response("**/check") as check:
+            loc("#checkBtn").click()
+        self.assertEqual(check.value.json()["stats"]["previous_matches"], 0)
+        transcript("#fileList", "另一答")
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        self.assertEqual(result.value.json()["stats"]["previous_matches"], 1)
+        self.assertNotIn("原答".encode(), result.value.request.post_data_buffer)
+        self.assertEqual(result.value.request.post_data_buffer.count("另一答".encode()), 2)
+
     def test_reviewed_page_text_follows_same_named_files_and_survives_material_restore(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
