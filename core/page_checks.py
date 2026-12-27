@@ -10,6 +10,12 @@ from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, split_qa, s
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
+_FORMULA_ZERO = "化学式中可能混淆了数字 0 和字母 O，请核对原页。"
+# 英文常见的简写为 Water formula?，不凭 formula 单独判断数学公式或表格单元格。
+_FORMULA_SUBJECT = re.compile(
+    r"\b(?:water|oxygen|ozone|hydrogen|salt|methane|ammonia|glucose|limestone|acid|"
+    r"(?:[a-z]+)?(?:oxide|chloride|carbonate|sulfate|sulphate|nitrate))\b", re.I)
+_CHLORIDE = re.compile(r"氯|食盐|\b(?:salt|[a-z]*chloride)\b", re.I)
 _TEMPERATURE = re.compile(r"温度|温差|气温|常温|低温|高温|摄氏|华氏|沸点|熔点|temperature", re.I)
 _ZERO = re.compile(r"(?<![A-Za-z])(?!(?:Q|A)\d+:)[A-Z][a-z]?\d*0")
 _DEGREE_HINT = "请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。"
@@ -187,6 +193,23 @@ def _missing_unit_power(question, answer):
     return False
 
 
+def _formula_issue(question, answer):
+    """只对明确询问化学式的短答案提示字形，不猜测元素或改写下标。"""
+    if len(answer) > 64 or not (_FORMULA.search(question) or (
+            re.search(r"\bformula\b", question, re.I) and _FORMULA_SUBJECT.search(question))):
+        return
+    value = "".join(answer.split()).rstrip("。.")
+    if not re.fullmatch(r"[A-Za-z0-9|囗□《》]+", value):
+        return
+    # 0 可能位于式首或元素之间。扫描稿有时还会拆开字母并混用大小写。
+    if value in ("0", "02", "03") or re.search(r"[A-Za-z]\d*0", value):
+        return _FORMULA_ZERO
+    if _CHLORIDE.search(question) and re.search(r"[Cc][1I|《》]", value):
+        return "化学式中的小写字母 l 可能被读成数字 1、大写 I 或其他符号，请核对原页。"
+    if re.search(r"[囗□|《》]|^[a-z][A-Z]?\d", value):
+        return "化学式可能有缺字或字母大小写异常，请对照原页核对下标和符号。"
+
+
 def _measurement_issue(row, previous, marker, raw):
     explicit = True
     if marker:
@@ -204,6 +227,8 @@ def _measurement_issue(row, previous, marker, raw):
         return "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
     if _IDENTIFIER.search(question):
         return
+    if explicit and not _CODE_CONTEXT.search(question) and (issue := _formula_issue(question, answer)):
+        return issue
     if explicit and "=" in answer and _equation_issue(answer, question, raw):
         return "等式可能有误，请对照原页核对运算符、等号和数字。"
     # WinRT 可能把十的负指数读成方框或部首「囗」，不把汉字「口」当作占位符。
@@ -243,7 +268,7 @@ def _blank_unit_issues(row, previous, marker):
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
-        issue = _unit_issue(before if suffix else question, answer)
+        issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
         if not issue and suffix:
             issue = _unit_issue(question, answer + " " + suffix)
         if issue:
@@ -350,7 +375,7 @@ def symbol_checks(text):
         marker = ANSWER.search(row)
         context = previous + "\n" + row if marker and marker.start() == 0 else row
         if _FORMULA.search(context) and _ZERO.search(compact):
-            checks.setdefault("化学式中可能混淆了数字 0 和字母 O，请核对原页。", []).append(number)
+            checks.setdefault(_FORMULA_ZERO, []).append(number)
         if _TEMPERATURE.search(context) and _DEGREE.search(compact):
             checks.setdefault(_DEGREE_HINT, []).append(number)
         if _kilo_issue(compact, previous):

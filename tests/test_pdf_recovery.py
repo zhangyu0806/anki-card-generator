@@ -1422,6 +1422,41 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("罗马", "伦敦", "一千米", "三升", "一千瓦", "秘密", "另一个值", "北京", "其他名称"):
             self.assertNotIn(value, str(report) + str(data) + exported + csv)
 
+    def test_short_formula_questions_check_entire_answers_without_guessing_elements(self):
+        bad = ("Q: Water formula? A: H20\nQ2: Oxygen formula?\nA2. ０ ２\nQ: Formula of limestone? A: CaC03\n"
+               "问：二氧化碳的分子式？答： c 02\n问：氯化镁的化学式？\n答： Mgc | 2\n食盐的化学式___。答案：NaC1\n"
+               "Q: Magnesium chloride formula? A: MgCI2\n甲烷的化学式{{c2::c H4}}\n问：水的化学式？答：H 囗 O")
+        good = ("Q: Water formula? A: H₂O\nQ: Oxygen formula? A: O2\nQ: Formula of limestone? A: CaCO3\n"
+                "问：二氧化碳的分子式？答：CO₂\n问：氯化镁的化学式？答：MgCl2\n食盐的化学式___。答案：NaCl\n"
+                "Q: Excel formula? A: C02\nQ: Line formula? A: x0\n问：产品型号？答：NaC1\n"
+                "Q: Oxygen formula?\n\nA: 02\n问：编号？答：c H4\n甲烷的化学式{{c2::CH4}}")
+        report = self.client.post("/pdf/check-text", data={"text": bad}).get_json()
+        self.assertEqual((report["notes"], report["issues"]), (9, {}))
+        self.assertEqual(sorted(report["symbols"].values()), [[1, 3, 4, 5], [7, 8, 9], [10, 11]])
+        for value in ("H20", "CaC03", "NaC1", "MgCI2", "c H4", "H 囗 O"):
+            self.assertNotIn(value, str(report))
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": good}).get_json())
+
+    def test_formula_misreads_are_reviewed_only_until_the_exported_answers_are_corrected(self):
+        old = "Q: Oxygen formula? A: O₂\n氯化镁的化学式{{c2::MgCl₂}}"
+        raw = "Q: Oxygen formula? A: 02\n氯化镁的化学式{{c2::MgC12}}"
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "old.apkg"),
+                               update_answers="true", update_cloze_answers="true",
+                               page_texts=json.dumps([dict(file=1, page=1, text=raw)]), **options).get_json()
+
+        result = export()
+        self.assertEqual((result["stats"]["answers_revised"], result["stats"]["review_revisions"]), (2, 2))
+        self.assertNotIn("MgC12", str(result))
+        self.assertEqual(export(export_indices="[1]")["stats"]["review_revisions"], 1)
+        fixed = export(edits=json.dumps({"0": {"front": "Oxygen formula?", "back": "O2"},
+                                         "1": {"front": "氯化镁的化学式{{c2::MgCl2}}", "back": ""}}))
+        self.assertEqual(fixed["stats"]["answers_revised"], 2)
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_symbol_checks_locate_suspect_answers_without_changing_counts_or_exposing_them(self):
         text = ("问：水的化学式？答：H20\r\n问：二氧化碳的分子式？\u2028答： C０2\n"
                 "问：温度？答：10 。 C\n问：小数？答：2 · 54\n问：编号？答：P101\n"
