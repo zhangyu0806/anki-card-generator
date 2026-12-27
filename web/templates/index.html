@@ -697,7 +697,7 @@
         }
     </style>
 </head>
-<body>
+<body data-upload-limit="{{ config['MAX_CONTENT_LENGTH'] }}">
     <div class="container">
         <div class="header">
             <h1>📚 Anki学习卡片生成器</h1>
@@ -1700,9 +1700,6 @@
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
             if (previous.length && recovery.blocked()) return;
-            if ([...selectedFiles, ...previous].reduce((size, file) => size + file.size, 0) >= 50 * 1024 * 1024) {
-                return showError('所有文件合计需小于 50 MB，请减少文件数量。');
-            }
             if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
@@ -1790,6 +1787,9 @@
                 }
                 showError(err.message, err.report, err.locations);
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
+                if (err.batchSize && references === previous && previous.length === 1 && /\.apkg$/i.test(previous[0].name)) {
+                    recovery.explain('本次总大小超限。若已导入这份完整卡包，可先恢复成较小的累计对照，再重新生成。');
+                }
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 if (err.locations?.page_batches) offerPageBatches(err.locations.page_batches, formData);
                 const offerRepair = pageTexts.issueLinks(error);

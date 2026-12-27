@@ -200,6 +200,7 @@ function createNoteEditor(showResult, readyToEdit) {
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success) {
             const failure = new Error(data?.error || '处理失败，请重试。');
+            failure.batchSize = response.status === 413;
             failure.noteIndex = data?.note_index;
             failure.duplicateIndex = data?.duplicate_index;
             failure.field = data?.field;
@@ -234,6 +235,11 @@ function createNoteEditor(showResult, readyToEdit) {
         const followGroup = matchesOnly.checked;
         if (Number.isInteger(err.noteIndex) && draft[err.noteIndex]) display(err.noteIndex);
         error.textContent = err.message;
+        if (err.batchSize) {
+            error.textContent = '编辑仍在，请先下载草稿再调整材料。' + err.message;
+            byId('draftTools').open = true;
+            queueMicrotask(() => byId('exportDraft').focus());
+        }
         if (Number.isInteger(err.duplicateIndex) && draft[err.duplicateIndex]) {
             offerDuplicate(err.duplicateIndex, err.message, followGroup);
         }

@@ -13,8 +13,43 @@ function batchStatus({stage, previous, file, files, page, through}) {
     }
 }
 
+async function checkBatchSize(body) {
+    const limit = Number(document.body.dataset.uploadLimit);
+    if (!limit) return;
+    let files = 0, chars = 0, headers = 256;
+    for (const [key, field] of body) {
+        headers += 512 + key.length * 6;
+        if (typeof field === 'string') chars += field.length;
+        else {
+            files += field.size;
+            headers += field.name.length * 6 + field.type.length;
+        }
+    }
+    if (files + chars * 3 + headers <= limit) return;
+
+    // 接近上限时由浏览器按实际 multipart 规则计算中文、换行和表单头。无需读取或复制 PDF。
+    if (files + chars < limit) {
+        const fields = new FormData();
+        for (const [key, field] of body) {
+            if (typeof field === 'string') fields.append(key, field);
+            else fields.append(key, new Blob([], {type: field.type}), field.name);
+        }
+        if (files + (await new Response(fields).blob()).size <= limit) return;
+    }
+    const size = limit % 1048576 ? Math.ceil(limit / 1024) + ' KB' : limit / 1048576 + ' MB';
+    const sources = [...body.getAll('file'), ...body.getAll('previous_pdf')];
+    const pdf = sources.some(f => /\.pdf$/i.test(f.name)) ? '选页仍需上传完整 PDF。' : '';
+    const hint = sources.some(f => /\.apkg$/i.test(f.name)) ? '请减少材料，或改用对应的累计对照。' : '请减少材料或分批处理。';
+    const error = new Error('材料、补录和编辑等合计超过 ' + size + '，本次未发送。' + pdf + hint);
+    error.batchSize = true;
+    throw error;
+}
+
 async function fetchBatch(path, options, onProgress, onStopped) {
-    if (options.body instanceof FormData) options = {...options, body: selectedTranscripts(options.body)};
+    if (options.body instanceof FormData) {
+        options = {...options, body: selectedTranscripts(options.body)};
+        await checkBatchSize(options.body);
+    }
     const {signal} = options;
     if (!signal || !globalThis.crypto?.getRandomValues) return fetch(path, options);
     const bytes = crypto.getRandomValues(new Uint8Array(16));

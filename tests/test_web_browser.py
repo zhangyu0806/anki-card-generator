@@ -300,6 +300,78 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_multipart_limit_preserves_editor_and_backup_before_resending_materials(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        page.set_viewport_size({"width": 320, "height": 550})
+        uploads = []
+        page.on("request", lambda r: uploads.append(r.url) if r.url.endswith("/upload") else None)
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=16384):
+            page.reload()
+            loc("#fileInput").set_input_files({"name": "测验.pdf", "mimeType": "application/pdf",
+                                               "buffer": synthetic_pdf([QA])})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            revised = "逐题校对" * 1400
+            loc("#noteBack").fill(revised)
+            loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="本次未发送").wait_for()
+            self.assertIn("完整 PDF", loc("#editorError").inner_text())
+            self.assertEqual(uploads, [])
+            self.assertEqual(loc("#noteBack").input_value(), revised)
+            self.assertTrue(loc("#draftTools").evaluate("el => el.open"))
+            with page.expect_download() as event:
+                loc("#exportDraft").click()
+            self.assertEqual(json.loads(event.value.path().read_bytes())["entries"][0]["back"], revised)
+            self.assertFalse(list((self.root / "output").glob("*")))
+            # 上限估算偏大时仍按实际字节放行。服务器中途下调上限也能返回草稿。
+            loc("#noteBack").fill("A" * 6000)
+            loc("#draftTools summary").click()
+            with patch.dict(app.config, MAX_CONTENT_LENGTH=4000):
+                with page.expect_response("**/upload") as response:
+                    loc("#saveNotes").click()
+                self.assertEqual(response.value.status, 413)
+                loc("#editorError").filter(has_text="请先下载草稿").wait_for()
+                self.assertTrue(loc("#draftTools").evaluate("el => el.open"))
+            loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            self.assertEqual(len(uploads), 2)
+            self.assertEqual(loc("#statNotes").inner_text(), "1")
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_oversized_package_can_be_replaced_by_confirmed_history_before_retry(self):
+        page = self.page
+        loc = page.locator
+        source = "问：旧题？答：已核对"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#generateBtn").click()
+        old = self.root / "原始.apkg"
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        event.value.save_as(old)
+        requests = []
+        page.on("request", lambda r: requests.append(r.url.split("/")[-1]) if r.method == "POST" else None)
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=old.stat().st_size + 4096):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(source + "\n问：补充题？答：" + "追加" * 1000)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(old)
+            loc("#generateBtn").click()
+            loc("#error").filter(has_text="本次未发送").wait_for()
+            self.assertTrue(loc("#historyRecovery").evaluate("d => d.open"))
+            self.assertEqual(requests, [])
+            loc("#recoverHistory").click()
+            loc("#historyResult").filter(has_text="已使用恢复的 1 条").wait_for()
+            self.assertEqual(requests, ["recover"])
+            loc("#generateBtn").click()
+            loc("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+            self.assertEqual(loc("#statNotes").inner_text(), "2")
+            self.assertEqual(requests.count("upload"), 1)
+
     def test_oversized_transcripts_offer_page_batches_until_material_or_manual_range_changes(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})
