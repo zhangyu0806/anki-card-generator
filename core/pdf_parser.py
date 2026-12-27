@@ -177,7 +177,7 @@ def _page_text(page, columns, *, batch=False):
     if not text.strip():
         raise PageTextError("本页没有可提取的文字，请核对原图后识别或手动补录。")
     if sparse:
-        raise PageTextError("大图页文字较少或仅在页眉页脚。请单页核对原文或使用文字识别。")
+        raise PageTextError("大图页可能缺少图内文字。请单页核对，保留原文并补齐缺题。")
     return text
 
 
@@ -246,19 +246,40 @@ def _image_area(rectangles):
     return area
 
 
-def _large_image(page):
-    """按多张图像在页内的合计覆盖面积判断，重叠部分仅计一次。"""
+def _sparse_image_text(page, compact):
+    """短文字页检查所有图，长文字页只检查与正文分离的图。"""
+    images = page.objects.get("image")
+    if not images:
+        return False
     left, top, right, bottom = page.bbox
     area = (right - left) * (bottom - top)
     if area <= 0:
         return False
+    xs, ys = [], []
+    if len(compact) >= 80:
+        # 字形中心按轴排序。仅在横向或纵向明确分开时提示，避免逐图扫描所有字形。
+        margin = (bottom - top) / 10
+        for char in page.chars:
+            y = (char["top"] + char["bottom"]) / 2
+            if top + margin <= y <= bottom - margin and char["text"].strip():
+                xs.append((char["x0"] + char["x1"]) / 2)
+                ys.append(y)
+        xs.sort()
+        ys.sort()
+
+    def overlaps(centers, start, end):
+        last = bisect_right(centers, end)
+        return last > 0 and centers[last - 1] >= start
+
     rectangles = set()
-    for image in page.objects.get("image", []):
+    for image in images:
         if not all(k in image for k in ("x0", "x1", "top", "bottom")):
             continue
         x0, x1 = max(left, image["x0"]), min(right, image["x1"])
         y0, y1 = max(top, image["top"]), min(bottom, image["bottom"])
         if x0 >= x1 or y0 >= y1:
+            continue
+        if xs and overlaps(xs, x0, x1) and overlaps(ys, y0, y1):
             continue
         if (x1 - x0) * (y1 - y0) >= area / 2:
             return True
@@ -270,20 +291,6 @@ def _missing_glyphs(page, text):
     # pdfminer 会把单个无法映射的字形写为 (cid:数字)。区分原文逐字印出的同名术语。
     return "\ufffd" in text or ("(cid:" in text and any(
         re.fullmatch(r"\(cid:\d+\)", char["text"]) for char in page.chars))
-
-
-def _margin_text_only(page):
-    """即使页眉、版权信息很长，也不能据此认定扫描正文已有文字层。"""
-    if not page.objects.get("image") or not page.chars:
-        return False
-    _, top, _, bottom = page.bbox
-    margin = (bottom - top) / 10
-    return not any(top + margin <= (char["top"] + char["bottom"]) / 2 <= bottom - margin
-                   and char["text"].strip() for char in page.chars)
-
-
-def _sparse_image_text(page, compact):
-    return (len(compact) < 80 or _margin_text_only(page)) and _large_image(page)
 
 
 def _non_heading(line, lines, index):

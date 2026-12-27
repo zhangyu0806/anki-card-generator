@@ -157,6 +157,33 @@ class MixedPDFTests(unittest.TestCase):
             {"file": 1, "page": 2, "text": "问：已校对？答：是"}])).get_json()
         self.assertEqual(selected["stats"]["files"][0]["page_issues"], {"sparse": [5]})
 
+    def test_half_page_scans_beside_long_native_questions_require_manual_review(self):
+        questions = b"".join(
+            b"BT /F 12 Tf 15 %d Td (Q: What is the capital of %s? A: %s) Tj ET\n" % row
+            for row in [(690, b"Italy", b"Rome"), (645, b"Japan", b"Tokyo"), (110, b"France", b"Paris")])
+        middle = b"q 600 0 0 400 0 200 cm /Im Do Q\n"
+        right = b"q 300 0 0 800 300 0 cm /Im Do Q\n"
+        strip = b"q 600 0 0 200 0 200 cm /Im Do Q\n"
+        tiles = strip + strip.replace(b"0 200 cm", b"0 400 cm")
+        pages = [middle, right, tiles, SCAN, strip * 3, LOGO, middle + QA]
+        pdf = synthetic_pdf([image + questions + FOOTER for image in pages])
+        data = self.upload([], file=(io.BytesIO(pdf), "混排.pdf")).get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["page_issues"], {"sparse": [1, 2, 3]})
+        self.assertEqual(row["notes_generated"], 4)
+        self.assertEqual([q["source"] for q in data["preview"]], ["第1页"] * 3 + ["第7页"])
+        self.assertIn("图外", data["issue_report"])
+        self.assertNotIn("Rome", str(data))
+        with self.client.post("/pdf/page-texts", data={
+                "file": (io.BytesIO(pdf), "混排.pdf"), "pages": "1,4", "card_types": "qa"}) as response:
+            mixed, normal, _ = map(json.loads, response.data.splitlines())
+            self.assertIn("大图页", mixed["error"])
+            self.assertNotIn("text", mixed)
+            self.assertEqual(normal["check"]["notes"], 3)
+        with self.client.post("/pdf/page-text", data={
+                "file": (io.BytesIO(pdf), "混排.pdf"), "page": "1"}) as response:
+            self.assertIn("Rome", response.get_json()["text"])
+
     def test_tiled_images_union_counts_only_visible_area_even_at_the_half_page_boundary(self):
         def tile(x, y, w, h):
             return b"q %d 0 0 %d %d %d cm /Im Do Q\n" % (w, h, x, y)
