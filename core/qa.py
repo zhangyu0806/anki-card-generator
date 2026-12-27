@@ -434,6 +434,9 @@ def symbol_rows(rows):
             if (number == line + 1 and int(key["number"]) == index
                     and (asked or not _CELL_RANGE.match(part))):
                 part = "答案：" + part[key.end():]
+            elif number == line + 1 and key[0].rstrip().endswith((".", "．")):
+                # 错号已经由配对流程提示。去掉编号点，不用前一题推断单位。
+                part = part[key.end():]
         pending = None
         if prefix := INDEXED_QUESTION.match(part):
             try:

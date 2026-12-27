@@ -1043,6 +1043,32 @@ class MixedPDFTests(unittest.TestCase):
                  "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
+        text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
+                "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 5)
+        for term, rows in (("指数", [1, 3, 4]), ("Ω", [6, 8, 9])):
+            self.assertEqual([ns for reason, ns in report["symbols"].items() if term in reason], [rows])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 5)
+        self.assertIn("方框", data["issue_report"])
+        self.assertIn("Ω", data["issue_report"])
+        for value in ("10 囗 3", "1 0 囗囗", "470 Q", "500 kQ", "330 0"):
+            self.assertNotIn(value, str(report) + data["issue_report"])
+        clean = ("问：指数？答：10⁻³\n问：电阻？答：500 kΩ\n问：电阻？答：4700\n问：家庭？答：10 口人\n"
+                 "问：序列号？答：10 □ 4\n问：字母？答：500 Q\nQ1. 电阻？\nA2. 470 Q")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+        mismatch = "Q1. 电阻？\nA2. 4 · 7 Q"
+        check = self.client.post("/pdf/check-text", data={"text": mismatch}).get_json()
+        self.assertEqual(list(check["issues"].values()), [[1]])
+        self.assertEqual(list(check["symbols"].values()), [[2]])
+        self.assertIn("数字间的点号", str(check["symbols"]))
+        self.assertNotIn("Ω", str(check["symbols"]))
+        detail = self.client.post("/pdf/check-text", data={"text": "问：结果？答：电阻 470 0"}).get_json()
+        self.assertIn("Ω", str(detail["symbols"]))
+
     def test_ordinary_numbers_dates_lists_and_correct_units_do_not_need_ocr_review(self):
         text = ("问：低温？答：−18 ℃\n问：列式？答：5 − 8 = −3\n问：海拔？答：-125 m\n"
                 "问：单位？答：一千米\n问：误差？答：±1.5 mm\n问：时间？答：星期一 8:30\n"

@@ -19,7 +19,7 @@ _MEASUREMENT = re.compile(
     r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)[。.]*", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
-_OHM = re.compile(r"\d\s+[0Oo][。.]*$")
+_OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
 _INTERRUPTED = re.compile(r"[A-Za-z0-9][\u3400-\u9fff|°][A-Za-z0-9]")
@@ -91,11 +91,20 @@ def _measurement_issue(row, previous, marker):
     elif (previous.endswith((":", "：")) and (label := ANSWER.search(previous))
           and label.end() == len(previous)):
         answer, question = row, previous[:label.start()]
+    elif "=" in row:
+        answer, question = row, row
     else:
         return
+    if _OHM.search(answer) and (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
+        return "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
+    if _IDENTIFIER.search(question):
+        return
+    # WinRT 可能把十的负指数读成方框或部首「囗」，不把汉字「口」当作占位符。
+    if re.search(r"(?<![A-Za-z\d])1\s*0\s*[囗□]", answer):
+        return "数字 10 后出现方框形字符，请对照原页核对指数和负号。"
     # 仅看带单位的短数值。保留正常的三位分组，不把算式、列表或型号当成读数。
     value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
-    if not value or _IDENTIFIER.search(question):
+    if not value:
         return
     if value["sign"] in {"·", "∙", "⋅"}:
         return "数值前有点号，请对照原页核对正负号和小数点。"
@@ -138,8 +147,6 @@ def symbol_checks(text):
                 checks.setdefault("数字旁的「一」可能是负号或减号，请核对原页。", []).append(number)
             if _DECIMAL_COMMA.fullmatch(value):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
-            if _RESISTANCE.search(context) and _OHM.search(row):
-                checks.setdefault("电阻单位 Ω 可能被识别成数字 0 或字母 O，请核对原页。", []).append(number)
         if issue := _measurement_issue(row, previous, marker):
             checks.setdefault(issue, []).append(number)
         if _mixed_identifier(row, previous, marker):
