@@ -90,6 +90,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 note['review_revision'] = True
         elif index in updates.ambiguous:
             note['answer_status'] = 'ambiguous'
+            if index in updates.unverified_edits:
+                note['unverified_edit'] = True
     return note
 
 
@@ -599,6 +601,8 @@ def upload(editing, checking=False, progress=None):
         if updates is not None:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
+            if unverified := updates.unverified_edits.intersection(indices):
+                stats['unverified_edits'] = len(unverified)
             if review := updates.review_revisions.intersection(indices):
                 stats['review_revisions'] = len(review)
     if output_format in {'apkg', 'all'}:

@@ -413,7 +413,7 @@ function createTableBatches(container, selectFiles, changed) {
                 const plan = plans.get(file);
                 if (plan && plan.index >= 0) {
                     const group = plan.groups[plan.index];
-                    const {line, multiple_answers} = group;
+                    const {line, multiple_answers, shared_prompts} = group;
                     if (plan.joint) {
                         plan.members.forEach(j => {
                             if (j !== i) parts.push({file: j + 1, line: 1, header: false,
@@ -421,6 +421,7 @@ function createTableBatches(container, selectFiles, changed) {
                         });
                     }
                     parts.push({file: i + 1, line, header: !!(plan.joint ? group.header : plan.header), companion_key: plan.companion_key,
+                        shared_prompts: shared_prompts && [...shared_prompts, ...(plan.companion_shared || [])],
                         multiple_answers: multiple_answers && [...multiple_answers, ...(plan.companion_answers || [])]});
                 }
             });

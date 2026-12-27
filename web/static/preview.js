@@ -194,7 +194,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
             if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
-            if (card.answer_status === 'ambiguous') badge.textContent += ' · 同题多答未合并';
+            if (card.answer_status === 'ambiguous') {
+                badge.textContent += card.unverified_edit ? ' · 分批改题未合并' : ' · 同题多答未合并';
+            }
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
             if (card.repeated) {
                 badge.classList.add('repeated');

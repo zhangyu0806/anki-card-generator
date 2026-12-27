@@ -728,6 +728,47 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data["stats"]["previous_matches"], 1)
             self.assertEqual([n.get("answer_status") for n in data["preview"][-2:]], ["ambiguous", "revised"])
 
+    def test_batch_edits_cannot_claim_a_future_prompt_or_rewrite_an_unchanged_repeat(self):
+        for cloze in (False, True):
+            suffix = " ___ km" if cloze else ""
+            option = "update_cloze_answers" if cloze else "update_answers"
+            head = f"other{suffix}\t10\nrepeat{suffix}\t11\nsingle{suffix}\t13\none\t" + "x" * 53000
+            tail = "\ntwo\t" + "y" * 51000 + f"\nplanet{suffix}\t12\nrepeat{suffix}\t11\n"
+            raw = (head + tail).encode()
+            old = f"planet{suffix}\t21\nrepeat{suffix}\t22\nsingle{suffix}\t23".encode()
+            plan = self.upload(endpoint="/check", file=(io.BytesIO(raw), "词表.tsv")).get_json()["table_plan"]
+            first, second = plan["groups"]
+            self.assertEqual(first["multiple_answers"], [])
+            shared = first["shared_prompts"]
+            self.assertEqual(len(shared), 1)
+            self.assertEqual(second["shared_prompts"], shared)
+            self.assertNotIn("repeat", str(plan))
+
+            def edit(word, value):
+                if cloze:
+                    return dict(front=word + " {{c1::" + value + "}} km", back="")
+                return dict(front=word, back=value)
+
+            def check(edits, prompts=shared):
+                meta = dict(file=1, line=1, header=False, multiple_answers=[])
+                if prompts is not None:
+                    meta["shared_prompts"] = prompts
+                return self.upload(file=(io.BytesIO(raw[:first["end"]]), "词表.tsv"), **{option: "true"},
+                                   previous_pdf=(io.BytesIO(old), "旧.tsv"), table_parts=json.dumps([meta]),
+                                   edits=json.dumps(edits))
+
+            edits = {"0": edit("planet", "99"), "1": edit("repeat", "88"), "2": edit("single", "77")}
+            self.assertEqual(check({}).get_json()["stats"]["answers_revised"], 2)
+            result = check(edits).get_json()
+            self.assertEqual([c.get("answer_status") for c in result["preview"]],
+                             ["ambiguous", "ambiguous", "revised", None])
+            self.assertEqual(result["stats"]["unverified_edits"], 2)
+            self.assertEqual(check(edits, None).get_json()["stats"]["unverified_edits"], 3)
+            self.assertEqual(check(edits, ["invalid"]).status_code, 422)
+            exact = check({"0": edit("planet", "21"), "1": edit("repeat", "22")}).get_json()
+            self.assertEqual(exact["stats"]["previous_matches"], 3)
+            self.assertEqual(exact["stats"]["answers_ambiguous"], 0)
+
     def test_cloze_updates_guard_table_batches_and_repeated_companions(self):
         from core.package_index import cloze_prompt
 

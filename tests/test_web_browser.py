@@ -703,6 +703,33 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("同题多答未合并", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_batch_edit_distinguishes_a_repeated_answer_from_a_unique_correction(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        raw = b"repeat,first\ncity,new\none," + b"x" * 53000 + b"\ntwo," + b"y" * 51000 + b"\nrepeat,first"
+        loc("#fileInput").set_input_files({"name": "词表.csv", "mimeType": "text/csv", "buffer": raw})
+        loc("#checkBtn").click()
+        loc("#tableBatches select").select_option("0")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.csv", "mimeType": "text/csv",
+                                               "buffer": b"repeat,old\ncity,old"})
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="修订答案 2 条").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("changed")
+        loc("#nextNote").click()
+        loc("#noteBack").fill("revised")
+        with page.expect_response("**/upload") as result:
+            loc("#saveNotes").click()
+        stats = result.value.json()["stats"]
+        self.assertEqual((stats["unverified_edits"], stats["answers_revised"]), (1, 1))
+        loc("#previousSummary").filter(has_text="1 条分批改题").wait_for()
+        self.assertIn("分批改题未合并", loc("#result").inner_text())
+        loc("#revisionOnly").check()
+        self.assertEqual(loc(".preview-card-front").all_inner_texts(), ["repeat", "city"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_split_table_cannot_reassign_a_future_answer_to_an_attachment_on_an_earlier_batch(self):
         page, loc = self.page, self.page.locator
         raw = b"first," + b"x" * 51000 + b"\nsecond," + b"y" * 52000 + b"\nbank,finance"

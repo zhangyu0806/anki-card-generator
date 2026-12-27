@@ -493,13 +493,16 @@ def _review_batches(plan, questions, companions):
     else:
         for group in groups:
             group["multiple_answers"] = []
+            group["shared_prompts"] = []
         for prompt, (answer, batches) in questions.items():
-            if answer is None and len(batches) > 1:
+            if len(batches) > 1:
+                # 原答案相同的重复题在手工改答后也可能变为同题多答。
+                field = "multiple_answers" if answer is None else "shared_prompts"
                 for batch in batches:
-                    groups[batch]["multiple_answers"].append(prompt)
+                    groups[batch][field].append(prompt)
     if questions is not None and groups and companions:
         # 每批都会带上附件。若附件抢先改了另一批中旧题的答案，后来补入原题也无法找回复习记录。
-        notes, conflicts = set(), set()
+        notes, conflicts, shared = set(), set(), set()
         for card in companions():
             note = fingerprint(card.note_key)
             notes.add(note)
@@ -507,9 +510,11 @@ def _review_batches(plan, questions, companions):
                 key, answer = cloze_prompt(card.front), note
             else:
                 key, answer = fingerprint(card.front), fingerprint(card.back)
-            if key in questions and questions[key][0] != answer:
-                conflicts.add(key)
+            if key in questions:
+                (shared if questions[key][0] == answer else conflicts).add(key)
         plan["companion_key"] = fingerprint(sorted(notes))
+        if shared:
+            plan["companion_shared"] = sorted(shared)
         if conflicts:
             plan["companion_answers"] = sorted(conflicts)
 

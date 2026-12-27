@@ -252,6 +252,10 @@ class AnswerUpdates:
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
+        self.table_batch = False
+        self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
+        self.before_edits = {}
+        self.unverified_edits = set()
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
@@ -261,9 +265,12 @@ class AnswerUpdates:
                     self.questions[i] = cloze_prompt(card.front)
             elif self.qa:
                 self.questions[i] = fingerprint(card.front)
+            if self.table_batch and i in self.questions:
+                self.before_edits.setdefault(i, (self.questions[i], card.note_key))
         self.current = Counter(self.questions.values())
         self.revised.clear()
         self.ambiguous.clear()
+        self.unverified_edits.clear()
         self.review_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
@@ -283,6 +290,14 @@ class AnswerUpdates:
         if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
+        if self.table_batch:
+            # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
+            prompt, sides = self.before_edits[i]
+            repeated = self.shared_prompts is None or key in self.shared_prompts
+            if prompt != key or (repeated and card.note_key != sides):
+                self.ambiguous.add(i)
+                self.unverified_edits.add(i)
+                return None
         self.revised[i] = index.originals.get(guid)
         # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
         if i in self.transcribed_notes:
@@ -367,10 +382,11 @@ def _table_parts(sources, table_parts):
                 or Path(sources[number - 1][1]).suffix.lower() not in TEXT_SUFFIXES
                 or type(header) is not bool or type(start) is not int or not 1 + int(header) <= start <= 999999999):
             raise BatchReadError(invalid)
-        prompts = part.get("multiple_answers")
-        if prompts is not None and (not isinstance(prompts, list) or any(
-                not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) for key in prompts)):
-            raise BatchReadError(invalid)
+        for field in ("multiple_answers", "shared_prompts"):
+            prompts = part.get(field)
+            if prompts is not None and (not isinstance(prompts, list) or any(
+                    not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) for key in prompts)):
+                raise BatchReadError(invalid)
         if type(part.get("inactive", False)) is not bool:
             raise BatchReadError(invalid)
         parts[number - 1] = part
@@ -516,6 +532,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if prompts is None:
                 raise BatchReadError("未能完整核对跨批同题多答。请重新检查原文件分批，或关闭答案修订后重试。")
             answer_updates.multiple_answers.update(prompts)
+            if not part.get("inactive"):
+                answer_updates.table_batch = True
+                shared = part.get("shared_prompts")
+                if shared is None:
+                    answer_updates.shared_prompts = None
+                elif answer_updates.shared_prompts is not None:
+                    answer_updates.shared_prompts.update(shared)
     ranges = _pdf_ranges(sources, page_range.strip())
     supplied = _page_texts(sources, page_texts)
     if text:
