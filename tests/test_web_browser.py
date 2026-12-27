@@ -2060,6 +2060,39 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("答案 · B"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_blank_key_only_leaves_scanned_numbers_and_units_for_review(self):
+        self.page.set_viewport_size({"width": 320, "height": 568})
+        loc = self.page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, undo = loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        raw = "笔记 📖\u2028问：长度 ___ 厘米。答 · 20\n问题：路程 ＿＿＿ （看刻度）参考答案 · 1 1 干米"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        loc("#pageCheckLine").select_option("3")
+        self.assertIn("第 3 行", fix.inner_text())
+        self.assertNotIn("干米", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("参考答案 · ", "参考答案："))
+        undo.click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace(" · ", "："))
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("干", loc("#pageCheckMessage").inner_text())
+        field.fill("问：长度 ___ 厘米。答 · 20\n答：另一个值")
+        loc("#checkPageText").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+
     def test_fix_only_selected_ocr_answer_marker_and_undo_without_rewriting_other_lines(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

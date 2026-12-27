@@ -246,6 +246,28 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
         self.assertEqual([lines for reason, lines in report["symbols"].items() if "「干」" in reason], [[2]])
         self.assertNotIn("symbols", check_page_text(text.replace("干米", "千米"), list(TYPE_NAMES)))
 
+    def test_fullwidth_bracket_padding_and_a_damaged_key_preserve_the_row_for_review(self):
+        from core.batch import TYPE_NAMES, check_page_text
+
+        target = self.root / "bracket.png"
+        with Image.new("L", (600, 90), 255) as page:
+            page.paste(0, (119, 51, 173, 54))
+            page.save(target)
+        raw = "10,10,106,50\t问 ： 距 离\n211,10,510,50\t（ 看 刻 度 ） 答 · 1 1 干 米"
+        with patch.object(ocr, "_render", return_value=[target]), patch.object(ocr, "_windows", return_value=raw):
+            text = ocr.recognize_page(self.path, 1, "zh-Hans-CN", join_lines=True)
+        self.assertEqual(text, "问：距离 ___ （看刻度）答 · 1 1 干米")
+        report = check_page_text(text, list(TYPE_NAMES))
+        self.assertEqual(report["notes"], 0)
+        self.assertEqual(report["blank_marks"], [1])
+        for other in ("（ 看 刻 度 ）", "（ 看 刻 度 ） 答 · 11 答 ： 12", "（ 看 刻 度 ） 答 · 11 答 · 12",
+                      "看 刻 度 答 ： 11", "（ 看 刻 度 ） 答 . 11", "（ 看 刻 度 ） 回 答 · 11"):
+            damaged = raw.split("\t（")[0] + "\t" + other
+            self.assertNotIn("___", ocr._join_fragments(damaged, target))
+        with Image.new("L", (600, 90), 255) as page:
+            page.save(target)
+        self.assertNotIn("___", ocr._join_fragments(raw, target))
+
     def test_underline_check_maps_engine_boxes_back_to_the_scanned_page(self):
         target = self.root / "angle.png"
         separate = "10,1010,106,1050\tQ: Length\n200,1010,440,1050\tcm. A: 15"

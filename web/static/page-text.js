@@ -187,6 +187,13 @@ function createPageTexts(onChange, options, firstPage) {
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        if (active.checks.get(page.valueAsNumber)?.blank_marks?.includes(n)) {
+            // 只在试算通过后提示确认冒号，数字、单位和其余符号一律留给原页核对。
+            const key = /((?:参考|正确|标准)?答案|答) *· */.exec(question);
+            if (!key || !/[_＿]{3}/.test(question.slice(0, key.index))) return;
+            return {number: n, start: offset + key.index, before: key[0], after: key[1] + '：',
+                label: '答标', missing: true};
+        }
         if (active.checks.get(page.valueAsNumber)?.choice_marks?.includes(n)) {
             // 仅针对整题试算已通过的行。不改动答案字母、选项或题干里的其他标点。
             const key = /((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-HＡ-Ｈ][A-HＡ-Ｈ \t,，、]*[。.]?\s*$)/i.exec(question);

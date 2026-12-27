@@ -10,7 +10,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
-from .choices import CHOICE_KEY_ISSUE
+from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
@@ -19,7 +19,7 @@ from .pasted_table import (TableLimitError, TableReadError, header_delimiter, jo
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
-from .qa import INDEXED_QUESTION, indexed_pair, split_qa
+from .qa import BLANK_KEY_ISSUE, INDEXED_QUESTION, indexed_pair, repairable_blank_key, split_qa
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -772,6 +772,17 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
               "issues": stats.get("paste_issue_reasons", {})}
     if repairs := report["issues"].get(CHOICE_KEY_ISSUE):
         report["choice_marks"] = repairs
+    if rows := report["issues"].get(BLANK_KEY_ISSUE):
+        lines = text.splitlines()
+        repairs = []
+        for n in rows:
+            if 0 < n <= len(lines) and repairable_blank_key(lines[n - 1].strip()):
+                # 跳过空行也要防止下一行还有另一份答案。
+                following = next((lines[i].strip() for i in range(n, len(lines)) if lines[i].strip()), "")
+                if not following or QUESTION.match(following):
+                    repairs.append(n)
+        if repairs:
+            report["blank_marks"] = repairs
     symbols = symbol_checks(text)
     if symbols:
         report["symbols"] = symbols

@@ -37,6 +37,8 @@ _BLANK_KEY_ISSUE = re.compile(
     r"(?<=[\s_＿。.!！?？;；,，）)】])" + _SUSPECT_ANSWER.pattern
     + r"|(?<![回解作问抢简应对])(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．]\s*\S"
 )
+BLANK_KEY_ISSUE = "下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。"
+_BLANK_DOT = re.compile(r"(?<![回解作问抢简应对])(" + ANSWER_KEYWORD + r"|答) *· *(?=[0-9０-９A-Za-z\u3400-\u9fff])")
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
 # 仅用于「两题在前、一条明确答案在后」的排版。孤立的冒号或点号不能单独证明是答标。
@@ -657,7 +659,7 @@ def blank_sides(text, answer=None):
         answer = text[divider.end():]
         text = text[:divider.start()].rstrip(" ，,")
     if _BLANK_KEY_ISSUE.search(text, blank.end()) or has_extra_answer(text[blank.end():]):
-        raise ValueError("下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。")
+        raise ValueError(BLANK_KEY_ISSUE)
     prompt = re.sub(r"^填空题?\s*[:：]\s*", "", text[start:])
     key = answer or ""
     # CSV / TSV 的右列可能自带答案标签。仅移除开头的一次，不拆答案正文。
@@ -672,6 +674,23 @@ def blank_sides(text, answer=None):
         if old and old != (front, back) and cloze_numbers(old[0]) == cloze_numbers(front):
             original = old
     return front, back, original
+
+
+def repairable_blank_key(text):
+    """仅试算一个明确问标、一道空和一个残缺答标。原文仍须手动确认。"""
+    prompt = QUESTION.match(text)
+    blank = BLANK.search(text)
+    if (not prompt or not blank or "\t" in text or ANSWER.search(text) or BLANK.search(text, blank.end())
+            or INDEXED_QUESTION.search(text) or text.count("·") != 1):
+        return False
+    mark = _BLANK_DOT.search(text, blank.end())
+    if (not mark or len(_SUSPECT_ANSWER.findall(text)) != 1
+            or re.search(QUESTION_LABEL, text[prompt.end():], re.I)):
+        return False
+    try:
+        return bool(blank_sides(text[:mark.end(1)] + "：" + text[mark.end():]))
+    except ValueError:
+        return False
 
 
 def numbered_cloze_key(text):

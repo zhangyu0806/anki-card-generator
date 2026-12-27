@@ -20,7 +20,7 @@ from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, sa
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
 from .choices import QUESTION, QUESTION_LABEL
 from .cloze import BLANK
-from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions
+from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions, repairable_blank_key
 
 
 class OCRError(ValueError):
@@ -307,16 +307,20 @@ def _printed_blank(get_image, angle, start, stop, center, height, before, after)
         return False
     before, after = (_BETWEEN_CHINESE.sub("", part) for part in (before, after))
     prompt = QUESTION.match(before)
-    if not prompt or ANSWER.search(before) or len(ANSWER.findall(after)) != 1:
+    if not prompt or ANSWER.search(before):
         return False
     rest = before[prompt.end():] + " ___ " + after
     if (re.search(QUESTION_LABEL, rest, re.I) or INDEXED_QUESTION.search(rest)
             or BLANK.search(before + " " + after)):
         return False
-    try:
-        if not blank_sides(before + " ___ " + after):
+    candidate = before + " ___ " + after
+    if len(ANSWER.findall(after)) == 1:
+        try:
+            if not blank_sides(candidate):
+                return False
+        except ValueError:
             return False
-    except ValueError:
+    elif not repairable_blank_key(candidate):
         return False
     image = get_image()
     if image is None:
@@ -341,8 +345,12 @@ def _printed_blank(get_image, angle, start, stop, center, height, before, after)
             left, y, right, end = bounds
             width, depth = right - left, end - y
             level = top + (end + y) / 2 - center
+            # 全角左括号的字形靠右，文字框到前一词的距离还包含半格标点留白。
+            gap = strip.width
+            if after.startswith("（"):
+                gap -= min(gap - right, height / 2)
             if (left < 1 or right >= strip.width
-                    or width < max(1.3 * height, 0.55 * strip.width) or not 0.30 * height <= level <= 0.88 * height):
+                    or width < max(1.3 * height, 0.55 * gap) or not 0.30 * height <= level <= 0.88 * height):
                 return False
             if depth <= max(1, 0.15 * height) and ink.histogram()[255] >= 0.85 * width * depth:
                 return all(ink.getprojection()[0][left:right])

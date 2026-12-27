@@ -290,6 +290,23 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
 
+    def test_offer_single_dot_repair_only_for_one_checkable_blank_and_one_answer(self):
+        from core.batch import check_page_text
+
+        types = ["qa", "cloze"]
+        first = "问：长度 ___ 厘米。答 · 20"
+        second = " 问题：宽度 ＿＿＿ mm。参考答案 · ２００ "
+        report = check_page_text("材料\n" + first + "\n\n" + second, types)
+        self.assertEqual(report["blank_marks"], [2, 4])
+        self.assertEqual(report["notes"], 0)
+        self.assertNotIn("２００", str(report))
+        for value in (first + "\n\n答：保密", first + "\n答 · 保密", first + " 答：保密", first + " 答 · 30",
+                      first + "\t保密", first[2:], first.replace("·", "."), first.replace("·", "．"),
+                      first.replace("·", "，"), first.replace("___", "___ 和 ___"), first.replace("答", "回答"),
+                      first.replace("20", ".20"), first + " 问：另一题？", first.replace("20", "{{c1::20}}")):
+            with self.subTest(value=value):
+                self.assertNotIn("blank_marks", check_page_text(value, types))
+
     def test_table_answer_cannot_hide_a_damaged_key_on_the_left_of_a_blank(self):
         for fmt, sep in (("csv", ","), ("tsv", "\t")):
             text = (f"题目{sep}答案\n问：长度 ___ 厘米。答 · 私密内容{sep}错位数值\n"
