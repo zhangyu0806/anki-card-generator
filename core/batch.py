@@ -59,9 +59,13 @@ def _page_issues(summary):
     return {kind: pages for kind, pages in groups.items() if pages}
 
 
+def _review_pages(row):
+    return {key: row[key] for key in ("page_issues", "mixed_pages") if key in row}
+
+
 def pdf_issue_locations(stats, *, previous=False):
     """没有生成任何笔记时也可定位原文件的缺字页，不传递原文。"""
-    return [{"index": i, "page_issues": row["page_issues"], "previous": previous}
+    return [dict(index=i, previous=previous, **_review_pages(row))
             for i, row in enumerate(stats["files"]) if row.get("page_issues")]
 
 
@@ -188,9 +192,9 @@ def _failed_pdfs(sources, ranges, failures, review):
         replacements[i] = alternative
         if groups:
             issues.append({"index": i, "page_issues": groups})
-    for i, (warnings, groups) in review.items():
-        messages.append(f"第 {i + 1} 份材料「{sources[i][1]}」可读取，请核对。" + "".join(warnings))
-        issues.append({"index": i, "page_issues": groups})
+    for i, row in review.items():
+        messages.append(f"第 {i + 1} 份材料「{sources[i][1]}」可读取，请核对。" + "".join(row["warnings"] + row["issues"]))
+        issues.append(dict(index=i, **_review_pages(row)))
     issues.sort(key=lambda item: item["index"])
     messages.append("本次未导出。")
     retry = None
@@ -240,6 +244,10 @@ def _page_texts(sources, entries):
 def _pdf_coverage(row, summary, issues, matched, check_pages):
     """题型匹配先于去重、限量与编辑。普通生成只额外检查主动补录的页。"""
     groups = _page_issues(summary)
+    # 不让默认批量 OCR 覆盖原页上已经能制卡的题目。只交给网页页号，不传题面或答案。
+    mixed = matched.intersection(groups.get("sparse", []) + groups.get("damaged", []))
+    if mixed:
+        row["mixed_pages"] = sorted(mixed)
     located = {n for pages in groups.values() for n in pages}
     questions = {issue["page"] for issue in issues} - located
     if questions:
@@ -453,7 +461,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             _pdf_coverage(row, summary, source_issues, matched_pages, check_pages)
         row["warnings"] = list(_page_warnings(summary))
         if is_pdf and "page_issues" in row:
-            review[index] = (row["warnings"] + row["issues"], row["page_issues"])
+            review[index] = row
         if failures:
             continue
         matched = row["notes_generated"] or row["duplicate_notes"]
@@ -685,7 +693,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
                              pdf_issues=pdf_issue_locations(stats, previous=True))
     if diagnostics is not None:
         # 保留原文件序号，避免同名旧版补错页。旧材料的跳过数和页数不计入本次生成量。
-        fields = ("name", "warnings", "issues", "issue_count", "page_issues")
+        fields = ("name", "warnings", "issues", "issue_count", "page_issues", "mixed_pages")
         problems = [dict(index=i, **{key: row[key] for key in fields if key in row})
                     for i, row in enumerate(stats["files"]) if row["warnings"] or row["issue_count"]]
         if problems:

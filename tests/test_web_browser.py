@@ -948,6 +948,39 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "5")
             self.assertNotIn("已有", loc("#result").inner_text())
 
+    def test_mixed_page_ocr_preserves_matched_questions_until_explicit_replacement(self):
+        from test_pdf_recovery import QA, SCAN, FOOTER, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        pdf = synthetic_pdf([SCAN + QA, SCAN + FOOTER])
+        loc("#fileInput").set_input_files({"name": "混排.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        with patch("web.app.ocr.languages", return_value=["en-US"]), \
+                patch("web.app.ocr.recognize_page", return_value="Q: New? A: Yes") as engine:
+            loc("#checkBtn").click()
+            loc("#checkResult .pdf-issue-link").click()
+            self.assertIn("单页核对", loc("#pageTextTargets").inner_text())
+            self.assertTrue(loc("#mixedPageHint").is_visible())
+            loc("#loadOcr").click()
+            loc("#batchOcr").filter(has_text="1 页").click()
+            loc("#pageTextStatus").filter(has_text="已填入 1 页").wait_for()
+            self.assertEqual([call.args[1] for call in engine.call_args_list], [2])
+            loc("#readOcr").click()
+            loc("#useOcr").wait_for()
+            self.assertIn("New", loc("#ocrPreview").input_value())
+            self.assertEqual(loc("#pageTextValue").input_value(), "")
+            loc("#keepPageText").click()
+            self.assertNotIn("Rome", loc("#pageTextFields").inner_text())
+            loc("#reviewPages summary").click()
+            loc("#reviewRange").fill("1-2")
+            loc("#setReviewRange").click()
+            loc("#batchOcr").filter(has_text="1 页").wait_for()
+            loc("#applyPageText").click()
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+            self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?", "New?"])
+            self.assertNotIn("Rome", loc("#result").inner_text())
+
     def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

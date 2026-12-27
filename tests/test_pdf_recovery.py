@@ -106,6 +106,7 @@ class MixedPDFTests(unittest.TestCase):
         row, = data["stats"]["files"]
         self.assertEqual(row["page_issues"], {"images": [3], "blank": [4], "sparse": [2, 6], "other": [7]})
         self.assertEqual((row["notes_generated"], row["duplicate_notes"]), (1, 1))
+        self.assertEqual(row["mixed_pages"], [6])
         self.assertEqual(data["preview"][0]["source"], "第1页")
         self.assertIn("第 2、6 页，大图", data["issue_report"])
         self.assertNotIn("Rome", str(data))
@@ -170,6 +171,7 @@ class MixedPDFTests(unittest.TestCase):
         data = self.upload([], file=(io.BytesIO(pdf), "混排.pdf")).get_json()
         row, = data["stats"]["files"]
         self.assertEqual(row["page_issues"], {"sparse": [1, 2, 3]})
+        self.assertEqual(row["mixed_pages"], [1, 2, 3])
         self.assertEqual(row["notes_generated"], 4)
         self.assertEqual([q["source"] for q in data["preview"]], ["第1页"] * 3 + ["第7页"])
         self.assertIn("图外", data["issue_report"])
@@ -654,6 +656,24 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertIn(result.status_code, (400, 422))
                 self.assertNotIn("隐藏", str(result.get_json()))
         self.assertFalse((self.root / "output").exists())
+
+    def test_mixed_pages_remain_protected_in_previous_pdf_and_partial_batch_failure(self):
+        def mixed():
+            return io.BytesIO(synthetic_pdf([SCAN + FOOTER, SCAN + QA])), "混排.pdf"
+
+        data = self.upload([QA], previous_pdf=mixed()).get_json()
+        row, = data["stats"]["previous_issues"]
+        self.assertEqual(row["mixed_pages"], [2])
+        self.assertNotIn("Rome", str(row))
+        for key in ("file", "previous_pdf"):
+            with fail_marked_pages(), self.client.post("/check", data={
+                    key: [mixed(), (io.BytesIO(synthetic_pdf([BROKEN])), "故障.pdf")],
+                    "text": "问：新题？答：保密"}) as response:
+                self.assertEqual(response.status_code, 422)
+                row, failed = response.get_json()["pdf_issues"]
+                self.assertEqual(row["mixed_pages"], [2])
+                self.assertEqual(failed["page_issues"], {"failed": [1]})
+                self.assertNotIn("Rome", str(row))
 
     def test_partial_previous_pdf_reports_missing_pages_separately_from_new_material(self):
         def compare(**options):

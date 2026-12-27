@@ -286,7 +286,7 @@ function createPageTexts(onChange, options) {
     function remaining(fromLayer = false) {
         if (!active) return [];
         return active.pages.filter(([n, , kind]) => {
-            if (pending.has(n) || kind === 'out_of_range') return false;
+            if (pending.has(n) || kind === 'out_of_range' || kind === 'mixed') return false;
             // 不让扫描页上的页码或页眉抢先占用本该识别的位置。
             return kind === 'manual' || ['questions', 'unmatched'].includes(kind) === fromLayer;
         }).map(([n]) => n);
@@ -363,7 +363,8 @@ function createPageTexts(onChange, options) {
 
     function showCandidate(value, source, report, fromDraft = false) {
         preview.value = value;
-        lineComparison.show(text.value, preview.value);
+        if (text.value.trim()) lineComparison.show(text.value, preview.value);
+        else lineComparison.reset();
         candidateInfo = {source, report, fromDraft};
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
@@ -397,7 +398,7 @@ function createPageTexts(onChange, options) {
                 language.replaceChildren(...options);
                 language.value = data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
                 status.textContent = '请选择与原文相符的识别语言。';
-            } else if (text.value.trim()) {
+            } else if (text.value.trim() || (!fromLayer && active.mixed.has(page.valueAsNumber))) {
                 showCandidate(data.text, source, data.check);
             } else {
                 useText(data.text, {source, report: data.check});
@@ -1178,6 +1179,7 @@ function createPageTexts(onChange, options) {
         text.disabled = submit.disabled = !valid;
         text.value = valid ? pending.get(number) || '' : '';
         status.textContent = valid ? active.errors.get(number) || '' : '请输入 1 到 9 位的正整数页码。';
+        byId('mixedPageHint').hidden = !active.mixed.has(number);
         targets.value = String(number);
         if (targets.selectedIndex < 0) targets.selectedIndex = 0;
         renderList();
@@ -1288,15 +1290,18 @@ function createPageTexts(onChange, options) {
 
     function issueLinks(container) {
         const group = [];
-        return (file, issues, valid) => offer(container, group, file, issues, valid);
+        return (file, row, valid) => offer(container, group, file, row, valid);
     }
 
-    function offer(container, group, file, issues, valid) {
+    function offer(container, group, file, {page_issues: issues, mixed_pages: mixedPages}, valid) {
         if (!file || !issues || !openers.has(file)) return;
         const labels = {out_of_range: '页码越界', failed: '提取失败', images: '图片页', sparse: '核对正文', damaged: '疑似乱码',
             other: '无文字', questions: '题目待校对', unmatched: '未匹配题型', symbols: '核对补录字符'};
+        const mixed = new Set(mixedPages);
+        // 同份 PDF 部分页提取失败时没有题目统计，先保留大图页和乱码页上的文字层。
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
-            (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
+            (issues[kind] || []).map(n => mixed.has(n) || (issues.failed && ['sparse', 'damaged'].includes(kind))
+                ? [n, label + ' · 单页核对', 'mixed'] : [n, label, kind])).sort(([a], [b]) => a - b);
         if (!pages.length) return;
         const item = {file, pages, valid};
         group.push(item);
@@ -1333,6 +1338,7 @@ function createPageTexts(onChange, options) {
             const resume = pages.length ? null : last?.run;
             active = {file, open, previous, originalPages: pages, rest, run: last?.run,
                 errors: new Map(last?.errors), checks: new Map(),
+                mixed: new Set(pages.filter(([, , kind]) => kind === 'mixed').map(([n]) => n)),
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
                     .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
