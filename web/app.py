@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch,
-                        load_previous_index, match_package_edits, reuse_package_ids, wait_for_newer_timestamp)
+                        load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
+                        wait_for_newer_timestamp)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
@@ -266,9 +267,12 @@ def upload(editing):
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
+        details = {}
         if error.page_retry:
-            return jsonify(error=str(error), page_retry=error.page_retry), 422
-        return jsonify(error=str(error)), 422
+            details["page_retry"] = error.page_retry
+        if error.pdf_issues:
+            details["pdf_issues"] = error.pdf_issues
+        return jsonify(error=str(error), **details), 422
 
     report = stats.pop('issue_report', None)
     if not cards:
@@ -278,7 +282,7 @@ def upload(editing):
             messages.append(f"{row['name']} · {' '.join(reasons)}")
         if len(stats['files']) > 5:
             messages.append('仅列出前 5 份材料。')
-        return jsonify(error='\n'.join(messages), issue_report=report,
+        return jsonify(error='\n'.join(messages), issue_report=report, pdf_issues=pdf_issue_locations(stats),
                        paste_issue_lines=stats.get('paste_issue_lines', []),
                        paste_issue_reasons=stats.get('paste_issue_reasons', {}),
                        paste_is_table=stats.get('paste_is_table', False)), 422

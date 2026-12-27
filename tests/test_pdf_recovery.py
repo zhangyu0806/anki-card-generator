@@ -108,6 +108,7 @@ class MixedPDFTests(unittest.TestCase):
         data = result.get_json()
         self.assertIn("第 1、2、3、4、5 页等 7 页", data["error"])
         self.assertIn("第 1、2、3、4、5、6、7 页，大图", data["issue_report"])
+        self.assertEqual(data["pdf_issues"][0]["page_issues"]["sparse"], list(range(1, 8)))
         self.assertNotIn("Page 2", str(data))
         self.assertFalse((self.root / "output").exists())
 
@@ -123,6 +124,7 @@ class MixedPDFTests(unittest.TestCase):
             failed = self.upload(pages, pages="1,4").get_json()
             self.assertIn("选中页全部无法读取", failed["error"])
             self.assertNotIn("page_retry", failed)
+            self.assertEqual(failed["pdf_issues"], [{"index": 0, "page_issues": {"failed": [1, 4]}}])
             self.assertFalse((self.root / "output").exists())
             retried = self.upload(pages, pages=data["page_retry"]["pages"]).get_json()
         self.assertEqual(retried["stats"]["selected_pages"], 3)
@@ -143,6 +145,8 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn("第 3 份材料", data["error"])
             self.assertIn("第 3 页提取文字失败", data["error"])
             self.assertEqual(data["page_retry"], {"pages": "2|2,4", "previous": previous})
+            self.assertEqual(data["pdf_issues"][0].get("previous", False), previous)
+            self.assertEqual(data["pdf_issues"][0]["index"], 2)
             self.assertFalse(list((self.root / "uploads").iterdir()))
 
     def test_cli_prints_matching_retry_argument_and_never_exports_incomplete_batch(self):

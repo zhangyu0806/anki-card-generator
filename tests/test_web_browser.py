@@ -285,6 +285,46 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_repair_links_open_the_right_same_named_pdf_and_only_selected_problem_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files([pdf, pdf])
+        page.locator("#pageRange").fill("1|2,4")
+        with patch("pdfplumber.page.Page.extract_text", lambda p: "问：已有？答：保密" if p.page_number == 1 else ""):
+            page.locator("#generateBtn").click()
+            page.locator("#issuesSummary").click()
+            page.locator("#issuesDetails .pdf-issue-link").filter(has_text="第 2 份").click()
+            self.assertEqual(page.locator("#pageTextNumber").input_value(), "2")
+            self.assertEqual(page.locator("#pageTextTargets option").evaluate_all("o=>o.map(i=>i.value)"), ["", "2", "4"])
+            page.locator("#pageTextValue").fill("问：手录？答：保密")
+            page.locator("#pageTextTargets").select_option("4")
+            page.locator("#pageTextValue").fill("补录{{c1::隐答}}")
+            page.locator("#applyPageText").click()
+            self.assertEqual(page.locator("#fileList .page-text-open").all_inner_texts(), ["按页补录", "已补录 2 页"])
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertEqual(page.locator("#statNotes").inner_text(), "3")
+            self.assertNotIn("隐答", page.locator("#result").inner_text())
+            self.assertTrue(page.locator("#inputIssues").is_hidden())
+
+    def test_missing_reference_text_has_repair_link_even_when_comparison_fails(self):
+        page = self.page
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：恢复？答：完整")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(pdf)
+        page.locator("#previousPages").fill("3")
+        with patch("pdfplumber.page.Page.extract_text", return_value=""):
+            page.locator("#generateBtn").click()
+            page.locator("#error .pdf-issue-link").filter(has_text="旧版第 1 份").click()
+            self.assertEqual(page.locator("#pageTextNumber").input_value(), "3")
+            page.locator("#pageTextValue").fill("问：恢复？答：完整")
+            page.locator("#applyPageText").click()
+            page.locator("#generateBtn").click()
+            page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

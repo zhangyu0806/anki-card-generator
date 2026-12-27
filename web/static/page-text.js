@@ -1,11 +1,13 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
 function createPageTexts(onChange) {
     const saved = new WeakMap();
+    const openers = new WeakMap();
     const byId = id => document.getElementById(id);
     const dialog = byId('pageTextDialog');
     const page = byId('pageTextNumber');
     const text = byId('pageTextValue');
     const list = byId('pageTextList');
+    const targets = byId('pageTextTargets');
     const status = byId('pageTextStatus');
     const submit = byId('applyPageText');
     const language = byId('ocrLanguage');
@@ -216,7 +218,29 @@ function createPageTexts(onChange) {
         text.disabled = submit.disabled = !valid;
         text.value = valid ? pending.get(number) || '' : '';
         status.textContent = valid ? '' : '请输入 1 到 9 位的正整数页码。';
+        targets.value = String(number);
+        if (targets.selectedIndex < 0) targets.selectedIndex = 0;
         renderList();
+    }
+
+    function offer(container, file, issues, valid) {
+        if (!file || !issues || !openers.has(file)) return;
+        const labels = {failed: '提取失败', images: '图片页', sparse: '文字少', other: '无文字'};
+        const pages = Object.entries(labels).flatMap(([kind, label]) =>
+            (issues[kind] || []).map(n => [n, label])).sort(([a], [b]) => a - b);
+        if (!pages.length) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'editor-button pdf-issue-link';
+        button.textContent = '核对' + openers.get(file).label + '（' + pages.length + ' 页）';
+        button.onclick = () => {
+            if (valid()) openers.get(file).start(pages);
+            else {
+                button.textContent = '材料或选页已改变，请重新生成';
+                button.disabled = true;
+            }
+        };
+        container.appendChild(button);
     }
 
     function button(file, index, previous) {
@@ -226,22 +250,27 @@ function createPageTexts(onChange) {
         open.className = 'editor-button page-text-open';
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
-        open.onclick = () => {
+        const start = (pages = []) => {
             active = {file, open, previous};
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
-            page.value = String(entries(pending)[0]?.[0] || 1);
+            targets.hidden = !pages.length;
+            targets.replaceChildren(new Option('待核对 ' + pages.length + ' 页', ''),
+                ...pages.map(([n, reason]) => new Option('第 ' + n + ' 页 · ' + reason, String(n))));
+            page.value = String(pages[0]?.[0] || entries(pending)[0]?.[0] || 1);
             showPage();
             dialog.showModal();
             page.select();
         };
+        openers.set(file, {label, start});
+        open.onclick = () => start();
         return open;
     }
 
     page.oninput = showPage;
-    list.onchange = () => {
-        if (!list.value) return;
-        page.value = list.value;
+    targets.onchange = list.onchange = event => {
+        if (!event.target.value) return;
+        page.value = event.target.value;
         showPage();
         text.focus();
     };
@@ -264,6 +293,7 @@ function createPageTexts(onChange) {
         resetOcr();
         text.value = '';
         list.replaceChildren();
+        targets.replaceChildren();
         active = pending = null;
         dialog.close();
     }
@@ -285,5 +315,5 @@ function createPageTexts(onChange) {
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
-    return {button, value, restore};
+    return {button, value, restore, offer};
 }

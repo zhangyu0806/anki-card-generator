@@ -528,7 +528,8 @@
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
         #pageTextNumber { width: 6em; padding: 7px; }
-        #pageTextList, #ocrLanguage { max-width: 100%; }
+        #pageTextList, #pageTextTargets, #ocrLanguage { max-width: 100%; }
+        .pdf-issue-link:not([hidden]) { display: block; margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
@@ -923,6 +924,7 @@
             <div class="editor-row">
                 <label for="pageTextNumber">原页码</label>
                 <input id="pageTextNumber" class="option-input" type="number" min="1" max="999999999" required>
+                <select id="pageTextTargets" class="editor-button" aria-label="跳到待核对页" hidden></select>
                 <select id="pageTextList" class="editor-button" aria-label="跳到已补录的页"></select>
             </div>
             <div class="editor-row">
@@ -1365,6 +1367,7 @@
             document.getElementById('materialChange').hidden = !changed;
             const locations = document.querySelector('#issuesDetails .paste-locations');
             if (locations) locations.hidden = changed;
+            for (const button of document.querySelectorAll('#issuesDetails .pdf-issue-link')) button.hidden = changed;
             if (lastTitle) {
                 let title = lastTitle;
                 if (changed) title = '上次的结果（使用更改前的材料）';
@@ -1477,6 +1480,14 @@
                 }
                 showError(err.message, err.report, err.locations);
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
+                for (const item of err.locations?.pdf_issues || []) {
+                    const key = item.previous ? 'previous_pdf' : 'file';
+                    const file = formData.getAll(key)[item.index];
+                    const spec = formData.get(item.previous ? 'previous_pages' : 'pages');
+                    pageTexts.offer(error, file, item.page_issues, () =>
+                        (item.previous ? previousFiles() : selectedFiles)[item.index] === file
+                        && (item.previous ? previousRanges : ranges).value() === spec);
+                }
                 if (err.field === 'deck_name' && deckName.value.trim() === formData.get('deck_name')) {
                     deckName.setCustomValidity(err.message);
                     deckName.reportValidity();
@@ -1547,7 +1558,8 @@
             document.getElementById('issuesSummary').textContent = counts.filter(Boolean).join(' · ') + ' · 查看位置和原因';
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
-            for (const row of batch) {
+            const originalFiles = editor.materials().files;
+            for (const [index, row] of batch.entries()) {
                 for (const message of [...row.warnings, ...row.issues]) {
                     const item = document.createElement('p');
                     item.textContent = row.name + ' · ' + message;
@@ -1558,6 +1570,7 @@
                     more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
                     issues.appendChild(more);
                 }
+                pageTexts.offer(issues, originalFiles[index], row.page_issues, sameMaterials);
             }
             pasteIssues.offer(issues, data.stats);
             offerIssueReport(issues, data.issue_report);

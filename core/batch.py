@@ -23,10 +23,11 @@ TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
 
-    def __init__(self, message, *, paste_table_line=None, page_retry=None):
+    def __init__(self, message, *, paste_table_line=None, page_retry=None, pdf_issues=None):
         super().__init__(message)
         self.paste_table_line = paste_table_line
         self.page_retry = page_retry
+        self.pdf_issues = pdf_issues
 
 
 class PDFReadError(BatchReadError):
@@ -50,6 +51,12 @@ def _page_issues(summary):
     groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", []),
               "unselected": summary.get("ignored_page_texts", [])}
     return {kind: pages for kind, pages in groups.items() if pages}
+
+
+def pdf_issue_locations(stats, *, previous=False):
+    """没有生成任何笔记时也可定位原文件的缺字页，不传递原文。"""
+    return [{"index": i, "page_issues": row["page_issues"], "previous": previous}
+            for i, row in enumerate(stats["files"]) if row.get("page_issues")]
 
 
 def _page_warnings(summary, *, full=False):
@@ -246,7 +253,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                         message += f"如需排除失败页，可将 PDF 页码范围改为 {retry['pages']} 后重试。"
                     else:
                         message += "选中页全部无法读取，请更换页码或替换该文件。"
-                    raise PDFReadError(message, page_retry=retry) from exc
+                    issues = [{"index": index, "page_issues": {"failed": exc.failed}}]
+                    raise PDFReadError(message, page_retry=retry, pdf_issues=issues) from exc
                 except PageRangeError as exc:
                     raise BatchReadError(f"「{name}」{exc}") from exc
                 except (PdfminerException, OSError) as exc:
@@ -437,11 +445,13 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
                                          page_range=previous_pages, page_texts=previous_page_texts)
     except BatchReadError as exc:
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
-        raise BatchReadError(f"旧版对照失败。{exc}", page_retry=retry) from exc
+        issues = [dict(item, previous=True) for item in exc.pdf_issues or []]
+        raise BatchReadError(f"旧版对照失败。{exc}", page_retry=retry, pdf_issues=issues) from exc
     if not previous:
         reasons = [f"{row['name']} · {reason}" for row in stats["files"]
                    for reason in (row["issues"] + row["warnings"])[:1]]
-        raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]))
+        raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]),
+                             pdf_issues=pdf_issue_locations(stats, previous=True))
     identities = assign_note_ids(previous, bidirectional)
     index = NoteIndex(bidirectional)
     for card in previous:

@@ -41,7 +41,8 @@ class PageExtractionError(ValueError):
 
     def __init__(self, failed, selected):
         self.retry = _page_spec(n for n in selected if n not in failed)
-        super().__init__(f"第 {_page_spec(sorted(failed))} 页提取文字失败。")
+        self.failed = sorted(failed)
+        super().__init__(f"第 {_page_spec(self.failed)} 页提取文字失败。")
 
 
 def page_numbers(spec, total):
