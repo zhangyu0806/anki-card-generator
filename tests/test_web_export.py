@@ -603,6 +603,41 @@ class WebExportTests(unittest.TestCase):
                     old = package.read_bytes()
                     initial = current
 
+    def test_legacy_recovery_is_explicit_and_keeps_private_history_out_of_the_output_directory(self):
+        from core.package_index import INDEX_FILE
+
+        raw = "问：原始？答：保密旧值"
+        result = self.client.post("/upload", data={"text": raw}).get_json()
+        buf = io.BytesIO()
+        with ZipFile(io.BytesIO(self.download(result, "apkg"))) as current, ZipFile(buf, "w") as old:
+            index = json.loads(current.read(INDEX_FILE))
+            del index["scope"]
+            old.writestr(INDEX_FILE, json.dumps(index))
+            old.writestr("collection.anki2", b"not a database")
+        before = set((self.root / "output").iterdir())
+        for endpoint in ("/check", "/upload"):
+            response = self.client.post(endpoint, data={
+                "text": raw, "previous_pdf": (io.BytesIO(buf.getvalue()), "未标范围.apkg")})
+            self.assertEqual(response.status_code, 422)
+            self.assertTrue(response.get_json()["recover_history"])
+            self.assertNotIn("保密", str(response.get_json()))
+        for confirmed, filename, expected in (("0", "旧.apkg", 400), ("1", "旧.txt", 400), ("1", "旧.apkg", 200)):
+            with self.client.post("/reference/recover", data={
+                    "confirmed": confirmed, "history": (io.BytesIO(buf.getvalue()), filename)}) as response:
+                self.assertEqual(response.status_code, expected)
+                if expected == 200:
+                    self.assertTrue(response.cache_control.no_store)
+                    self.assertEqual(response.headers["X-Note-Count"], "1")
+                    self.assertIn("history.ankiref", response.headers["Content-Disposition"])
+                    content = response.get_data()
+                    self.assertEqual(json.loads(content)["notes"], index["notes"])
+                    self.assertNotIn("保密", content.decode())
+        self.assertEqual(set((self.root / "output").iterdir()), before)
+        self.assertFalse(any(self.uploads.iterdir()))
+        response = self.client.post("/check", data={"text": raw,
+            "previous_pdf": (io.BytesIO(content), "恢复.ankiref")})
+        self.assertEqual(response.get_json()["stats"]["previous_matches"], 1)
+
     def test_previous_apkg_is_only_accepted_as_a_single_indexed_reference(self):
         for payload in [
             {"file": (io.BytesIO(b"bad"), "上次.apkg")},

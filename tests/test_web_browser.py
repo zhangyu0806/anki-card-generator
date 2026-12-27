@@ -1625,6 +1625,53 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(".apkg", page.locator("#previousNames").inner_text())
         self.assertIn("已选.txt", page.locator("#previousNames").inner_text())
 
+    def test_history_recovery_checks_first_package_and_uses_the_reordered_files_on_mobile(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        raw = "问：旧题？答：保密"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw)
+        loc("#generateBtn").click()
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        old = self.root / "首份.apkg"
+        event.value.save_as(old)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw + "\n问：第二题？答：另一个答案\n问：第三题？答：未导入")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(old)
+        loc("#generateBtn").click()
+        loc("#questionSearch").fill("第二题")
+        loc("#saveSelection").click()
+        with page.expect_download() as event:
+            loc("#selectionDownloads a").click()
+        small = self.root / "筛选.apkg"
+        event.value.save_as(small)
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files([small, old])
+        loc("#generateBtn").click()
+        loc("#historyResult").filter(has_text="文件顺序").wait_for()
+        loc("#recoverHistory").click()
+        loc("#historyResult").filter(has_text="部分卡包").wait_for()
+        self.assertEqual(loc("#previousNames .file-name").count(), 2)
+        page.get_by_role("button", name="上移旧版第 2 份 首份.apkg").click()
+        loc("#recoverHistory").click()
+        loc("#historyResult").filter(has_text="恢复的 2 条").wait_for()
+        self.assertIn(".ankiref", loc("#previousNames").inner_text())
+        with page.expect_download() as download:
+            loc("#historyResult a").click()
+        self.assertEqual(len(json.loads(download.value.path().read_bytes())["notes"]), 2)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 2 条").wait_for()
+        loc("#questionSearch").fill("")
+        loc("#previousMatchFilter").select_option("unmatched")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["第三题？"])
+        loc("#clearPrevious").click()
+        self.assertEqual(loc("#historyResult a").count(), 0)
+
     def test_selection_reference_keeps_only_downloaded_new_notes_after_reloading(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})

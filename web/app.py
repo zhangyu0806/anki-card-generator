@@ -29,6 +29,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
+from core.package_index import recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
 from web.batch_progress import batch_progress, track_batch
@@ -286,6 +287,30 @@ def upload_too_large(_error):
     return jsonify(error='请减少文件数量，或将文件、粘贴文本和编辑内容合计控制在 50 MB 以内。'), 413
 
 
+@app.post('/reference/recover')
+def restore_reference():
+    """仅响应明确的恢复请求，返回对照文件，不把历史摘要放进下载目录。"""
+    files = request.files.getlist('history')
+    if not files or any(not file.filename.lower().endswith(('.apkg', '.ankiref')) for file in files):
+        return jsonify(error='请选择完整 APKG 或累计对照和后续已导入的 APKG。'), 400
+    if request.form.get('confirmed') != '1':
+        return jsonify(error='请先核对首份是否完整，以及所有卡包是否都已导入。'), 400
+    try:
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
+            documents = save_materials(files, folder)
+            content, count = recover_reference(path for path, _ in documents)
+    except ValueError as error:
+        return jsonify(error=str(error)), 422
+    except OSError:
+        return jsonify(error='无法读取历史卡包，请检查文件或临时目录。'), 422
+    response = Response(content, mimetype='application/octet-stream')
+    response.headers['Content-Disposition'] = 'attachment; filename="history.ankiref"'
+    response.headers['X-Note-Count'] = str(count)
+    response.cache_control.no_store = True
+    return response
+
+
 @app.post('/check', defaults={'editing': False, 'checking': True})
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
@@ -379,6 +404,9 @@ def upload(editing, checking=False, progress=None):
                                                      previous_pages=previous_pages, previous_page_texts=previous_page_texts,
                                                      diagnostics=stats, full_issues=request.form.get('all_issues') == '1',
                                                      check_pages=checking, progress=progress)
+                if package and previous_index.unmarked:
+                    return jsonify(error=f'旧卡包共 {len(previous_index.guids)} 条，未标记导出范围。'
+                                   '请先核对完整包和历次增量，再恢复对照。', recover_history=True), 422
                 if progress:
                     progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates)

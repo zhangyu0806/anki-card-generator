@@ -823,13 +823,19 @@
                     <button type="button" class="editor-button" id="cancelLastPackage" hidden>取消读取</button>
                     <small id="lastPackageStatus" role="status"></small>
                 </div>
-                <small>单独选择已导入的完整 APKG 或累计对照文件 .ankiref，也可按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
+                <small>选择已导入的完整 APKG 或累计对照文件 .ankiref。恢复历史时可追加已导入的增量包。也可按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
                 <div class="file-row">
                     <input id="previousFiles" type="file" accept=".apkg,.ankiref,.pdf,.txt,.csv,.tsv" multiple hidden>
                     <button type="button" class="editor-button" id="pickPrevious">添加旧版文件</button>
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
                 <div id="previousNames" aria-live="polite"></div>
+                <details id="historyRecovery" hidden>
+                    <summary>从历史卡包恢复对照</summary>
+                    <small>第一份应为完整 APKG 或累计 .ankiref。用「添加旧版文件」追加后续卡包，按导入顺序排列。不要加入未导入的包。恢复只合并摘要，不会修改 Anki 库。</small>
+                    <button type="button" class="editor-button" id="recoverHistory">确认首份完整且均已导入，恢复对照</button>
+                </details>
+                <div class="reference-info" id="historyResult" role="status"></div>
                 <small id="packageHint" hidden>只使用自己保存的原始导出包。索引只对照上次已导出的笔记，不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。</small>
                 <div class="page-options" id="previousPageOptions" hidden>
                     <label class="range-toggle" hidden><input type="checkbox" id="perPreviousPages" data-prefix="旧版"> 每份旧版 PDF 分别选页</label>
@@ -1260,6 +1266,7 @@
     <script src="{{ url_for('static', filename='page-image.js') }}"></script>
     <script src="{{ url_for('static', filename='page-text.js') }}"></script>
     <script src="{{ url_for('static', filename='last-package.js') }}"></script>
+    <script src="{{ url_for('static', filename='reference-recovery.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -1310,6 +1317,7 @@
         const stopStatus = document.getElementById('stopStatus');
         const lastPackage = createLastPackage(file => selectFiles([file], true),
             () => !previousInput.disabled && !references.length && !pendingUpload);
+        const recovery = createReferenceRecovery(file => selectFiles([file], true));
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
         window.addEventListener('beforeunload', event => {
@@ -1398,7 +1406,7 @@
         // 选择文件
         function selectFiles(files, previous = false, snapshot) {
             const packageSelected = previous && files.some(file => /\.(apkg|ankiref)$/i.test(file.name));
-            if (packageSelected && files.length !== 1) {
+            if (packageSelected && !files.every(file => /\.(apkg|ankiref)$/i.test(file.name))) {
                 return showError('请单独选择一份旧 APKG 或 .ankiref 对照，先移除其他旧版文件。');
             }
             if (!packageSelected && files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
@@ -1423,14 +1431,15 @@
             const prefix = previous ? '旧版' : '';
             if (previous) {
                 references = files;
+                recovery.reset(packageSelected ? files : []);
                 const cumulative = packageSelected && /\.ankiref$/i.test(files[0].name);
                 const hint = document.getElementById('packageHint');
-                hint.hidden = !packageSelected;
+                hint.hidden = !packageSelected || files.length > 1;
                 hint.textContent = cumulative
                     ? '请先确认历次对应卡包都已成功导入。累计对照只含已导出笔记的标识和摘要，无法读取个人库或旧答案。'
                     : '请使用自己保存的完整卡包。索引不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。';
                 document.getElementById('previousLabel').textContent = files.length
-                    ? (cumulative ? '重导时使用累计对照' : packageSelected ? '重导时对照上一版卡包' : '重导时对照 ' + files.length + ' 份旧版材料')
+                    ? (packageSelected ? recovery.label() : '重导时对照 ' + files.length + ' 份旧版材料')
                     : '换页或重排后重导 · 对照旧版材料（可选）';
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
@@ -1611,6 +1620,7 @@
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
+            if (previous.length && recovery.blocked()) return;
             if ([...selectedFiles, ...previous].reduce((size, file) => size + file.size, 0) >= 50 * 1024 * 1024) {
                 return showError('所有文件合计需小于 50 MB，请减少文件数量。');
             }
@@ -1701,6 +1711,7 @@
                     updateAction();
                 }
                 showError(err.message, err.report, err.locations);
+                if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 const offerRepair = pageTexts.issueLinks(error);
                 for (const item of err.locations?.pdf_issues || []) {
