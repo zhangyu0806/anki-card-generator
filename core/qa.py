@@ -557,6 +557,25 @@ def _indexed_rows(rows, report):
             yield normalized, prior or (original if normalized != part else ""), number
 
 
+def join_page_regions(parts):
+    """不同栏或页眉、页脚交界的残题不能向另一个区域借答案或选项。"""
+    result = []
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if result:
+            last = result[-1].splitlines()[-1].strip()
+            first = part.splitlines()[0].strip()
+            if (ANSWER.match(first) or _PAIRED_ANSWER.match(first) or EXPLANATION.match(first)
+                    or option_line(first) or last.endswith(("?", "？", ":", "："))
+                    or _UNFINISHED.search(last) or _continues_definition(last, first)
+                    or (QUESTION.match(last) and not split_qa(last))):
+                result.append("")
+        result.append(part)
+    return "\n".join(result)
+
+
 def split_qa(text):
     if is_judgment(text):
         return _judgment_pair(text)

@@ -804,6 +804,22 @@ class MixedPDFTests(unittest.TestCase):
         with patch.object(Page, "extract_text", return_value="题" * 100001):
             self.assertEqual(read(2).status_code, 422)
 
+    def test_separate_columns_never_complete_a_trailing_question_or_answer_fragment(self):
+        pages = [b"BT /F 13 Tf 25 600 Td (" + left + b") Tj ET\n"
+                 b"BT /F 13 Tf 325 600 Td (" + right + b") Tj ET\n"
+                 b"BT /F 13 Tf 325 500 Td (Q: Keep? A: Yes) Tj ET\n"
+                 for left, right in [(b"Q: Left?", b"A: Right"), (b"Q1: One?", b"A1: First"),
+                                     (b"Q: City? A:", b"Rome"), (b"Q: Name? A: Left,", b"Right")]]
+        pdf = synthetic_pdf(pages)
+        for page in range(1, len(pages) + 1):
+            with self.client.post("/pdf/page-text", data={"file": (io.BytesIO(pdf), "双栏.pdf"),
+                                  "page": str(page), "card_types": "qa", "columns": "2"}) as response:
+                data = response.get_json()
+                self.assertEqual(response.status_code, 200, data)
+                self.assertIn("\n\n", data["text"])
+                self.assertEqual(data["check"]["notes"], 1)
+                self.assertNotIn("Right", str(data["check"]))
+
     def test_native_columns_can_keep_separate_margins_without_running_ocr(self):
         header = b"BT /F 13 Tf 275 760 Td (Geography) Tj ET\n"
         pages = [header + TWO_COLUMNS + FOOTER, TWO_COLUMNS + header.replace(b"760", b"405"), QA, SCAN,

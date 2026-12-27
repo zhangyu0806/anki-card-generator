@@ -17,7 +17,7 @@ from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
 from .plain_text import material_text
 from .qa import (ANSWER, DEFINITION, QUESTION, contains_study_content, is_exercise, is_judgment,
-                 labelled_definition, list_statement, named_formula, numbered_entries, study_relation)
+                 join_page_regions, labelled_definition, list_statement, named_formula, numbered_entries, study_relation)
 
 CHAPTER = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
 
@@ -191,7 +191,7 @@ def _column_text(page):
     parts = [pdfplumber.utils.extract_text(group).strip() for group in (header, left, right, footer)]
     if not parts[1] or not parts[2]:
         raise PageTextError("有一栏没有可提取的文字，请核对原图后识别或手动补录。")
-    return "\n".join(part for part in parts if part)
+    return join_page_regions(parts)
 
 
 def _page_text(page, columns, *, batch=False):

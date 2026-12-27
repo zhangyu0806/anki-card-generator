@@ -3,6 +3,7 @@
 import re
 from unicodedata import normalize
 
+from .choices import QUESTION
 from .cloze import BLANK, CLOZE_START
 from .qa import ANSWER, INDEXED_QUESTION, indexed_pair, split_qa, symbol_rows
 
@@ -31,6 +32,24 @@ _INTERRUPTED = re.compile(r"[A-Za-z0-9][\u3400-\u9fff|°][A-Za-z0-9]")
 
 # 校对稿已做 NFKC，问号、冒号和数字都是半角。没有数字时不提供一键修正。
 _LETTER_PAIR = re.compile(r"^Q[Il|]\s*:\s*[^\s?][^?]*\?\s*A[Il|]\s*:\s*\S", re.I)
+
+
+def possible_columns(text):
+    """相邻两道问句后才连续出现两行答案。只提示版式，不推断对应顺序。"""
+    markers = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if QUESTION.match(line) and line.endswith(("?", "？")) and not split_qa(line):
+            markers = markers[-3:] + "Q"
+        elif ANSWER.match(line):
+            markers = markers[-3:] + "A"
+        else:
+            markers = ""
+        if markers == "QQAA":
+            return True
+    return False
 
 
 def _pair_end(rows, i, number):

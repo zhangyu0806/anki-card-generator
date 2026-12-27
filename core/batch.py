@@ -12,7 +12,7 @@ from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
-from .page_checks import ocr_language_warning, symbol_checks
+from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
@@ -513,6 +513,8 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
     warnings = [warning for row in stats["files"] for warning in row["warnings"]]
     if warning := ocr_language_warning(text, ocr_language):
         warnings.insert(0, warning)
+    if stats.get("paste_issue_reasons") and possible_columns(text):
+        warnings.append("多道问题和答案分开排列，可能串栏。请对照原页，双栏材料可选「等宽双栏」重读，或关闭按行合并再试。")
     report = {"notes": len(notes), "cards": counts, "warnings": warnings,
               "issues": stats.get("paste_issue_reasons", {})}
     if repairs := report["issues"].get(CHOICE_KEY_ISSUE):

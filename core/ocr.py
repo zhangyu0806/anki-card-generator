@@ -18,6 +18,7 @@ from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
+from .qa import join_page_regions
 
 
 class OCRError(ValueError):
@@ -149,10 +150,36 @@ def _save_columns(image, ink, target, top, bottom):
     return paths
 
 
+def _ink_mask(image, columns):
+    """等宽双栏允许整张纸是同一种浅色。任意通道相差一个色阶也算有内容。"""
+    from PIL import ImageChops
+
+    if columns == 2 and image.mode in {"RGB", "L"}:
+        paper = image.getpixel((0, 0))
+        channels = paper if isinstance(paper, tuple) else (paper,)
+        if (min(channels) >= 224
+                and all(image.getpixel((x, y)) == paper
+                        for x in (0, image.width - 1) for y in (0, image.height - 1))):
+            mask = None
+            for band, shade in enumerate(channels):
+                with image.getchannel(band) as plane:
+                    diff = plane.point(lambda value: int(value != shade), mode="1")
+                if mask is None:
+                    mask = diff
+                else:
+                    with mask, diff:
+                        mask = ImageChops.logical_or(mask, diff)
+            if mask.histogram()[0] >= image.width * image.height * 0.8:
+                return mask
+            mask.close()
+    with image.convert("L") as gray:
+        return gray.point(lambda value: int(value < 255), mode="1")
+
+
 def _save_regions(image, target, columns=1):
-    """孤立的页眉页脚可能干扰正文识别。仅在纯白间隔内分区，保留所有着色内容。"""
+    """孤立的页眉页脚可能干扰正文识别。仅在空白间隔内分区，保留所有着色内容。"""
     width, height = image.size
-    with image.convert("L") as gray, gray.point(lambda value: int(value < 255), mode="1") as ink:
+    with _ink_mask(image, columns) as ink:
         lines = [y for y, content in enumerate(ink.getprojection()[1]) if content]
         header = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
                        if a <= height * 0.05 and b - a >= max(2, height * 0.03)), None)
@@ -246,6 +273,7 @@ def _join_fragments(raw):
 
     lines = []
     for _, _, parts in bands:
+        groups = []
         fragments = []
         for left, right, height, text in sorted(parts):
             if fragments:
@@ -253,12 +281,18 @@ def _join_fragments(raw):
                 larger = max(height, last_height)
                 if larger > 2 * min(height, last_height) or not -0.15 * larger <= gap <= 1.1 * larger:
                     # 相距太远或明显重叠的内容不当作同一句。留空行，防止跨列匹配问答。
-                    lines.extend((" ".join(fragments), ""))
+                    groups.append(" ".join(fragments))
                     fragments = []
             fragments.append(text)
             last_right, last_height = right, height
-        lines.append(" ".join(fragments))
-    return "\n".join(lines)
+        groups.append(" ".join(fragments))
+        # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
+        if len(groups) > 1 and lines and lines[-1]:
+            lines.append("")
+        lines.append("\n\n".join(groups))
+        if len(groups) > 1:
+            lines.append("")
+    return "\n".join(lines).strip()
 
 
 def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1,
@@ -281,14 +315,14 @@ def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0
             if not value and item.name in ("left.png", "right.png"):
                 side = "左" if item.name == "left.png" else "右"
                 raise OCRError(f"{side}栏没有识别出文字，请调整尺寸或改用整页识别。")
+            if language.lower().split("-")[0] == "zh":
+                # 先合并分词空格，再判断下一栏开头的「答 案 ：」是否需要隔行。
+                value = _BETWEEN_CHINESE.sub("", value)
             parts.append(value)
-        raw = ("\n\n" if join_lines else "\n").join(parts)
+        raw = "\n\n".join(parts) if join_lines else join_page_regions(parts)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
     if not text:
         raise OCRError("这一页未识别出文字，请核对页码、识别语言或手动补录。")
-    if language.lower().split("-")[0] == "zh":
-        # Windows 将中文逐字分词。只合并相邻汉字及中文标点，保留英文单词间空格和换行。
-        text = _BETWEEN_CHINESE.sub("", text)
     return text
 
 

@@ -209,6 +209,42 @@ for n, _ in enumerate(sys.stdin, 1):
         self.assertEqual(read_draft(self.path, target),
                          [dict(page=n, text=f"Q: Row {n}? A: Secret") for n in (1, 2)])
 
+    def test_merged_rows_do_not_pair_right_questions_with_left_answers(self):
+        from core.batch import check_page_text
+
+        raw = ("10,10,120,40\tQ: First?\n10,60,80,90\tA: One\n"
+               "310,10,420,40\tQ: Second?\n310,60,390,90\tA: Two\n"
+               "10,110,160,140\tQ: Keep? A: Yes")
+        result = ocr._join_fragments(raw)
+        self.assertEqual(result, "Q: First?\n\nQ: Second?\n\nA: One\n\nA: Two\n\nQ: Keep? A: Yes")
+        report = check_page_text(result, ["qa"])
+        self.assertEqual(report["notes"], 1)
+        self.assertIn("等宽双栏", str(report["warnings"]))
+        self.assertNotIn("Second", str(report))
+        with patch.object(ocr, "_render", return_value=[self.path] * 2), \
+                patch.object(ocr, "_windows", side_effect=["问 ： 左 题 ？", "答 案 ： 右 侧"]):
+            text = ocr.recognize_page(self.path, 1, "zh-Hans-CN", columns=2)
+            self.assertEqual(text, "问：左题？\n\n答案：右侧")
+            self.assertEqual(check_page_text(text, ["qa"])["notes"], 0)
+
+    def test_uniform_light_paper_keeps_exact_column_boundaries(self):
+        for paper in [(244, 244, 244), (255, 252, 236), (255, 255, 255)]:
+            with self.subTest(paper=paper), Image.new("RGB", (320, 400), paper) as image:
+                image.paste("black", (22, 110, 95, 180))
+                image.paste("black", (222, 120, 285, 150))
+                left, right = ocr._save_regions(image, self.root / "gray.png", 2)
+                for path in [left, right]:
+                    with Image.open(path) as page:
+                        self.assertEqual(page.getpixel((0, 0)), paper)
+                        self.assertEqual(page.size, (160, 400))
+                image.putpixel((160, 175), (*paper[:2], paper[2] - 1))
+                with self.assertRaisesRegex(ocr.OCRError, "连续留白"):
+                    ocr._save_regions(image, self.root / "blocked.png", 2)
+                image.putpixel((160, 175), paper)
+                image.paste(paper, (0, 0, 160, 400))
+                with self.assertRaisesRegex(ocr.OCRError, "一栏为空"):
+                    ocr._save_regions(image, self.root / "empty.png", 2)
+
     def test_two_columns_preserve_header_and_footer_and_reject_crossing_text(self):
         with Image.new("RGB", (301, 1000), "white") as image:
             for x, y, value in [(150, 20, 32), (75, 200, 64), (220, 240, 96), (150, 950, 128)]:
