@@ -23,7 +23,8 @@ _QUESTION_NUMBER = re.compile(
 _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
-_SUSPECT_ANSWER = re.compile(r"^(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
 _ANSWER_ONE = re.compile(r"^A([1Il|])\s*[:：]\s*\S", re.I)
 _INDEXED_ANSWER = re.compile(
@@ -754,11 +755,15 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 report(number, "请每行写一道判断题并标明结果，例如「判断：题干（对）」或在下一行写「答案：错」。")
             continue
         next_answer = i < len(lines) and ANSWER.match(lines[i])
-        if (report and not pair and not next_answer and not QUESTION.match(line)
-                and i < len(lines) and numbers[i] == number + 1):
-            warning = _suspect_pair(line, lines[i])
-            if warning:
-                report(number, warning)
+        warning = None
+        if report and not pair and not next_answer:
+            if _SUSPECT_INLINE.search(line) and not CLOZE_START.search(line):
+                warning = "同一行问号后的答标可能识别有误，请对照原页核对冒号。"
+            if not QUESTION.match(line):
+                if not warning and i < len(lines) and numbers[i] == number + 1:
+                    warning = _suspect_pair(line, lines[i])
+                if warning:
+                    report(number, warning)
         if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
             if not pair and next_answer:
                 line += "\n" + lines[i]
@@ -779,7 +784,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 continue
             if not pair and not CLOZE_START.search(line):
                 if report:
-                    report(number, "请补全问答，答案应标在同一行或紧接的下一行。")
+                    report(number, warning or "请补全问答，答案应标在同一行或紧接的下一行。")
                 continue
             entries = [line]
         elif ANSWER.match(line) and not CLOZE_START.search(line):

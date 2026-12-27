@@ -94,14 +94,26 @@ function createPageTexts(onChange, options) {
         line.onchange();
     }
 
-    // 只处理待核对的相邻问答。数字开头的内容可能是小数，不主动改动。
+    // 只处理待核对的问答。数字开头的内容可能是小数，不主动改动。
+    function damagedMark(tail, number, offset) {
+        const match = /^(\s*)((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(tail);
+        if (match) return {number, start: offset + match[1].length, before: match[0].slice(match[1].length),
+            after: match[2] + '：', label: '答标'};
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
         const rows = text.value.split(plainLineBreak);
         const question = rows[n - 1] || '', following = rows[n] || '';
-        if (!/[?？]\s*$/.test(question) || question.includes('{{')) return;
+        if (question.includes('{{')) return;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        if (!/[?？]\s*$/.test(question)) {
+            const end = question.search(/[?？]/) + 1;
+            const tail = question.slice(end);
+            if (!end || question.includes('___') || /[?？:：]/.test(tail)) return;
+            return damagedMark(tail, n, offset + end);
+        }
         const next = offset + question.length + 1;
         const q = /^(\s*)(Q[1Il|])\s*[:：]\s*\S/i.exec(question);
         const a = /^(\s*)(A[1Il|])\s*[:：]\s*\S/i.exec(following);
@@ -111,9 +123,8 @@ function createPageTexts(onChange, options) {
             return {number: first ? n : n + 1, start: (first ? offset : next) + item[1].length,
                 before: item[2], after: item[2][0] + '1', label: '编号'};
         }
-        const match = /^(\s*)((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(following);
-        if (match) return {number: n + 1, start: next + match[1].length, before: match[0].slice(match[1].length),
-            after: match[2] + '：', label: '答标'};
+        const match = damagedMark(following, n + 1, next);
+        if (match) return match;
 
         // 识别可能只剩「· H20」「： 北京」。必须紧跟显式问句，且不处在选项或项目列表中。
         const prompt = /^\s*问题?\s*[:：]/;

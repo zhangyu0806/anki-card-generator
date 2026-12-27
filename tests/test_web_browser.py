@@ -1096,6 +1096,40 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(undo.is_hidden())
         self.assertEqual(field.input_value(), "")
 
+    def test_fix_inline_ocr_answer_only_at_the_selected_question(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "原页.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        summary, line = loc("#pageCheckSummary"), loc("#pageCheckLine")
+        raw = ("问：📖型号？答 · 华夏一号\n编号？  答 · 京 AI 2345\n问：时长？答．5 秒\n"
+               "问：水果？平果\n问：甲？答 · 乙？答 · 丙")
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="5 行待核对").wait_for()
+        for n in ("3", "4", "5"):
+            line.select_option(n)
+            self.assertTrue(fix.is_hidden())
+        line.select_option("2")
+        self.assertIn("第 2 行", fix.inner_text())
+        self.assertNotIn("2345", fix.inner_text())
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答 · 京", "答：京"))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="5 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答 · 华", "答：华"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_missing_ocr_answer_prefix_is_optional_and_excludes_numbers_and_lists(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

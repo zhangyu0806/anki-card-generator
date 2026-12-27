@@ -759,6 +759,19 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_damaged_inline_answer_labels_are_reported_without_guessing_or_revealing_text(self):
+        text = ("问：型号？答 · 华夏一号\n编号？ 答 · 京 AI 2345\nQ: City? 标准答案， Paris\n"
+                "问：保留标点？答：原样 · 不改\n问：水果？平果")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 1)
+        self.assertEqual(sorted(report["issues"].values()), [[1, 2, 3], [5]])
+        self.assertTrue(any("同一行" in reason for reason in report["issues"]))
+        self.assertFalse(any(x in str(report) for x in ("华夏", "2345", "Paris", "平果", "原样")))
+        corrected = text.replace("答 · ", "答：").replace("标准答案， ", "标准答案：")
+        report = self.client.post("/pdf/check-text", data={"text": corrected}).get_json()
+        self.assertEqual(report["notes"], 4)
+        self.assertEqual(list(report["issues"].values()), [[5]])
+
     def test_symbol_checks_locate_suspect_answers_without_changing_counts_or_exposing_them(self):
         text = ("问：水的化学式？答：H20\r\n问：二氧化碳的分子式？\u2028答： C０2\n"
                 "问：温度？答：10 。 C\n问：小数？答：2 · 54\n问：编号？答：P101\n"
