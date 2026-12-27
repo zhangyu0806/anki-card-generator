@@ -95,6 +95,34 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("尚未创建项目环境", result.stderr.decode("utf8"))
             self.assertFalse(self.env.exists())
 
+        def test_cmd_can_check_an_existing_backup_without_python_on_path(self):
+            import os
+            import shutil
+            import subprocess
+            import venv
+
+            shutil.copyfile(Path(start_web.__file__).with_name("启动制卡.cmd"), self.root / "启动制卡.cmd")
+            # 在隔离子进程中只留系统工具。替身记录被自检的目录，不能启动服务或安装依赖。
+            (self.root / "start_web.py").write_text(
+                "import os, sys\nfrom pathlib import Path\n"
+                "assert sys.argv[1:] == ['--check']\n"
+                "folder = Path(sys.prefix).name\nassert folder == os.environ['_ANKI_CARD_ENV']\n"
+                "with open('probes.txt', 'a') as out: print(folder, file=out)\n"
+                "if folder != 'venv-recovery-3': sys.exit(1)\n"
+                "print('ready')\n", encoding="utf8")
+            for name in ("venv-recovery-02", "venv-recovery-2", "venv-recovery-3", "venv-recovery-custom"):
+                venv.EnvBuilder(with_pip=False).create(self.root / name)
+            env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"))
+            result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                    cwd=self.root, env=env, capture_output=True, timeout=30,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b"ready", result.stdout)
+            self.assertEqual((self.root / "probes.txt").read_text().splitlines(),
+                             ["venv-recovery-2", "venv-recovery-3", "venv-recovery-3"])
+            self.assertFalse((self.root / "venv").exists())
+            self.assertFalse((self.root / "venv-recovery").exists())
+
         def test_cmd_detects_removed_python_without_creating_or_changing_any_environment(self):
             import os
             import subprocess
