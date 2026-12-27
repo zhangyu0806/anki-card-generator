@@ -2556,6 +2556,50 @@ class BrowserTests(unittest.TestCase):
             issues.select_option(value)
             self.assertTrue(fix.is_hidden(), value)
 
+    def test_confirm_missing_colons_only_for_explicit_short_answer_labels(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc("#fileInput").set_input_files({"name": "扫描.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, check = loc("#fixAnswerMark"), loc("#checkPageText")
+        raw = "问：🧊水的化学式？答 H20\n  问题：甲烷的化学式？\u2028  参考答案　ＣＨ４\n问：氧气的化学式？答 02"
+        field.fill(raw)
+        check.click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for n, label, answer, notes in [(1, "答", "H20", 1), (3, "参考答案", "ＣＨ４", 2), (4, "答", "02", 3)]:
+            self.assertIn("确认是答案", fix.inner_text())
+            self.assertIn("第 " + str(n) + " 行", fix.inner_text())
+            self.assertNotIn(answer, fix.inner_text())
+            previous = raw
+            suffix = ("　" if n == 3 else " ") + answer
+            raw = raw.replace(label + suffix, label + "：" + suffix)
+            fix.click()
+            summary.filter(has_text=f"{notes} 条笔记").wait_for()
+            self.assertEqual(field.input_value(), raw)
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("2 行需核对字符", summary.inner_text())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), previous)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        field.fill("问：多选？答 AB\n问：几？答 · 5\n问：多长？答 1 2\n问：值？答 2.5\n"
+                   "问：单选？答 A\n问：接续？答 02\n后文\n问：双答？答 03\n答：另一个值\n"
+                   "问：第一题？\n问：第二题？\n答 H20\n答 C02")
+        check.click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        line = loc("#pageCheckLine")
+        numbers = line.locator("option").evaluate_all("os => os.map(o => o.value)")
+        self.assertTrue({"1", "2", "3", "4", "5", "6", "8", "10", "11"} <= set(numbers), numbers)
+        for n in numbers:
+            line.select_option(n)
+            self.assertTrue(fix.is_hidden(), n)
+
     def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
