@@ -664,7 +664,7 @@ function createPageTexts(onChange, options) {
     async function readProgress(file, digest, current) {
         const decoder = new TextDecoder('utf-8', {fatal: true});
         const additions = new Map(), changed = new Set();
-        let prior, reviewRanges, tail = new Uint8Array();
+        let prior, reviewRanges, rotations, tail = new Uint8Array();
         const block = 512 * 1024;
         for (let offset = 0; offset < file.size; offset += block) {
             const bytes = new Uint8Array(await file.slice(offset, offset + block).arrayBuffer());
@@ -682,6 +682,7 @@ function createPageTexts(onChange, options) {
                     if (row.pdf_sha256 !== digest) return {error: '识别进度与当前 PDF 不匹配，请选择原文件。'};
                     prior = row.prior;
                     reviewRanges = row.review_ranges;
+                    rotations = sharedRotations(undefined, row.review_rotations);
                     continue;
                 }
                 // 一次重识别可替换原稿中的同一页，原稿或新增页内部不能有重复。
@@ -695,7 +696,9 @@ function createPageTexts(onChange, options) {
             if (tail.length > (prior === undefined ? 1024 : maxDraft)) throw new Error();
         }
         if (!changed.size) return {error: '进度中没有完整的新增页，请使用原稿。'};
-        return {additions, reviewRanges, incomplete: !!tail.length};
+        // 首行先于逐页识别写入，已经完成的页不再恢复旋转设置。
+        if (rotations) rotations = rotations.filter(([n]) => !additions.has(n));
+        return {additions, reviewRanges, rotations, incomplete: !!tail.length};
     }
 
     function renderDifferences() {
@@ -980,6 +983,7 @@ function createPageTexts(onChange, options) {
                     }
                     additions = result.additions;
                     reviewRanges = result.reviewRanges;
+                    rotations = result.rotations;
                     progressHint = (result.incomplete ? '已忽略末尾未写完的一页。' : '') +
                         '请核对缺页和重做页，下载补录稿保存进度。';
                     continue;

@@ -455,6 +455,78 @@ for n, _ in enumerate(sys.stdin, 1):
         self.assertEqual(read_draft(self.path, final), [{"page": 1, "text": "Private"}, {"page": 2, "text": "Next"}])
         self.assertNotIn("review_pages", json.loads(final.read_bytes()))
 
+    def test_subset_resume_keeps_pending_pages_and_rotations_even_after_interruption(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "分批.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 6))
+        old = self.root / "旧稿.json"
+        write_draft(pdf, old, [dict(page=1, text="人工页")], review_pages=[1, 2, 3, 5],
+                    review_rotations=[[2, 180], [3, 90], [5, 270]])
+        before = old.read_bytes()
+        output = self.root / "中断.json"
+
+        def resume(pages, source, dest):
+            argv = ["core.ocr", str(pdf), "--pages", pages, "--resume-from", str(source), "--language", "en-US",
+                    "--rotate", "90", "-o", str(dest)]
+            with patch.object(sys, "argv", argv):
+                return ocr.main()
+
+        with redirect_stdout(io.StringIO()) as log, patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=["补录二", RuntimeError("stop"), "补录四",
+                                                                "补录三", "补录五"]) as engine:
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                resume("2,4", old, output)
+            progress = output.with_suffix(".ocr-progress")
+            header = json.loads(progress.read_bytes().splitlines()[0])
+            self.assertEqual(header["review_ranges"], [[1, 5]])
+            saved = progress.read_bytes()
+            new = self.root / "补四.json"
+            self.assertEqual(resume("4", progress, new), 0)
+            draft = json.loads(new.read_bytes())
+            self.assertEqual(draft["review_pages"], [1, 2, 3, 4, 5])
+            self.assertEqual(draft["review_rotations"], [[3, 90], [5, 270]])
+            self.assertEqual([row["page"] for row in draft["pages"]], [1, 2, 4])
+            self.assertIn("还有 2 页待补", log.getvalue())
+            end = self.root / "完成.json"
+            self.assertEqual(resume("3,5", new, end), 0)
+            final = json.loads(end.read_bytes())
+            self.assertNotIn("review_pages", final)
+            self.assertNotIn("review_rotations", final)
+            self.assertEqual([row["text"] for row in final["pages"]], ["人工页", "补录二", "补录三", "补录四", "补录五"])
+            self.assertEqual([(c.args[1], c.args[3]) for c in engine.call_args_list],
+                             [(2, 90), (4, 90), (4, 90), (3, 90), (5, 90)])
+            self.assertEqual(old.read_bytes(), before)
+            self.assertEqual(progress.read_bytes(), saved)
+            self.assertNotIn("人工页", log.getvalue())
+
+    def test_unsafe_review_hints_cannot_increase_ocr_scope_or_suppress_user_pages(self):
+        from core.page_draft import PendingReview
+
+        for data in ({"review_ranges": [[1, 999999999]]}, {"review_ranges": [[1, 3], [3, 4]]},
+                     {"review_pages": [True, 2]}, {"review_pages": [1, 3, 2]}, {"review_pages": 1}):
+            plan = PendingReview()
+            plan.include(data, progress="review_ranges" in data)
+            with redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(plan.merge(6, [4], {}), ([4], []))
+            self.assertIn("无效", log.getvalue())
+        for bad in (None, [[3, 90], [3, 90]], [[2, 45]], [[True, 180]], [[5, 270]]):
+            plan = PendingReview()
+            plan.include({"review_pages": [1, 2, 3], "review_rotations": bad})
+            with redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(plan.merge(6, [4], {1: {}}), ([1, 2, 3, 4], []))
+            self.assertIn("旋转方向无效", log.getvalue())
+
+        plan = PendingReview()
+        plan.include({"review_pages": [1, 2, 3], "review_rotations": [[2, 90]]})
+        plan.include({"review_ranges": [[1, 3]], "review_rotations": [[2, 180]]}, progress=True)
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(plan.merge(6, [4], {}), ([1, 2, 3, 4], []))
+            self.assertIn("旋转方向无效", log.getvalue())
+            plan.include({"review_pages": [1, 2]})
+            self.assertEqual(plan.merge(6, [4], {}), ([4], []))
+            self.assertIn("核对列表无效", log.getvalue())
+
     def test_review_metadata_never_displaces_text_at_size_limits(self):
         from core.page_draft import pdf_digest, read_progress, save_progress
 
@@ -467,6 +539,20 @@ for n, _ in enumerate(sys.stdin, 1):
             self.assertEqual(read_draft(self.path, edge), [row])
             self.assertNotIn("review_pages", json.loads(edge.read_bytes()))
         digest = pdf_digest(self.path)
+        limit = self.root / "保留页码.json"
+        write_draft(self.path, limit, [row], review_pages=[1, 2])
+        prior = self.root / "无旋转.json"
+        with patch("core.page_draft.MAX_BYTES", limit.stat().st_size), redirect_stdout(io.StringIO()):
+            write_draft(self.path, prior, [row], review_pages=[1, 2], review_rotations=[[2, 180]])
+        self.assertEqual(prior.read_bytes(), limit.read_bytes())
+        with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            with save_progress(prior, digest, {}, self.path, self.path.stat(), review_ranges=[[1, 200]],
+                               review_rotations=[[p, 180] for p in range(2, 201)]) as record:
+                record(row)
+                raise KeyboardInterrupt
+        header = json.loads(prior.with_suffix(".ocr-progress").read_bytes().splitlines()[0])
+        self.assertEqual(header["review_ranges"], [[1, 200]])
+        self.assertNotIn("review_rotations", header)
         many = [[p, p] for p in range(1, 1000, 2)]
         with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
             with save_progress(normal, digest, {}, self.path, self.path.stat(), review_ranges=many) as record:

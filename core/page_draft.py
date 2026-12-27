@@ -54,7 +54,75 @@ def _groups(pages, base, split):
     yield group
 
 
-def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=()):
+class PendingReview:
+    """续录只继承待核对范围，不改变命令行实际选页和识别方向。"""
+
+    def __init__(self):
+        self.sources = []
+
+    def include(self, data, *, progress=False):
+        key = "review_ranges" if progress else "review_pages"
+        if key in data:
+            self.sources.append((data[key], data.get("review_rotations", []), progress))
+
+    @staticmethod
+    def _numbers(rows, progress, total):
+        if not isinstance(rows, list):
+            return None
+        numbers = []
+        last = 0
+        for row in rows:
+            if progress:
+                if not isinstance(row, list) or len(row) != 2:
+                    return None
+                first, end = row
+                if type(first) is not int or type(end) is not int or not last < first <= end <= total:
+                    return None
+                numbers.extend(range(first, end + 1))
+                last = end
+            else:
+                if type(row) is not int or not last < row <= total:
+                    return None
+                numbers.append(row)
+                last = row
+        return numbers
+
+    @staticmethod
+    def _rotations(pairs, pages):
+        if not isinstance(pairs, list):
+            return None
+        allowed = set(pages) if pairs else set()
+        last = 0
+        for item in pairs:
+            if (not isinstance(item, list) or len(item) != 2 or type(item[0]) is not int
+                    or item[0] <= last or item[0] not in allowed or type(item[1]) is not int
+                    or item[1] not in (90, 180, 270)):
+                return None
+            last = item[0]
+        return pairs
+
+    def merge(self, total, selection, completed):
+        pages = rotations = None
+        for rows, pairs, progress in self.sources:
+            numbers = self._numbers(rows, progress, total)
+            if numbers is None or (pages is not None and pages != numbers):
+                print("上次核对列表无效或各份不一致，请手动核对待补页。本次只记录指定范围。")
+                return selection, []
+            directions = self._rotations(pairs, numbers)
+            if pages is None:
+                pages, rotations = numbers, directions
+            elif rotations != directions:
+                rotations = None
+        if not pages or all(n in completed for n in pages):
+            return selection, []
+        if rotations is None:
+            print("上次旋转方向无效或各份不一致，请逐页核对。")
+        pending = [pair for pair in rotations or [] if pair[0] not in completed]
+        print("保留上次未完成的核对列表。仍只识别本次 --pages 范围，方向以本次 --rotate 为准。")
+        return sorted(set(selection).union(pages)), pending
+
+
+def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=(), review_rotations=()):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
     pages = list(pages)
     if not pages:
@@ -65,15 +133,20 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
     data = {"format": FORMAT, "pdf_sha256": digest, "pages": []}
     if review_pages:
         data["review_pages"] = review_pages
-    try:
-        groups = list(_groups(pages, len(_encode(data)), split))
-    except ValueError:
-        if not review_pages:
-            raise
-        # 极限大小的单页应优先保存正文。
-        del data["review_pages"]
-        groups = list(_groups(pages, len(_encode(data)), split))
-        print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
+        if review_rotations:
+            data["review_rotations"] = review_rotations
+    # 极限大小的单页应优先保存正文，其次是核对页码。
+    while True:
+        try:
+            groups = list(_groups(pages, len(_encode(data)), split))
+            break
+        except ValueError:
+            if data.pop("review_rotations", None):
+                print("补录稿已接近 8 MB，未附旋转方向，请手动核对。")
+            elif data.pop("review_pages", None):
+                print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
+            else:
+                raise
     if len(groups) > 1:
         # 核对列表可能包含未完成的页。只有实际保存过的文字才需要防止漏读后回退到 PDF 原文。
         data["backup_pages"] = sorted(row["page"] for row in pages)
@@ -106,7 +179,7 @@ def _merge_version(prior, current):
     raise ValueError("分份补录稿来自不同备份批次，请选用同一批次的分份。")
 
 
-def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
+def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None, review=None):
     """校验补录稿后才可继续识别或制卡。与单页 TXT 间的冲突另在生成前检查。"""
     try:
         with Path(path).open("rb") as stream:
@@ -162,6 +235,8 @@ def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
                 print("这份分份补录稿缺少备份批次，请手动核对版本。")
         if expected_pages is not None:
             expected_pages.update(expected)
+    if review is not None:
+        review.include(data)
     return pages
 
 
@@ -183,7 +258,7 @@ def _checked_pages(rows, invalid):
 
 
 @contextmanager
-def save_progress(output, digest, completed, pdf, original, *, review_ranges=()):
+def save_progress(output, digest, completed, pdf, original, *, review_ranges=(), review_rotations=()):
     """收到新增页才新建恢复文件。追加完整行，避免每页重写数 MB 的已识别文字。"""
     path = output.with_suffix(".ocr-progress")
     if path.exists() or path.is_symlink():
@@ -203,6 +278,11 @@ def save_progress(output, digest, completed, pdf, original, *, review_ranges=())
             header = {"format": PROGRESS_FORMAT, "pdf_sha256": digest, "prior": len(completed)}
             if review_ranges:
                 header["review_ranges"] = review_ranges
+                if review_rotations:
+                    header["review_rotations"] = review_rotations
+                    if len(_encode(header)) + 1 > 1024:
+                        del header["review_rotations"]
+                        print("旋转设置过多，进度文件未附旋转方向，请手动核对。")
                 if len(_encode(header)) + 1 > 1024:  # 兼容旧版首行长度限制
                     del header["review_ranges"]
                     print("选页范围过于零散，进度文件未附核对列表，请记下原页码。")
@@ -230,7 +310,7 @@ def save_progress(output, digest, completed, pdf, original, *, review_ranges=())
             print(f"未能清理本次恢复文件 {path}，其中含有识别文字，请妥善保管。")
 
 
-def read_progress(path, digest):
+def read_progress(path, digest, *, review=None):
     """先校验原稿，再应用本次已经完整写入的页。末行写到一半时只重试该页。"""
     invalid = "识别恢复文件不完整或格式无效，请核对原稿。"
     try:
@@ -259,4 +339,6 @@ def read_progress(path, digest):
         raise ValueError("恢复文件没有完整的新增页，请使用原材料和原稿重新识别。")
     completed = {row["page"]: row for row in _checked_pages(prior, invalid)}
     completed.update((row["page"], row) for row in _checked_pages(changes, invalid))
+    if review is not None:
+        review.include(header, progress=True)
     return list(completed.values())

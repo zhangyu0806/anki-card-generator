@@ -2094,6 +2094,31 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("已读取 2 页", status.inner_text())
         self.assertEqual(loc("#reviewRange").input_value(), "")
 
+    def test_cli_progress_keeps_only_rotations_of_pages_still_unfilled(self):
+        from core.page_draft import pdf_digest, save_progress
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf, target = self.root / "讲义.pdf", self.root / "部分.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 5))
+        with self.assertRaises(KeyboardInterrupt):
+            with save_progress(target, pdf_digest(pdf), {}, pdf, pdf.stat(),
+                               review_ranges=[[1, 4]], review_rotations=[[1, 180], [2, 90], [4, 270]]) as record:
+                record({"page": 1, "text": "已完成"})
+                raise KeyboardInterrupt
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(target.with_suffix(".ocr-progress"))
+        loc("#pageTextStatus").filter(has_text="已恢复 2 页的旋转方向").wait_for()
+        for n, angle in [(1, 0), (2, 90), (3, 0), (4, 270)]:
+            loc("#pageTextNumber").fill(str(n))
+            self.assertEqual(loc("#pageRotation").input_value(), str(angle))
+        with self.page.expect_download() as backup:
+            loc("#exportPageText").click()
+        data = json.loads(backup.value.path().read_bytes())
+        self.assertEqual(data["review_rotations"], [[2, 90], [4, 270]])
+        self.assertEqual(data["review_pages"], [1, 2, 3, 4])
+
     def test_interrupted_cli_progress_can_be_compared_and_backed_up_without_ocr(self):
         from core.page_draft import pdf_digest, read_draft, save_progress
         from test_pdf_recovery import SCAN, synthetic_pdf
