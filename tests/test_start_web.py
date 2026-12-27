@@ -106,6 +106,33 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(second.read_text(encoding="utf8"), missing)
             self.assertEqual(config.read_text(encoding="utf8"), missing)
 
+        def test_cmd_skips_partial_environment_after_configuration_without_writing_during_check(self):
+            import os
+            import subprocess
+            import venv
+
+            class Interrupted(venv.EnvBuilder):
+                def setup_python(self, context):
+                    raise InterruptedError
+
+            source = Path(start_web.__file__).parent
+            for name in ("启动制卡.cmd", "start_web.py"):
+                (self.root / name).write_bytes((source / name).read_bytes())
+            for current, target in (("venv", "venv-recovery"), ("venv-recovery", "venv-recovery-2")):
+                folder = self.root / current
+                with self.assertRaises(InterruptedError):
+                    Interrupted(with_pip=False).create(folder)
+                config = folder / "pyvenv.cfg"
+                before = config.read_bytes()
+                result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                        cwd=self.root, capture_output=True, timeout=30,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(target, result.stderr.decode("utf8"))
+                self.assertFalse((self.root / target).exists())
+                self.assertFalse((folder / "Scripts" / "python.exe").exists())
+                self.assertEqual(config.read_bytes(), before)
+
     def test_only_numbered_recovery_directories_in_the_project_are_eligible(self):
         with patch.object(sys, "platform", "win32"), patch.dict(start_web.os.environ):
             for name in ["venv-recovery", "venv-recovery-2", "venv-recovery-10"]:

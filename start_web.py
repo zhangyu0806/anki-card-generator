@@ -25,6 +25,7 @@ def _environment_name():
 
 ENV = ROOT / _environment_name()
 RECOVERY = ENV.name != "venv"
+RECOVERY_REASON = "原项目环境未创建完整或找不到旧版 Python。"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
@@ -40,11 +41,11 @@ def _prepare(check):
             raise RuntimeError(f"已有 {ENV.name} 目录缺少 Python，已保留原目录。请核对项目路径或在空目录重新解压。")
         if check:
             if RECOVERY:
-                raise RuntimeError("原 venv 找不到旧版 Python。双击「启动制卡.cmd」可在独立目录 "
+                raise RuntimeError(f"{RECOVERY_REASON}双击「启动制卡.cmd」可在独立目录 "
                                    f"{ENV.name} 准备备用环境，保留已有环境。")
             raise RuntimeError("尚未创建项目环境，请先按快速启动指南完成首次准备。")
         if RECOVERY:
-            print(f"原 venv 找不到旧版 Python。正在单独创建 {ENV.name}，保留已有环境…", flush=True)
+            print(f"{RECOVERY_REASON}正在单独创建 {ENV.name}，保留已有环境…", flush=True)
         else:
             print("首次启动，正在创建项目专用的 Python 环境…", flush=True)
         if subprocess.call([sys.executable, "-I", "-m", "venv", str(ENV)]):
@@ -198,7 +199,7 @@ def main():
             raise RuntimeError("无法确认项目虚拟环境。请参考 QUICKSTART.md，检查 venv 目录。")
         return _prepare(args.check)
     if RECOVERY:
-        print(f"原 venv 找不到旧版 Python。已保留原环境，本次使用 {ENV.name}。", flush=True)
+        print(f"{RECOVERY_REASON}已保留原环境，本次使用 {ENV.name}。", flush=True)
     _check_packages(args.check)
     sys.path.insert(0, str(ROOT))
     try:

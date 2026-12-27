@@ -5,11 +5,13 @@ set "_ANKI_CARD_ENV=venv"
 set "_ANKI_RECOVERY=0"
 :probe
 if not exist "%_ANKI_CARD_ENV%\pyvenv.cfg" goto launch
-if not exist "%_ANKI_CARD_ENV%\Scripts\python.exe" goto launch
-rem Skip only a Windows venv whose base Python is gone (launcher exit 103).
+rem An interrupted venv creation can leave pyvenv.cfg without the interpreter.
+if not exist "%_ANKI_CARD_ENV%\Scripts\python.exe" goto recover
+rem An existing interpreter may no longer find its base Python (launcher exit 103).
 "%_ANKI_CARD_ENV%\Scripts\python.exe" -I -S -B -c "pass" >nul 2>nul
 if errorlevel 104 goto launch
 if not errorlevel 103 goto launch
+:recover
 set /a "_ANKI_RECOVERY+=1" >nul
 set "_ANKI_CARD_ENV=venv-recovery"
 if not "%_ANKI_RECOVERY%"=="1" set "_ANKI_CARD_ENV=venv-recovery-%_ANKI_RECOVERY%"
