@@ -5324,7 +5324,10 @@ class BrowserTests(unittest.TestCase):
         tools = page.locator("#pasteCloze")
         for prefix, word, number in [
                 ("{{c3::Paris::city}} or ", "PARIS", 3),
+                ("{{c7::P\u200baRis}} or ", "ＰＡＲ\u2060ＩＳ", 7),
+                ("{{c2::New York}} or ", "New\u00ad York", 2),
                 ("{{c2::Café}} or ", "CAFE\u0301", 2),
+                ("{{c2::Café}} or ", "CAFE\u200b\u0301", 2),
                 ("{{c1::A}} versus ", "a", 2),
                 ("{{c1::Paris}} {{c4::PARIS}} and ", "paris", None)]:
             field.fill(prefix + word)
@@ -5338,6 +5341,12 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(field.input_value(), prefix + "{{c" + str(number) + "::" + word + "}}")
             tools.locator("[data-undo]").click()
             self.assertEqual(field.input_value(), prefix + word)
+
+        field.fill("不要挖空\u200b\u2060")
+        field.evaluate("t => t.setSelectionRange(t.value.length - 2, t.value.length)")
+        tools.locator("[data-mark]").click()
+        self.assertIn("请先", tools.inner_text())
+        self.assertEqual(field.input_value(), "不要挖空\u200b\u2060")
 
     def test_clear_and_restore_pasted_materials_keep_one_local_text_undo(self):
         page, loc = self.page, self.page.locator

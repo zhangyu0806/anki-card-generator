@@ -91,7 +91,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
 
     function answerKey(value) {
         // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
-        const plain = value.trim().normalize('NFC')
+        const plain = value.replace(/[\u00ad\u200b\u2060\ufeff]/g, '').trim().normalize('NFC')
             .replace(/[\uff01-\uff5e]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
@@ -105,7 +105,9 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
         const text = field.value;
         const selected = text.slice(left, right);
         const word = selected.trim();
-        if (!word) return '请先在上方选中要隐藏的词。';
+        if (!/[^\s\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.test(word)) {
+            return '请先在上方选中要隐藏的词。';
+        }
         if (plainLineBreak.test(selected) || /[\t{}｛｝]|::/.test(selected)) {
             return '请选同一行内的文字，避开括号标记和双冒号。';
         }

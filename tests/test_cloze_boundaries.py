@@ -76,6 +76,31 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertIn("相邻文字", cloze_warning("{{c1::New York}} New {{c2::Ｙｏｒｋ City}}"))
         self.assertEqual(cloze_preview("{{c1::m²}} m2 {{c2::①}} 1"), ("［…］ m2 ［…］ 1", ""))
 
+    def test_invisible_layout_characters_cannot_reveal_a_repeat_or_rewrite_the_source(self):
+        for gap in ("\u200b", "\u2060", "\ufeff", "\u00ad"):
+            with self.subTest(gap=ascii(gap)):
+                raw = "{{c4::北" + gap + "京::北京}} 中文北京 {{c2::New York}} ＮＥ" + gap + "Ｗ  York"
+                card, note, preview = self.marked_note(raw)
+                self.assertEqual(note.fields[0], raw)
+                self.assertEqual(preview["front"], "［…］ 中文［…］ ［…］ ［…］")
+                self.assertIn("未挖空", preview["cloze_warning"])
+                self.assertIn("提示与同号", preview["cloze_warning"])
+                fixed, removed = remove_revealing_hints(raw)
+                self.assertEqual(removed, 1)
+                filled, count, skipped = fill_repeated_clozes(fixed)
+                self.assertEqual((count, skipped), (2, 0))
+                self.assertIn("中文{{c4::北京}}", filled)
+                self.assertIn("{{c2::ＮＥ" + gap + "Ｗ  York}}", filled)
+                self.assertEqual(reveal_cloze(filled), reveal_cloze(raw))
+                self.assertEqual(cloze_warning(filled), "")
+                self.assertIn("不同编号", cloze_warning("{{c2::北京}}与{{c4::北" + gap + "京}}"))
+                self.assertIn("相邻文字", cloze_warning("{{c2::北京}} {{c4::北" + gap + "}}京"))
+                self.assertEqual(cloze_preview("{{c1::cat}} cat" + gap + "egory")[1], "")
+                word = "cafe" + gap + "\u0301"
+                phrase = "{{c1::Café}} / " + word + " / CAFÉ"
+                self.assertEqual(fill_repeated_clozes(phrase), ("{{c1::Café}} / {{c1::" + word + "}} / {{c1::CAFÉ}}", 2, 0))
+        self.assertEqual(cloze_preview("{{c1::👩‍💻}} 👩💻"), ("［…］ 👩💻", ""))
+
     def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
         for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
                      "{{c2::甲::乙}}和{{c5::乙}}"]:
@@ -169,7 +194,8 @@ class ClozeBoundaryTests(unittest.TestCase):
     def test_partial_markers_cannot_expose_a_second_answer_in_input_or_edits(self):
         original = "{{c1::甲}}与{{c1::乙}}"
         card, _, _ = self.marked_note(original)
-        for bad in ("{c1::乙}", "｛｛c1::乙｝｝", "｛ｃ１：：乙｝", "{{c1::乙}}}", "{{{c1::乙}}"):
+        for bad in ("{c1::乙}", "｛｛c1::乙｝｝", "｛ｃ１：：乙｝", "{{c1::乙}}}", "{{{c1::乙}}",
+                    "{c1\u20601::乙}", "{{\u200bc1::乙}}", "{{c\u20601::乙}}", "{\ufeffc1:\u200b:乙}", "{{c1::\u200b::乙}}"):
             with self.subTest(marker=bad):
                 front = "{{c1::甲}}与" + bad
                 for text in (front, f"问：{bad}？答：补充", f"题面\t答案\n{front}\t补充"):

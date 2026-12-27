@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 import re
+from unicodedata import normalize
 
 from .plain_text import field_text
 
@@ -14,7 +15,12 @@ def bracketed_label(pattern):
 
 
 # 单括号和全角标记也需要进入校验，不能把打错的答案当作普通题面。
-CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s*[:：]{2}", re.IGNORECASE)
+_INVISIBLE = r"\s\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff"
+_GAP = f"[{_INVISIBLE}]*"
+_VISIBLE = re.compile(f"[^{_INVISIBLE}]")
+CLOZE_START = re.compile(
+    r"[{｛]" + _GAP + r"[{｛]" + _GAP + r"[cｃ]" + _GAP + r"[\d:：]|"
+    r"[{｛]" + _GAP + r"[cｃ]" + _GAP + r"(?:\d" + _GAP + r")+[:：]" + _GAP + r"[:：]", re.IGNORECASE)
 _CLOZE = re.compile(r"(?<!{){{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}(?!})", re.DOTALL)
 BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![a-zA-Z_＿])")
 _OLD_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
@@ -68,7 +74,7 @@ def cloze_numbers(text: str) -> set:
         return set()
     for match in _CLOZE.finditer(text):
         number = int(match[1])
-        if number > 500 or not match[2].partition("::")[0].strip() or CLOZE_START.search(match[2]):
+        if number > 500 or not _VISIBLE.search(match[2].partition("::")[0]) or CLOZE_START.search(match[2]):
             return set()
         numbers.add(number)
     return numbers
@@ -96,21 +102,49 @@ _WIDE = re.compile(r"[\uff01-\uff5e]")
 _NARROW = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
 
 
-def _narrow(text):
+# 只在比较时忽略软连字符、零宽空格、禁止换行符和 BOM。保留表情和其他文字中的连接符。
+_LAYOUT = "\u00ad\u200b\u2060\ufeff"
+_LAYOUT_CHAR = re.compile("[" + _LAYOUT + "]")
+
+
+def _search_text(text):
+    if _LAYOUT_CHAR.search(text):
+        text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
     return text.translate(_NARROW) if _WIDE.search(text) else text
 
 
 def _repeat_text(text):
-    return _SPACING.sub(" ", _narrow(text))
+    return _SPACING.sub(" ", _search_text(text))
+
+
+def _source_offsets(text, plain):
+    offsets = [i for i, c in enumerate(text) if c not in _LAYOUT]
+    if len(offsets) == len(plain):
+        return offsets, offsets
+    # 零宽空格可能正好隔开字母和重音符。用分解后的码点数对齐合成字与原文。
+    positions = [i for i in offsets for _ in normalize("NFD", text[i])]
+    first, last = [], []
+    pos = 0
+    for char in plain:
+        first.append(positions[pos])
+        pos += len(normalize("NFD", char))
+        last.append(positions[pos - 1])
+    return first, last
 
 
 def _replace_repeats(pattern, text, replace):
     parts = []
     start = 0
-    for match in pattern.finditer(_narrow(text)):
-        parts.append(text[start:match.start()])
-        parts.append(replace(text[match.start():match.end()]))
-        start = match.end()
+    plain = _search_text(text)
+    # 有不可见排版字符时才建立位置表。补挖保留原词内部的所有字符，不改写相邻正文。
+    offsets = _source_offsets(text, plain) if len(plain) != len(text) else None
+    for match in pattern.finditer(plain):
+        left, right = match.span()
+        if offsets is not None:
+            left, right = offsets[0][left], offsets[1][right - 1] + 1
+        parts.append(text[start:left])
+        parts.append(replace(text[left:right]))
+        start = right
     parts.append(text[start:])
     return "".join(parts)
 
@@ -133,8 +167,8 @@ def _repeat_pattern(value):
 
 def _repeated_pattern(values, visible):
     folded = _repeat_text(visible).casefold()
-    variants = {_repeat_text(v) for v in values if v}
-    repeats = [v for v in variants if v.casefold() in folded]
+    variants = {_repeat_text(v).strip() for v in values}
+    repeats = [v for v in variants if v and v.casefold() in folded]
     if repeats:
         return re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
     return None
@@ -169,7 +203,7 @@ def _revealing_hints(blanks):
         pattern = _repeated_pattern(answers.get(number, ()), "\0".join(hint for _, hint in group))
         if pattern:
             for start, hint in group:
-                if pattern.search(_narrow(hint)):
+                if pattern.search(_search_text(hint)):
                     yield start
 
 
@@ -232,7 +266,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(_narrow(visible)):
+        if pattern and pattern.search(_search_text(visible)):
             return True
     if not check_context:
         return False
@@ -246,7 +280,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
         visible = "".join(part + ("\0" if m[1] == number else word)
                           for part, word, m in zip(parts, words, blanks)) + parts[-1]
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(_narrow(visible)):
+        if pattern and pattern.search(_search_text(visible)):
             return True
     return False
 
@@ -262,7 +296,7 @@ def cloze_preview(text: str):
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
     answers = {(number, _repeat_key(value)) for number, value in raw_answers}
-    unmarked = pattern and any(pattern.search(_narrow(part)) for part in parts)
+    unmarked = pattern and any(pattern.search(_search_text(part)) for part in parts)
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
