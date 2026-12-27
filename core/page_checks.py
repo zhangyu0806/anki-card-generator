@@ -15,7 +15,7 @@ _FORMULA_ZERO = "化学式中可能混淆了数字 0 和字母 O，请核对原�
 _FORMULA_SUBJECT = re.compile(
     r"\b(?:water|oxygen|ozone|hydrogen|salt|methane|ammonia|glucose|limestone|acid|"
     r"(?:[a-z]+)?(?:oxide|chloride|carbonate|sulfate|sulphate|nitrate))\b", re.I)
-_CHLORIDE = re.compile(r"氯|食盐|\b(?:salt|[a-z]*chloride)\b", re.I)
+_CHLORIDE = re.compile(r"氯|食盐|盐酸|\b(?:salt|[a-z]*chloride|hydrochloric acid)\b", re.I)
 _TEMPERATURE = re.compile(r"温度|温差|气温|常温|低温|高温|摄氏|华氏|沸点|熔点|temperature", re.I)
 _ZERO = re.compile(r"(?<![A-Za-z])(?!(?:Q|A)\d+:)[A-Z][a-z]?\d*0")
 _DEGREE_HINT = "请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。"
@@ -199,14 +199,15 @@ def _formula_issue(question, answer):
             re.search(r"\bformula\b", question, re.I) and _FORMULA_SUBJECT.search(question))):
         return
     value = "".join(answer.split()).rstrip("。.")
-    if not re.fullmatch(r"[A-Za-z0-9|囗□《》]+", value):
+    if not re.fullmatch(r"[A-Za-z0-9|丨囗□《》()]+", value):
         return
     # 0 可能位于式首或元素之间。扫描稿有时还会拆开字母并混用大小写。
-    if value in ("0", "02", "03") or re.search(r"[A-Za-z]\d*0", value):
+    if value in ("0", "02", "03") or re.search(r"[A-Za-z]\d*0|\(0[A-Z]", value):
         return _FORMULA_ZERO
-    if _CHLORIDE.search(question) and re.search(r"[Cc][1I|《》]", value):
-        return "化学式中的小写字母 l 可能被读成数字 1、大写 I 或其他符号，请核对原页。"
-    if re.search(r"[囗□|《》]|^[a-z][A-Z]?\d", value):
+    if _CHLORIDE.search(question) and re.search(r"[Cc][1I|丨《》]|[a-z]cl(?:\d|$)", value):
+        return "请核对化学式中的字母大小写，留意小写字母 l、数字 1、大写 I 和竖线。"
+    # 扫描稿会把 O 拆成一对空括号。保留 Ca(OH)2 等正常的原子团和下标。
+    if re.search(r"[囗□|丨《》]|\(\)|^[a-z](?:[A-Z]?\d|[a-z]?\()", value):
         return "化学式可能有缺字或字母大小写异常，请对照原页核对下标和符号。"
 
 

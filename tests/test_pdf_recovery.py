@@ -1437,6 +1437,22 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn(value, str(report))
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": good}).get_json())
 
+    def test_ocr_distinguishes_empty_or_damaged_formula_groups_from_intact_parentheses(self):
+        bad = ("问：盐酸的化学式？答：HC 1\nQ: Hydrochloric acid formula?\nA: HCI\n"
+               "氯化钙的化学式{{c1::CaC 丨 2}}\n问：食盐的化学式？答：Nacl\n"
+               "问：氢氧化钙的化学式？答：Ca（０H）₂\n问：碳酸钠的化学式？答：Na₂C()₃\n"
+               "Q: Calcium hydroxide formula? A: ca (OH) 2")
+        result = self.client.post("/pdf/check-text", data={"text": bad}).get_json()
+        self.assertEqual((result["notes"], result["issues"]), (7, {}))
+        self.assertEqual(sorted(result["symbols"].values()), [[1, 3, 4, 5], [6], [7, 8]])
+        for answer in ("HC 1", "HCI", "CaC", "Nacl", "Na₂C"):
+            self.assertNotIn(answer, str(result))
+        good = ("问：盐酸的化学式？答：HCl\n氯化钙的化学式{{c1::CaCl₂}}\n"
+                "问：氢氧化钙的化学式？答：Ca(OH)₂\nQ: Calcium hydroxide formula? A: Ca (OH) 2\n"
+                "问：硫酸铵的化学式？答：（NH₄）₂SO₄\n问：食盐的化学式？答：NaCl\n"
+                "Q: Empty tuple? A: ()\n问：产品型号？答：HCI\nQ: Excel formula? A: NOW()")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": good}).get_json())
+
     def test_formula_misreads_are_reviewed_only_until_the_exported_answers_are_corrected(self):
         old = "Q: Oxygen formula? A: O₂\n氯化镁的化学式{{c2::MgCl₂}}"
         raw = "Q: Oxygen formula? A: 02\n氯化镁的化学式{{c2::MgC12}}"
