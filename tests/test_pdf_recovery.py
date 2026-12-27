@@ -844,6 +844,17 @@ class MixedPDFTests(unittest.TestCase):
             "问：首都在哪里？问：一年几个月？\n答：私密地名答：十二",
             "首都在哪里？\n一年几个月？\n答：私密地名\n答案 · 十二",
             "Question: Capital?\nQuestion: Months?\nAnswer: Private\nAnswer: Twelve",
+            "问：首都？\n问：月份？\n答：私密地名\n：十二",
+            "问：首都？\n问：月份？\n答：私密地名\n答. 私密内容是不可公开的定义",
+            "Q: City?\nQ: Months?\nA: Private\nAnswer. Twelve",
+            "Q: City?\nQ: Months?\nAnswer: Private\nA. Twelve",
+            "问：首都？ 问：月份？\n答：私密地名   答. 十二",
+            "问：首都？ 问：月份？\n答：私密地名   ：十二",
+            "Q: City? Q: Months?\nA: Private   Answer. Twelve",
+            "填空：太阳系有___颗行星。\n填空：一年有___个月。\n答案：八\n答案：十二",
+            "问：首都？\n问：月份___？\n答案：私密地名\n答案：十二",
+            "判断：太阳是行星。\n判断：地球是行星。\n答：错\n答：对",
+            "判断：太阳是行星。\n问：月份？\n答：错\n答：十二",
         ]
         for raw in samples:
             text = raw + "\n问：保留？答：是"
@@ -857,6 +868,20 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn("可能串栏", data["issue_report"])
             output = (self.root / "output" / data["files"]["flashcards"]).read_text("utf8")
             self.assertEqual([row["back"] for row in json.loads(output)], ["是"])
+
+    def test_stacked_guard_keeps_completed_exercises_and_single_answer_after_a_gap(self):
+        samples = [
+            ("问：漏答？\n填空：一年有___个月。\n答案：十二", 1),
+            ("问：漏答？\n判断：地球是行星。\n答：对", 1),
+            ("问：漏答？\n问：时间？\n答：12:30 在 USA. 开始", 1),
+            ("问：首都？答：北京\n问：月份？\n答：十二\n：附注", 2),
+            ("判断：地球是行星。（对）\n问：月份？\n答：十二\n答：额外一行", 2),
+            ("填空：一年有___个月。答案：十二\n问：首都？\n答：北京\n答：额外一行", 2),
+        ]
+        for text, expected in samples:
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual(report["notes"], expected, (text, report))
+            self.assertNotIn("可能串栏", str(report))
 
     def test_incomplete_question_does_not_hide_an_unambiguous_pair_choice_or_cloze(self):
         text = ("问：缺答？\n问：首都在哪里？\n答：北京\n"

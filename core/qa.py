@@ -30,6 +30,9 @@ INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-�
 _SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
+# 仅用于「两题在前、一条明确答案在后」的排版。孤立的冒号或点号不能单独证明是答标。
+_STACKED_KEY = re.compile(r"(?:(?<!\S)[:：]|(?:" + ANSWER_KEYWORD +
+                          r"|答|(?<!\w)(?:A(?:ns(?:wer)?)?|Ａ))\s*[·.．，,、])\s*\S", re.I)
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 # OCR 丢了「答」或识错冒号，后面的另一条答案不能再把这段文字挤进题面。
 # 保留程序片段中的半角连写 ?:，例如 (?:abc) 和 x?:y。
@@ -861,26 +864,28 @@ def _suspect_pair(question, following):
     return None
 
 
-def _stacked_questions(lines, index):
-    """两道题在前、两个答案在后时，不能把第一条答案配给最后一道题。"""
+def _missing_answer(line):
+    if not line or ANSWER.match(line) or EXPLANATION.match(line) or CLOZE_START.search(line):
+        return False
+    if BLANK.search(line):
+        return not _blank_divider(line)
+    if is_judgment(line):
+        return not split_qa(line) and not _DIVIDER.search(line)
+    return (QUESTION.match(line) or line.endswith(("?", "？"))) and not split_qa(label_question(line, True))
+
+
+def _stacked_answers(lines, index, prefix):
+    """返回不能安全配对的答案行数。同一行双栏题之间可能没有空格。"""
     answer = lines[index + 1]
-    prefix = ANSWER.match(answer)
     following = lines[index + 2] if index + 2 < len(lines) else ""
-    if not (ANSWER.match(following) or _SUSPECT_ANSWER.match(following)
-            or _DIVIDER.search(answer, prefix.end()) or _SUSPECT_ANSWER.search(answer, prefix.end())):
-        return False
+    separate = ANSWER.match(following) or _STACKED_KEY.match(following)
+    if not (separate or _DIVIDER.search(answer, prefix.end()) or _STACKED_KEY.search(answer, prefix.end())):
+        return 0
     current = lines[index]
-    if CLOZE_START.search(current):
-        return False
-    # OCR 可能在同一行的两栏之间省略空格。
-    if _STACKED_PROMPT.search(current):
-        return True
-    if not index:
-        return False
-    previous = lines[index - 1]
-    return bool((QUESTION.match(previous) or previous.endswith(("?", "？")))
-                and not (ANSWER.match(previous) or EXPLANATION.match(previous)
-                         or CLOZE_START.search(previous) or split_qa(previous)))
+    if _missing_answer(current) and (_STACKED_PROMPT.search(current)
+                                     or index and _missing_answer(lines[index - 1])):
+        return 2 if separate else 1
+    return 0
 
 
 def numbered_rows(rows, report=None, *, with_previous=False):
@@ -943,8 +948,16 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 report(number, "问答标点可能识别有误。请核对 Q: 和 A:，如为选择题请补齐选项和正确答案。")
             i += span - 1
             continue
+        # 下划线和判断题也会读取下一行答案，需在任何一类题取走它之前检查。
+        next_answer = i < len(lines) and ANSWER.match(lines[i])
+        if next_answer and (span := _stacked_answers(lines, i - 1, next_answer)):
+            if report:
+                for n in dict.fromkeys(numbers[i - 1:i + span]):
+                    report(n, "连续题目后出现多个疑似答标，可能串栏。请逐题配对，双栏材料可选「等宽双栏」重读。")
+            i += span
+            continue
         if BLANK.search(line) and not CLOZE_START.search(line):
-            if i < len(lines) and ANSWER.match(lines[i]) and not _blank_divider(line):
+            if next_answer and not _blank_divider(line):
                 line += "\n" + lines[i]
                 i += 1
             try:
@@ -985,10 +998,6 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     report(number, warning)
         if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
             if not pair and next_answer:
-                if _stacked_questions(lines, i - 1):
-                    if report:
-                        report(number, "连续题目后出现多个答标，可能串栏。请逐题配对，双栏材料可选「等宽双栏」重读。")
-                    continue
                 line += "\n" + lines[i]
                 i += 1
                 pair = split_qa(line)
