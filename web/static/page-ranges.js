@@ -1,3 +1,14 @@
+// 与后端 transcript_text 一致。只用于计数，保留编辑器与补录稿里的原文。
+function transcriptLength(text) {
+    if (/[\0\ud800-\udfff]/u.test(text)) return 0;
+    const value = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
+        .replace(/[\x00-\x08\x0e-\x1b\x7f]/g, '').replace(/\x1f/g, ' ').normalize('NFC');
+    if (!value.trim()) return 0;
+    let chars = 0;
+    for (const _ of value) chars++;
+    return chars;
+}
+
 // 只缩小提交给本机的副本，编辑器和恢复材料仍保留全部补录。页码合法性由服务器核对。
 function selectedTranscripts(body) {
     function intervals(spec) {
@@ -12,17 +23,14 @@ function selectedTranscripts(body) {
         return spans;
     }
 
-    // 超限稿只请求拆分建议。和后端 material_text 一样，按 NFC 规范化后的 Unicode 码点计数。
+    // 超限稿只请求拆分建议，无法计数的正文交给服务端逐页检查。
     function measure(rows) {
         const sizes = [];
         let total = 0;
         for (const row of rows) {
             if (row.omitted) continue;
-            const value = row.text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
-                .replace(/[\x00-\x08\x0e-\x1f\x7f]/g, ' ').normalize('NFC');
-            if (!value.trim() || row.text.includes('\0')) return false;
-            let chars = 0;
-            for (const _ of value) chars++;
+            const chars = transcriptLength(row.text);
+            if (!chars) return false;
             sizes.push([row, chars]);
             total += chars;
         }

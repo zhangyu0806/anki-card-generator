@@ -2015,6 +2015,32 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(check.is_hidden())
         self.assertFalse((self.root / "output").exists())
 
+    def test_grouped_checks_and_export_count_the_normalized_text_without_rewriting_the_draft(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf, draft = self.root / "练习.pdf", self.root / "补录.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 8))
+        rows = [{"page": n, "text": "\ufeff" + f"问：第{n}题𠀀？答：café".ljust(12500, "　").replace("é", "e\x02\u0301")}
+                for n in range(1, 9)]
+        write_draft(pdf, draft, rows)
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取").wait_for()
+        self.assertIn("12500 字符", loc("#checkPageText").inner_text())
+        with page.expect_response("**/pdf/check-texts") as result:
+            loc("#checkPendingPages").click()
+        self.assertEqual(len(result.value.json()["checks"]), 8)
+        loc("#pageTextStatus").filter(has_text="本次检查 8 页").wait_for()
+        self.assertEqual(loc("#pageTextValue").input_value(), rows[0]["text"])
+        loc("#applyPageText").click()
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        self.assertEqual(result.value.json()["stats"]["notes_generated"], 8)
+
     def test_grouped_transcript_check_recovers_from_a_short_response_and_keeps_unselected_text_local(self):
         from core.page_draft import write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

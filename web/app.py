@@ -29,7 +29,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
 from core.console import prepare_console
 from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
-from core.plain_text import normalize_newlines
+from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.package_index import recover_reference
 from core.pasted_table import HEADERS
@@ -120,7 +120,7 @@ def _page_check(text):
 
 @app.post('/pdf/check-text')
 def page_check():
-    response = jsonify(_page_check(normalize_newlines(request.form.get("text", ""))))
+    response = jsonify(_page_check(transcript_text(request.form.get("text", ""))))
     response.cache_control.no_store = True
     return response
 
@@ -128,8 +128,9 @@ def page_check():
 @app.post('/pdf/check-texts')
 def page_checks():
     """逐页试算补录稿，不跨页配对或去重。按提交顺序返回，不保存原文。"""
-    texts = [normalize_newlines(text) for text in request.form.getlist("text")]
-    if not 1 <= len(texts) <= 32 or sum(map(len, texts)) > TEXT_LIMIT:
+    texts = request.form.getlist("text")
+    texts = [transcript_text(text) for text in texts] if len(texts) <= 32 else []
+    if not texts or sum(map(len, texts)) > TEXT_LIMIT:
         return jsonify(error="每组请提交 1 至 32 页，合计不超过 10 万字符。"), 422
     response = jsonify(checks=[_page_check(text) for text in texts])
     response.cache_control.no_store = True
@@ -169,12 +170,13 @@ def pdf_page(mode):
             else:
                 if mode == 'text':
                     text = read_page_text(path, int(number), columns=columns)
-                    if len(text) > TEXT_LIMIT:
-                        raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
                 else:
                     text = ocr.recognize_page(path, int(number), request.form.get('language'), int(rotation),
                                               max_edge=limit, columns=columns)
-                response = jsonify(text=text, check=_page_check(text)) if 'card_types' in request.form else jsonify(text=text)
+                normalized = transcript_text(text)
+                if mode == 'text' and len(normalized) > TEXT_LIMIT:
+                    raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
+                response = jsonify(text=text, check=_page_check(normalized)) if 'card_types' in request.form else jsonify(text=text)
     except (ocr.OCRError, PageTextError) as exc:
         return jsonify(error=str(exc)), 422
     except OSError:
@@ -228,10 +230,11 @@ def ocr_pages(from_layer):
                 # 客户端中断时，先释放可能仍打开的 PDF，再清理上传目录。
                 with closing(read_source(path)) as rows:
                     for item in rows:
-                        if "text" in item and len(item["text"]) > TEXT_LIMIT:
+                        normalized = transcript_text(item["text"]) if "text" in item else None
+                        if normalized is not None and len(normalized) > TEXT_LIMIT:
                             item = dict(page=item["page"], error="本页文字超过 10 万字符，请按需手动补录。")
-                        elif "text" in item and "card_types" in request.form:
-                            item = dict(item, check=_page_check(item["text"]))
+                        elif normalized is not None and "card_types" in request.form:
+                            item = dict(item, check=_page_check(normalized))
                         yield json.dumps(item, ensure_ascii=False) + '\n'
             yield '{"done":true}\n'
         except (ocr.OCRError, PageTextError) as exc:

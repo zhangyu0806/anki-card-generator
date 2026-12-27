@@ -557,6 +557,20 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(self.client.post("/pdf/check-texts", data={"text": [text, text + "多"]}).status_code, 422)
         self.assertIn("10 万", str(self.client.post("/pdf/check-text", data={"text": text * 2 + "多"}).get_json()))
 
+    def test_page_check_and_export_measure_the_same_cleaned_transcript(self):
+        unit = "问：咖啡？答：café\n".ljust(100)
+        text = "\ufeff" + (unit * 500).replace("é", "e\x02\u0301")
+        pair = [text, text]
+        checks = self.client.post("/pdf/check-texts", data={"text": pair}).get_json()["checks"]
+        self.assertEqual([check["notes"] for check in checks], [1, 1])
+        report = self.client.post("/pdf/check-text", data={"text": text + text[1:]}).get_json()
+        self.assertEqual(report, checks[0])
+        rows = [dict(file=1, page=i + 1, text=t) for i, t in enumerate(pair)]
+        data = self.upload([SCAN, SCAN], page_texts=json.dumps(rows)).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        self.assertEqual(self.client.post("/pdf/check-texts", data={"text": [text, text + "字"]}).status_code, 422)
+        self.assertNotIn("notes", self.client.post("/pdf/check-text", data={"text": unit + "\0"}).get_json())
+
     def test_shared_text_budget_handles_both_file_orders_multiple_ranges_and_exact_boundary(self):
         for position in (0, 2):
             for delta in (0, 1):

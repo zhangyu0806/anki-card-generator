@@ -221,6 +221,7 @@ python anki_gen.py 讲义.pdf 习题.txt --check --all-issues --bidirectional
 TXT 与粘贴文本使用相同的解析规则。CSV 和 TSV 文件每行左列题面、右列答案，可省略表头。
 文本文件和表格请保存为 UTF-8（可带 BOM），网页中与粘贴内容合计最多 10 万个字符。
 粘贴或补录的内容按 Unicode 码点计数。Windows 的 CRLF 和单个 LF 都按一次换行计算。
+PDF 补录按制卡时的文字计数。每页开头的 BOM 不占名额，能合成单个字符的重音字母（如 é）按一个字符计算。检查不会改写补录稿。
 使用文件旁的「上移」「下移」调整顺序，优先放入希望保留来源的材料。粘贴文本始终排在最后。
 命令行使用 `python anki_gen.py 第一章.pdf 摘要.txt 练习.csv 词汇.tsv --limit 100 --format all`。
 

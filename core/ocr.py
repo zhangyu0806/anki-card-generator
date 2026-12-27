@@ -296,8 +296,9 @@ def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, 
 
 def _report_issues(number, text):
     from .batch import TYPE_NAMES, check_page_text
+    from .plain_text import transcript_text
 
-    result = check_page_text(text, list(TYPE_NAMES))
+    result = check_page_text(transcript_text(text), list(TYPE_NAMES))
     for warning in result["warnings"]:
         print(f"第 {number} 页，{warning}")
     for group in ("issues", "symbols"):

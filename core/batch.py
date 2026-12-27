@@ -15,7 +15,7 @@ from .page_checks import symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          page_text_batches, page_text_sizes)
-from .plain_text import has_surrogate, material_text, normalize_newlines
+from .plain_text import transcript_text
 from .qa import split_qa
 
 
@@ -227,8 +227,8 @@ def _page_texts(sources, entries):
         if omitted or measured:
             text = row.get("chars")
         else:
-            text = material_text(normalize_newlines(row["text"].removeprefix("\ufeff")))
-            if not text.strip() or "\x00" in row["text"] or has_surrogate(text):
+            text = transcript_text(row["text"])
+            if not text.strip():
                 raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
         pages = result.setdefault(index, {})
         if page in pages:
@@ -489,7 +489,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
 
 def check_page_text(text, card_types, bidirectional=False):
     """只试算这一页，复用正文的题型和行号规则，不写入任何下载文件。"""
-    notes, stats = generate_batch([], card_types, text=text.removeprefix("\ufeff"),
+    notes, stats = generate_batch([], card_types, text=text,
                                   paste_format="text", full_issues=True)
     counts = sum(note.review_count(bidirectional) for note in notes)
     warnings = [warning for row in stats["files"] for warning in row["warnings"]]

@@ -25,6 +25,13 @@ def material_text(text):
     return unicodedata.normalize("NFC", clean)
 
 
+def transcript_text(text):
+    """按实际制卡口径处理 PDF 单页补录。无效编码不能当成可用的整页正文。"""
+    if "\x00" in text or has_surrogate(text):
+        return ""
+    return material_text(normalize_newlines(text.removeprefix("\ufeff")))
+
+
 def field_text(text):
     """已经分列的内容或编辑器单个字段。"""
     return _LINE_BREAKS.sub("\n", material_text(text))

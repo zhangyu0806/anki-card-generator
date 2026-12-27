@@ -204,9 +204,8 @@ function createPageTexts(onChange, options) {
                 let end = checked, chars = 0;
                 while (end < numbers.length && end - checked < groupSize) {
                     const value = multiple ? pending.get(numbers[end]) : text.value;
-                    // 对齐服务端的换行和码点计数。单页超限仍由单页检查给出提示。
-                    let size = 0;
-                    for (const _ of value.replace(/\r\n?/g, '\n')) size++;
+                    // 单页超限仍由单页检查给出提示。
+                    const size = transcriptLength(value);
                     if (end > checked && chars + size > 100000) break;
                     body.append('text', value);
                     chars += size;
@@ -902,7 +901,7 @@ function createPageTexts(onChange, options) {
         clearParts();
         const index = page.valueAsNumber;
         movePanel.hidden = !pending.has(index);
-        const length = Array.from(text.value.normalize('NFC')).length;
+        const length = transcriptLength(text.value);
         byId('checkPageText').textContent = length ? '检查本页（' + length + ' 字符）' : '检查本页';
         const options = entries(pending).map(([n]) => [String(n), '第 ' + n + ' 页']);
         setPageOptions(list, [['', '已补录 ' + pending.size + ' 页'], ...options]);
