@@ -90,7 +90,14 @@ def _visible_page(page):
     bounds = pdfplumber.utils.get_bbox_overlap(page.bbox, (x0, y0, x1, y1))
     if not bounds or bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
         raise ValueError("PDF 的裁切范围无效。")
-    return page.crop(bounds)
+    # 有些非文字对象只有类型，没有完整的坐标。保留这类对象用于区分图片页与空白页。
+    def intersects(obj):
+        return (obj.get("x1", bounds[2]) > bounds[0] and obj.get("x0", bounds[0]) < bounds[2]
+                and obj.get("bottom", bounds[3]) > bounds[1] and obj.get("top", bounds[1]) < bounds[3])
+
+    visible = page.filter(intersects)
+    visible.bbox = bounds
+    return visible
 
 
 def _column_text(page):
@@ -218,6 +225,8 @@ def _large_image(page):
         return False
     rectangles = set()
     for image in page.objects.get("image", []):
+        if not all(k in image for k in ("x0", "x1", "top", "bottom")):
+            continue
         x0, x1 = max(left, image["x0"]), min(right, image["x1"])
         y0, y1 = max(top, image["top"]), min(bottom, image["bottom"])
         if x0 >= x1 or y0 >= y1:
