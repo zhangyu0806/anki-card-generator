@@ -3,8 +3,8 @@
 import re
 from unicodedata import normalize
 
-from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, ENGLISH_ANSWER, EXPLANATION, QUESTION,
-                      QUESTION_LABEL, choice_block, option_line)
+from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXPLANATION,
+                      QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -878,6 +878,11 @@ def numbered_rows(rows, report=None, *, with_previous=False):
         choice = choice_block(lines, i)
         if choice:
             if not choice.sides:
+                if repair := damaged_choice_key(lines, i, choice):
+                    index, i = repair
+                    if report:
+                        report(numbers[index], CHOICE_KEY_ISSUE)
+                    continue
                 if report:
                     report(numbers[i], choice.issue or "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
             else:

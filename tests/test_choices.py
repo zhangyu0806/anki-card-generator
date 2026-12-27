@@ -220,6 +220,26 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([c.back for c in cards], ["B. 5", "C. 7\nA. 3", "B. 木星", "B. 2", "A. 甲"])
         self.assertEqual(cards[0].original_sides, (original, "B. 5"))
 
+    def test_choice_key_repair_requires_valid_options_and_one_consistent_answer(self):
+        from core.batch import check_page_text
+
+        for key in ("答案 · B", "参考答案，Ｂ", "答． b"):
+            for sep, row in [(" ", 2), ("\n", 3)]:
+                source = "下列质数【B】\nA. 4 B. 5 C. 6" + sep + key + "\n解析：补充\n问：后题？答：保留"
+                result = check_page_text(source, TYPES)
+                self.assertEqual(result["choice_marks"], [row])
+                self.assertEqual(list(result["issues"].values()), [[row]])
+                self.assertEqual(result["notes"], 1)
+                self.assertNotIn(key, str(result))
+        for options in ("A. 4 B. 5 答案 · F", "A. 4 B. 5 答案 · A", "A. 4 B. 5\n答案 · B\nC. 7",
+                        "A. 4 B. 5 答案 · B\n答案：A", "A. 4 B. 5 答案：B\n答案 · A",
+                        "A. 4 B. 5 答案：B\n答案：A", "A. 4 B. 5 答案 · A 答案 · B"):
+            text = "下列质数【B】\n" + options + "\n问：后题？答：保留"
+            report = check_page_text(text, TYPES)
+            self.assertNotIn("choice_marks", report)
+            self.assertTrue(report["issues"])
+            self.assertEqual([c.note_key for c in generate_batch([], TYPES, text=text)[0]], [("后题？", "保留")])
+
     def test_scan_brackets_and_preprinted_labels_are_checked_before_hiding_them(self):
         for mark in ("【B】", "[ B ]", "［Ｂ］", "〔 B 〕", "〖 B 〗", "(B 〗", "【答案：B】", "【答案】B"):
             with self.subTest(mark=mark):

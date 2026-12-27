@@ -61,6 +61,30 @@ def _answer_letters(key, labels, values):
     return labels[values.index(key)] if values.count(key) == 1 else ""
 
 
+CHOICE_KEY_ISSUE = "选择题答标的冒号可能识别有误，请对照原页核对。"
+_DUPLICATE_KEY = "选择题有多个疑似答标，请核对后只保留一处答案。"
+_DAMAGED_KEY = re.compile(r"(" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*(" + _PICK + r"[。.]?)$", re.I)
+
+
+def damaged_choice_key(lines, start, block):
+    """只在单改标点就能通过完整选择题校验时，返回答标所在行和整题结束位置。"""
+    if block.key is not None or block.issue:
+        return None
+    for pos in (block.end - 1, block.end):
+        if pos >= len(lines):
+            break
+        line = lines[pos].strip()
+        mark = _DAMAGED_KEY.search(line)
+        if not mark or (pos == block.end and mark.start() != 0):
+            continue
+        # 连同后两行检查预填字母、错排的选项和解析。试算结果不直接制卡。
+        corrected = line[:mark.start()] + mark[1] + "：" + mark[2]
+        checked = choice_block([*lines[start:pos], corrected, *lines[pos + 1:pos + 3]])
+        if checked and checked.sides:
+            return pos, start + checked.end
+    return None
+
+
 def option_line(line):
     return bool(_OPTION.match(line.strip()))
 
@@ -187,6 +211,13 @@ def choice_block(lines, start=0):
         block = "\n".join(lines[start:end])
     elif len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
         return None
+    if key and not issue and len(options) >= 2 and end < len(lines):
+        following = lines[end].strip()
+        marker = _ANSWER.match(following)
+        if (_DAMAGED_KEY.fullmatch(following)
+                or (marker and re.fullmatch(_PICK + r"[。.]?", following[marker.end():].strip(), re.I))):
+            return ChoiceBlock(end + 1, block + "\n" + following, key="", filled=bool(filled),
+                               issue=_DUPLICATE_KEY)
     if key and end < len(lines) and EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
         end += 1
@@ -195,6 +226,10 @@ def choice_block(lines, start=0):
         return result
     stem = QUESTION.sub("", block[:options[0].start()]).strip()
     if not stem or "".join(labels) != "ABCDEFGH"[:len(options)]:
+        return result
+    # 独立答标与选项末尾的残缺答标可能互相矛盾，不把后者留在正面。
+    if _DAMAGED_KEY.search(question[first_option.end():].rstrip()):
+        result.issue = _DUPLICATE_KEY
         return result
     stops = [match.start() for match in options[1:]] + [len(question)]
     values = [question[match.end():stop].strip() for match, stop in zip(options, stops)]

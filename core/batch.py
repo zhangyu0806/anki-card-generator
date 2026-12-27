@@ -9,6 +9,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
+from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, symbol_checks
@@ -514,6 +515,8 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
         warnings.insert(0, warning)
     report = {"notes": len(notes), "cards": counts, "warnings": warnings,
               "issues": stats.get("paste_issue_reasons", {})}
+    if repairs := report["issues"].get(CHOICE_KEY_ISSUE):
+        report["choice_marks"] = repairs
     symbols = symbol_checks(text)
     if symbols:
         report["symbols"] = symbols

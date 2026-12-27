@@ -1446,6 +1446,42 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("需核对字符", loc("#checkResult").inner_text())
         self.assertEqual(loc("#checkResult .pdf-issue-link").count(), 0)
 
+    def test_review_choice_key_on_its_own_or_inline_without_changing_other_marks(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field = loc("#pageTextValue")
+        check = loc("#pageCheckSummary")
+        repair = loc("#fixAnswerMark")
+        original = ("笔记 📖\n下列质数 〖 答案 · B)\nA. 4 B. 5 C. 6\n  答案 · B\n"
+                    "哪些是质数？ A. 3 B. 4 C. 7 参考答案，Ａ、Ｃ\n解析：补充\n"
+                    "下列正确的是【A】\nA. 4 B. 5\n答案 · B")
+        field.fill(original)
+        loc("#checkPageText").click()
+        check.filter(has_text="3 行待核对").wait_for()
+        self.assertIn("第 4 行", repair.inner_text())
+        loc("#pageCheckLine").select_option("5")
+        self.assertIn("参考答案，", repair.inner_text())
+        self.assertNotIn("Ａ、Ｃ", repair.inner_text())
+        repair.click()
+        check.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("参考答案，", "参考答案："))
+        loc("#undoAnswerMark").click()
+        check.filter(has_text="3 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original)
+        repair.click()
+        check.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original.replace("  答案 · B", "  答案：B"))
+        repair.click()
+        check.filter(has_text="2 条笔记").wait_for()
+        self.assertIn("1 行待核对", check.inner_text())
+        self.assertTrue(repair.is_hidden())
+        self.assertTrue(field.input_value().endswith("答案 · B"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_fix_only_selected_ocr_answer_marker_and_undo_without_rewriting_other_lines(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
