@@ -30,7 +30,7 @@ function createPageTexts(onChange, options) {
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const checkPending = byId('checkPendingPages');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
-    const fixMark = byId('fixAnswerMark'), undoMark = byId('undoAnswerMark');
+    const fixMark = byId('fixAnswerMark'), undo = byId('undoAnswerMark');
     let active, pending, controller, candidateInfo;
     const rotation = byId('pageRotation');
     const original = createPageImage(dialog, page, () => active.file, rotation);
@@ -148,9 +148,8 @@ function createPageTexts(onChange, options) {
         const mark = answerMark();
         if (!mark || result.hidden || fixMark.hidden) return;
         changeMark(mark.start, mark.before, mark.after);
-        undoMark.textContent = '撤销第 ' + mark.number + ' 行' + mark.label + '修正';
-        undoMark.onclick = () => changeMark(mark.start, mark.after, mark.before);
-        undoMark.hidden = false;
+        offerUndo('撤销第 ' + mark.number + ' 行' + mark.label + '修正',
+            () => changeMark(mark.start, mark.after, mark.before));
     };
 
     locate.onclick = () => {
@@ -238,7 +237,7 @@ function createPageTexts(onChange, options) {
         batchLayer.textContent = '批量载入原文 ' + nativeCount + ' 页';
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         differences.disabled = busy || !candidate.hidden;
-        fixMark.disabled = undoMark.disabled = busy || !candidate.hidden;
+        fixMark.disabled = undo.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
         const unchecked = uncheckedPages().length;
         checkPending.hidden = !unchecked || (active?.pages.length || pending?.size || 0) < 2;
@@ -257,9 +256,15 @@ function createPageTexts(onChange, options) {
         updateActions();
     }
 
-    function resetMark() {
-        undoMark.hidden = true;
-        undoMark.onclick = null;
+    function offerUndo(label, action) {
+        undo.textContent = label;
+        undo.onclick = action;
+        undo.hidden = false;
+    }
+
+    function resetUndo() {
+        undo.hidden = true;
+        undo.onclick = null;
     }
 
     function useText(value, {report, source}) {
@@ -352,11 +357,35 @@ function createPageTexts(onChange, options) {
         text.focus();
     };
     byId('useOcr').onclick = () => {
-        if (candidateInfo?.fromDraft) {
-            if (!active.progressDraft) backed.get(active.file).set(page.valueAsNumber, preview.value);
+        const n = page.valueAsNumber;
+        const before = pending.get(n), report = active.checks.get(n);
+        const replacement = preview.value;
+        const comparison = candidateInfo.fromDraft && active.differences.get(n);
+        const wasBacked = backed.get(active.file)?.get(n) === before;
+        if (candidateInfo.fromDraft) {
+            if (!active.progressDraft) backed.get(active.file).set(n, replacement);
             finishComparison();
         }
-        useText(preview.value, candidateInfo);
+        useText(replacement, candidateInfo);
+        // 程序写入 textarea 不会保留浏览器的撤销记录。只保留本页最近一次替换。
+        if (!before || before === replacement) return;
+        offerUndo('撤销第 ' + n + ' 页整页替换', () => {
+            if (n !== page.valueAsNumber || pending.get(n) !== replacement) return resetUndo();
+            resetUndo();
+            pending.set(n, before);
+            text.value = before;
+            if (report === undefined) active.checks.delete(n);
+            else active.checks.set(n, report);
+            if (comparison) {
+                active.differences.set(n, comparison);
+                renderDifferences();
+            }
+            if (wasBacked) backed.get(active.file).set(n, before);
+            renderList();
+            updateActions();
+            status.textContent = '已恢复第 ' + n + ' 页替换前的补录。';
+            text.focus();
+        });
     };
 
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
@@ -853,7 +882,7 @@ function createPageTexts(onChange, options) {
 
     function showPage() {
         original.reset();
-        resetMark();
+        resetUndo();
         resetOcr();
         const number = page.valueAsNumber;
         const valid = page.validity.valid;
@@ -1046,7 +1075,7 @@ function createPageTexts(onChange, options) {
     };
     text.oninput = () => {
         // 换页或继续打字时，迟到的识别稿不得覆盖新内容。
-        resetMark();
+        resetUndo();
         resetOcr();
         const number = page.valueAsNumber;
         if (!page.validity.valid) return;
@@ -1067,7 +1096,7 @@ function createPageTexts(onChange, options) {
     function close() {
         clearParts();
         original.reset();
-        resetMark();
+        resetUndo();
         resetOcr();
         text.value = '';
         list.replaceChildren();

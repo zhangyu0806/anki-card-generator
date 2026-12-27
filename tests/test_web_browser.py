@@ -622,6 +622,11 @@ class BrowserTests(unittest.TestCase):
             loc("#candidateCheck").filter(has_text="2 条笔记").wait_for()
             self.assertEqual(field.input_value(), original)
             loc("#useOcr").click()
+            loc("#undoAnswerMark").click()
+            self.assertEqual(field.input_value(), original)
+            self.assertIn("0 条笔记", loc("#pageCheckSummary").inner_text())
+            loc("#loadPageText").click()
+            loc("#useOcr").click()
             loc("#applyPageText").click()
             loc("#generateBtn").click()
             loc("#result").wait_for()
@@ -1222,12 +1227,57 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual([call.kwargs["columns"] for call in engine.call_args_list], [2, 2])
         self.assertIn("新题", loc("#pageTextValue").input_value())
         self.assertIn("3 张", loc("#pageCheckSummary").inner_text())
+        self.assertIn("第 1 页整页替换", loc("#undoAnswerMark").inner_text())
         loc("#applyPageText").click()
         loc("#fileList .page-text-open").last.click()
+        self.assertTrue(loc("#undoAnswerMark").is_hidden())
         self.assertEqual(loc("#ocrSize").input_value(), "3000")
         self.assertEqual(loc("#ocrColumns").input_value(), "1")
         self.assertTrue(loc("#ocrCandidate").is_hidden())
         self.assertEqual(loc("#pageTextValue").input_value(), "")
+
+    def test_undo_page_replacement_restores_manual_notes_and_does_not_cross_edits_or_pages(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "备份.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN, SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, undo = loc("#pageTextValue"), loc("#undoAnswerMark")
+        before = "问：手工补题？答：私有答案\n城市{{c2::巴黎}}{{c4::北京}}"
+        field.fill(before)
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="3 张").wait_for()
+        with page.expect_download():
+            loc("#exportPageText").click()
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value="问：新稿？答：重识别"):
+            loc("#loadOcr").click()
+            loc("#ocrLanguage").select_option("zh-Hans-CN")
+
+            def replace():
+                loc("#readOcr").click()
+                loc("#useOcr").click()
+                self.assertTrue(undo.is_visible())
+                self.assertNotIn("私有答案", undo.inner_text())
+                self.assertFalse(self.can_leave())
+
+            replace()
+            undo.click()
+            self.assertEqual(field.input_value(), before)
+            self.assertIn("3 张", loc("#pageCheckSummary").inner_text())
+            self.assertTrue(self.can_leave())
+            self.assertTrue(undo.is_hidden())
+            replace()
+            field.fill("继续修订")
+            self.assertTrue(undo.is_hidden())
+            replace()
+            loc("#pageTextNumber").fill("2")
+            self.assertEqual(field.input_value(), "")
+            self.assertTrue(undo.is_hidden())
+        self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
 
     def test_page_text_backup_matches_pdf_bytes_and_merges_only_empty_pages(self):
         page = self.page
@@ -1385,6 +1435,10 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), "网页校对")
         self.assertEqual(loc("#ocrPreview").input_value(), revised["text"])
         loc("#useOcr").click()
+        loc("#undoAnswerMark").click()
+        self.assertEqual(field.input_value(), "网页校对")
+        loc("#draftDifferences").select_option("2")
+        loc("#useOcr").click()
         self.assertIn("3 页补录尚未备份", loc("#pageBackupHint").inner_text())
         self.assertFalse(self.can_leave())
         with page.expect_download() as event:
@@ -1471,6 +1525,12 @@ class BrowserTests(unittest.TestCase):
         loc("#useOcr").click()
         self.assertEqual(loc("#pageTextValue").input_value(), contents[1])
         self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        loc("#undoAnswerMark").click()
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：问题2？答：手录")
+        self.assertIn("2 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        compare.select_option("2")
+        self.assertEqual(loc("#ocrPreview").input_value(), contents[1])
+        loc("#useOcr").click()
         compare.select_option("3")
         loc("#keepPageText").click()
         self.assertTrue(compare.is_hidden())
