@@ -536,7 +536,7 @@ def upload(editing, checking=False, progress=None):
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except OSError:
-        return jsonify(error='无法写入导出文件，请检查剩余空间和输出目录权限后重试。'), 500
+        return jsonify(error='无法写入导出文件，请检查剩余空间和输出目录权限后重试。如有本次残留文件，请勿导入。'), 500
     reference = None
     if 'reference' in output_paths:
         ref = os.path.basename(output_paths.pop('reference'))

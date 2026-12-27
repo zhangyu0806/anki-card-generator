@@ -361,6 +361,8 @@ def main():
         )
     except (ValueError, OSError) as error:
         print(f"❌ 无法导出卡片，{error}")
+        if isinstance(error, OSError):
+            print("如有本次残留文件，请勿导入或用作对照。请检查剩余空间和输出目录权限后重试。")
         return 1
     if anki_stats:
         print(f"   ✅ Anki 卡片 {anki_stats['card_count']} 张")

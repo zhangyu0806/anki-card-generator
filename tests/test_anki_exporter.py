@@ -264,3 +264,46 @@ class AnkiExportTests(unittest.TestCase):
             self.assertFalse(any(output.iterdir()))
             export_cards([card], output_dir=str(output))
         self.assertEqual(list(self.folder.iterdir()), [output])
+
+    def test_failure_at_each_publish_step_rolls_back_only_this_batch_and_publishes_apkg_last(self):
+        card = AnkiCard("题目", "私有答案", "qa", [], "")
+        previous = self.folder / "此前.apkg"
+        previous.write_bytes(b"previous")
+        rename = Path.rename
+        for suffix in (".ankiref", ".csv", ".json", ".apkg"):
+            with self.subTest(suffix=suffix):
+                published = []
+
+                def fail_one(source, target):
+                    if target.suffix == suffix:
+                        raise PermissionError("busy")
+                    published.append(target.suffix)
+                    return rename(source, target)
+
+                with patch.object(Path, "rename", fail_one), self.assertRaisesRegex(PermissionError, "busy"):
+                    export_cards([card], output_format="all", output_dir=self.folder, package_scope=["limited"])
+                self.assertNotIn(".apkg", published)
+                if suffix == ".apkg":
+                    self.assertCountEqual(published, [".csv", ".json", ".ankiref"])
+                self.assertEqual(list(self.folder.iterdir()), [previous])
+                self.assertEqual(previous.read_bytes(), b"previous")
+
+    def test_publish_conflict_preserves_existing_and_externally_modified_files(self):
+        card = AnkiCard("题目", "答案", "qa", [], "")
+        rename = Path.rename
+
+        def occupy_target():
+            [staged] = self.folder.glob("*/*.apkg")
+            (self.folder / staged.name).write_bytes(b"existing")
+
+        def change_csv(source, target):
+            result = rename(source, target)
+            if target.suffix == ".csv":
+                target.write_bytes(b"edited externally")
+            return result
+
+        with patch.object(Path, "rename", change_csv), self.assertRaises(FileExistsError):
+            export_cards([card], output_format="all", output_dir=self.folder, package_scope=["limited"],
+                         before_publish=occupy_target)
+        self.assertEqual({p.suffix: p.read_bytes() for p in self.folder.iterdir()},
+                         {".apkg": b"existing", ".csv": b"edited externally"})

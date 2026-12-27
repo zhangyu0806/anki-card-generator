@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import datetime
 from html import escape
 from itertools import count
+from os.path import samestat
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from time import time
@@ -336,6 +337,31 @@ class FlashcardsExporter:
         return output_path
 
 
+def _publish_exports(staged, output):
+    """只回收本次已移出的文件。卡包最后发布，避免新卡包先于累计对照出现。"""
+    published = []
+    try:
+        for kind in sorted(staged, key=lambda key: key == "apkg"):
+            source = staged[kind]
+            target = output / source.name
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("目标文件已存在。请换用空目录或重试。")
+            identity = source.stat()
+            source.rename(target)
+            published.append((target, identity))
+    except (OSError, KeyboardInterrupt):
+        for target, identity in reversed(published):
+            try:
+                current = target.lstat()
+                if (samestat(identity, current) and identity.st_size == current.st_size
+                        and identity.st_mtime_ns == current.st_mtime_ns):
+                    target.unlink()
+            except OSError:
+                # 文件已被移走或锁定。继续回收其他文件，保留原始失败原因。
+                continue
+        raise
+
+
 def export_cards(
     cards: List[AnkiCard],
     deck_name: str = "Anki学习卡片",
@@ -407,8 +433,7 @@ def export_cards(
         # 所选格式全部生成成功后才放入下载目录。
         if before_publish:
             before_publish()
-        for path in staged.values():
-            path.rename(output / path.name)
+        _publish_exports(staged, output)
         if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
             if package_scope:

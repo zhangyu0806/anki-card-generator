@@ -47,6 +47,31 @@ class WebExportTests(unittest.TestCase):
             self.assertIn("attachment", response.headers["Content-Disposition"])
             return response.get_data()
 
+    def test_failed_publication_leaves_previous_downloads_and_can_retry_without_losing_the_reference(self):
+        fields = {"text": "问：核对？答：保密\n问：下一题？答：下次", "format": "all", "card_limit": 1}
+        before = self.client.post("/upload", data=fields).get_json()
+        saved = self.download(before, "apkg")
+        prior = set((self.root / "output").iterdir())
+        rename = Path.rename
+
+        def fail_at_package(source, target):
+            if target.suffix == ".apkg":
+                raise PermissionError("private path")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", fail_at_package):
+            failed = self.client.post("/upload", data=fields)
+        self.assertEqual(failed.status_code, 500)
+        message = failed.get_json()["error"]
+        self.assertIn("请勿导入", message)
+        self.assertNotIn("private path", message)
+        self.assertEqual(set((self.root / "output").iterdir()), prior)
+        self.assertEqual(self.download(before, "apkg"), saved)
+        retried = self.client.post("/upload", data=fields).get_json()
+        self.assertEqual(retried["reference"]["count"], 1)
+        self.assertEqual(len(set((self.root / "output").iterdir()) - prior), 4)
+        self.assertTrue(self.download(retried, "apkg"))
+
     def test_progress_stop_during_export_removes_staged_files_and_only_affects_that_request(self):
         from core import AnkiExporter
 
