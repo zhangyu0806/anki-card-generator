@@ -249,6 +249,36 @@ class AnkiModel:
         )
 
 
+def _note_fields(card):
+    fields = [card.front, card.back, ", ".join(card.tags), card.display_source]
+    if card.card_type == "cloze":
+        # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
+        if not cloze_numbers(card.front):
+            raise ValueError("填空卡正面需要有效的填空标记，例如 {{c1::答案}}")
+        if reveal_cloze(card.front) == card.back:
+            fields[1] = ""
+    return [_anki_field(value) for value in fields], ["_".join(t.split()) for t in card.tags if t.strip()]
+
+
+def metadata_only_changes(cards, previous, *, indices=None, checkpoint=None):
+    """题答仍完整匹配，但来源或标签等字段有变化，Anki 可能整条替换。"""
+    changed = set()
+    if not isinstance(previous, PackageIndex) or not previous.note_versions:
+        return changed
+    if indices is None:
+        indices = range(len(cards))
+    for i, card in _checked(zip(indices, cards), checkpoint):
+        guid = card.anki_identity[1] if card.anki_identity else None
+        version = previous.note_versions.get(guid)
+        if not version or previous.exact(card) != guid:
+            continue
+        # 与 genanki 0.13 写入 notes 表的 flds、tags 一致，预检不创建数据库。
+        fields, tags = _note_fields(card)
+        if fingerprint(["\x1f".join(fields), " " + " ".join(tags) + " "]) != version[0]:
+            changed.add(i)
+    return changed
+
+
 def _note_versions(conn, previous, modified, checkpoint):
     """仅处理本次新建的暂存库。实际导出字段和标签均未变时保留笔记时间。"""
     previous = previous if isinstance(previous, PackageIndex) else None
@@ -305,17 +335,11 @@ class AnkiExporter:
         for card in _checked(pending, self._checkpoint):
             model = self.cloze_model if card.card_type == "cloze" else self.model
             # 单独导出与合并导出的同一页使用相同 GUID，文件名只用于展示。
-            fields = [card.front, card.back, ", ".join(card.tags), card.display_source]
-            if card.card_type == "cloze":
-                # Anki 会在背面自动揭示原句，额外字段只保留不同的补充说明。
-                if not cloze_numbers(card.front):
-                    raise ValueError("填空卡正面需要有效的填空标记，例如 {{c1::答案}}")
-                if reveal_cloze(card.front) == card.back:
-                    fields[1] = ""
+            fields, tags = _note_fields(card)
             note = genanki.Note(
                 model=model,
-                fields=[_anki_field(value) for value in fields],
-                tags=["_".join(t.split()) for t in card.tags if t.strip()],
+                fields=fields,
+                tags=tags,
                 guid=identities[card.note_key][1],
             )
             target = self.subdecks[card.source_index] if self.subdecks else self.deck

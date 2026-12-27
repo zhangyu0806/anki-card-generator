@@ -974,6 +974,7 @@
                             <option value="unmatched">未匹配旧版</option>
                             <option value="changes">未匹配或已改动</option>
                             <option value="conflicts" hidden>需核对旧改动</option>
+                            <option value="metadata" hidden>仅来源或标签变化</option>
                         </select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
@@ -1915,6 +1916,7 @@
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
+                if (stats.metadata_only) note(metadataWarning(stats), true);
                 if (stats.source_conflicts) note(sourceConflictWarning(stats), true);
             }
             if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);
@@ -1989,6 +1991,7 @@
             if (data.stats.previous_reference_count) summary.textContent += '累计对照共 ' + data.stats.previous_reference_count + ' 条。';
             else if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
             if (data.stats.unversioned_matches) summary.textContent += versionWarning(data.stats);
+            summary.textContent += metadataWarning(data.stats);
             const moved = data.stats.cloze_labels_moved || 0;
             if (moved) summary.textContent += moved + ' 条填空已整理问答编号或将答案、解析移至背面。';
             const masked = data.stats.choices_masked || 0;

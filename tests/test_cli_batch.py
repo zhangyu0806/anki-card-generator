@@ -604,6 +604,27 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(db.note_count(), 4)
             self.assertEqual(db.get_note(nid)["Back"], "revised")
 
+    def test_renaming_a_source_warns_before_reimport_only_for_included_exact_notes(self):
+        old = self.root / "old.tsv"
+        old.write_text("planet\tprivate answer\nriver\tstream", encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            self.export_notes("first", old)
+        [package] = self.output.glob("*.apkg")
+        current = self.root / "today.tsv"
+        current.write_text("river\tupdated\nplanet\tprivate answer\napple\tfruit", encoding="utf8")
+        self.output = self.root / "next"
+        args = [current, "--previous-file", package, "--update-answers"]
+        for extra in (["--check"], []):
+            code, log = self.run_cli(*args, *extra)
+            self.assertEqual(code, 0, log)
+            self.assertIn("1 条旧笔记题答相同，但来源或标签有变化，本次收录序号 2", log)
+            self.assertIn("--changes-only", log)
+            self.assertNotIn("private answer", log)
+        for extra in (["--limit", 1], ["--changes-only"]):
+            code, log = self.run_cli(*args, "--check", *extra)
+            self.assertEqual(code, 0, log)
+            self.assertNotIn("来源或标签有变化", log)
+
     def test_omitted_source_id_is_partial_without_guessing_what_was_imported(self):
         from core.package_index import recover_reference
 

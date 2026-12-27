@@ -6882,6 +6882,41 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn(b"matched_edits", request.value.post_data_buffer)
         self.assertNotIn("previous_matches", result["stats"])
 
+    def test_renamed_source_can_be_reviewed_and_left_out_of_changes_only_downloads(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc = page.locator
+        old, current, package = (self.root / name for name in ("旧.tsv", "新.tsv", "旧.apkg"))
+        old.write_text("planet\tsecret\nriver\twater", encoding="utf8")
+        current.write_text("planet\tsecret\nriver\tflow\napple\tfruit", encoding="utf8")
+        loc("#fileInput").set_input_files(old)
+        loc("#generateBtn").click()
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        event.value.save_as(package)
+        page.reload()
+        loc("#fileInput").set_input_files(current)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        warning = "1 条旧笔记题答相同，但来源或标签有变化"
+        loc("#checkResult").filter(has_text=warning).wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text=warning).wait_for()
+        match = loc("#previousMatchFilter")
+        match.select_option(label="仅来源或标签变化（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["planet"])
+        self.assertNotIn("secret", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text=warning).wait_for()
+        match.select_option("changes")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["river", "apple"])
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text="已另存 2 条").wait_for()
+        self.assertNotIn(warning, loc("#selectionStatus").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_source_conflicts_are_filterable_before_import_and_clear_after_draft_restore(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

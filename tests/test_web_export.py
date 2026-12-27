@@ -418,6 +418,37 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_metadata_only_warnings_follow_exact_visible_notes_and_do_not_count_answer_revisions(self):
+        raw = "问：标签？答：<隐私> & [sound:hi]\n问：改答？答：第一版\n代号{{c1::内部}}和{{c2::保密}}\n"
+
+        def request(endpoint, name, text, **options):
+            data = {"file": (io.BytesIO(text.encode()), name), "bidirectional": "true", **options}
+            response = self.client.post(endpoint, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            original = request("/upload", "原名.txt", raw)
+        package = self.download(original, "apkg")
+
+        def compare(endpoint="/upload", name="改名.txt", **options):
+            current = raw.replace("第一版", "第二版") + "问：新增？答：第三版"
+            return request(endpoint, name, current, previous_pdf=(io.BytesIO(package), "原版.apkg"),
+                           update_answers="true", **options)
+
+        for route in ("/check", "/upload"):
+            self.assertNotIn("metadata_only", compare(route, "原名.txt")["stats"])
+            result = compare(route)
+            self.assertEqual(result["stats"]["metadata_only"], 2)
+            self.assertEqual(result["stats"]["matched_changes"], 1)
+            self.assertEqual(result["stats"]["answers_revised"], 1)
+            for hidden in ("内部", "保密", "隐私", "第二版"):
+                self.assertNotIn(hidden, str(result))
+        self.assertEqual([card["index"] for card in result["preview"] if card.get("metadata_only")], [0, 2])
+        self.assertEqual(compare(edits='{"0":null}')["stats"]["metadata_only"], 1)
+        self.assertEqual(compare(card_limit="1")["stats"]["metadata_only"], 1)
+        self.assertNotIn("metadata_only", compare(export_indices="[1,3]")["stats"])
+
     def test_check_and_selection_flag_unrestored_source_content_without_disclosing_answers(self):
         fields = {"text": "问：甲？答：旧回答\n问：乙？答：原答\n代号{{c2::保密}}\n问：常规？答：相同",
                   "bidirectional": "true"}

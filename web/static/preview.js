@@ -33,6 +33,12 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
         + follow + '对照文件含历史摘要，请勿分享。');
 }
 
+function metadataWarning(stats) {
+    if (!stats.metadata_only) return '';
+    return stats.metadata_only + ' 条旧笔记题答相同，但来源或标签有变化。重导可能覆盖 Anki 内的手工修改。'
+        + '请先备份。只需新增和改题时，筛选「未匹配或已改动」后另存。';
+}
+
 function sourceConflictWarning({source_conflicts: conflicts}) {
     if (!conflicts) return '';
     const rows = Object.keys(conflicts);
@@ -102,7 +108,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
-            status.textContent += sourceConflictWarning(result.stats);
+            status.textContent += sourceConflictWarning(result.stats) + metadataWarning(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
@@ -208,6 +214,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.previous_match !== undefined) {
                 source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
                 if (card.previous_changed && card.answer_status !== 'revised') source.textContent += ' · 内容已改动';
+                if (card.metadata_only) source.textContent += ' · 仅来源或标签变化';
                 const conflict = data.stats.source_conflicts?.[card.index];
                 if (conflict) source.textContent += conflict === 'overwrite' ? ' · 可能覆盖旧答案' : ' · 可能重复新增';
             }
@@ -250,6 +257,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
+        if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
         return !mode || card.previous_match === (mode === 'matched');
@@ -310,6 +318,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const option = comparison.querySelector('[value="conflicts"]');
             option.text = '需核对旧改动（' + conflicts + ' 条）';
             option.hidden = !conflicts && comparison.value !== 'conflicts';
+            const metadata = comparison.querySelector('[value="metadata"]');
+            metadata.text = '仅来源或标签变化（' + (data.stats.metadata_only || 0) + ' 条）';
+            metadata.hidden = !data.stats.metadata_only && comparison.value !== 'metadata';
         }
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {

@@ -22,7 +22,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.anki_exporter import normalize_deck_name, source_conflicts, unversioned_matches
+from core.anki_exporter import metadata_only_changes, normalize_deck_name, source_conflicts, unversioned_matches
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
@@ -58,7 +58,8 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
-def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False):
+def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
+                 metadata_only=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -80,6 +81,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
         note['previous_match'] = index in matched
         if index in changed:
             note['previous_changed'] = True
+        if metadata_only:
+            note['metadata_only'] = True
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
@@ -541,6 +544,7 @@ def upload(editing, checking=False, progress=None):
             cards = [card for i, card in zip(indices, cards) if i in selection]
             indices = [i for i in indices if i in selection]
 
+    metadata_only = set()
     if references:
         if restored:
             stats['restored_matches'] = [i for i, card in zip(indices, cards)
@@ -555,6 +559,9 @@ def upload(editing, checking=False, progress=None):
         if package:
             stats['previous_package'] = True
             stats['unversioned_matches'] = unversioned_matches(cards, previous_index)
+            metadata_only = metadata_only_changes(cards, previous_index, indices=indices, checkpoint=progress)
+            if metadata_only:
+                stats['metadata_only'] = len(metadata_only)
             conflicts = source_conflicts(cards, previous_index, indices=indices, originals=originals)
             if conflicts:
                 stats['source_conflicts'] = conflicts
@@ -638,7 +645,7 @@ def upload(editing, checking=False, progress=None):
         package_scope=anki_stats.get('package_scope', []),
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
-                              manual=card.note_key != originals[index].note_key)
+                              manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only)
                  for index, card in zip(indices, preview_cards)],
     )
 
