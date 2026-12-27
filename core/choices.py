@@ -18,6 +18,9 @@ _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
 _STEM = re.compile(r"[？?]|[（(]\s*[)）]|下列|以下|下述|哪[一几]?项|请(?:选择|选出)")
 _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")
 _DAMAGED_OPTION = re.compile(r"(?<!\S)([A-HＡ-Ｈb-h])(?:[ \t]*·|[ \t]+[.．]|(?<=[b-h])[.．])(?=[ \t]*\S)")
+_CURRENT_BLANK = re.compile(r"(?:电流(?:强度)?(?:约?[为是])?|\bcurrent\b(?:\s+(?:is|equals))?)\s*"
+                            r"(?:[_＿]{3,}|}{2,})\s*$", re.I)
+_AMPERE_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*[+−-]?([\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     BRACKETED_ANSWER + r"|(?:" + ANSWER_KEYWORD + r"(?:是|为)?|(?<![回解作问抢简应对])答)\s*[:：]"
@@ -179,6 +182,17 @@ def choice_block(lines, start=0):
             and _INITIALS.match(visible, first_option.start())):
         offset = stop.end()
         first_option = _OPTION.search(visible, offset)
+    # 电流填空后的「A.」可能是安培和句号。仅接受紧跟明确数值答标、没有选项内容的题。
+    if (first_option and first_option[0] in ("A.", "A．") and not heading and not filled
+            and _CURRENT_BLANK.search(visible[:first_option.start()])):
+        tail = visible[first_option.end():].strip()
+        extra = not tail and end < len(lines)
+        answer = _AMPERE_KEY.fullmatch(lines[end].strip() if extra else tail)
+        if answer:
+            if re.search(r"[IO]", answer[1], re.I):
+                return ChoiceBlock(end + int(extra), block, key="",
+                                   issue="电流读数含形似数字的字母，请对照原页核对安培数值。")
+            return None
     if not first_option:
         if filled and _STEM.search(first) and end < len(lines):
             following = lines[end].strip()

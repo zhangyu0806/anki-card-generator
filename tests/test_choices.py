@@ -167,6 +167,28 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([card.back for card in cards], ["B. Rome", "A. Paris"])
         self.assertEqual(stats["paste_issue_lines"], [2])
 
+    def test_amps_after_an_electric_current_blank_are_not_option_a(self):
+        for text in ("Q: Current ___ A. A: 10", "Q: Electric current ___ A.\nAnswer: 10",
+                     "问：电流强度为 ___ A. 答：10", "问：电流 ___ A．\n答案：10",
+                     "Q: Current {{c1::10}} A. A: 10"):
+            with self.subTest(text=text):
+                cards, stats = generate_batch([], TYPES, text=text)
+                self.assertFalse(stats["files"][0]["issues"])
+                self.assertEqual([card.card_type for card in cards], ["cloze"])
+                self.assertIn("{{c1::10}} A", cards[0].front)
+        options = "Q: Current ___ A. 10 B. 20 Answer: B"
+        cards, _ = generate_batch([], TYPES, text=options)
+        self.assertEqual([card.back for card in cards], ["B. 20"])
+        for text in ("Q: Current ___ A. 10 Answer: A", "Q: Current ___ A. B. 20 A: 10",
+                     "Q: Current ___ A. Secret\nA: 10", "Q: Item ___ A. A: 10",
+                     "Q: Current ___ A. A: 10 A: 20"):
+            self.assertFalse(generate_batch([], TYPES, text=text)[0])
+        for text in ("Q: Current ___ A. A: IO", "问：电流 ___ A.\n答：1O"):
+            cards, stats = generate_batch([], TYPES, text=text + "\n问：保留？答：正常")
+            self.assertEqual([c.back for c in cards], ["正常"])
+            self.assertIn("安培", str(stats["files"][0]["issues"]))
+            self.assertNotIn(text[-2:], str(stats))
+
     def test_initials_in_names_do_not_count_as_options_in_english_answers_or_stems(self):
         text = ("Q: Who developed relativity?\nA: A. Einstein.\nQ: Author? A: C. S. Lewis.\n"
                 "Q: Where was A. Einstein born? A: Ulm\n"
