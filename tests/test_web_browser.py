@@ -789,6 +789,41 @@ class BrowserTests(unittest.TestCase):
             page.locator("#generateBtn").click()
             page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
 
+    def test_batch_problem_list_keeps_failed_and_edited_pages_until_they_pass_recheck(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("2-5")
+        loc("#setReviewRange").click()
+        loc("#pageTextStatus").filter(has_text="已列出 4 页").wait_for()
+        problems = loc("#pageProblems")
+        rows = [{"page": 2, "text": "问：已完成？答：正确"}, {"page": 3, "text": "问：缺答？\n答 · 北京"},
+                {"page": 4, "error": "无法读取"}, {"page": 5, "text": "Page 5"}]
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_pages", return_value=rows):
+            loc("#loadOcr").click()
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 3 页，其中 2 页待校对").wait_for()
+        self.assertEqual(problems.locator("option").all_text_contents(),
+                         ["待处理 3 页", "第 3 页 · 待校对", "第 4 页 · 待重试", "第 5 页 · 待校对"])
+        problems.select_option("3")
+        loc("#fixAnswerMark").click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertNotIn("第 3 页", problems.inner_text())
+        for number in ("4", "5"):
+            problems.select_option(number)
+            loc("#pageTextValue").fill(f"问：手录{number}？答：已确认")
+            self.assertIn("第 " + number + " 页 · 待复查", problems.inner_text())
+            loc("#checkPageText").click()
+            loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertTrue(problems.is_hidden())
+        self.assertTrue(loc("#batchOcr").is_hidden())
+        self.assertEqual(loc("#pageTextList option").count(), 5)
+
     def test_batch_ocr_preserves_page_results_on_cancel_and_retries_only_missing_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

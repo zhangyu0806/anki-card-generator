@@ -8,6 +8,7 @@ function createPageTexts(onChange, options) {
     const text = byId('pageTextValue');
     const list = byId('pageTextList');
     const targets = byId('pageTextTargets');
+    const problems = byId('pageProblems');
     const reviewPages = byId('reviewPages'), range = byId('reviewRange');
     const setRange = byId('setReviewRange'), resetRange = byId('resetReviewRange');
     const status = byId('pageTextStatus');
@@ -32,6 +33,14 @@ function createPageTexts(onChange, options) {
 
     function needsReview(report) {
         return report && (report.warnings.length || Object.keys(report.issues).length);
+    }
+
+    function issueState(n) {
+        if (active.errors.has(n)) return '待重试';
+        const report = active.checks.get(n);
+        // null 表示问题页已手改，原检查结果过期，尚未复查。
+        if (report === null) return pending.has(n) ? '待复查' : '待补录';
+        return needsReview(report) ? '待校对' : '';
     }
 
     function countText(report) {
@@ -291,6 +300,7 @@ function createPageTexts(onChange, options) {
         controller = current;
         updateActions();
         let count = 0;
+        let flagged = 0;
         const failed = [];
         status.textContent = '正在本机识别 ' + numbers.length + ' 页…';
         try {
@@ -299,7 +309,8 @@ function createPageTexts(onChange, options) {
                 if (controller !== current) return;
                 if (row.done && count === numbers.length) {
                     const retry = failed.length ? '未识别第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
-                    status.textContent = '已填入 ' + (count - failed.length) + ' 页，请逐页核对。' + retry;
+                    const review = flagged ? '，其中 ' + flagged + ' 页待校对' : '';
+                    status.textContent = '已填入 ' + (count - failed.length) + ' 页' + review + '，请逐页核对。' + retry;
                     return;
                 }
                 if (row.error && !row.page) {
@@ -314,6 +325,7 @@ function createPageTexts(onChange, options) {
                     if (typeof row.text !== 'string' || !row.text.trim()) throw new Error();
                     active.errors.delete(row.page);
                     if (row.check) active.checks.set(row.page, row.check);
+                    if (needsReview(row.check)) flagged++;
                     pending.set(row.page, row.text);
                     if (page.valueAsNumber === row.page) text.value = row.text;
                 }
@@ -513,13 +525,17 @@ function createPageTexts(onChange, options) {
         list.replaceChildren(new Option('已补录 ' + pending.size + ' 页', ''), ...options);
         list.disabled = !pending.size;
         list.value = pending.has(index) ? String(index) : '';
+        const unresolved = [];
         active.pages.forEach(([n, reason], i) => {
-            const state = needsReview(active.checks.get(n)) ? '待校对'
-                : pending.has(n) ? '已填' : active.errors.has(n) ? '待重试' : reason;
+            const issue = issueState(n);
+            const state = issue || (pending.has(n) ? '已填' : reason);
             const angle = active.rotations.get(n);
             const direction = angle ? ' · ' + rotation.querySelector('[value="' + angle + '"]').textContent : '';
             targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state + direction;
+            if (issue) unresolved.push(new Option(targets.options[i + 1].textContent, String(n)));
         });
+        problems.hidden = !unresolved.length || active.pages.length < 2;
+        problems.replaceChildren(new Option('待处理 ' + unresolved.length + ' 页', ''), ...unresolved);
         renderCheck();
     }
 
@@ -666,7 +682,7 @@ function createPageTexts(onChange, options) {
         renderList();
         status.textContent = '已调整本页预览和识别方向。现有文字不会改变。';
     };
-    targets.onchange = list.onchange = event => {
+    targets.onchange = problems.onchange = list.onchange = event => {
         if (!event.target.value) return;
         page.value = event.target.value;
         showPage();
@@ -678,8 +694,9 @@ function createPageTexts(onChange, options) {
         resetOcr();
         const number = page.valueAsNumber;
         if (!page.validity.valid) return;
+        if (issueState(number)) active.checks.set(number, null);
+        else active.checks.delete(number);
         active.errors.delete(number);
-        active.checks.delete(number);
         if (text.value.trim()) pending.set(number, text.value);
         else pending.delete(number);
         status.textContent = '';
@@ -698,6 +715,7 @@ function createPageTexts(onChange, options) {
         text.value = '';
         list.replaceChildren();
         targets.replaceChildren();
+        problems.replaceChildren();
         active = pending = null;
         dialog.close();
     }
