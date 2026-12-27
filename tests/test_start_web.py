@@ -298,6 +298,33 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(probe.call_args.kwargs["env"]["_ANKI_CARD_ENV"], "venv-recovery-3")
             run.assert_not_called()
 
+    def test_broken_import_with_intact_metadata_reuses_only_a_verified_backup(self):
+        self.env.mkdir()
+        fallback = self.root / "venv-recovery-2"
+        (fallback / "Scripts").mkdir(parents=True)
+        (fallback / "Scripts" / "python.exe").touch()
+        (fallback / "pyvenv.cfg").touch()
+        with patch.object(sys, "platform", "win32"), patch.object(sys, "path", sys.path.copy()), \
+                patch.object(sys, "argv", ["start_web.py", "--check"]), \
+                patch.dict(sys.modules, {"pypdfium2": None}), \
+                patch.object(start_web, "_in_project_env", return_value=True), \
+                patch.object(start_web, "_check_packages"), \
+                patch.object(start_web.subprocess, "run", return_value=MagicMock(returncode=1)) as probe, \
+                patch.object(start_web.subprocess, "call", return_value=0) as run:
+            with patch.dict(start_web.os.environ, {"_ANKI_RECOVERY_PROBE": "1"}), \
+                    self.assertRaisesRegex(RuntimeError, "pypdfium2"):
+                start_web.main()
+            probe.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "pypdfium2"):
+                start_web.main()
+            probe.assert_called_once()
+            run.assert_not_called()
+            probe.return_value.returncode = 0
+            self.assertEqual(start_web.main(), 0)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["env"]["_ANKI_CARD_ENV"], fallback.name)
+            self.assertEqual(run.call_args.args[0][-1], "--check")
+
     def test_existing_environment_must_match_project_before_install(self):
         self.python.parent.mkdir(parents=True)
         self.python.touch()

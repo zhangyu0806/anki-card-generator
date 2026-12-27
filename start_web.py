@@ -34,7 +34,7 @@ def _in_project_env():
             and (ENV / "pyvenv.cfg").is_file())
 
 
-def _reuse_recovery():
+def _reuse_recovery(*, load_failed=False):
     """编号有空缺或备用环境缺包时，先自检已有的更高编号。探测进程不再向后查找。"""
     if os.environ.get("_ANKI_RECOVERY_PROBE") or (ENV.exists() and not _in_project_env()):
         return
@@ -50,10 +50,10 @@ def _reuse_recovery():
             candidates.append((rank, folder))
     if not candidates:
         return
-    if ENV.exists():
+    if ENV.exists() and not load_failed:
         try:
             _check_packages(True)
-            return  # 当前备用环境已就绪。
+            return  # 安装记录齐全，优先尝试当前环境。
         except RuntimeError:
             pass
     for _, folder in sorted(candidates):
@@ -250,7 +250,12 @@ def main():
         from web.app import app
         from PIL import Image  # noqa: F401
         import pypdfium2  # noqa: F401
-    except ImportError as error:
+    except (ImportError, OSError, SyntaxError) as error:
+        # 安装记录可能仍在，实际的模块或动态库已丢失。只复用自检成功的备用环境。
+        if sys.platform == "win32":
+            status = _reuse_recovery(load_failed=True)
+            if status is not None:
+                return status
         raise RuntimeError(f"项目文件或依赖加载失败（{error}）。请保留原目录，"
                            "把完整项目重新解压到空目录后启动。首次安装需要可用的软件包来源。") from error
 
