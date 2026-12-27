@@ -801,6 +801,46 @@ class WebExportTests(unittest.TestCase):
         self.assertFalse((self.root / "output").exists())
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_newer_answer_does_not_replace_local_templates_on_default_import(self):
+        from time import time
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+
+        def build(answer, previous=None):
+            data = {"text": "问：练习？答：" + answer + "\n城市是{{c1::巴黎}}。", "bidirectional": "true"}
+            if previous:
+                data.update(previous_pdf=(io.BytesIO(previous.read_bytes()), "此前.apkg"), update_answers="true")
+            # 修订版晚于库内手工定制的时间，不能因此把模板也当作新版。
+            with patch("core.anki_exporter.time", return_value=int(time()) + (60 if previous else -60)):
+                result = self.client.post("/upload", data=data)
+            self.assertEqual(result.status_code, 200)
+            return self.root / "output" / result.get_json()["files"]["apkg"]
+
+        first = build("旧答案")
+        with closing(Collection(str(self.root / "templates.anki2"))) as col:
+            def apply(path):
+                col.import_anki_package(ImportAnkiPackageRequest(
+                    package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((col.note_count(), col.card_count()), (2, 3))
+                return col.db.all("select id, guid, mid from notes order by id")
+
+            identities = apply(first)
+            for _, _, mid in identities:
+                model = col.models.get(mid)
+                model["css"] += "\n.my-layout { font-size: 27px; }"
+                template = model["tmpls"][0]
+                template["qfmt"] = '<div class="my-layout">' + template["qfmt"] + '</div>'
+                col.models.update_dict(model)
+
+            second = build("新答案", first)
+            for _ in range(2):
+                self.assertEqual(apply(second), identities)
+                self.assertIn("新答案", col.get_note(identities[0][0]).fields)
+                for _, _, mid in identities:
+                    model = col.models.get(mid)
+                    self.assertIn(".my-layout", model["css"])
+                    self.assertIn('class="my-layout"', model["tmpls"][0]["qfmt"])
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_previous_package_reuses_actual_edited_notes_through_three_editions(self):
         from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
 

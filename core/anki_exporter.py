@@ -130,13 +130,35 @@ def _anki_field(text: str) -> str:
     return re.sub(r"\[(?=/?(?:sound:|anki:|latex\]|\${1,2}\]))", "&#91;", text, flags=re.IGNORECASE)
 
 
+# 同一套纯文本排版要同时用于提问和显示答案，不能只把样式写在背面模板里。
+_REVIEW_CSS = """
+.card {
+    font-family: Arial, sans-serif;
+    font-size: 20px;
+    line-height: 1.5;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.card-meta { opacity: 0.75; margin-top: 20px; text-align: center; white-space: normal; }
+"""
+
+
+class _ReviewModel(genanki.Model):
+    """只给笔记标记导出时间，避免 Anki 默认把内置模板当成用户刚修改的新版。"""
+
+    def to_json(self, timestamp, deck_id):
+        data = super().to_json(timestamp, deck_id)
+        data["mod"] = 0
+        return data
+
+
 class AnkiModel:
     """Anki卡片模型"""
     
     @staticmethod
     def get_basic_model(bidirectional: bool = False):
         """基础问答模型"""
-        model = genanki.Model(
+        model = _ReviewModel(
             REVERSE_MODEL_ID if bidirectional else MODEL_ID,
             "AnkiCardGenerator Reversed" if bidirectional else "AnkiCardGenerator Model",
             fields=[
@@ -159,24 +181,15 @@ class AnkiModel:
 <div class='card-meta'>
 <small>{{Tags}}<br>{{Source}}</small>
 </div>
-
-<style>
-.card-front { font-size: 24px; text-align: center; padding: 20px; }
-.card-back { font-size: 18px; padding: 20px; }
-.card-meta { color: #666; margin-top: 20px; text-align: center; }
-.answer-separator { margin: 20px 0; }
-</style>
-                    """,
+""",
                 },
             ],
-            css="""
-.card {
-    font-family: Arial;
-    font-size: 20px;
-    color: black;
-    background-color: white;
-}
-            """
+            css=_REVIEW_CSS + """
+.card-front, .card-back { white-space: pre-wrap; padding: 12px; }
+.card-front { font-size: 24px; }
+.card-back { font-size: 18px; }
+.answer-separator { margin: 20px 0; }
+"""
         )
         if bidirectional:
             forward = model.templates[0]
@@ -190,7 +203,7 @@ class AnkiModel:
     @staticmethod
     def get_cloze_model():
         """填空题模型"""
-        return genanki.Model(
+        return _ReviewModel(
             CLOZE_MODEL_ID,
             "Cloze Model",
             fields=[
@@ -203,16 +216,14 @@ class AnkiModel:
                 {
                     "name": "Cloze Card",
                     "qfmt": "{{cloze:Text}}",
-                    "afmt": """
-{{cloze:Text}}
-{{#Back Extra}}<br>{{Back Extra}}{{/Back Extra}}
-
-<div class='card-meta'>
-<small>{{Tags}}<br>{{Source}}</small>
-</div>
-                    """,
+                    "afmt": ("{{cloze:Text}}{{#Back Extra}}<br>{{Back Extra}}{{/Back Extra}}"
+                             "<div class='card-meta'><small>{{Tags}}<br>{{Source}}</small></div>"),
                 },
             ],
+            css=_REVIEW_CSS + """
+.card { white-space: pre-wrap; }
+.cloze { font-weight: bold; text-decoration: underline; text-underline-offset: 0.15em; }
+""",
             model_type=genanki.Model.CLOZE
         )
 

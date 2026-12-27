@@ -6,7 +6,8 @@ import os
 import re
 import threading
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -63,6 +64,42 @@ class BrowserTests(unittest.TestCase):
 
     def can_leave(self):
         return self.page.evaluate("() => dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_imported_review_templates_keep_indentation_and_fit_narrow_screens(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from core import AnkiCard, export_cards
+
+        code = "if ready:\n    one()\n    if valid:\n        two()"
+        long_word = "id_" + "x" * 96
+        cards = [AnkiCard("缩进", code, "qa", [], "程序.tsv"),
+                 AnkiCard("a   b", long_word, "qa", [], "词汇.tsv"),
+                 AnkiCard("cloze    {{c1::hidden}}   test", "row   2", "cloze", [], "练习.txt")]
+        paths = export_cards(cards, output_dir=str(self.root), bidirectional=True, output_format="apkg")
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        with closing(Collection(str(self.root / "review.anki2"))) as col:
+            col.import_anki_package(ImportAnkiPackageRequest(
+                package_path=str(paths["apkg"]), options=ImportAnkiPackageOptions()))
+            self.assertEqual((col.note_count(), col.card_count()), (3, 5))
+            for cid in col.db.list("select id from cards"):
+                card = col.get_card(cid)
+                note = card.note()
+                for front, html in [(True, card.question()), (False, card.answer())]:
+                    page.set_content('<!doctype html><body class="card"><div id="qa">' + html + '</div></body>')
+                    text = page.locator("#qa").inner_text()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+                    if "Text" in note:
+                        self.assertIn("cloze    ", text)
+                        self.assertIn("   test", text)
+                        self.assertEqual("hidden" in text, not front)
+                        if not front:
+                            self.assertIn("row   2", text)
+                    else:
+                        prompt, answer = ("缩进", code) if note["Front"] == "缩进" else ("a   b", long_word)
+                        self.assertIn(answer if card.ord else prompt, text)
+                        if not front:
+                            self.assertIn(prompt if card.ord else answer, text)
 
     def test_check_batch_can_repair_before_export_and_recheck_while_retaining_edits(self):
         page = self.page
