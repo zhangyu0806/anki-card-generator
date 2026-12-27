@@ -532,6 +532,23 @@ class MixedPDFTests(unittest.TestCase):
                                  [(0, {"out_of_range": [8, 9]}, previous), (1, {"out_of_range": [7]}, previous)])
         self.assertFalse((self.root / "output").exists())
 
+    def test_windows_transcript_line_breaks_share_the_text_file_budget_and_check_results(self):
+        unit = "问：城市𠀀？\n答：北京\n".ljust(100)
+        text = (unit * 500).replace("\n", "\r\n")
+        self.assertGreater(len(text), 50000)
+        pair = [text, text]
+        result = self.client.post("/pdf/check-texts", data={"text": pair})
+        self.assertEqual([r["notes"] for r in result.get_json()["checks"]], [1, 1])
+        report = self.client.post("/pdf/check-text", data={"text": text * 2}).get_json()
+        self.assertEqual(report["notes"], 1)
+        pages = [dict(file=1, page=i + 1, text=t) for i, t in enumerate(pair)]
+        data = self.upload([SCAN, SCAN], page_texts=json.dumps(pages)).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        pages[1]["text"] += "多"
+        self.assertEqual(self.upload([SCAN, SCAN], page_texts=json.dumps(pages)).status_code, 422)
+        self.assertEqual(self.client.post("/pdf/check-texts", data={"text": [text, text + "多"]}).status_code, 422)
+        self.assertIn("10 万", str(self.client.post("/pdf/check-text", data={"text": text * 2 + "多"}).get_json()))
+
     def test_shared_text_budget_handles_both_file_orders_multiple_ranges_and_exact_boundary(self):
         for position in (0, 2):
             for delta in (0, 1):

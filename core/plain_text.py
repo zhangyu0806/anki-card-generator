@@ -14,6 +14,11 @@ def has_surrogate(text):
     return _SURROGATE.search(text) is not None
 
 
+def normalize_newlines(text):
+    """与 UTF-8 文本文件的通用换行一致，浏览器提交表单时会把 LF 改为 CRLF。"""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def material_text(text):
     # 保留制表符、换行和换页符，表格与正文对物理行的定义不同。
     clean = _CONTROLS.sub("", text).replace("\x1f", " ")

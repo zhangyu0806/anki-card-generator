@@ -1327,6 +1327,15 @@
         attachBatchPaste(sourceText, document.getElementById('undoPaste'));
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
+        function pastedLength(value) {
+            // textarea 已统一为 LF。与服务端一致，按码点计数，只忽略末尾空格和换行。
+            let count = 0, used = 0;
+            for (const char of value) {
+                count++;
+                if (char !== ' ' && char !== '\n') used = count;
+            }
+            return used;
+        }
         const pasteArea = document.getElementById('pasteArea');
         const pasteIssues = createPasteIssues(pasteArea, sourceText);
         const generateBtn = document.getElementById('generateBtn');
@@ -1409,7 +1418,7 @@
         pasteFormat.onchange = () => materialsChanged();
         sourceText.addEventListener('input', () => {
             materialsChanged(true);
-            const length = sourceText.value.trim().length;
+            const length = pastedLength(pastedText());
             document.getElementById('pasteSummary').textContent = length
                 ? `已添加文本 · ${length} 字符` : '粘贴文本制卡';
         });
@@ -1705,7 +1714,7 @@
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
             if (previous.length && recovery.blocked()) return;
-            if ([...text].length > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
+            if (pastedLength(text) > 100000) return showError('一次最多粘贴 10 万个字符，请分批生成。');
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
             // 旧版笔记若稍后才读完，不能再弹出会被新结果关闭的编辑器。

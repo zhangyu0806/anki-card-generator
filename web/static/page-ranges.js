@@ -18,7 +18,8 @@ function selectedTranscripts(body) {
         let total = 0;
         for (const row of rows) {
             if (row.omitted) continue;
-            const value = row.text.replace(/^\ufeff/, '').replace(/[\x00-\x08\x0e-\x1f\x7f]/g, ' ').normalize('NFC');
+            const value = row.text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
+                .replace(/[\x00-\x08\x0e-\x1f\x7f]/g, ' ').normalize('NFC');
             if (!value.trim() || row.text.includes('\0')) return false;
             let chars = 0;
             for (const _ of value) chars++;

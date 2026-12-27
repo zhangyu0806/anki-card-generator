@@ -204,8 +204,9 @@ function createPageTexts(onChange, options) {
                 let end = checked, chars = 0;
                 while (end < numbers.length && end - checked < groupSize) {
                     const value = multiple ? pending.get(numbers[end]) : text.value;
-                    // multipart 表单会把换行扩成 CRLF。单页超限仍由单页检查给出提示。
-                    const size = value.replace(/\r\n?|\n/g, '\r\n').length;
+                    // 对齐服务端的换行和码点计数。单页超限仍由单页检查给出提示。
+                    let size = 0;
+                    for (const _ of value.replace(/\r\n?/g, '\n')) size++;
                     if (end > checked && chars + size > 100000) break;
                     body.append('text', value);
                     chars += size;

@@ -300,6 +300,24 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_paste_counter_and_web_check_use_one_character_per_line_break_and_unicode_code_point(self):
+        page = self.page
+        loc = page.locator
+        line = "问：测试𠀀？答：" + "甲" * 75 + "\n"
+        value = (line * (99990 // len(line))).ljust(99990) + "问：末题？答：末行乙"
+        self.assertEqual(len(value), 100000)
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(value)
+        self.assertIn("100000 字符", loc("#pasteSummary").inner_text())
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        self.assertEqual(result.value.status, 200)
+        self.assertEqual(result.value.json()["stats"]["notes_generated"], 2)
+        loc("#sourceText").fill(value + "多")
+        self.assertIn("100001 字符", loc("#pasteSummary").inner_text())
+        loc("#checkBtn").click()
+        loc("#error").filter(has_text="10 万").wait_for()
+
     def test_multipart_limit_preserves_editor_and_backup_before_resending_materials(self):
         from test_pdf_recovery import QA, synthetic_pdf
 

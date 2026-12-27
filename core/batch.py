@@ -15,7 +15,7 @@ from .page_checks import symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          page_text_batches, page_text_sizes)
-from .plain_text import has_surrogate, material_text
+from .plain_text import has_surrogate, material_text, normalize_newlines
 from .qa import split_qa
 
 
@@ -227,7 +227,7 @@ def _page_texts(sources, entries):
         if omitted or measured:
             text = row.get("chars")
         else:
-            text = material_text(row["text"].removeprefix("\ufeff"))
+            text = material_text(normalize_newlines(row["text"].removeprefix("\ufeff")))
             if not text.strip() or "\x00" in row["text"] or has_surrogate(text):
                 raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
         pages = result.setdefault(index, {})

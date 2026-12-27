@@ -28,6 +28,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
                         wait_for_newer_timestamp)
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
+from core.plain_text import normalize_newlines
 from core import ocr
 from core.package_index import recover_reference
 from core.pasted_table import HEADERS
@@ -118,7 +119,7 @@ def _page_check(text):
 
 @app.post('/pdf/check-text')
 def page_check():
-    response = jsonify(_page_check(request.form.get("text", "")))
+    response = jsonify(_page_check(normalize_newlines(request.form.get("text", ""))))
     response.cache_control.no_store = True
     return response
 
@@ -126,7 +127,7 @@ def page_check():
 @app.post('/pdf/check-texts')
 def page_checks():
     """逐页试算补录稿，不跨页配对或去重。按提交顺序返回，不保存原文。"""
-    texts = request.form.getlist("text")
+    texts = [normalize_newlines(text) for text in request.form.getlist("text")]
     if not 1 <= len(texts) <= 32 or sum(map(len, texts)) > TEXT_LIMIT:
         return jsonify(error="每组请提交 1 至 32 页，合计不超过 10 万字符。"), 422
     response = jsonify(checks=[_page_check(text) for text in texts])
@@ -340,7 +341,7 @@ def upload(editing, checking=False, progress=None):
         selection = set(requested)
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
-    text = request.form.get('text', '').rstrip(' \r\n')
+    text = normalize_newlines(request.form.get('text', '')).rstrip(' \n')
     if not text.strip():
         text = ''
     if not uploads and not text:
