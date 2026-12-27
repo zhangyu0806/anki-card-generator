@@ -778,6 +778,12 @@
                     <small id="pasteHint">两列表格左题右答。没有表头的逗号分列数据请选择 CSV。与文本文件合计最多 10 万字符。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
+                <div id="pasteBackup" hidden>
+                    <div class="editor-row">
+                        <button type="button" class="editor-button" aria-describedby="backupHint">下载粘贴原文 (.txt)</button>
+                        <small id="backupHint">含全部原文和排除行，仅供自己留存。刷新后需重新粘贴。</small>
+                    </div>
+                </div>
             </details>
             <div id="materialChange" hidden>
                 <p role="status">材料已更改。下方仍是上次的下载和编辑，可先在编辑器下载草稿。新材料生成成功后会替换上次结果。</p>
@@ -1329,6 +1335,7 @@
         const replaceSourceText = attachBatchPaste(sourceText, document.getElementById('undoPaste'),
             pasteFormat, document.getElementById('pasteUndoHint'));
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
+        const pasteTracker = trackPaste(sourceText, pasteFormat, document.getElementById('pasteBackup'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         function pastedLength(value) {
             // textarea 已统一为 LF。与服务端一致，按码点计数，只忽略末尾空格和换行。
@@ -1388,7 +1395,7 @@
         const comparisonNotice = document.getElementById('comparisonNotice');
         const editor = createNoteEditor(showResult, readyToEdit);
         window.addEventListener('beforeunload', event => {
-            if (!editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
+            if (!pasteTracker.pending() && !editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
                 && !references.some(pageTexts.unbacked)) return;
             event.preventDefault();
             event.returnValue = true;
@@ -1774,6 +1781,7 @@
                     failure.field = data?.field;
                     throw failure;
                 }
+                pasteTracker.processed(text);
                 if (checking) {
                     progress.classList.remove('show');
                     result.classList.toggle('show', hadResult);

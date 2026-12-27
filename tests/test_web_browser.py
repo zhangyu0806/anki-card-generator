@@ -300,6 +300,49 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_unsubmitted_paste_survives_cancelled_refresh_and_can_be_saved_privately(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        field, save = loc("#sourceText"), loc("#pasteBackup button")
+        self.assertTrue(self.can_leave())
+        self.assertTrue(save.is_hidden())
+        loc("#pasteFormat").select_option("csv")
+        text = '题目,答案\n"首题𠀀","保密\n第二行"\n末题,末答\n'
+        field.fill(text)
+        with page.expect_event("dialog") as dialog:
+            page.evaluate("() => setTimeout(() => location.reload(), 0)")
+        self.assertEqual(dialog.value.type, "beforeunload")
+        dialog.value.dismiss()
+        self.assertEqual(field.input_value(), text)
+        self.assertIn("排除", loc("#backupHint").inner_text())
+        posts = []
+        page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+        with page.expect_download() as saved:
+            save.click()
+        self.assertRegex(saved.value.suggested_filename, r"^粘贴原文-CSV-\d+\.txt$")
+        self.assertEqual(saved.value.path().read_bytes(), text.encode())
+        self.assertFalse(posts)
+        self.assertTrue(self.can_leave())
+        field.fill(text + "修订,新答案")
+        self.assertFalse(self.can_leave())
+        loc("#clearText").click()
+        self.assertTrue(self.can_leave())
+        self.assertTrue(save.is_hidden())
+        loc("#undoPaste").click()
+        self.assertFalse(self.can_leave())
+        loc("#checkBtn").click()
+        loc("#checkResult").wait_for()
+        self.assertTrue(self.can_leave())
+        field.fill(text)
+        self.assertTrue(self.can_leave())
+        field.fill('问题,答案\n"半行')
+        loc("#generateBtn").click()
+        loc("#error").wait_for()
+        self.assertFalse(self.can_leave())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_paste_counter_and_web_check_use_one_character_per_line_break_and_unicode_code_point(self):
         page = self.page
         loc = page.locator

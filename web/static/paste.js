@@ -121,6 +121,32 @@ function createPasteIssues(area, field) {
     return {offer, clear};
 }
 
+// 只在内存里比较最近提交和下载的原文。失败或中止的请求不能解除离开提醒。
+function trackPaste(field, format, backup) {
+    let submitted = '', downloaded = '';
+    field.addEventListener('input', () => {
+        backup.hidden = !field.value.trim();
+    });
+    backup.querySelector('button').onclick = () => {
+        const value = field.value;
+        if (!value.trim()) return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([value], {type: 'text/plain;charset=utf-8'}));
+        const mode = {auto: '自动识别', text: '正文', csv: 'CSV', tsv: 'TSV'}[format.value];
+        link.download = '粘贴原文-' + mode + '-' + Date.now() + '.txt';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        downloaded = value;
+    };
+    return {
+        processed(value) { submitted = value; },
+        pending() {
+            const value = field.value;
+            return value !== submitted && value !== downloaded && !!value.trim();
+        }
+    };
+}
+
 // 批量粘贴、清空和恢复材料都会绕过文本框的原生撤销记录。仅在本页保留最近一次替换。
 function attachBatchPaste(field, undo, format, hint) {
     function reset() {
