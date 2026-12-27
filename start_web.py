@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+from html.parser import HTMLParser
 import io
 import os
 from pathlib import Path
@@ -75,6 +76,42 @@ def _listener(app, port=5000):
     return make_server("127.0.0.1", 0, app, threaded=True)
 
 
+class _HomeScripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.paths = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            source = dict(attrs).get("src") or ""
+            if source.startswith("/static/"):
+                self.paths.add(source)
+
+
+def _check_home(app):
+    """首页能加载时也可能漏解压了脚本。只用本机测试客户端检查页面实际引用的文件。"""
+    recovery = "请保留原目录，把完整项目重新解压到空目录后启动。"
+    scripts = _HomeScripts()
+    with app.test_client() as client:
+        with client.get("/") as page:
+            if page.status_code == 200:
+                scripts.feed(page.get_data(as_text=True))
+                scripts.close()
+        if not scripts.paths:
+            raise RuntimeError("制卡首页加载失败或不完整，请检查 web/templates/index.html。" + recovery)
+        missing = []
+        for path in sorted(scripts.paths):
+            with client.get(path) as script:
+                try:
+                    if script.status_code == 200 and script.get_data(as_text=True).strip():
+                        continue
+                except UnicodeDecodeError:
+                    pass
+                missing.append("web" + path)
+        if missing:
+            raise RuntimeError("网页脚本缺失或损坏：" + "、".join(missing) + "。" + recovery)
+
+
 def _serve(app, open_browser):
     with _listener(app) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
@@ -102,14 +139,16 @@ def main():
         return _prepare(args.check)
     _check_packages(args.check)
     sys.path.insert(0, str(ROOT))
-    from web.app import app
-    from PIL import Image  # noqa: F401
-    import pypdfium2  # noqa: F401
+    try:
+        from web.app import app
+        from PIL import Image  # noqa: F401
+        import pypdfium2  # noqa: F401
+    except ImportError as error:
+        raise RuntimeError(f"项目文件或依赖加载失败（{error}）。请保留原目录，"
+                           "把完整项目重新解压到空目录后启动。首次安装需要可用的软件包来源。") from error
 
+    _check_home(app)
     if args.check:
-        with app.test_client() as client:
-            if client.get("/").status_code != 200:
-                raise RuntimeError("首页加载失败，请检查 web/templates 文件是否完整。")
         print("本机环境和制卡首页检查通过。")
         return 0
     _serve(app, not args.no_browser)

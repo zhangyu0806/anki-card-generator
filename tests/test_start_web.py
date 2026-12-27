@@ -91,6 +91,43 @@ class LauncherTests(unittest.TestCase):
                     thread.join(5)
                 self.assertFalse(thread.is_alive())
 
+    def test_missing_and_corrupt_referenced_scripts_stop_both_check_and_launch(self):
+        from flask import Flask
+
+        static = self.root / "static"
+        static.mkdir()
+        test_app = Flask(__name__, static_folder=str(static))
+        html = ("<script src='/static/first.js'></script><script src='/static/second.js'></script>"
+                "<script src='https://example.invalid/ignored.js'></script>")
+
+        @test_app.get("/")
+        def home():
+            return html
+
+        with patch("web.app.app", test_app), patch.object(start_web, "_in_project_env", return_value=True), \
+                patch.object(start_web, "_check_packages"), patch.object(start_web, "_serve") as serve, \
+                patch.object(sys, "path", sys.path.copy()):
+            for option in (["--check"], ["--no-browser"], []):
+                with patch.object(sys, "argv", ["start_web.py", *option]):
+                    with self.assertRaisesRegex(RuntimeError, "web/static/first.js.*web/static/second.js.*空目录"):
+                        start_web.main()
+                    serve.assert_not_called()
+            (static / "first.js").write_text("// 正常脚本", encoding="utf-8")
+            for data in (b"  \n", b"\xff"):
+                (static / "second.js").write_bytes(data)
+                with self.assertRaisesRegex(RuntimeError, "web/static/second.js"):
+                    start_web._check_home(test_app)
+            (static / "second.js").write_text("void 0", encoding="utf-8")
+            with patch.object(sys, "argv", ["start_web.py", "--no-browser"]):
+                self.assertEqual(start_web.main(), 0)
+            serve.assert_called_once_with(test_app, False)
+            html = "<html></html>"
+            with self.assertRaisesRegex(RuntimeError, "web/templates/index.html"):
+                start_web._check_home(test_app)
+
+    def test_real_home_and_its_scripts_are_available(self):
+        start_web._check_home(app)
+
     def test_browser_failure_does_not_stop_the_server_and_no_browser_is_respected(self):
         server = MagicMock(server_port=6172)
         server.__enter__.return_value = server
