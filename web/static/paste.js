@@ -361,6 +361,7 @@ function createTableBatches(container, selectFiles, changed) {
 
     return {
         render, normalizeFiles,
+        originalFile: file => originals.get(file) ?? plans.get(file)?.source ?? file,
         currentPaste: () => pasted,
         partialPaste: () => plans.get(pasted)?.index >= 0,
         original: file => texts.get(plans.get(file)?.source ?? file),

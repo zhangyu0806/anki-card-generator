@@ -714,6 +714,25 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["package_scope"], ["rows"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_split_txt_backup_restores_all_lines_from_active_or_inactive_table(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        text = 'Term,Definition\nplanet,' + 'a' * 51000 + '\nriver,' + 'b' * 51000
+        backup = {"name": "粘贴原文-CSV-1800000000000.txt", "mimeType": "text/plain", "buffer": text.encode()}
+        other = {"name": "表.txt", "mimeType": "text/plain", "buffer": b"Front\tBack\n" + (b"x\t" + b"y" * 51000 + b"\n") * 2}
+        for files, index in [([backup], "1"), ([backup, other], "2")]:
+            page.reload()
+            loc("#fileInput").set_input_files(files)
+            loc("#checkBtn").click()
+            loc("#tableBatches select").select_option(index)
+            restore = loc("#fileList button").filter(has_text="恢复到粘贴区")
+            restore.click()
+            restore.wait_for(state="detached")
+            self.assertEqual(loc("#sourceText").input_value(), text)
+            self.assertEqual(loc("#pasteFormat").input_value(), "csv")
+            self.assertEqual(loc("#fileList .file-row").count(), len(files) - 1)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_joint_tables_send_only_active_records_and_restore_remaining_files_after_reorder(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

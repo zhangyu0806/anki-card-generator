@@ -280,6 +280,13 @@ def _columns(line, delimiter):
     return tuple(field.strip().strip('"').lower() for field in line.split(delimiter))
 
 
+def header_delimiter(text):
+    """只凭明确的两列表头拆分 TXT，正文中的对齐空白不能决定整份文件的格式。"""
+    first = _first_line(material_text(text).lstrip("\ufeff"), None)
+    delimiter = "\t" if "\t" in first else ","
+    return delimiter if _columns(first, delimiter) in HEADERS else None
+
+
 @contextmanager
 def open_text_input(path, *, encoding="utf-8-sig", newline=None):
     """大段粘贴直接复用请求流，测量和分批都从头读取，无需另存一份上传文件。"""

@@ -1604,7 +1604,7 @@
                     }
                 }
                 if (/\.pdf$/i.test(file.name)) actions.appendChild(pageTexts.button(file, i, previous));
-                else if (!previous) pasteTracker.offerRestore(actions, file, (value, mode) => {
+                else if (!previous) pasteTracker.offerRestore(actions, tableBatches.originalFile(file), (value, mode) => {
                     selectFiles(files.filter((_, index) => i !== index));
                     replaceSourceText(value, mode, '撤销原文恢复');
                     pasteArea.open = true;

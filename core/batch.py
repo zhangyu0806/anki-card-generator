@@ -14,15 +14,17 @@ from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
-from .pasted_table import TableReadError, joint_table_batches, open_text_input, parse_pasted_table, table_batches
+from .pasted_table import (TableReadError, header_delimiter, joint_table_batches, open_text_input,
+                           parse_pasted_table, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
 from .qa import INDEXED_QUESTION, indexed_pair, split_qa
 
 
-INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
+TEXT_SUFFIXES = {".txt", *DELIMITERS}
+INPUT_SUFFIXES = {".pdf", *TEXT_SUFFIXES}
 TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 
 
@@ -80,14 +82,21 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             return
 
     # 只计到上限多一个字符即可判定能否保留该附件，不将大文件全文读入内存。
-    lengths = {}
+    lengths, tables = {}, {}
     for i, (path, name) in enumerate(sources):
-        if path and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
+        suffix = Path(name).suffix.lower()
+        if path and suffix in TEXT_SUFFIXES:
             if progress:
                 progress(stage="reading", file=i + 1, files=len(sources), page=0, through=0)
-            lengths[i] = len(_read_text(path, name, budget, measure=True))
+            sample = _read_text(path, name, budget, measure=True)
+            lengths[i] = len(sample)
+            if len(sample) > budget:
+                sample = sample.rpartition("\n")[0]  # 截断的半行不能当表头。
+            if delimiter := DELIMITERS.get(suffix) or header_delimiter(sample):
+                tables[i] = delimiter
+    if not tables:
+        return
     total = sum(lengths.values())
-    tables = [i for i in lengths if Path(sources[i][1]).suffix.lower() in DELIMITERS]
     issue = ""
     for i in sorted(tables, key=lengths.get, reverse=True):
         available = budget - (total - lengths[i])
@@ -98,7 +107,7 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             progress(stage="table", file=i + 1, files=len(sources), item=1)
         try:
             compare = (lambda i=i: companions({i})) if len(sources) > 1 else None
-            plan = table_batches(path, DELIMITERS[Path(name).suffix.lower()], available, progress, companions=compare)
+            plan = table_batches(path, tables[i], available, progress, companions=compare)
         except (UnicodeDecodeError, OSError) as exc:
             raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
         except TableReadError as exc:
@@ -114,11 +123,12 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             if len(sources) > 1:
                 message += "其他材料会保留在每批中。"
             raise BatchReadError(message, table_plan=dict(plan, file=i + 1))
-    # 无论拆哪一份表，其余材料都会用完全部容量。按原序逐表处理，其他附件仍随每批提交。
+    # 其他表可能占满容量，或留下的空间不足以容纳大表的一条完整记录。
     files = [i for i in tables if i != paste_index]
     available = budget - total + sum(lengths[i] for i in files)
-    if available > 0 and len(files) >= 2 and all(total - lengths[i] >= budget for i in files):
-        sequence = [(i + 1, sources[i][0], DELIMITERS[Path(sources[i][1]).suffix.lower()]) for i in files]
+    if available > 0 and len(files) >= 2 and (
+            all(total - lengths[i] >= budget for i in files) or any(lengths[i] > available for i in files)):
+        sequence = [(i + 1, sources[i][0], tables[i]) for i in files]
         compare = (lambda: companions(set(files))) if len(files) < len(sources) else None
         try:
             plan = joint_table_batches(sequence, available, progress, len(sources), compare)
@@ -302,7 +312,7 @@ def _table_parts(sources, table_parts):
             raise BatchReadError(invalid)
         number, start, header = part.get("file"), part.get("line"), part.get("header")
         if (type(number) is not int or not 1 <= number <= len(sources) or number - 1 in parts
-                or Path(sources[number - 1][1]).suffix.lower() not in DELIMITERS
+                or Path(sources[number - 1][1]).suffix.lower() not in TEXT_SUFFIXES
                 or type(header) is not bool or type(start) is not int or not 1 + int(header) <= start <= 999999999):
             raise BatchReadError(invalid)
         prompts = part.get("multiple_answers")
@@ -474,11 +484,11 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     companion_keys = set() if parts and answer_updates is not None else None
     # 附件在每批都会参与。先预留其实际字符数，保留原列表的解析、去重和导出顺序。
     attachments = {}
-    can_split = plan_table and any(Path(name).suffix.lower() in DELIMITERS for _, name in sources)
+    can_split = plan_table and any(Path(name).suffix.lower() in TEXT_SUFFIXES for _, name in sources)
     if remaining is not None and (supplied or can_split):
         try:
             for i, (path, name) in enumerate(sources):
-                if path is not None and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
+                if path is not None and Path(name).suffix.lower() in TEXT_SUFFIXES:
                     attachments[i] = _read_text(path, name, remaining)
                     remaining -= len(attachments[i])
             _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
@@ -513,6 +523,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             try:
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
+                    if part and suffix == ".txt" and not part.get("inactive"):
+                        delimiter = header_delimiter(content)
+                        if not part["header"] or not delimiter:
+                            raise BatchReadError("分批 TXT 缺少可识别的两列表头，请重新检查原表。")
                     table = parse_pasted_table(content, delimiter=delimiter,
                                                headerless=bool(part and not part["header"]))
             except TableReadError as exc:

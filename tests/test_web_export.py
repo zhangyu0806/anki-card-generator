@@ -481,6 +481,37 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("table_plan", result)
             self.assertIn("其他材料", result["error"])
 
+    def test_large_txt_splits_only_explicit_table_headers_and_checks_returned_slices(self):
+        def send(raw, **options):
+            return self.upload(file=(io.BytesIO(raw.encode()), "课堂.TXT"), **options).get_json()
+
+        for header, sep in [('"Term","Definition"', ","), ("题面\t答案", "\t")]:
+            prefix = "\ufeff\r\n" + header + "\r\n"
+            large = prefix + "planet" + sep + "x" * 98000 + '\r\nriver' + sep + '"a\n' + 'b' * 3000 + '"'
+            plan = send(large, endpoint="/check")["table_plan"]
+            self.assertEqual([(g["line"], g["through"]) for g in plan["groups"]], [(3, 3), (4, 5)])
+            meta = json.dumps([dict(file=1, header=True, line=4)])
+            last = large[large.index("river"):]
+            result = send(header + "\n" + last, table_parts=meta)
+            self.assertEqual([p["front"] for p in result["preview"]], ["river"])
+            self.assertEqual(result["package_scope"], ["rows"])
+            self.assertIn("两列表头", send(last, table_parts=meta)["error"])
+        for first in ("planet\tstar", "Question\ttext", "问：请选择？\nA. 甲\tB. 乙\n答：甲",
+                      "正文\n题面\t答案", "Front,Back of card"):
+            result = send(first + "\n" + "x" * 100001, endpoint="/check")
+            self.assertIn("文本容量", result["error"])
+            self.assertNotIn("table_plan", result)
+
+    def test_joint_table_plan_if_one_record_does_not_fit_beside_smaller_table(self):
+        smaller = b"Term,Definition\none," + b"x" * 99000 + b"\nbank,river"
+        large = b"bank\tfinance\nfirst\t" + b"z" * 2000 + b"\nsecond\t" + b"y" * 99000
+        files = [(io.BytesIO(smaller), "词表.txt"), (io.BytesIO(large), "长表.tsv")]
+        plan = self.upload(endpoint="/check", file=files).get_json()["table_plan"]
+        self.assertTrue(plan["joint"])
+        self.assertEqual([(g["source"], g["line"], g["through"]) for g in plan["groups"]],
+                         [(1, 2, 3), (2, 1, 2), (2, 3, 3)])
+        self.assertEqual([len(g["multiple_answers"]) for g in plan["groups"]], [1, 1, 0])
+
     def test_joint_table_plan_when_individual_tables_fit_but_no_two_fit_together(self):
         rows = [f"title{k},".encode() + b'x' * 51000 + b"\nbank," + answer
                 for k, answer in enumerate((b"finance", b"river", b"finance"))]
