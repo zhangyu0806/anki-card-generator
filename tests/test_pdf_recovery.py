@@ -793,6 +793,21 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (2, 4))
         self.assertIn("第 1 页第 4 行", data["issue_report"])
 
+    def test_grouped_page_reports_equal_individual_reports_and_never_pair_across_pages(self):
+        texts = ["问：未配对？", "答：保密原文", "问：完整？答：私有",
+                 "城市{{c1::北京}}与{{c3::南京}}", "问：完整？答：私有", "问：化学式？答：H20"]
+        options = dict(card_types="qa,cloze", bidirectional="true")
+        expected = [self.client.post("/pdf/check-text", data=dict(options, text=s)).get_json() for s in texts]
+        response = self.client.post("/pdf/check-texts", data=dict(options, text=texts))
+        self.assertTrue(response.cache_control.no_store)
+        self.assertEqual(response.get_json()["checks"], expected)
+        self.assertEqual([r["cards"] for r in expected], [0, 0, 2, 2, 2, 2])
+        for word in ("保密原文", "私有", "北京", "南京"):
+            self.assertNotIn(word, str(response.get_json()))
+        for oversized in ([], ["短"] * 33, ["题" * 50000, "题" * 50001]):
+            self.assertEqual(self.client.post("/pdf/check-texts", data={"text": oversized}).status_code, 422)
+        self.assertFalse((self.root / "output").exists())
+
     def test_check_reports_lost_ocr_pairs_without_guessing_the_answer_or_number(self):
         text = ("1 ，我国首都？\n答，北京\n2 ，化学式？\n参考答案， H20\n"
                 "QI: First?\nA1: Seven\nQ1: Other?\nAI: June\nQ2: Color?\nA2: Green")

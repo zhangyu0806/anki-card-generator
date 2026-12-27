@@ -1997,6 +1997,48 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(check.is_hidden())
         self.assertFalse((self.root / "output").exists())
 
+    def test_grouped_transcript_check_recovers_from_a_short_response_and_keeps_unselected_text_local(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf, draft = self.root / "讲义.pdf", self.root / "补录.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 74))
+        write_draft(pdf, draft, [{"page": i, "text": f"问：题号{i:03}？" + ("" if i == 70 else "答：完整")}
+                                 for i in range(1, 75)])
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取").wait_for()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("2-73")
+        loc("#setReviewRange").click()
+        submitted = []
+
+        def interrupt(route):
+            submitted.append(route.request.post_data_buffer)
+            if len(submitted) == 2:
+                route.fulfill(json={"checks": [{"issues": {}, "warnings": []}]})
+            else:
+                route.continue_()
+
+        page.route("**/pdf/check-texts", interrupt)
+        run = loc("#checkPendingPages")
+        run.filter(has_text="剩余补录 72 页").click()
+        loc("#pageTextStatus").filter(has_text="第 34 页检查失败").wait_for()
+        run.filter(has_text="剩余补录 40 页").click()
+        loc("#pageTextStatus").filter(has_text="本次检查 40 页，其中 1 页待校对").wait_for()
+        self.assertEqual(len(submitted), 4)
+        for body, (first, last) in zip(submitted, [(2, 33), (34, 65), (34, 65), (66, 73)]):
+            self.assertNotIn(b"%PDF", body)
+            self.assertEqual(re.findall(r"题号(\d{3})", body.decode()), [f"{i:03}" for i in range(first, last + 1)])
+        loc("#pageProblems").select_option("70")
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：题号070？")
+        loc("#resetReviewRange").click()
+        run.filter(has_text="剩余补录 2 页").wait_for()
+        self.assertFalse((self.root / "output").exists())
+
     def test_batch_problem_list_keeps_failed_and_edited_pages_until_they_pass_recheck(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

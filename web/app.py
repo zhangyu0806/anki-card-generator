@@ -123,6 +123,17 @@ def page_check():
     return response
 
 
+@app.post('/pdf/check-texts')
+def page_checks():
+    """逐页试算补录稿，不跨页配对或去重。按提交顺序返回，不保存原文。"""
+    texts = request.form.getlist("text")
+    if not 1 <= len(texts) <= 32 or sum(map(len, texts)) > TEXT_LIMIT:
+        return jsonify(error="每组请提交 1 至 32 页，合计不超过 10 万字符。"), 422
+    response = jsonify(checks=[_page_check(text) for text in texts])
+    response.cache_control.no_store = True
+    return response
+
+
 @app.post('/pdf/selected-pages', defaults={'mode': 'range'})
 @app.post('/pdf/page-image', defaults={'mode': 'image'})
 @app.post('/pdf/page-text', defaults={'mode': 'text'})

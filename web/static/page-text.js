@@ -195,20 +195,38 @@ function createPageTexts(onChange, options) {
         controller = current;
         updateActions();
         let checked = 0, flagged = 0;
+        // 少量手改保留逐页进度。长稿分组，但仍按页独立检查，整组返回后才记录完成。
+        const groupSize = numbers.length < 8 ? 1 : 32;
         try {
-            for (const n of numbers) {
+            while (checked < numbers.length) {
                 const body = new FormData();
                 addOptions(body);
-                body.append('text', multiple ? pending.get(n) : text.value);
-                status.textContent = multiple ? '正在检查第 ' + n + ' 页，已完成 ' + checked + ' / ' + numbers.length
+                let end = checked, chars = 0;
+                while (end < numbers.length && end - checked < groupSize) {
+                    const value = multiple ? pending.get(numbers[end]) : text.value;
+                    // multipart 表单会把换行扩成 CRLF。单页超限仍由单页检查给出提示。
+                    const size = value.replace(/\r\n?|\n/g, '\r\n').length;
+                    if (end > checked && chars + size > 100000) break;
+                    body.append('text', value);
+                    chars += size;
+                    end++;
+                }
+                status.textContent = multiple ? '正在检查第 ' + numbers[checked] + ' 页，已完成 ' + checked + ' / ' + numbers.length
                     : '正在检查本页…';
-                const response = await fetch('/pdf/check-text', {method: 'POST', body, signal: current.signal});
+                const grouped = end - checked > 1;
+                const response = await fetch(grouped ? '/pdf/check-texts' : '/pdf/check-text',
+                    {method: 'POST', body, signal: current.signal});
                 if (!response.ok) throw new Error();
-                const report = await response.json();
+                const data = await response.json();
                 if (controller !== current) return;
-                active.checks.set(n, report);
-                if (needsReview(report)) flagged++;
-                checked++;
+                const reports = grouped ? data.checks : [data];
+                if (!Array.isArray(reports) || reports.length !== end - checked
+                    || reports.some(r => !Array.isArray(r?.warnings) || !r.issues)) throw new Error();
+                for (const report of reports) {
+                    active.checks.set(numbers[checked], report);
+                    if (needsReview(report)) flagged++;
+                    checked++;
+                }
                 renderList();
             }
             status.textContent = multiple
