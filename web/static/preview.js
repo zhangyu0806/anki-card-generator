@@ -7,6 +7,11 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.href = data.download_urls[format];
         link.download = filename;
         link.textContent = prefix + formats[format];
+        if (format === 'apkg' && data.stats.review_revisions) {
+            link.onclick = event => {
+                if (!confirm(revisionWarning(data.stats) + '\n已核对这些修订，继续下载？')) event.preventDefault();
+            };
+        }
         container.append(link);
     }
 }
@@ -31,6 +36,12 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
         : '在「添加旧版文件」选择同名 .ankiref。';
     container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
         + follow + '对照文件含历史摘要，请勿分享。');
+}
+
+function revisionWarning(stats, checking = false) {
+    if (!stats.review_revisions) return '';
+    return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。'
+        + (checking ? '请先对照原页校对。' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。');
 }
 
 function metadataWarning(stats) {
@@ -108,7 +119,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
-            status.textContent += sourceConflictWarning(result.stats) + metadataWarning(result.stats);
+            status.textContent += sourceConflictWarning(result.stats) + metadataWarning(result.stats)
+                + revisionWarning(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
@@ -180,6 +192,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
+            if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · 同题多答未合并';
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
@@ -257,6 +270,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
+        if (mode === 'review') return !!card.review_revision;
         if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
@@ -318,6 +332,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const option = comparison.querySelector('[value="conflicts"]');
             option.text = '需核对旧改动（' + conflicts + ' 条）';
             option.hidden = !conflicts && comparison.value !== 'conflicts';
+            const review = comparison.querySelector('[value="review"]');
+            review.text = '待核对的修订（' + (data.stats.review_revisions || 0) + ' 条）';
+            review.hidden = !data.stats.review_revisions && comparison.value !== 'review';
             const metadata = comparison.querySelector('[value="metadata"]');
             metadata.text = '仅来源或标签变化（' + (data.stats.metadata_only || 0) + ' 条）';
             metadata.hidden = !data.stats.metadata_only && comparison.value !== 'metadata';

@@ -331,6 +331,13 @@ def main():
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
+            if updates and updates.review_revisions:
+                positions = sorted(included) if args.changes_only else range(len(cards))
+                review = [n for n, i in enumerate(positions, 1) if i in updates.review_revisions]
+                if review:
+                    numbers = "、".join(map(str, review[:10])) + ("…" if len(review) > 10 else "")
+                    print(f"   ⚠️ {len(review)} 条来自补录页的答案修订仍有字符疑点，本次收录序号 {numbers}。"
+                          "导入可能覆盖正确的旧答案，请先对照原页校对。")
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"

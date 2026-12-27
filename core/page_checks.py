@@ -169,7 +169,7 @@ def _missing_unit_power(question, answer):
         prompt = " ".join(question.split())
         if re.search(zh + r"(?:约?[是为]?(?:多少|多大))?\?$", prompt.replace(" ", "")):
             return True
-        if re.fullmatch(r"(?:Q(?:uestion)?: *)?(?:what is |find |calculate )?(?:(?:the|its) )?(?:[a-z'-]+ )?"
+        if re.fullmatch(r"(?:(?:Q(?:uestion)?|问题?): *)?(?:what is |find |calculate )?(?:(?:the|its) )?(?:[a-z'-]+ )?"
                         + en + r"(?: of(?: [a-z'-]+){1,4})? *\?", prompt, re.I):
             return True
     return False

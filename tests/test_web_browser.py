@@ -949,6 +949,57 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_suspicious_answer_updates_can_be_reviewed_before_downloading_either_package(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#fileInput").set_input_files({"name": "口算.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: Value? A: 56+7=8\nQ: Name? A: New")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "old.txt", "mimeType": "text/plain",
+                                               "buffer": "Q: Value? A: 56÷7=8\nQ: Name? A: Old".encode()})
+        loc("#updateAnswers").check()
+        warning = "1 条来自补录页的答案修订仍有字符疑点"
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text=warning).wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text=warning).wait_for()
+        loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Value?"])
+        self.assertNotIn("56+7=8", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text=warning).wait_for()
+        cancelled, downloads = [], []
+
+        def reject(dialog):
+            cancelled.append(dialog.message)
+            dialog.dismiss()
+
+        page.on("download", lambda item: downloads.append(item))
+        for link in ("#downloadButtons a", "#selectionDownloads a"):
+            page.once("dialog", reject)
+            loc(link).click()
+        self.assertEqual(len(cancelled), 2)
+        self.assertTrue(all(warning in msg and "56+7=8" not in msg for msg in cancelled))
+        self.assertFalse(downloads)
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_download():
+            loc("#selectionDownloads a").click()
+        loc("#batchEdit").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "Value?")
+        loc("#noteBack").fill("56/7=8")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn(warning, loc("#previousSummary").inner_text())
+        with page.expect_download():
+            loc("#downloadButtons a").click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_page_batches_confirm_before_carrying_answer_updates_to_a_subset(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

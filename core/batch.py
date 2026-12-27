@@ -232,6 +232,8 @@ class AnswerUpdates:
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
+        self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
+        self.review_revisions = set()
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
 
     def prepare(self, cards, indices):
@@ -240,6 +242,7 @@ class AnswerUpdates:
         self.current = Counter(self.questions.values())
         self.revised.clear()
         self.ambiguous.clear()
+        self.review_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
         if card.card_type != "qa":
@@ -252,6 +255,9 @@ class AnswerUpdates:
             self.ambiguous.add(i)
             return None
         self.revised[i] = index.originals.get(guid)
+        # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
+        if i in self.transcribed_notes and symbol_checks(f"{card.front}\n答：{card.back}"):
+            self.review_revisions.add(i)
         return guid
 
 
@@ -666,6 +672,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             seen[card.note_key] = card
             if answer_updates is not None and card.card_type != "cloze":
                 answer_updates.questions[len(cards)] = card.front
+                if is_pdf and point and point.page in supplied.get(index, ()):
+                    answer_updates.transcribed_notes.add(len(cards))
             card.source_index = index
             if not is_pdf:
                 card.source = ""
@@ -751,6 +759,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
     if updates is not None:
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
+        updates.review_revisions.intersection_update(range(limit))
     for card in cards[limit:]:
         row = stats["files"][card.source_index]
         row["limited_notes"] += 1

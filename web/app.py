@@ -86,6 +86,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
+            if index in updates.review_revisions:
+                note['review_revision'] = True
         elif index in updates.ambiguous:
             note['answer_status'] = 'ambiguous'
     return note
@@ -587,6 +589,8 @@ def upload(editing, checking=False, progress=None):
         if updates is not None:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
+            if review := updates.review_revisions.intersection(indices):
+                stats['review_revisions'] = len(review)
     if output_format in {'apkg', 'all'}:
         try:
             previous_mod = request.form.get('previous_mod', type=int)

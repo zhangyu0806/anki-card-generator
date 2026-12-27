@@ -838,6 +838,56 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_transcript_review_uses_final_notes_independently_of_neighbors(self):
+        prior = "问：Room area? 答：20 m²\n问：功率？答：150 mW"
+        for tail, expected in [("", 1), ("\n问：功率？答：200 W", 1), ("\n问：功率？答：150 mw", 2)]:
+            text = "问：Room area? 答：20 m" + tail
+            summary = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertIn("单位中的上标", str(summary))
+            data = self.upload([SCAN], previous_pdf=(io.BytesIO(prior.encode()), "old.txt"),
+                               update_answers="true", page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+            self.assertEqual(data["stats"]["review_revisions"], expected)
+            self.assertTrue(data["preview"][0]["review_revision"])
+
+    def test_revision_alerts_only_include_suspicious_changes_in_this_export(self):
+        old = "Q: Same? A: kept\nQ: Other? A: original\nQ: Speed? A: 150 km/h\nQ: Result? A: 56÷7=8"
+        text = old.replace("original", "new").replace("150 km/h", "1 50 km/h").replace("÷", "+")
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "v1.apkg"),
+                               update_answers="true", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                               **options).get_json()
+
+        data = export()
+        self.assertEqual(data["stats"]["answers_revised"], 3)
+        self.assertEqual(data["stats"]["review_revisions"], 2)
+        self.assertEqual([row["index"] for row in data["preview"] if row.get("review_revision")], [2, 3])
+        self.assertNotIn("56+7=8", str(data))
+        for options in (dict(card_limit=2), dict(export_indices="[1]"),
+                        dict(edits=json.dumps({"2": None, "3": {"front": "Result?", "back": "56/7=8"}}))):
+            subset = export(**options)
+            self.assertGreater(subset["stats"]["answers_revised"], 0)
+            self.assertNotIn("review_revisions", subset["stats"])
+            self.assertFalse(any(row.get("review_revision") for row in subset["preview"]))
+
+        pdf, draft = self.root / "input.pdf", self.root / "page.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        draft.write_text(text, encoding="utf8")
+        for flags, warning in [([], "本次收录序号 3、4"), (["--changes-only", "--limit", "2"], "本次收录序号 2"),
+                               (["--changes-only", "--limit", "1"], None)]:
+            args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(draft), "--previous-file", str(package),
+                    "--update-answers", "--check", *flags]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args), redirect_stdout(out):
+                self.assertEqual(main(), 0, out.getvalue())
+            messages = [line for line in out.getvalue().splitlines() if "答案修订仍有字符疑点" in line]
+            self.assertEqual(len(messages), int(bool(warning)))
+            if warning:
+                self.assertIn(warning + "。", messages[0])
+            self.assertNotIn("56+7=8", out.getvalue())
+
     def test_web_revision_reuses_previous_pdf_with_different_page_text_and_page_number(self):
         data = self.upload([QA, SCAN], pages="2", previous_pdf=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"),
                            page_texts=json.dumps([dict(file=1, page=2, text="问：题目？答：修订")]),
