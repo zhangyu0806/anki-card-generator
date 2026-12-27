@@ -4,11 +4,15 @@ pushd "%~dp0" || exit /b 1
 set "_ANKI_CARD_ENV=venv"
 set "_ANKI_RECOVERY=0"
 :probe
-if not exist "%_ANKI_CARD_ENV%\pyvenv.cfg" goto launch
-rem An interrupted venv creation can leave pyvenv.cfg without the interpreter.
+if not exist "%_ANKI_CARD_ENV%\" goto launch
+rem An interrupted setup may leave either half of the virtual environment.
+if not exist "%_ANKI_CARD_ENV%\pyvenv.cfg" goto recover
 if not exist "%_ANKI_CARD_ENV%\Scripts\python.exe" goto recover
 rem An existing interpreter may no longer find its base Python (launcher exit 103).
 "%_ANKI_CARD_ENV%\Scripts\python.exe" -I -S -B -c "pass" >nul 2>nul
+rem 106 and 107 mean a missing or incomplete configuration.
+if errorlevel 108 goto launch
+if errorlevel 106 goto recover
 if errorlevel 104 goto launch
 if not errorlevel 103 goto launch
 :recover

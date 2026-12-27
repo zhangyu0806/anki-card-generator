@@ -25,7 +25,7 @@ def _environment_name():
 
 ENV = ROOT / _environment_name()
 RECOVERY = ENV.name != "venv"
-RECOVERY_REASON = "原项目环境未创建完整或找不到旧版 Python。"
+RECOVERY_REASON = "原环境未就绪，可能缺少依赖、配置不完整或找不到旧版 Python。"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
@@ -38,12 +38,16 @@ def _reuse_recovery():
     """编号有空缺或备用环境缺包时，先自检已有的更高编号。探测进程不再向后查找。"""
     if os.environ.get("_ANKI_RECOVERY_PROBE") or (ENV.exists() and not _in_project_env()):
         return
-    current = int(ENV.name.removeprefix("venv-recovery-")) if ENV.name != "venv-recovery" else 1
+
+    def number(name):
+        match = re.fullmatch(r"venv-recovery(?:-([1-9][0-9]*))?", name)
+        return int(match[1] or 1) if match else 0
+
+    current = number(ENV.name)
     candidates = []
-    for folder in ROOT.glob("venv-recovery-*"):
-        match = re.fullmatch(r"venv-recovery-([1-9][0-9]*)", folder.name)
-        if match and int(match[1]) > current:
-            candidates.append((int(match[1]), folder))
+    for folder in ROOT.glob("venv-recovery*"):
+        if (rank := number(folder.name)) > current:
+            candidates.append((rank, folder))
     if not candidates:
         return
     if ENV.exists():
@@ -230,7 +234,7 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         raise RuntimeError("请使用 Python 3.11 或更新版本。")
-    if RECOVERY:
+    if RECOVERY or sys.platform == "win32":
         status = _reuse_recovery()
         if status is not None:
             return status

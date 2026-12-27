@@ -128,6 +128,34 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(second.read_text(encoding="utf8"), missing)
             self.assertEqual(config.read_text(encoding="utf8"), missing)
 
+        def test_cmd_skips_existing_directories_without_a_usable_config_and_preserves_them(self):
+            import os
+            import shutil
+            import subprocess
+            import venv
+
+            source = Path(start_web.__file__).parent
+            for name in ("启动制卡.cmd", "start_web.py"):
+                shutil.copyfile(source / name, self.root / name)
+            self.env.mkdir()
+            note = self.env / "旧材料.txt"
+            note.write_text("请保留", encoding="utf8")
+            fallback = self.root / "venv-recovery"
+            venv.EnvBuilder(with_pip=False).create(fallback)
+            (fallback / "pyvenv.cfg").write_text("", encoding="utf8")
+            for has_python in (False, True):
+                if has_python:
+                    self.python.parent.mkdir()
+                    shutil.copyfile(fallback / "Scripts" / "python.exe", self.python)
+                before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+                result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                        cwd=self.root, capture_output=True, timeout=30,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("venv-recovery-2", result.stderr.decode("utf8"))
+                self.assertFalse((self.root / "venv-recovery-2").exists())
+                self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
         def test_cmd_skips_partial_environment_after_configuration_without_writing_during_check(self):
             import os
             import subprocess
@@ -164,6 +192,34 @@ class LauncherTests(unittest.TestCase):
                          r"D:\venv-recovery-2", "venv-recovery-custom", "venv-recovery-2\n"]:
                 start_web.os.environ["_ANKI_CARD_ENV"] = name
                 self.assertEqual(start_web._environment_name(), "venv")
+
+    def test_windows_prefers_ready_primary_then_reuses_a_backup_without_installing(self):
+        fallback = self.root / "venv-recovery"
+        (fallback / "Scripts").mkdir(parents=True)
+        (fallback / "Scripts" / "python.exe").touch()
+        (fallback / "pyvenv.cfg").touch()
+        with patch.object(sys, "platform", "win32"), patch.object(sys, "argv", ["start_web.py", "--check"]), \
+                patch.object(start_web.subprocess, "run", return_value=MagicMock(returncode=0)) as probe, \
+                patch.object(start_web.subprocess, "call", return_value=0) as run, \
+                patch.object(start_web, "_prepare") as prepare:
+            self.assertEqual(start_web.main(), 0)
+            self.assertFalse(self.env.exists())
+            self.assertEqual(probe.call_args.kwargs["env"]["_ANKI_CARD_ENV"], "venv-recovery")
+            self.assertEqual(run.call_args.args[0][-1], "--check")
+            self.env.mkdir()
+            probe.reset_mock()
+            run.reset_mock()
+            with patch.object(start_web, "_in_project_env", return_value=True), \
+                    patch.object(start_web, "_check_packages") as packages:
+                self.assertIsNone(start_web._reuse_recovery())
+                packages.assert_called_once_with(True)
+                probe.assert_not_called()
+                run.assert_not_called()
+                packages.side_effect = RuntimeError("缺包")
+                self.assertEqual(start_web.main(), 0)
+                probe.assert_called_once()
+                run.assert_called_once()
+            prepare.assert_not_called()
 
     def test_gap_in_recovery_numbers_probes_in_order_without_creating_or_rebuilding_environments(self):
         fallback = self.root / "venv-recovery"
