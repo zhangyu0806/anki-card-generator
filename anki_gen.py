@@ -240,11 +240,18 @@ def main():
             previous = [(str(path), path.name) for path in args.previous_file]
             old_texts = _read_page_texts(args.previous_page_text, args.previous_page_draft, args.previous_file)
             previous_index = load_previous_index(previous, card_types, args.bidirectional,
-                                                 previous_pages=args.previous_pages, previous_page_texts=old_texts)
+                                                 previous_pages=args.previous_pages, previous_page_texts=old_texts,
+                                                 diagnostics=stats, full_issues=args.all_issues)
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
         if matched is not None:
+            if stats.get("previous_issues"):
+                print("   旧版材料有提示，匹配和修订结果可能不完整。请核对旧版或改用上次完整卡包。")
+                if not args.all_issues:
+                    for row in stats["previous_issues"]:
+                        for reason in row["warnings"] + row["issues"]:
+                            print(f"   · 旧版第 {row['index'] + 1} 份 {row['name']} · {reason}")
             if args.previous_pages.strip():
                 print(f"   旧版 PDF 对照页码 {args.previous_pages.strip()}")
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")

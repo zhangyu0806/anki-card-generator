@@ -152,6 +152,36 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual([r["back"] for r in records], ["另一个答案", "校正答案", "次序春和秋"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_partial_previous_pdf_opens_old_missing_page_and_rechecks_after_repair(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#pageRange").fill("1")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files([pdf, pdf])
+        page.locator("#previousPages").fill("1|1-2")
+        with patch("pdfplumber.page.Page.extract_text", lambda p: "问：首题？答：旧答案" if p.page_number == 1 else ""):
+            page.locator("#generateBtn").click()
+            page.locator("#issuesSummary").click()
+            self.assertIn("1 份旧版材料需核对", page.locator("#issuesSummary").inner_text())
+            self.assertIn("可能不完整", page.locator("#previousSummary").inner_text())
+            link = page.locator("#issuesDetails .pdf-issue-link")
+            self.assertIn("旧版第 2 份", link.inner_text())
+            link.click()
+            self.assertEqual(page.locator("#pageTextNumber").input_value(), "2")
+            page.locator("#pageTextValue").fill("问：次题？答：本页隐答")
+            page.locator("#applyPageText").click()
+            self.assertEqual(page.locator("#previousNames .page-text-open").all_inner_texts(), ["按页补录", "已补录 1 页"])
+            self.assertNotIn("已补录", page.locator("#fileList").inner_text())
+            link.click()
+            self.assertTrue(link.is_disabled())
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertTrue(page.locator("#inputIssues").is_hidden())
+            self.assertNotIn("可能不完整", page.locator("#previousSummary").inner_text())
+            self.assertNotIn("本页隐答", page.locator("#result").inner_text())
+
     def test_previous_page_text_is_used_only_for_comparison_and_can_be_cleared(self):
         page = self.page
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"

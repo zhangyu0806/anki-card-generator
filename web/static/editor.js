@@ -73,7 +73,8 @@ function createNoteEditor(showResult) {
     }
 
     function materials() {
-        return {files: source.getAll('file'), text: source.get('text') || '', pages: source.get('pages') || '',
+        return {files: source.getAll('file'), previous: source.getAll('previous_pdf'),
+            text: source.get('text') || '', pages: source.get('pages') || '',
             pageTexts: source.get('page_texts') || '[]', pasteFormat: source.get('paste_format') || 'auto'};
     }
 

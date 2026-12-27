@@ -202,6 +202,45 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("隐藏", str(result.get_json()))
         self.assertFalse((self.root / "output").exists())
 
+    def test_partial_previous_pdf_reports_missing_pages_separately_from_new_material(self):
+        def compare(**options):
+            return self.upload([QA, SCAN], previous_pdf=[
+                (io.BytesIO(synthetic_pdf([QA])), "同名.pdf"),
+                (io.BytesIO(synthetic_pdf([QA] + [SCAN] * 6)), "同名.pdf"),
+            ], **options).get_json()
+
+        data = compare()
+        self.assertEqual(data["stats"]["previous_matches"], 1)
+        self.assertEqual(data["stats"]["total_pages"], 2)
+        row, = data["stats"]["previous_issues"]
+        self.assertEqual((row["index"], row["page_issues"]), (1, {"images": list(range(2, 8))}))
+        self.assertIn("等 6 页", row["warnings"][0])
+        current, previous = data["issue_report"].split("旧版对照材料")
+        self.assertIn("讲义.pdf", current)
+        self.assertNotIn("同名.pdf", current)
+        self.assertIn("第 2、3、4、5、6、7 页", previous)
+        self.assertNotIn("Rome", str(row))
+        selected = compare(previous_pages="1|1")
+        self.assertNotIn("previous_issues", selected["stats"])
+        self.assertNotIn("旧版对照材料", selected["issue_report"])
+
+    def test_cli_warns_about_partial_previous_pdf_even_when_changes_only_is_empty(self):
+        new, old = self.root / "新.pdf", self.root / "旧.pdf"
+        new.write_bytes(synthetic_pdf([QA]))
+        old.write_bytes(synthetic_pdf([QA, SCAN, SCAN + FOOTER]))
+        args = ["anki_gen.py", str(new), "--previous-file", str(old), "--changes-only",
+                "--output-dir", str(self.root / "output")]
+        for flags in ([], ["--all-issues"]):
+            output = io.StringIO()
+            with patch.object(sys, "argv", args + flags), redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertIn("没有需要导出的笔记", output.getvalue())
+            self.assertIn("匹配和修订结果可能不完整", output.getvalue())
+            self.assertIn("第 2 页，有图片", output.getvalue())
+            self.assertIn("第 3 页，大图", output.getvalue())
+            self.assertNotIn("Rome", output.getvalue())
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_web_revision_reuses_previous_pdf_with_different_page_text_and_page_number(self):
         data = self.upload([QA, SCAN], pages="2", previous_pdf=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"),
                            page_texts=json.dumps([dict(file=1, page=2, text="问：题目？答：修订")]),

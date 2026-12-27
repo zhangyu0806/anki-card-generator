@@ -444,7 +444,7 @@ def match_package_edits(cards, indices, matched, index, updates):
 
 
 def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                        previous_pages="", previous_page_texts=None):
+                        previous_pages="", previous_page_texts=None, diagnostics=None, full_issues=False):
     """保留到编辑完成，避免同一条成品因对照方式不同而重复导入。"""
     previous_documents = list(previous_documents)
     index = load_previous_package(previous_documents, previous_pages)
@@ -453,7 +453,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
             raise BatchReadError("旧版补录只能与旧版 PDF 一起使用，请勿与 APKG 一起指定。")
         return index
     try:
-        previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
+        previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars, full_issues=full_issues,
                                          page_range=previous_pages, page_texts=previous_page_texts)
     except BatchReadError as exc:
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
@@ -464,6 +464,16 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
                    for reason in (row["issues"] + row["warnings"])[:1]]
         raise BatchReadError("旧版材料没有匹配的笔记，请检查材料或移除旧版对照。\n" + "\n".join(reasons[:5]),
                              pdf_issues=pdf_issue_locations(stats, previous=True))
+    if diagnostics is not None:
+        # 保留原文件序号，避免同名旧版补错页。旧材料的跳过数和页数不计入本次生成量。
+        fields = ("name", "warnings", "issues", "issue_count", "page_issues")
+        problems = [dict(index=i, **{key: row[key] for key in fields if key in row})
+                    for i, row in enumerate(stats["files"]) if row["warnings"] or row["issue_count"]]
+        if problems:
+            diagnostics["previous_issues"] = problems
+            if stats.get("issue_report"):
+                diagnostics["issue_report"] = (diagnostics.get("issue_report", "") +
+                                               "旧版对照材料（请核对是否有遗漏）\n" + stats["issue_report"])
     identities = assign_note_ids(previous, bidirectional)
     index = NoteIndex(bidirectional)
     for card in previous:

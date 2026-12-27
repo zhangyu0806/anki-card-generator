@@ -1594,29 +1594,39 @@
                     + ' 条，另有 ' + data.stats.answers_ambiguous + ' 条同题多答未合并。';
             }
             const batch = data.stats.files;
+            const referencesWithIssues = data.stats.previous_issues || [];
+            if (referencesWithIssues.length) {
+                summary.textContent += '旧版材料有提示，匹配和修订结果可能不完整。请核对旧版或改用上次完整卡包。';
+            }
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
             const warnings = batch.filter(row => row.warnings.length).length;
             const missing = batch.reduce((sum, row) => sum + (row.page_issues?.images?.length || 0)
                 + (row.page_issues?.sparse?.length || 0) + (row.page_issues?.other?.length || 0), 0);
-            document.getElementById('inputIssues').hidden = !skipped && !warnings;
+            document.getElementById('inputIssues').hidden = !skipped && !warnings && !referencesWithIssues.length;
             const counts = [missing && `${missing} 页可能漏字`, skipped && `已跳过 ${skipped} 处内容`,
-                warnings && `${warnings} 份材料有提示`];
+                warnings && `${warnings} 份材料有提示`, referencesWithIssues.length && `${referencesWithIssues.length} 份旧版材料需核对`];
             document.getElementById('issuesSummary').textContent = counts.filter(Boolean).join(' · ') + ' · 查看位置和原因';
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
-            const originalFiles = editor.materials().files;
-            for (const [index, row] of batch.entries()) {
+            const originals = editor.materials();
+            const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
+                previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
+            function describe(row, label, file, valid) {
                 for (const message of [...row.warnings, ...row.issues]) {
                     const item = document.createElement('p');
-                    item.textContent = row.name + ' · ' + message;
+                    item.textContent = label + ' · ' + message;
                     issues.appendChild(item);
                 }
                 if (row.issue_count > row.issues.length) {
                     const more = document.createElement('p');
-                    more.textContent = `${row.name} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
+                    more.textContent = `${label} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
                     issues.appendChild(more);
                 }
-                pageTexts.offer(issues, originalFiles[index], row.page_issues, sameMaterials);
+                pageTexts.offer(issues, file, row.page_issues, valid);
+            }
+            batch.forEach((row, index) => describe(row, row.name, originals.files[index], sameMaterials));
+            for (const row of referencesWithIssues) {
+                describe(row, `旧版第 ${row.index + 1} 份 ${row.name}`, originals.previous[row.index], samePrevious);
             }
             pasteIssues.offer(issues, data.stats);
             offerIssueReport(issues, data.issue_report);

@@ -313,7 +313,8 @@ def upload(editing):
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
                 previous_index = load_previous_index(previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
-                                                     previous_pages=previous_pages, previous_page_texts=previous_page_texts)
+                                                     previous_pages=previous_pages, previous_page_texts=previous_page_texts,
+                                                     diagnostics=stats, full_issues=request.form.get('all_issues') == '1')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
