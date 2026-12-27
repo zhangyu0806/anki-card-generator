@@ -6922,6 +6922,9 @@ class BrowserTests(unittest.TestCase):
                 ("{{c7::15km}} or ", "１５\u00a0km", 7),
                 ("{{c4::150 MW}} or ", "150mW", 1),
                 ("{{c3::36 km/h}} or ", "36km/h", 3),
+                ("{{c3::36 km/h}} or ", "36km ／ h", 3),
+                ("{{c5::12 m/ s²}} or ", "12m /s ²", 5),
+                ("{{c5::12 m/ s}} or ", "12m /s ²", 1),
                 ("{{c1::20kg}} {{c4::20 kg}} and ", "20kg", None),
                 ("{{c1::Paris}} {{c4::PARIS}} and ", "paris", None)]:
             field.fill(prefix + word)

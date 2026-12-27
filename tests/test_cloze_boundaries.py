@@ -78,6 +78,26 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(cloze_preview(text), ("［…］ / " + other, ""))
             self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
 
+    def test_scanned_compound_units_keep_original_spacing_and_the_correct_power(self):
+        source = "车速{{c4::36 km/h::36km / h}}，标牌36km／ h。加速度{{c2::12 m/ s²}}，另记12m / s ²。"
+        front, warning = cloze_preview(source)
+        self.assertEqual(front, "车速［…］，标牌［…］。加速度［…］，另记［…］。")
+        self.assertIn("未挖空", warning)
+        self.assertIn("同号", warning)
+        text, removed = remove_revealing_hints(source)
+        self.assertEqual(removed, 1)
+        fixed, count, skipped = fill_repeated_clozes(text)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertIn("{{c4::36km／ h}}", fixed)
+        self.assertIn("{{c2::12m / s ²}}", fixed)
+        self.assertEqual(reveal_cloze(fixed), reveal_cloze(source))
+        self.assertEqual(cloze_warning(fixed), "")
+        self.assertIn("不同编号", cloze_warning("{{c1::12m/ s}} 和 {{c2::12 m / s}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::12m/s}} 和 12m / {{c2::s}}"))
+        other = "{{c1::12 m/ s}} 和 12 m / s ²、12 m / s2、12m/ s / h、12 m/\ns、12 m/ S"
+        self.assertEqual(cloze_warning(other), "")
+        self.assertEqual(fill_repeated_clozes(other), (other, 0, 0))
+
     def test_standalone_numbers_can_repeat_before_units_but_not_inside_a_different_reading(self):
         text = "电压{{c2::3::3V}} V，铭牌 ３Ｖ、13V、3.25V、-3V，备用 3 mV。"
         self.assertEqual(cloze_preview(text)[0], "电压［…］ V，铭牌 ［…］Ｖ、13V、3.25V、-3V，备用 ［…］ mV。")
