@@ -11,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from .page_draft import pdf_digest, read_draft, write_draft
+from .page_draft import pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers
 
 
@@ -232,16 +232,28 @@ def _report_issues(number, text):
 
 def _batch(args):
     try:
+        original = args.pdf.stat()
         digest = pdf_digest(args.pdf)
     except OSError as exc:
         raise OCRError("无法核对 PDF，请检查原文件。") from exc
     completed = {}
+    recovered = False
     for path in args.resume_from or ():
-        for row in read_draft(args.pdf, path, digest=digest):
+        if path.suffix.lower() == ".ocr-progress":
+            pages = read_progress(path, digest)
+            recovered = True
+        else:
+            pages = read_draft(args.pdf, path, digest=digest)
+        for row in pages:
             number = row["page"]
             if number in completed:
                 raise ValueError(f"多份补录稿都包含第 {number} 页，请核对后只保留一份。")
             completed[number] = row
+    with save_progress(args.output, digest, completed, args.pdf, original) as record:
+        return _recognize_batch(args, digest, completed, recovered, record)
+
+
+def _recognize_batch(args, digest, completed, recovered, record):
     if args.redo_selected:
         print("重新识别所选页，失败或未处理的页沿用原稿。仅写入新文件，请核对原有手工修改。")
     elif completed:
@@ -262,12 +274,13 @@ def _batch(args):
             else:
                 if completed.get(number) != item:
                     updated[number] = item
+                    record(item)
                 print(f"已识别第 {number} 页", flush=True)
                 _report_issues(number, item["text"])
     except KeyboardInterrupt:
         stopped = True
         print("已停止识别。")
-    if updated:
+    if updated or recovered:
         replaced = sorted(completed.keys() & updated.keys())
         completed.update(updated)
         rows = [completed[n] for n in sorted(completed)]
@@ -296,7 +309,7 @@ def main():
     parser.add_argument("page", nargs="?", type=int, help="原页码，从 1 开始")
     parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
     parser.add_argument("--resume-from", type=Path, action="append",
-                        help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页。分份时可重复指定")
+                        help="保留原 JSON 补录稿或 .ocr-progress 恢复文件中的页，只识别 --pages 中缺少的页。分份时可重复指定")
     parser.add_argument("--redo-selected", action="store_true", help="续录时也重新识别选中范围内已有文字的页，只生成新稿")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")

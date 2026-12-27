@@ -249,6 +249,65 @@ class OCRTests(unittest.TestCase):
         self.assertIn("可单独重试的页码 1", log.getvalue())
         self.assertNotIn("Private", log.getvalue())
         self.assertEqual(read_draft(self.path, target), [{"page": 2, "text": "Private"}])
+        self.assertFalse(target.with_suffix(".ocr-progress").exists())
+
+    def test_progress_keeps_completed_rows_after_abrupt_failure_and_skips_a_torn_last_line(self):
+        old, progress = self.root / "初稿.json", self.root / "初稿.ocr-progress"
+        final = self.root / "新稿.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(old)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), redirect_stderr(log), \
+                patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=["Private", RuntimeError("stop"), "Next"]) as engine:
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                ocr.main()
+            self.assertFalse(old.exists())
+            with progress.open("ab") as stream:
+                stream.write(b'{"page":2,"text":"\xe4')
+            saved = progress.read_bytes()
+            with self.assertRaises(SystemExit):
+                ocr.main()  # 不复用或清空已有的恢复文件
+            argv[-1:] = [str(final), "--resume-from", str(progress)]
+            self.assertEqual(ocr.main(), 0)
+            self.assertEqual([call.args[1] for call in engine.call_args_list], [1, 2, 2])
+        self.assertNotIn("Private", log.getvalue())
+        self.assertIn("未写完", log.getvalue())
+        self.assertEqual(progress.read_bytes(), saved)
+        self.assertFalse(final.with_suffix(".ocr-progress").exists())
+        self.assertEqual(read_draft(self.path, final), [{"page": 1, "text": "Private"}, {"page": 2, "text": "Next"}])
+
+    def test_progress_recovers_redone_pages_and_keeps_other_manual_pages_after_save_failure(self):
+        old = self.root / "手工.json"
+        write_draft(self.path, old, [{"page": 1, "text": "earlier"}, {"page": 2, "text": "manual"}])
+        output = self.root / "更新.json"
+        progress = output.with_suffix(".ocr-progress")
+        argv = ["core.ocr", str(self.path), "--pages", "1", "--language", "en-US", "-o", str(output)]
+        log = io.StringIO()
+        with redirect_stdout(log), redirect_stderr(log), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", return_value="Private") as engine:
+            with patch.object(sys, "argv", argv + ["--resume-from", str(old), "--redo-selected"]), \
+                    patch.object(ocr, "write_draft", side_effect=OSError), self.assertRaises(SystemExit):
+                ocr.main()
+            recovered = self.root / "恢复.json"
+            argv[-1:] = [str(recovered), "--resume-from", str(progress)]
+            with patch.object(sys, "argv", argv):
+                self.assertEqual(ocr.main(), 0)
+            self.assertEqual(read_draft(self.path, recovered), [{"page": 1, "text": "Private"},
+                                                              {"page": 2, "text": "manual"}])
+            argv[7] = str(self.root / "错误.json")
+            for invalid in (progress.read_bytes() + b'{"page":1,"text":"duplicate"}\n',
+                            progress.read_bytes() + b'{"page":true,"text":"bad"}\n',
+                            progress.read_bytes().split(b"\n", 1)[0] + b"\n"):
+                bad = self.root / "错误进度.ocr-progress"
+                bad.write_bytes(invalid)
+                with patch.object(sys, "argv", argv[:-1] + [str(bad)]), self.assertRaises(SystemExit):
+                    ocr.main()
+            self.path.write_bytes(b"different")
+            with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
+                ocr.main()
+            engine.assert_called_once()
+        self.assertIn("PDF 不匹配", log.getvalue())
+        self.assertNotIn("Private", log.getvalue())
 
     def test_batch_splits_at_page_boundaries_and_resumes_all_parts_in_any_order(self):
         output = self.root / "双页.json"
@@ -415,6 +474,7 @@ class OCRTests(unittest.TestCase):
         self.assertIn("原 PDF 发生变更", log.getvalue())
         self.assertNotIn("Hidden", log.getvalue())
         self.assertFalse(new.exists())
+        self.assertFalse(new.with_suffix(".ocr-progress").exists())
 
     def test_cli_no_success_does_not_create_a_draft(self):
         target = self.root / "全部失败.json"

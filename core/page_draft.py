@@ -2,12 +2,15 @@
 
 import hashlib
 import json
+import os
+from contextlib import contextmanager
 from pathlib import Path
 
 from .plain_text import material_text
 
 
 FORMAT = "anki-card-generator/pdf-text-v1"
+PROGRESS_FORMAT = "anki-card-generator/ocr-progress-v1"
 MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -77,8 +80,7 @@ def read_draft(pdf, path, *, digest=None):
     except (ValueError, RecursionError) as exc:
         raise ValueError(invalid) from exc
     if (not isinstance(data, dict) or data.get("format") != FORMAT
-            or not isinstance(data.get("pages"), list) or not data["pages"]
-            or not all(isinstance(row, dict) and set(row) == {"page", "text"} for row in data["pages"])):
+            or not isinstance(data.get("pages"), list) or not data["pages"]):
         raise ValueError(invalid)
     if digest is None:
         try:
@@ -87,8 +89,14 @@ def read_draft(pdf, path, *, digest=None):
             raise ValueError("无法核对 PDF，请检查原文件。") from exc
     if data.get("pdf_sha256") != digest:
         raise ValueError("补录稿与当前 PDF 不匹配，请核对材料序号和原文件。")
+    return _checked_pages(data["pages"], invalid)
+
+
+def _checked_pages(rows, invalid):
     seen = set()
-    for row in data["pages"]:
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"page", "text"}:
+            raise ValueError(invalid)
         n, text = row["page"], row["text"]
         if type(n) is not int or not 1 <= n <= 999999999:
             raise ValueError("补录稿需要从 1 开始的有效页码。")
@@ -97,4 +105,81 @@ def read_draft(pdf, path, *, digest=None):
         if n in seen:
             raise ValueError(f"补录稿第 {n} 页重复补录，请只保留一份。")
         seen.add(n)
-    return data["pages"]
+    return rows
+
+
+@contextmanager
+def save_progress(output, digest, completed, pdf, original):
+    """收到新增页才新建恢复文件。追加完整行，避免每页重写数 MB 的已识别文字。"""
+    path = output.with_suffix(".ocr-progress")
+    if path.exists() or path.is_symlink():
+        raise ValueError(f"恢复文件已存在。请用 --resume-from 读取 {path.name}，并另选输出名。")
+    stream = identity = None
+    size = 0
+
+    def record(row):
+        nonlocal stream, identity, size
+        # 写入前做轻量检查，避免将换过文件后的新页追加到旧进度。最终稿仍核对整个 PDF。
+        source = pdf.stat()
+        if (not os.path.samestat(original, source) or source.st_size != original.st_size
+                or source.st_mtime_ns != original.st_mtime_ns):
+            raise ValueError("识别期间原 PDF 发生变更，已停止保存识别结果。请核对原文件后重试。")
+        if stream is None:
+            stream = path.open("xb")
+            identity = os.fstat(stream.fileno())
+            print(f"正在保存识别进度到 {path}。如意外退出，可用 --resume-from 续录。", flush=True)
+            header = {"format": PROGRESS_FORMAT, "pdf_sha256": digest, "prior": len(completed)}
+            stream.write(_encode(header) + b"\n")
+            for prior in completed.values():
+                stream.write(_encode(prior) + b"\n")
+        stream.write(_encode(row) + b"\n")
+        stream.flush()
+        size = stream.tell()
+
+    try:
+        yield record
+    finally:
+        if stream is not None:
+            stream.close()
+    # 仅成功写完正式稿后移除本次创建的进度文件。中途报错时仍可单独续录。
+    if stream is not None:
+        try:
+            current = path.lstat()
+            if identity and os.path.samestat(identity, current) and current.st_size == size:
+                path.unlink()
+            else:
+                print(f"恢复文件 {path} 已有变化，已保留。请核对后妥善保管。")
+        except OSError:
+            print(f"未能清理本次恢复文件 {path}，其中含有识别文字，请妥善保管。")
+
+
+def read_progress(path, digest):
+    """先校验原稿，再应用本次已经完整写入的页。末行写到一半时只重试该页。"""
+    invalid = "识别恢复文件不完整或格式无效，请核对原稿。"
+    try:
+        with path.open("rb") as stream:
+            first = stream.readline(1024)
+            if not first.endswith(b"\n"):
+                raise ValueError(invalid)
+            header = json.loads(first.decode("utf-8"))
+            if (not isinstance(header, dict) or header.get("format") != PROGRESS_FORMAT
+                    or type(header.get("prior")) is not int or header["prior"] < 0):
+                raise ValueError(invalid)
+            if header.get("pdf_sha256") != digest:
+                raise ValueError("识别恢复文件与当前 PDF 不匹配，请核对原文件。")
+            prior, changes = [], []
+            while raw := stream.readline(MAX_BYTES + 1):
+                if len(raw) > MAX_BYTES:
+                    raise ValueError(invalid)
+                if not raw.endswith(b"\n"):
+                    print("已忽略恢复文件末尾未写完的一页，请核对识别范围。")
+                    break
+                rows = prior if len(prior) < header["prior"] else changes
+                rows.append(json.loads(raw.decode("utf-8")))
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(invalid) from exc
+    if not changes:
+        raise ValueError("恢复文件没有完整的新增页，请使用原材料和原稿重新识别。")
+    completed = {row["page"]: row for row in _checked_pages(prior, invalid)}
+    completed.update((row["page"], row) for row in _checked_pages(changes, invalid))
+    return list(completed.values())
