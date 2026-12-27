@@ -181,6 +181,44 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(list((self.root / "output").glob("*.apkg"))), 1)
         self.assertFalse(any((self.root / "uploads").iterdir()))
 
+    def test_stop_during_question_extraction_shows_original_page_and_keeps_input_for_retry(self):
+        from core import pdf_parser
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([QA] * 5)})
+        loc("#pageRange").fill("2,4-5")
+        resume = threading.Event()
+        visits = []
+        original = pdf_parser.numbered_entries
+
+        def hold(text, *args, **kwargs):
+            visits.append(text)
+            if len(visits) == 2:
+                resume.wait(10)
+            yield from original(text, *args, **kwargs)
+
+        with patch.object(pdf_parser, "numbered_entries", hold):
+            loc("#generateBtn").click()
+            try:
+                loc("#progress .progress-text").filter(has_text="正在提取 PDF 第 4 页的题目").wait_for()
+                self.assertNotIn("Rome", loc("#progress").inner_text())
+                loc("#stopWaiting").click()
+                loc("#stopStatus").filter(has_text="后台已收到停止请求").wait_for()
+            finally:
+                resume.set()
+            self.assertEqual(loc("#pageRange").input_value(), "2,4-5")
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+        # 第一批在第 4 页后停止。重试会完整提取三页，再执行三页的补充检查。
+        self.assertEqual(len(visits), 2 + 3 + 3)
+        self.assertEqual(loc("#statNotes").inner_text(), "1")
+        self.assertEqual(len(list((self.root / "output").glob("*.apkg"))), 1)
+        self.assertFalse(any((self.root / "uploads").iterdir()))
+
     def test_check_drops_late_results_when_options_change_or_wait_is_cancelled(self):
         page = self.page
         page.locator("#pasteSummary").click()

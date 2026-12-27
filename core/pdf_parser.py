@@ -376,6 +376,16 @@ def page_text_sizes(path, page_range, supplied):
         return sorted(selected) if selected is not None else range(1, total + 1), sizes
 
 
+def _page_pass(pages, progress, stage):
+    """版面读取完成后仍需多次遍历正文。各阶段按原页码汇报，并在下一页开始前响应停止。"""
+    for number, text in enumerate(pages, 1):
+        if not text and stage in ("extract", "supplement"):
+            continue  # 选页范围外的章名仍提供上下文，不在这些页中找题。
+        if progress:
+            progress(stage=stage, page=number, through=len(pages))
+        yield number, text
+
+
 class PDFParser:
     """PDF解析器"""
     
@@ -447,18 +457,16 @@ class PDFParser:
                            ignored_page_texts=sorted(set(supplied).difference(replaced)))
             if failed:
                 raise PageExtractionError(failed, details["page_numbers"], details)
-        if progress:
-            progress(stage="extract")
-        return dict(self.parse_pages(pages, selected=selected), total_pages=total, **details)
+        return dict(self.parse_pages(pages, selected=selected, progress=progress), total_pages=total, **details)
 
-    def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
+    def parse_pages(self, pages: List[str], *, selected=None, progress=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""
-        pages = [material_text(text) for text in pages]
-        self._extract_sections(pages)
+        pages = [material_text(text) for _, text in _page_pass(pages, progress, "normalize")]
+        self._extract_sections(pages, progress)
         if selected is not None:
             # 前面的页仍提供章节上下文。保留原有下标，不能让范围外的题参与去重或提示。
             pages = [text if i in selected else "" for i, text in enumerate(pages, 1)]
-        self._extract_key_points(pages)
+        self._extract_key_points(pages, progress)
         preview = ""
         for i, text in enumerate(pages, 1):
             if selected is not None and i not in selected:
@@ -477,7 +485,7 @@ class PDFParser:
             "full_text": preview,
         }
     
-    def _extract_sections(self, pages) -> None:
+    def _extract_sections(self, pages, progress) -> None:
         """提取章节结构"""
         self.sections = []
         self._heading_positions = []
@@ -490,7 +498,7 @@ class PDFParser:
         current_section = None
         legacy_chapter = "未知章节"
         
-        for i, text in enumerate(pages, 1):
+        for i, text in _page_pass(pages, progress, "sections"):
             # 旧版将整页归入本页第一个章标题，若没有新章则沿用上页的章。
             # 只在构造导入标识时复用这一信息，不再把它当作笔记的实际出处。
             self._legacy_chapters[i] = legacy_chapter
@@ -555,12 +563,12 @@ class PDFParser:
         return KeyPoint(text, text, page, chapter, previous_text=previous, subsection=section,
                         identity_section=self._legacy_chapters[page])
     
-    def _extract_key_points(self, pages) -> None:
+    def _extract_key_points(self, pages, progress) -> None:
         """提取知识点（基于完整句子）"""
         self.key_points = []
         self.issues = []
         
-        for i, text in enumerate(pages, 1):
+        for i, text in _page_pass(pages, progress, "extract"):
             def report(line, message):
                 self.issues.append({"page": i, "line": line, "message": message})
 
@@ -605,7 +613,7 @@ class PDFParser:
         
         # 如果基于规则提取的知识点太少，使用句子级提取作为补充
         if len(self.key_points) < 5:
-            self._extract_key_sentences(pages)
+            self._extract_key_sentences(pages, progress)
         
         # 去重
         unique_points = {}
@@ -619,11 +627,11 @@ class PDFParser:
                 unique_points[point.text] = point
         self.key_points = list(unique_points.values())
     
-    def _extract_key_sentences(self, pages) -> None:
+    def _extract_key_sentences(self, pages, progress) -> None:
         """基于句子的知识点提取（当规则匹配不足时的补充方案）"""
         # 同一句被两套提取规则命中，不代表原材料重复。
         primary = {point.text for point in self.key_points}
-        for i, text in enumerate(pages, 1):
+        for i, text in _page_pass(pages, progress, "supplement"):
             # 按句号、分号、换行分割
             # 已标注的整题不能再按分号拆成重复的半句。
             sentences = ((part, number) for line, _, number in numbered_entries(text)

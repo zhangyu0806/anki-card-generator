@@ -130,6 +130,40 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(self.client.post("/check", headers=headers).status_code, 400)
         self.assertEqual(self.client.post("/batch/progress", headers=headers).get_json(), {})
 
+    def test_stop_between_pages_after_the_pdf_text_has_already_been_read(self):
+        from core import pdf_parser
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        peer = app.test_client()
+        headers = {"X-Anki-Batch": "9" * 32}
+        pdf = synthetic_pdf([QA] * 6)
+        original = pdf_parser.numbered_entries
+        for previous in (False, True):
+            for stage in ("extract", "supplement"):
+                visits = []
+
+                def observe(text, *args, **kwargs):
+                    state = peer.post("/batch/progress", headers=headers).get_json()
+                    if state.get("stage") == stage:
+                        visits.append(state["page"])
+                        self.assertEqual(state["through"], 5)
+                        self.assertEqual(state.get("previous", False), previous)
+                        self.assertNotIn("Rome", str(state))
+                        if state["page"] == 3:
+                            self.assertTrue(peer.post("/batch/stop", headers=headers).get_json()["stopped"])
+                    yield from original(text, *args, **kwargs)
+
+                file = (io.BytesIO(pdf), "练习.pdf")
+                body = ({"text": "问：新题？答：新答", "previous_pdf": file, "previous_pages": "2-3,5"}
+                        if previous else {"file": file, "pages": "2-3,5"})
+                with patch.object(pdf_parser, "numbered_entries", observe):
+                    response = self.client.post("/upload", headers=headers, data=body)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(visits, [2, 3])
+                self.assertEqual(peer.post("/batch/progress", headers=headers).get_json(), {})
+                self.assertFalse(any(self.uploads.iterdir()))
+                self.assertFalse((self.root / "output").exists())
+
     def test_previous_pdf_reports_the_correct_page_and_can_stop_before_matching(self):
         from pdfplumber.page import Page
 

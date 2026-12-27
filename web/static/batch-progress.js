@@ -4,7 +4,10 @@ function batchStatus({stage, previous, file, files, page, through}) {
     switch (stage) {
         case 'page': return source + ' · 正在读取 PDF 第 ' + page + ' 页，本次读至第 ' + through + ' 页';
         case 'reading': return '正在读取' + source + '…';
-        case 'extract': return source + ' · 正在提取题目…';
+        case 'normalize': return source + ' · 正在整理 PDF 第 ' + page + ' 页的文字';
+        case 'sections': return source + ' · 正在核对 PDF 第 ' + page + ' 页的章节';
+        case 'extract': return source + ' · 正在提取 PDF 第 ' + page + ' 页的题目';
+        case 'supplement': return source + ' · 正在复查 PDF 第 ' + page + ' 页的段落';
         case 'cards': return source + ' · 正在整理笔记…';
         case 'compare': return '正在匹配旧版笔记…';
         case 'prepare': return '正在核对编辑和导出数量…';
