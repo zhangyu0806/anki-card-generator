@@ -26,9 +26,11 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
     const label = (scope || []).map(key => labels[key]).filter(Boolean).join('、');
     let note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
     if (label && !stats.previous_package) note += '未提供旧版对照，累计对照仅含本批已导出的笔记。';
-    const follow = scope?.includes('selection') ? '在「重导对照」选最后一次筛选包，或' : '';
+    const follow = scope?.includes('selection')
+        ? '在「重导对照」选择已导入的筛选包，同批导入多份请逐份勾选。'
+        : '在「添加旧版文件」选择同名 .ankiref。';
     container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
-        + follow + '在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
+        + follow + '对照文件含历史摘要，请勿分享。');
 }
 
 function sourceConflictWarning({source_conflicts: conflicts}) {

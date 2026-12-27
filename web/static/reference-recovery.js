@@ -46,6 +46,8 @@ function createReferenceRecovery(attach) {
         body.append('confirmed', '1');
         for (const file of files) body.append('history', file);
         try {
+            await checkBatchSize(body);
+            if (controller !== current) return;
             const response = await fetch('/reference/recover', {method: 'POST', body, signal: current.signal});
             if (!response.ok) throw new Error((await response.json()).error);
             const count = Number(response.headers.get('X-Note-Count'));
@@ -62,7 +64,9 @@ function createReferenceRecovery(attach) {
             result.replaceChildren('已使用恢复的 ' + count + ' 条对照。文件含历史摘要，请勿分享。 ', link);
             link.focus();
         } catch (error) {
-            if (current === controller) result.textContent = error.message || '恢复失败，请检查文件后重试。';
+            if (current === controller) result.textContent = error.batchSize
+                ? '历史文件合计超限，本次未发送。请先恢复较早几份的对照，再追加后续卡包。'
+                : error.message || '恢复失败，请检查文件后重试。';
         } finally {
             if (current === controller) {
                 controller = null;

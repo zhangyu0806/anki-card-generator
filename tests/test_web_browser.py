@@ -3958,6 +3958,102 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc(".preview-card-front").all_text_contents(), ["第三题？"])
         self.assertNotIn("未导入", loc("#result").inner_text())
 
+    def test_history_recovery_counts_form_overhead_before_uploading_files(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：练习？答：保留")
+        loc("#generateBtn").click()
+        old = self.root / "已导入.apkg"
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        event.value.save_as(old)
+        sent = []
+        page.on("request", lambda r: sent.append(r.url) if r.method == "POST" else None)
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=old.stat().st_size + 128):
+            page.reload()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(old)
+            loc("#historyRecovery summary").click()
+            loc("#recoverHistory").click()
+            loc("#historyResult").filter(has_text="合计超限，本次未发送").wait_for()
+            self.assertEqual(sent, [])
+            self.assertIn(old.name, loc("#previousNames").inner_text())
+            self.assertTrue(loc("#recoverHistory").is_enabled())
+
+    def test_recover_checked_filters_only_after_confirming_and_keep_original_on_cancel(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 530})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        text = "问：原题？答：原答"
+        loc("#sourceText").fill(text)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        loc("#previousLabel").click()
+        use = loc("#useLastPackage")
+        use.click()
+        loc("#packageHint").wait_for()
+        original = loc("#previousNames").inner_text()
+        loc("#updateAnswers").check()
+        loc("#pasteSummary").click()
+        text += "\n问：第一题？答：旧答\n问：第二题？答：保密\n问：第三题？答：保留"
+        loc("#sourceText").fill(text)
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 1 条").wait_for()
+        saved = []
+        for term in ("第一题", "第二题", "第三题"):
+            loc("#questionSearch").fill(term)
+            with page.expect_response("**/upload") as result:
+                loc("#saveSelection").click()
+            saved.append(result.value.json())
+            self.assertEqual(saved[-1]["reference"]["count"], 2)
+
+        requests = []
+        page.on("request", lambda r: requests.append(r.url) if r.url.endswith((".apkg", ".ankiref")) else None)
+        choice = loc("#lastPackageChoice")
+        choice.select_option("filtered")
+        self.assertIn("各自独立", loc("#lastPackageInfo").inner_text())
+        choice.select_option("history")
+        checks = loc("#filteredHistory input")
+        self.assertEqual(checks.count(), 3)
+        self.assertTrue(use.is_disabled())
+        self.assertNotIn("保密", loc("#filteredHistory").inner_text())
+        checks.nth(0).check()
+        checks.nth(2).check()
+        self.assertIn("读取 2 份", use.inner_text())
+        self.assertEqual(requests, [])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        delayed = []
+        page.route("**/*.apkg", lambda r: delayed.append(r), times=1)
+        with page.expect_request("**/*.apkg"):
+            use.click()
+        checks.nth(2).uncheck()
+        delayed.pop().fulfill(body=b"late")
+        loc("#cancelLastPackage").wait_for(state="hidden")
+        self.assertEqual(loc("#previousNames").inner_text(), original)
+        checks.nth(2).check()
+        use.click()
+        loc("#previousNames").filter(has_text=saved[2]["files"]["apkg"]).wait_for()
+        self.assertIn(saved[0]["reference"]["filename"], loc("#previousNames").inner_text())
+        self.assertEqual(len(requests), 4)
+        for request, suffix in zip(requests, [saved[0]["reference"]["url"], saved[2]["download_urls"]["apkg"]] * 2):
+            self.assertTrue(request.endswith(suffix))
+        loc("#generateBtn").click()
+        loc("#historyResult").filter(has_text="请先核对").wait_for()
+        loc("#recoverHistory").click()
+        loc("#historyResult").filter(has_text="恢复的 3 条").wait_for()
+        self.assertTrue(loc("#updateAnswers").is_checked())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(text.replace("旧答", "新答"))
+        with page.expect_response("**/upload") as response:
+            loc("#generateBtn").click()
+        stats = response.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (3, 1))
+        loc("#lastPackageChoice").wait_for(state="hidden")
+        self.assertEqual(checks.count(), 0)
+
     def test_ocr_prompt_repair_is_explicit_and_current_only_for_the_selected_package(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

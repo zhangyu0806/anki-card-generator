@@ -95,6 +95,13 @@
         #previousTools .file-row { flex-wrap: wrap; }
         #previousNames, #lastPackageInfo { overflow-wrap: anywhere; }
         #lastPackageChoice { max-width: 100%; }
+        #filteredHistory { max-height: 220px; overflow-y: auto; margin: 8px 0; }
+        #filteredHistory label { display: flex; gap: 8px; align-items: center; padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
+        #filteredHistory label + label { border-top: 1px solid #dbeafe; }
+        #filteredHistory input { flex: none; width: 18px; height: 18px; }
+        #filteredHistory small { min-width: 0; }
+        /* 本机文件名较长。优先显示末尾区分同一秒导出的卡包。 */
+        #filteredHistory span { display: block; direction: rtl; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #previousSummary:not([hidden]), #sourceConflicts:not([hidden]) {
             margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; overflow-wrap: anywhere;
         }
@@ -851,6 +858,7 @@
                 <div id="lastPackageArea" hidden>
                     <select class="option-input" id="lastPackageChoice" aria-label="实际导入的卡包" hidden></select>
                     <small id="lastPackageInfo"></small>
+                    <div id="filteredHistory" role="group" aria-label="已导入的筛选包" hidden></div>
                     <button type="button" class="editor-button" id="useLastPackage">用本页上次卡包对照</button>
                     <button type="button" class="editor-button" id="cancelLastPackage" hidden>取消读取</button>
                     <small id="lastPackageStatus" role="status"></small>
@@ -1403,7 +1411,7 @@
         let pendingCheck = null;
         let stoppedBatch = null;
         const stopStatus = document.getElementById('stopStatus');
-        const lastPackage = createLastPackage(file => selectFiles([file], true),
+        const lastPackage = createLastPackage(files => selectFiles(files, true),
             () => !previousInput.disabled && !pendingUpload);
         const recovery = createReferenceRecovery(file => selectFiles([file], true));
         let lastTitle = '';
