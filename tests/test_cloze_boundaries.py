@@ -133,7 +133,8 @@ class ClozeBoundaryTests(unittest.TestCase):
 
     def test_equivalent_minus_temperature_and_micro_signs_do_not_give_away_a_reading(self):
         pairs = [("−35", "-35"), ("−3.5 V", "-3.5V"), ("−5 ℃", "－５°C"), ("20℉", "20 °F"),
-                 ("−5 ℃", "-5 ° C"), ("20℉", "20° F"),
+                 ("−5 ℃", "-5 ° C"), ("20℉", "20° F"), ("−5 ℃", "- 5 °C"), ("-35", "−\u2009 35"),
+                 ("-3.5 V", "－　３．５Ｖ"), ("+5 V", "＋ 5V"), ("±1 μg/μL", "± 1µg / µL"),
                  ("13 µm", "13 μm"), ("-20 μA", "−20µA"), ("−1µm²", "-1 μm ²"), ("−1,5", "-1,5")]
         for left, right in pairs:
             for answer, repeated in ((left, right), (right, left)):
@@ -157,6 +158,21 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
         for other in ("10 mm", "10 Mm", "10um", "10μm²"):
             self.assertEqual(cloze_warning("{{c2::10µm}}，" + other), "")
+
+    def test_separated_signs_do_not_mix_up_readings_or_take_a_subtraction_sign(self):
+        raw = "{{c2::3 V}}，其他读数− 3V、+　３ Ｖ、±3V、±  3V。"
+        self.assertEqual(cloze_preview(raw), ("［…］，其他读数− 3V、+　３ Ｖ、±3V、±  3V。", ""))
+        self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+        self.assertEqual(cloze_preview("C++ 20 对 {{c1::20}}")[0], "C++ ［…］ 对 ［…］")
+        both = "{{c1::−3}} 与 {{c2::3}}，计算 5 − 3，温度 − 3"
+        expected = "{{c1::−3}} 与 {{c2::3}}，计算 5 − {{c2::3}}，温度 {{c1::− 3}}"
+        self.assertEqual(fill_repeated_clozes(both), (expected, 2, 0))
+        for left in ("15", "(12+3)", "x", "{{c3::5}}"):
+            text = "{{c2::−3}}，计算 " + left + " − 3"
+            self.assertEqual(cloze_warning(text), "")
+            self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
+            text = text.replace("::−3", "::3")
+            self.assertEqual(fill_repeated_clozes(text), (text[:-1] + "{{c2::3}}", 1, 0))
 
     def test_standalone_numbers_can_repeat_before_units_but_not_inside_a_different_reading(self):
         text = "电压{{c2::3::3V}} V，铭牌 ３Ｖ、13V、3.25V、-3V，备用 3 mV。"

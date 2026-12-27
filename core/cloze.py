@@ -125,13 +125,13 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 
 # 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
-_READING = r"[+−-]?[0-9]+(?:[.,][0-9]+)?"
+_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 _UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
          r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
 MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
-_NUMBER_START = r"(?<![A-Za-z0-9_+−.-])(?<![0-9],)"
+_NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 
 
 # 只折叠全角 ASCII，一对一转换后仍可按相同位置取回原文。避免用 NFKC 合并上标等字符。
@@ -170,13 +170,46 @@ def _source_offsets(text, plain):
     return first, last
 
 
-def _replace_repeats(pattern, text, replace):
+def _repeat_matches(pattern, plain, after_blank=False):
+    """符号后有空格时，区分「− 3」和「5 − 3」。保留括号、变量和已有填空后的运算符。"""
+    def previous(pos):
+        while pos and _SPACING.fullmatch(plain[pos - 1]):
+            pos -= 1
+        return pos - 1
+
+    def operator(sign):
+        left = previous(sign)
+        if left < 0:
+            return after_blank
+        # x − 3 是算式，Length − 3 m 等标签后的符号仍随读数处理。
+        letter = re.fullmatch("[A-Za-z]", plain[left])
+        return plain[left].isdigit() or plain[left] in ")+±−-" or (
+            letter and not re.fullmatch("[A-Za-z]", plain[max(0, left - 1):left]))
+
+    pos = 0
+    while match := pattern.search(plain, pos):
+        start = match.start()
+        pos = match.end()
+        if plain[start].isdigit() and start and _SPACING.fullmatch(plain[start - 1]):
+            sign = previous(start)
+            if (sign >= 0 and plain[sign] in "+±−-" and not operator(sign)
+                    and (re.fullmatch(_READING, match[0]) or MEASUREMENT.fullmatch(_repeat_text(match[0])))):
+                continue
+        elif (plain[start] in "+±−-" and pos > start + 1 and _SPACING.fullmatch(plain[start + 1])
+              and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
+            # 跳过算符，再检查它右边的数值是否也是答案。
+            pos = start + 1
+            continue
+        yield match
+
+
+def _replace_repeats(pattern, text, replace, after_blank):
     parts = []
     start = 0
     plain = _search_text(text)
     # 有不可见排版字符时才建立位置表。补挖保留原词内部的所有字符，不改写相邻正文。
     offsets = _source_offsets(text, plain) if len(plain) != len(text) else None
-    for match in pattern.finditer(plain):
+    for match in _repeat_matches(pattern, plain, after_blank):
         left, right = match.span()
         if offsets is not None:
             left, right = offsets[0][left], offsets[1][right - 1] + 1
@@ -192,15 +225,17 @@ def _repeat_key(value):
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
         unit = reading[2].replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
-        return reading[1].replace("−", "-") + unit
+        return reading[1].replace(" ", "").replace("−", "-") + unit
     if re.fullmatch(_READING, value):
-        return value.replace("−", "-")
+        return value.replace(" ", "").replace("−", "-")
     return _answer_key(value)
 
 
 def _number_forms(value):
-    if value.startswith(("-", "−")):
-        return ("-" + value[1:], "−" + value[1:])
+    if value and value[0] in "+±−-":
+        signs = "-−" if value[0] in "-−" else value[0]
+        digits = value[1:].lstrip(" ")
+        return tuple(sign + gap + digits for sign in signs for gap in ("", " "))
     return (value,)
 
 
@@ -294,7 +329,7 @@ def _revealing_hints(blanks):
         pattern = _repeated_pattern(answers.get(number, ()), "\0".join(hint for _, hint in group))
         if pattern:
             for start, hint in group:
-                if pattern.search(_search_text(hint)):
+                if any(_repeat_matches(pattern, _search_text(hint))):
                     yield start
 
 
@@ -361,7 +396,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(_search_text(visible)):
+        if pattern and any(_repeat_matches(pattern, _search_text(visible))):
             return True
     if not check_context:
         return False
@@ -375,14 +410,15 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
         visible = "".join(part + ("\0" if m[1] == number else word)
                           for part, word, m in zip(parts, words, blanks)) + parts[-1]
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(_search_text(visible)):
+        if pattern and any(_repeat_matches(pattern, _search_text(visible))):
             return True
     return False
 
 
 def _mask_parts(parts, pattern):
     if pattern:
-        return "［…］".join(_replace_repeats(pattern, part, lambda _: "［…］") for part in parts)
+        return "［…］".join(_replace_repeats(pattern, part, lambda _: "［…］", i > 0)
+                          for i, part in enumerate(parts))
     return "［…］".join(parts)
 
 
@@ -391,7 +427,8 @@ def cloze_preview(text: str):
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
     answers = {(number, _repeat_key(value)) for number, value in raw_answers}
-    unmarked = pattern and any(pattern.search(_search_text(part)) for part in parts)
+    unmarked = pattern and any(match for i, part in enumerate(parts)
+                                for match in _repeat_matches(pattern, _search_text(part), i > 0))
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
@@ -427,8 +464,9 @@ def fill_repeated_clozes(text):
         count += 1
         return "{{c" + next(iter(choices)) + "::" + value + "}}"
 
-    updated = "".join(_replace_repeats(pattern, part, fill) + blank[0] for part, blank in zip(parts, blanks))
-    updated += _replace_repeats(pattern, parts[-1], fill)
+    updated = "".join(_replace_repeats(pattern, part, fill, i > 0) + blank[0]
+                      for i, (part, blank) in enumerate(zip(parts, blanks)))
+    updated += _replace_repeats(pattern, parts[-1], fill, True)
     if cloze_numbers(updated) != numbers or reveal_cloze(updated) != reveal_cloze(text):
         raise ValueError("补空会影响原标记，请手动选词挖空。")
     return updated, count, skipped

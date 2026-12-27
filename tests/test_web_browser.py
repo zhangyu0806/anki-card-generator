@@ -7537,6 +7537,26 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#clozeFilter").is_hidden())
         self.assertEqual(loc("#statCards").inner_text(), "1")
 
+    def test_spaced_signs_and_both_micro_prefixes_reuse_the_original_cloze_number(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "读数{{c4::−15 μg/μL}}和－ １５µg / µL，记录{{c2::＋　３}}另记+3，重复- 15μg/µL"
+        field.fill(raw)
+        for word, number in (("－ １５µg / µL", 4), ("+3", 2)):
+            start = raw.index(word)
+            field.evaluate("(el,range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}")
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#statCards").filter(has_text="2").wait_for()
+        self.assertNotIn("15μg", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("- 15μg/µL", "{{c4::- 15μg/µL}}"))
+
     def test_concentration_selection_and_editor_keep_case_sensitive_unit_prefixes(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

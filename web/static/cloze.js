@@ -99,10 +99,10 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
         if (reading) {
-            const unit = reading[2].replaceAll(' ', '').replace('µ', 'μ').replace('℃', '°C').replace('℉', '°F');
-            return reading[1].replace('−', '-') + unit;
+            const unit = reading[2].replaceAll(' ', '').replaceAll('µ', 'μ').replace('℃', '°C').replace('℉', '°F');
+            return reading[1].replace(' ', '').replace('−', '-') + unit;
         }
-        if (/^−[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return '-' + plain.slice(1);
+        if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return plain.replace(' ', '').replace('−', '-');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 
