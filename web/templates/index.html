@@ -534,6 +534,10 @@
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
         #pageImageStatus:empty { display: none; }
+        #pageCheckResult { padding: 8px 10px; margin-top: 8px; background: #eef2ff; border-radius: 8px; }
+        #pageCheckResult.needs-review { background: #fffbeb; color: #854d0e; }
+        #pageCheckMessage:empty { display: none; }
+        #pageCheckLine { max-width: 100%; }
         #pageImagePanel, #pageTextFields { min-width: 0; }
         #pageImageViewport {
             overflow: auto; max-height: 40vh; max-height: 40dvh; margin-top: 8px;
@@ -973,6 +977,16 @@
                     <label class="option-label" for="pageTextValue">本页完整文字</label>
                     <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"
                         placeholder="问：离太阳最近的行星？&#10;答：水星"></textarea>
+                    <div class="editor-row">
+                        <button class="editor-button" type="button" id="checkPageText">检查本页</button>
+                        <span>按所选题型试算，未合并其他页</span>
+                    </div>
+                    <div id="pageCheckResult" hidden>
+                        <span id="pageCheckSummary" role="status"></span>
+                        <small id="pageCheckMessage"></small>
+                        <select id="pageCheckLine" class="editor-button" aria-label="选择问题行" hidden></select>
+                        <button class="editor-button" type="button" id="gotoPageLine" hidden>定位原文</button>
+                    </div>
                     <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。可切换页码连续填写，再一次应用。刷新前请备份补录稿。</small>
                     <div class="editor-row">
                         <button class="editor-button" type="button" id="exportPageText">下载补录稿</button>
@@ -1166,7 +1180,7 @@
                 error.classList.remove('show');
                 updateAction();
             } else materialsChanged();
-        });
+        }, () => ({card_types: cardTypes().join(','), bidirectional: String(bidirectional.checked)}));
         const selectedPages = ranges.value;
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value

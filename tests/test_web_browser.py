@@ -277,6 +277,32 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIsNone(image.get_attribute("src"))
 
+    def test_ocr_check_locates_missing_answer_and_rechecks_manual_changes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#bidirectional").check()
+        page.locator("#fileList .page-text-open").click()
+        original = "问：已识别？\n答：正常\n问：第二题？\n答 · 保密"
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value=original):
+            page.locator("#loadOcr").click()
+            page.locator("#readOcr").click()
+            page.locator("#pageCheckSummary").filter(has_text="1 条笔记 · 2 张 Anki 卡片 · 1 行待核对").wait_for()
+        page.locator("#gotoPageLine").click()
+        field = page.locator("#pageTextValue")
+        self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), "问：第二题？")
+        field.fill(original.replace("答 · ", "答："))
+        self.assertTrue(page.locator("#pageCheckResult").is_hidden())
+        page.locator("#checkPageText").click()
+        page.locator("#pageCheckSummary").filter(has_text="2 条笔记 · 4 张 Anki 卡片").wait_for()
+        self.assertTrue(page.locator("#gotoPageLine").is_hidden())
+        self.assertFalse((self.root / "output").exists())
+        page.locator("#pageTextNumber").fill("2")
+        self.assertTrue(page.locator("#pageCheckResult").is_hidden())
+        self.assertTrue(page.locator("#checkPageText").is_disabled())
+
     def test_page_text_backup_matches_pdf_bytes_and_merges_only_empty_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

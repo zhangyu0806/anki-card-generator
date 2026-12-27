@@ -1,5 +1,5 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
-function createPageTexts(onChange) {
+function createPageTexts(onChange, options) {
     const saved = new WeakMap();
     const openers = new WeakMap();
     const byId = id => document.getElementById(id);
@@ -16,8 +16,75 @@ function createPageTexts(onChange) {
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
-    let active, pending, controller;
+    const check = byId('checkPageText'), result = byId('pageCheckResult');
+    const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
+    let active, pending, controller, candidateCheck;
     const original = createPageImage(dialog, page, () => active.file);
+
+    function addOptions(body) {
+        for (const [name, value] of Object.entries(options())) body.append(name, value);
+    }
+
+    function needsReview(report) {
+        return report && (report.warnings.length || Object.keys(report.issues).length);
+    }
+
+    function renderCheck() {
+        const report = active.checks.get(page.valueAsNumber);
+        result.hidden = !report;
+        if (!report) return;
+        const messages = new Map();
+        for (const [reason, numbers] of Object.entries(report.issues)) {
+            for (const n of numbers) messages.set(n, [...(messages.get(n) || []), reason]);
+        }
+        result.classList.toggle('needs-review', !!needsReview(report));
+        const count = report.notes === undefined ? '' : `本页 ${report.notes} 条笔记 · ${report.cards} 张 Anki 卡片`;
+        byId('pageCheckSummary').textContent = count + (messages.size ? ' · ' + messages.size + ' 行待核对' : '');
+        line.replaceChildren(...[...messages.keys()].sort((a, b) => a - b)
+            .map(n => new Option('第 ' + n + ' 行', String(n))));
+        line.hidden = locate.hidden = !messages.size;
+        line.onchange = () => {
+            const reasons = messages.get(Number(line.value)) || [];
+            byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
+        };
+        line.onchange();
+    }
+
+    locate.onclick = () => {
+        const rows = text.value.split(plainLineBreak);
+        const i = Number(line.value) - 1;
+        if (i < 0 || i >= rows.length) return;
+        const start = rows.slice(0, i).reduce((n, row) => n + row.length + 1, 0);
+        text.focus();
+        text.setSelectionRange(start, start + rows[i].length);
+        scrollToPasteLine(text, start);
+    };
+
+    check.onclick = async () => {
+        const current = new AbortController();
+        controller = current;
+        updateActions();
+        const body = new FormData();
+        addOptions(body);
+        body.append('text', text.value);
+        status.textContent = '正在检查本页…';
+        try {
+            const response = await fetch('/pdf/check-text', {method: 'POST', body, signal: current.signal});
+            if (!response.ok) throw new Error();
+            const report = await response.json();
+            if (controller !== current) return;
+            active.checks.set(page.valueAsNumber, report);
+            renderList();
+            status.textContent = needsReview(report) ? '请核对本页提示。' : '检查完成，请核对实际题面和答案。';
+        } catch {
+            if (controller === current) status.textContent = '本页检查失败，请重试。';
+        } finally {
+            if (controller === current) {
+                controller = null;
+                updateActions();
+            }
+        }
+    };
 
     function remaining() {
         return active ? active.pages.map(([n]) => n).filter(n => !pending.has(n)) : [];
@@ -37,6 +104,7 @@ function createPageTexts(onChange) {
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
+        check.disabled = busy || !candidate.hidden || !text.value.trim();
         submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
 
@@ -44,14 +112,20 @@ function createPageTexts(onChange) {
         controller?.abort();
         controller = null;
         candidate.hidden = true;
+        candidateCheck = null;
         preview.value = '';
         updateActions();
     }
 
-    function useText(value) {
+    function useText(value, report) {
         text.value = value;
         text.dispatchEvent(new Event('input'));
-        status.textContent = '已填入识别稿，请核对题号、换行和答案后再应用。';
+        if (report) {
+            active.checks.set(page.valueAsNumber, report);
+            renderList();
+        }
+        status.textContent = needsReview(report) ? '本页识别稿有待核对的内容，请检查下方提示。'
+            : '已填入识别稿，请核对题号、换行和答案后再应用。';
         text.focus();
     }
 
@@ -75,11 +149,12 @@ function createPageTexts(onChange) {
                 status.textContent = '请选择与原文相符的识别语言。';
             } else if (text.value.trim()) {
                 preview.value = data.text;
+                candidateCheck = data.check;
                 candidate.hidden = false;
                 status.textContent = '本页已有文字，请选择保留原文或用识别稿替换。';
                 byId('keepPageText').focus();
             } else {
-                useText(data.text);
+                useText(data.text, data.check);
             }
         } catch {
             if (controller === current) status.textContent = '无法读取本机识别结果，请重试或手动补录。';
@@ -98,6 +173,7 @@ function createPageTexts(onChange) {
         body.append('file', active.file);
         body.append('page', String(page.valueAsNumber));
         body.append('language', language.value);
+        addOptions(body);
         requestOcr(body);
     };
     stop.onclick = () => {
@@ -109,7 +185,7 @@ function createPageTexts(onChange) {
         status.textContent = '已保留本页原文。';
         text.focus();
     };
-    byId('useOcr').onclick = () => useText(preview.value);
+    byId('useOcr').onclick = () => useText(preview.value, candidateCheck);
 
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
     async function* readPages(response) {
@@ -141,6 +217,7 @@ function createPageTexts(onChange) {
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
         body.append('language', language.value);
+        addOptions(body);
         const current = new AbortController();
         controller = current;
         updateActions();
@@ -167,6 +244,7 @@ function createPageTexts(onChange) {
                 } else {
                     if (typeof row.text !== 'string' || !row.text.trim()) throw new Error();
                     active.errors.delete(row.page);
+                    if (row.check) active.checks.set(row.page, row.check);
                     pending.set(row.page, row.text);
                     if (page.valueAsNumber === row.page) text.value = row.text;
                 }
@@ -300,9 +378,11 @@ function createPageTexts(onChange) {
         list.disabled = !pending.size;
         list.value = pending.has(index) ? String(index) : '';
         active.pages.forEach(([n, reason], i) => {
-            const state = pending.has(n) ? '已填' : active.errors.has(n) ? '待重试' : reason;
+            const state = needsReview(active.checks.get(n)) ? '待校对'
+                : pending.has(n) ? '已填' : active.errors.has(n) ? '待重试' : reason;
             targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state;
         });
+        renderCheck();
     }
 
     function showPage() {
@@ -316,6 +396,7 @@ function createPageTexts(onChange) {
         targets.value = String(number);
         if (targets.selectedIndex < 0) targets.selectedIndex = 0;
         renderList();
+        updateActions();
     }
 
     function offer(container, file, issues, valid) {
@@ -346,7 +427,7 @@ function createPageTexts(onChange) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = []) => {
-            active = {file, open, previous, pages, errors: new Map()};
+            active = {file, open, previous, pages, errors: new Map(), checks: new Map()};
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
             targets.hidden = !pages.length;
@@ -375,6 +456,7 @@ function createPageTexts(onChange) {
         const number = page.valueAsNumber;
         if (!page.validity.valid) return;
         active.errors.delete(number);
+        active.checks.delete(number);
         if (text.value.trim()) pending.set(number, text.value);
         else pending.delete(number);
         status.textContent = '';

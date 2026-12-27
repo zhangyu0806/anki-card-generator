@@ -9,6 +9,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
+from .cloze import cloze_numbers
 from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError
@@ -180,8 +181,8 @@ def _page_texts(sources, entries):
             raise BatchReadError("补录文件序号应对应一份 PDF，从第 1 份材料开始计数。")
         if not 1 <= page <= 999999999:
             raise BatchReadError("补录页码应为从 1 开始的正整数，最多 9 位。")
-        text = material_text(row["text"].removeprefix("\ufeff")).strip()
-        if not text or "\x00" in row["text"]:
+        text = material_text(row["text"].removeprefix("\ufeff"))
+        if not text.strip() or "\x00" in row["text"]:
             raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
         pages = result.setdefault(index, {})
         if page in pages:
@@ -334,6 +335,17 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         stats["issue_report"] = "\n".join(report)
     limit_batch(cards, stats, limit)
     return cards, stats
+
+
+def check_page_text(text, card_types, bidirectional=False):
+    """只试算这一页，复用正文的题型和行号规则，不写入任何下载文件。"""
+    notes, stats = generate_batch([], card_types, text=text.removeprefix("\ufeff"),
+                                  paste_format="text", full_issues=True)
+    counts = sum(len(cloze_numbers(note.front)) if note.card_type == "cloze" else 1 + int(bidirectional)
+                 for note in notes)
+    warnings = [warning for row in stats["files"] for warning in row["warnings"]]
+    return {"notes": len(notes), "cards": counts, "warnings": warnings,
+            "issues": stats.get("paste_issue_reasons", {})}
 
 
 def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updates=None):

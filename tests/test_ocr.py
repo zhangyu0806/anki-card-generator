@@ -130,3 +130,14 @@ class OCRTests(unittest.TestCase):
                 patch.object(ocr, "recognize_page", side_effect=ocr.OCRError("无法读取")):
             self.assertEqual(ocr.main(), 1)
         self.assertFalse(target.exists())
+
+    def test_cli_warns_about_missing_keys_without_rewriting_ocr_content(self):
+        raw = "问：一题？\n答：原答\n问：二题？\n答 · 隐藏内容"
+        log = io.StringIO()
+        target = self.root / "保留原文.txt"
+        argv = ["core.ocr", str(self.path), "1", "--language", "zh-Hans-CN", "-o", str(target)]
+        with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "_windows", return_value=raw):
+            self.assertEqual(ocr.main(), 0)
+        self.assertIn("第 1 页第 3 行", log.getvalue())
+        self.assertNotIn("隐藏内容", log.getvalue())
+        self.assertEqual(target.read_text(encoding="utf8").strip(), raw)

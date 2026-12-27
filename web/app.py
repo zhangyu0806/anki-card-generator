@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_batch, limit_batch,
+from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, generate_batch, limit_batch,
                         load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
@@ -96,6 +96,22 @@ def ocr_languages():
         return jsonify(error=str(exc)), 422
 
 
+def _page_check(text):
+    types = request.form.get("card_types", "qa,cloze,concept").split(",")
+    if not set(types) <= TYPE_NAMES.keys():
+        return {"warnings": ["请先选择有效的题型。"], "issues": {}}
+    if not text.strip() or len(text) > TEXT_LIMIT:
+        return {"warnings": ["请填写 1 至 10 万字符的本页文字。"], "issues": {}}
+    return check_page_text(text, types, request.form.get("bidirectional") == "true")
+
+
+@app.post('/pdf/check-text')
+def page_check():
+    response = jsonify(_page_check(request.form.get("text", "")))
+    response.cache_control.no_store = True
+    return response
+
+
 @app.post('/pdf/page-image', defaults={'preview': True})
 @app.post('/ocr/page', defaults={'preview': False})
 def ocr_page(preview):
@@ -113,7 +129,8 @@ def ocr_page(preview):
             if preview:
                 response = Response(ocr.page_preview(path, int(number)), mimetype='image/png')
             else:
-                response = jsonify(text=ocr.recognize_page(path, int(number), request.form.get('language')))
+                text = ocr.recognize_page(path, int(number), request.form.get('language'))
+                response = jsonify(text=text, check=_page_check(text)) if 'card_types' in request.form else jsonify(text=text)
     except ocr.OCRError as exc:
         return jsonify(error=str(exc)), 422
     except OSError:
@@ -140,6 +157,8 @@ def ocr_pages():
             with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
                 [(path, _)] = save_materials(files, folder)
                 for item in ocr.recognize_pages(path, pages, language):
+                    if "text" in item and "card_types" in request.form:
+                        item = dict(item, check=_page_check(item["text"]))
                     yield json.dumps(item, ensure_ascii=False) + '\n'
             yield '{"done":true}\n'
         except ocr.OCRError as exc:

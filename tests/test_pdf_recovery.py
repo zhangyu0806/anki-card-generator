@@ -286,6 +286,29 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(list((self.root / "uploads").iterdir()))
         self.assertFalse((self.root / "output").exists())
 
+    def test_checking_page_text_counts_the_same_cards_without_returning_answers_or_exporting(self):
+        text = "\n问：中国的首都？\n答：北京\n问：法国的首都？\n答 · 巴黎\n城市{{c1::广州}}与{{c2::南京}}"
+        response = self.client.post("/pdf/check-text", data={
+            "text": text, "card_types": "qa,cloze", "bidirectional": "true"})
+        self.assertTrue(response.cache_control.no_store)
+        report = response.get_json()
+        self.assertEqual((report["notes"], report["cards"]), (2, 4))
+        self.assertEqual(list(report["issues"].values()), [[4]])
+        self.assertTrue(all(term not in str(report) for term in ("北京", "巴黎", "广州", "南京")))
+        self.assertFalse(list(self.root.iterdir()))
+        data = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                           card_types="qa,cloze", bidirectional="true").get_json()
+        self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (2, 4))
+        self.assertIn("第 1 页第 4 行", data["issue_report"])
+
+    def test_ocr_checks_only_the_selected_types_and_reports_content_that_needs_review(self):
+        with patch("web.app.ocr.recognize_page", return_value="问：题目？答：手录"):
+            response = self.client.post("/ocr/page", data={"file": (io.BytesIO(synthetic_pdf([SCAN])), "页.pdf"),
+                "page": "1", "language": "zh-Hans-CN", "card_types": "cloze"})
+        report = response.get_json()["check"]
+        self.assertEqual((report["notes"], report["cards"]), (0, 0))
+        self.assertIn("问答卡", report["warnings"][0])
+
     def test_batch_ocr_stream_releases_the_upload_on_disconnect_and_includes_failed_pages(self):
         def read():
             return self.client.post("/ocr/pages", data={

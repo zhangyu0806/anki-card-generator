@@ -155,6 +155,16 @@ def recognize_pages(path, spec, language):
             yield {"page": number, "text": text}
 
 
+def _report_issues(number, text):
+    from .batch import TYPE_NAMES, check_page_text
+
+    result = check_page_text(text, list(TYPE_NAMES))
+    for warning in result["warnings"]:
+        print(f"第 {number} 页，{warning}")
+    for reason, lines in result["issues"].items():
+        print(f"第 {number} 页第 {','.join(map(str, lines))} 行，{reason}")
+
+
 def _batch(args):
     rows, failed = [], []
     stopped = False
@@ -166,6 +176,7 @@ def _batch(args):
             else:
                 rows.append(item)
                 print(f"已识别第 {item['page']} 页", flush=True)
+                _report_issues(item["page"], item["text"])
     except KeyboardInterrupt:
         stopped = True
         print("已停止识别。")
@@ -213,6 +224,7 @@ def main():
     except OSError:
         parser.error("无法写入校对稿，请检查输出目录。")
     print(f"已保存第 {args.page} 页识别稿到 {args.output}，请核对题面和答案后再制卡。")
+    _report_issues(args.page, text)
     return 0
 
 
