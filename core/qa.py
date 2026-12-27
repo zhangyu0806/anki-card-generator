@@ -902,6 +902,45 @@ def _stacked_answers(lines, index, prefix):
     return 0
 
 
+def _detached_answers(lines):
+    """识别连续空答标后另成一列的答案，不把第一条接给最后一题。"""
+    groups = {}
+    start = i = count = 0
+    while i < len(lines):
+        line = lines[i]
+        width = 0
+        if (line.endswith(("?", "？", ":", "：", "】", "]", "〗", "〕"))
+                and not CLOZE_START.search(line) and not ANSWER.match(line)):
+            if (line.endswith(("?", "？")) and i + 1 < len(lines) and ANSWER.fullmatch(lines[i + 1])
+                    and not split_qa(line)):
+                width = 2
+            else:
+                match = _DIVIDER.search(line)
+                if (match and match.end() == len(line)
+                        and (QUESTION.match(line) or line[:match.start()].rstrip().endswith(("?", "？")))):
+                    width = 1
+        if width:
+            if not count:
+                start = i
+            count += 1
+            i += width
+            continue
+        # 保留最后一题唯一的续答、逗号续行及紧随其后的独立练习。
+        if count >= 2:
+            end = i
+            for candidate in lines[i:i + count]:
+                if (not candidate or is_exercise(candidate) or ANSWER.match(candidate) or option_line(candidate)
+                        or EXPLANATION.match(candidate) or _UNFINISHED.search(candidate) or re.search(r"[?？]", candidate)
+                        or (_BOUNDARY.match(candidate) and not _decimal_value(candidate))):
+                    break
+                end += 1
+            if end - i >= 2:
+                groups[start] = end
+        count = 0
+        i += 1
+    return groups
+
+
 def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
@@ -927,8 +966,16 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             previous[offset + target] = original
         lines.extend(parts)
         numbers.extend([number] * len(parts))
+    detached = _detached_answers(lines)
     i = 0
     while i < len(lines):
+        if i in detached:
+            if report:
+                # 编号问答可能已把独占下一行的 A2: 并到题面，仍须标出原来的两行。
+                for n in range(numbers[i], numbers[detached[i] - 1] + 1):
+                    report(n, "连续题目的答标为空，答案可能集中在后面。请逐题配对，扫描稿可试「按行合并识别片段」。")
+            i = detached[i]
+            continue
         line = lines[i]
         original = previous.get(i, "")
         if EXPLANATION.match(line):

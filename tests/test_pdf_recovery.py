@@ -935,6 +935,40 @@ class MixedPDFTests(unittest.TestCase):
             output = (self.root / "output" / data["files"]["flashcards"]).read_text("utf8")
             self.assertEqual([row["back"] for row in json.loads(output)], ["是"])
 
+    def test_detached_answers_after_empty_markers_never_replace_an_old_answer(self):
+        old = self.client.post("/upload", data={"text": "Q: Frequency? A: 150 kHz"}).get_json()
+        path = self.root / "output" / old["files"]["apkg"]
+        for block in ("Q: Difference? A:\nQ: Resistance? A:\nQ: Frequency? A:\n15 OF\n150 Q\n150 kHz",
+                      "Q1: Difference? A1:\nQ2: Frequency? A2:\n15 OF\n150 kHz",
+                      "Q1. Difference?\nA1:\nQ2. Frequency?\nA2:\n15 OF\n150 kHz",
+                      "问：首都？答：\n问：月份？答：\n私密地名\n十二",
+                      "问：首都？\n答案：\n问：月份？\n答案：\n私密地名\n十二",
+                      "首都？【答案】\n月份？〔答案〕\n私密地名\n十二"):
+            text = block + "\n问：保留？答：公开"
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual(report["notes"], 1, report)
+            self.assertEqual([v for k, v in report["issues"].items() if "按行合并" in k],
+                             [list(range(1, len(block.splitlines()) + 1))])
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            data = self.upload([SCAN], page_texts=pages, format="all", update_answers="true",
+                               previous_pdf=(io.BytesIO(path.read_bytes()), "old.apkg")).get_json()
+            self.assertEqual(data["stats"]["answers_revised"], 0)
+            self.assertIn("按行合并", data["issue_report"])
+            records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+            self.assertEqual([r["back"] for r in records], ["公开"])
+            for secret in ("15 OF", "私密地名", "150 Q"):
+                self.assertNotIn(secret, str(report) + data["issue_report"])
+
+    def test_empty_markers_keep_single_or_explicitly_continued_answers_and_separate_exercises(self):
+        for tail, count in [("北京", 1), ("北京、\n上海", 1), ("北京\n解析：首都", 1),
+                            ("北京\nQ: Next? A: done", 2), ("北京\n水是{{c1::液体}}。", 2),
+                            ("北京\n\n问：另一题？答：保留", 2), ("北京\n第二章 物理", 1),
+                            ("A. 甲\nB. 乙\n答案：A", 1)]:
+            text = "问：缺答？答：\n问：城市？答：\n" + tail
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual(report["notes"], count, (tail, report))
+            self.assertNotIn("按行合并", str(report))
+
     def test_stacked_guard_keeps_completed_exercises_and_single_answer_after_a_gap(self):
         samples = [
             ("问：漏答？\n填空：一年有___个月。\n答案：十二", 1),
