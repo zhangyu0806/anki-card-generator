@@ -1135,6 +1135,36 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 4)
         self.assertEqual(list(report["issues"].values()), [[5]])
 
+    def test_damaged_answer_words_do_not_expose_answers_or_generate_standalone_definitions(self):
+        for label in ("Answer. ", "Ans. ", "ANSWER · ", "答. ", "a. ", "A, ", "A - "):
+            for separator in (" ", "\n"):
+                text = (f"Q: Capital? {label}Helsinki{separator}A: Ottawa\n"
+                        "Q: Material?\nAnswer. 私密物质是常温下的透明液体\n"
+                        "Q: Keep? Answer: Yes")
+                with self.subTest(label=label, separator=separator):
+                    check = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+                    self.assertEqual(check["notes"], 1)
+                    self.assertIn("另一处答标", str(check["issues"]))
+                    pages = json.dumps([dict(file=1, page=1, text=text)])
+                    data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+                    output = self.root / "output"
+                    exported = (output / data["files"]["flashcards"]).read_text("utf8")
+                    quizlet = (output / data["files"]["quizlet"]).read_text("utf8")
+                    self.assertEqual([row["back"] for row in json.loads(exported)], ["Yes"])
+                    for value in ("Helsinki", "Ottawa", "私密物质", "透明液体"):
+                        self.assertNotIn(value, str(check) + str(data) + exported + quizlet)
+
+    def test_answer_word_checks_preserve_formulas_options_code_and_cloze(self):
+        text = ("Q: Field? Answer.id A: value\nQ: Version? Ans.v2 A: code\n"
+                "Q: Expression? A - B = C A: formula\nQ: Subtract? A - B A: difference\n"
+                "Q: Pair? a, b A: tuple\nQ: Sequence? A, B, C A: alphabet\n"
+                "Q: Which? a. red b. blue Answer: a\nQ: Choice?\nA. Red\nB. Blue\nAnswer: B\n"
+                "Q: Example? A: Answer. This is an example.\n"
+                "Q: Last?\nAnswer. {{c1::水}}是液体")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (10, 10))
+        self.assertNotIn("另一处答标", str(report))
+
     def test_misread_inline_answer_cannot_become_the_prompt_for_another_answer(self):
         text = ("问：质量？： 2 ， 5 kg\n答： 35 ％\n问题：地点？答 · 私藏地点\n答案：私有内容\n"
                 "Q1: Place? : Private\nA1: Redacted\n问：名称？ 答案， 私密名称 答：其他文字\n"

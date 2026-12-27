@@ -27,7 +27,10 @@ _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 _INDEX_SEPARATOR = r"(?:[:：]|[.．](?=[ \ta-z\u3400-\u9fff]|__|\{\{|\}\}))"
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*"
                               + _INDEX_SEPARATOR + r"[ \t]*", re.I)
-_SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_SUSPECT_ANSWER = re.compile(
+    r"(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,、]|"
+    r"(?i:Ans(?:wers?)?)\s*(?:[·．，,、]|\.(?=\s|[\u3400-\u9fff])))\s*\S"
+)
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
 # 仅用于「两题在前、一条明确答案在后」的排版。孤立的冒号或点号不能单独证明是答标。
@@ -35,8 +38,11 @@ _STACKED_KEY = re.compile(r"(?:(?<!\S)[:：]|(?:" + ANSWER_KEYWORD +
                           r"|答|(?<!\w)(?:A(?:ns(?:wer)?)?|Ａ))\s*[·.．，,、])\s*\S", re.I)
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 # OCR 丢了「答」或识错冒号，后面的另一条答案不能再把这段文字挤进题面。
-# 保留程序片段中的半角连写 ?:，例如 (?:abc) 和 x?:y。
-_EXTRA_ANSWER = re.compile(r"(?:？|\?(?!:))\s*(?:[：:·]\s*\S|" + _SUSPECT_ANSWER.pattern + r")[^?？]*$")
+# 保留程序片段中的半角连写 ?:、成组选项 a. … b. … 及 A - B 等算式。
+# 单独的 A 加横线容易与减号混淆，只拦截「A - Rome」这样横线后仅有英文单词的片段。
+_EXTRA_ANSWER = re.compile(r"(?:？|\?(?!:))\s*(?:[：:·]\s*\S|" + _SUSPECT_ANSWER.pattern +
+                           r"|[AaＡ]\s*[,，.．·、](?![^?？]*\b[Bb][.．、])\s+(?![a-zA-Z]\b)\S"
+                           r"|[AＡ][ \t]+[-–—][ \t]+[a-zA-Z]{2,}(?:[ \t]+[a-zA-Z]+)*$)[^?？]*$")
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
 # Q2 常被识别成 02。排除 01:20 这样的时间，只有问号后紧接答标才提示。
 _ZERO_QUESTION = re.compile(r"^[0０]([1-9１-９][0-9０-９]{0,3})\s*[:：](?!\d{2}(?!\d))\s*\S")
@@ -859,7 +865,7 @@ def _suspect_pair(question, following):
     """只提示紧邻的问答标记，不据此认定题意、编号或答案。"""
     if not question.endswith(("?", "？")) or CLOZE_START.search(question):
         return None
-    if _SUSPECT_ANSWER.match(following):
+    if _SUSPECT_ANSWER.match(following) and not CLOZE_START.search(following):
         return "下一行疑似把答标的冒号识别成其他标点，请对照原页核对。"
     return None
 
@@ -988,13 +994,17 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 if report:
                     report(number, "编号问答缺少可配对的标记，请核对问答编号和标点。")
                 continue
+        if not pair and not next_answer and i < len(lines) and numbers[i] == number + 1:
+            # 残缺答行不能再作为单独的定义提取，例如「Answer. 水是……」。
+            if suspect := _suspect_pair(line, lines[i]):
+                if report:
+                    report(number, suspect)
+                i += 1
+                continue
         if report and not pair and not next_answer:
             if _SUSPECT_INLINE.search(line) and not CLOZE_START.search(line):
                 warning = "同一行问号后的答标可能识别有误，请对照原页核对冒号。"
-            if not QUESTION.match(line):
-                if not warning and i < len(lines) and numbers[i] == number + 1:
-                    warning = _suspect_pair(line, lines[i])
-                if warning:
+                if not QUESTION.match(line):
                     report(number, warning)
         if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
             if not pair and next_answer:
