@@ -916,6 +916,52 @@ class BrowserTests(unittest.TestCase):
             page.locator("#generateBtn").click()
             page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
 
+    def test_check_pending_transcripts_resumes_after_interruption_and_respects_the_review_range(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        for n in (4, 2, 1, 3):
+            loc("#pageTextNumber").fill(str(n))
+            loc("#pageTextValue").fill(f"问：第{n}题？\n" + ("答 · 西安" if n == 3 else "答：完成"))
+        bodies = []
+
+        def interrupt(route):
+            bodies.append(route.request.post_data_buffer)
+            if len(bodies) == 2:
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/pdf/check-text", interrupt)
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("2-4")
+        check = loc("#checkPendingPages")
+        self.assertTrue(check.is_disabled())
+        loc("#setReviewRange").click()
+        check.filter(has_text="列表内剩余补录 3 页").click()
+        loc("#pageTextStatus").filter(has_text="第 3 页检查失败").wait_for()
+        check.filter(has_text="剩余补录 2 页").click()
+        loc("#pageTextStatus").filter(has_text="本次检查 2 页，其中 1 页待校对").wait_for()
+        self.assertEqual(len(bodies), 4)
+        for body, n in zip(bodies, (2, 3, 3, 4)):
+            self.assertIn(f"第{n}题".encode(), body)
+            self.assertNotIn(b"%PDF", body)
+        self.assertTrue(check.is_hidden())
+        loc("#resetReviewRange").click()
+        loc("#pageProblems").select_option("3")
+        self.assertIn("答 · 西安", loc("#pageTextValue").input_value())
+        loc("#fixAnswerMark").click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertTrue(loc("#pageProblems").is_hidden())
+        check.filter(has_text="剩余补录 1 页").click()
+        loc("#pageTextStatus").filter(has_text="本次检查 1 页，其中 0 页待校对").wait_for()
+        self.assertIn("第1题".encode(), bodies[-1])
+        self.assertTrue(check.is_hidden())
+        self.assertFalse((self.root / "output").exists())
+
     def test_batch_problem_list_keeps_failed_and_edited_pages_until_they_pass_recheck(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

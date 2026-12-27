@@ -23,6 +23,7 @@ function createPageTexts(onChange, options) {
     const fileInput = byId('pageTextFile');
     const differences = byId('draftDifferences');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
+    const checkPending = byId('checkPendingPages');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     const fixMark = byId('fixAnswerMark'), undoMark = byId('undoAnswerMark');
     let active, pending, controller, candidateInfo;
@@ -113,24 +114,41 @@ function createPageTexts(onChange, options) {
         scrollToPasteLine(text, start);
     };
 
-    check.onclick = async () => {
+    function uncheckedPages() {
+        if (!active) return [];
+        const numbers = active.pages.length ? active.pages.map(([n]) => n) : [...pending.keys()].sort((a, b) => a - b);
+        return numbers.filter(n => pending.has(n) && !active.checks.get(n));
+    }
+
+    check.onclick = checkPending.onclick = async event => {
+        const multiple = event.currentTarget === checkPending;
+        const numbers = multiple ? uncheckedPages() : [page.valueAsNumber];
         const current = new AbortController();
         controller = current;
         updateActions();
-        const body = new FormData();
-        addOptions(body);
-        body.append('text', text.value);
-        status.textContent = '正在检查本页…';
+        let checked = 0, flagged = 0;
         try {
-            const response = await fetch('/pdf/check-text', {method: 'POST', body, signal: current.signal});
-            if (!response.ok) throw new Error();
-            const report = await response.json();
-            if (controller !== current) return;
-            active.checks.set(page.valueAsNumber, report);
-            renderList();
-            status.textContent = needsReview(report) ? '请核对本页提示。' : '检查完成，请核对实际题面和答案。';
+            for (const n of numbers) {
+                const body = new FormData();
+                addOptions(body);
+                body.append('text', multiple ? pending.get(n) : text.value);
+                status.textContent = multiple ? '正在检查第 ' + n + ' 页，已完成 ' + checked + ' / ' + numbers.length
+                    : '正在检查本页…';
+                const response = await fetch('/pdf/check-text', {method: 'POST', body, signal: current.signal});
+                if (!response.ok) throw new Error();
+                const report = await response.json();
+                if (controller !== current) return;
+                active.checks.set(n, report);
+                if (needsReview(report)) flagged++;
+                checked++;
+                renderList();
+            }
+            status.textContent = multiple
+                ? '本次检查 ' + checked + ' 页，其中 ' + flagged + ' 页待校对。请核对实际题面和答案。'
+                : flagged ? '请核对本页提示。' : '检查完成，请核对实际题面和答案。';
         } catch {
-            if (controller === current) status.textContent = '本页检查失败，请重试。';
+            if (controller === current) status.textContent = multiple
+                ? '第 ' + numbers[checked] + ' 页检查失败，已保留完成的检查，可继续检查剩余页。' : '本页检查失败，请重试。';
         } finally {
             if (controller === current) {
                 controller = null;
@@ -164,6 +182,10 @@ function createPageTexts(onChange, options) {
         differences.disabled = busy || !candidate.hidden;
         fixMark.disabled = undoMark.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
+        const unchecked = uncheckedPages().length;
+        checkPending.hidden = !unchecked || (active?.pages.length || pending?.size || 0) < 2;
+        checkPending.disabled = busy || !candidate.hidden || range.value.trim() !== (active?.listedRange || '');
+        checkPending.textContent = '检查' + (active?.pages.length ? '列表内' : '') + '剩余补录 ' + unchecked + ' 页';
         advance.disabled = submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
 
@@ -620,7 +642,13 @@ function createPageTexts(onChange, options) {
             if (option.textContent !== label) option.textContent = label;
             if (issue) unresolved.push([String(n), label]);
         });
-        problems.hidden = !unresolved.length || active.pages.length < 2;
+        if (!active.pages.length) {
+            for (const [n] of entries(pending)) {
+                const issue = issueState(n);
+                if (issue) unresolved.push([String(n), '第 ' + n + ' 页 · ' + issue]);
+            }
+        }
+        problems.hidden = !unresolved.length || (active.pages.length || pending.size) < 2;
         setPageOptions(problems, [['', '待处理 ' + unresolved.length + ' 页'], ...unresolved]);
         problems.selectedIndex = 0;
         renderCheck();
