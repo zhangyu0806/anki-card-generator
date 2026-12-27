@@ -1563,6 +1563,51 @@ class MixedPDFTests(unittest.TestCase):
                  "问：判断题？答：2+3=4\n问：编号？答：2=4\nQ: Binary? A: 1+1=10\n1+1=10")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_scanned_minus_and_all_letter_electrical_readings_preserve_text_and_locations(self):
+        text = ("Q: Voltage reading? A: —3 5 V\n问：海拔？\n答：– 5 m\nQ: Current ___ A. A: —23\n"
+                "深度{{c1::—15}} m\nQ: Power reading? A: -IO W\n问：功率？答：—IO W\n电压{{c2::IO}} V")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (7, 7, {}))
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "长横线" in hint], [[1, 3, 4, 5]])
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "形似数字" in hint], [[6, 7, 8]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for value in ("—3 5 V", "– 5 m", "—23", "—15", "-IO W", "—IO W"):
+            self.assertIn(value, str(records))
+            self.assertNotIn(value, str(report) + data["issue_report"])
+        clean = ("问：海拔？答：−5 m\n问：电压？答：-3.5 V\n问：功率？答：-10 W\nQ: Range? A: 1–5 m\n"
+                 "问：电功率公式？答：I V\nQ: Power? A: IV\nQ: Code? A: IO W\n问：功率编号？答：—IO W\n"
+                 "问：年份？答：2018—2020\n问：标点？答：——\n问：符号？答：—3.5\n问：型号？答：—23 A")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_temperature_unit_after_the_blank_is_checked_without_confusing_english_of(self):
+        text = ("Q: Temperature ___ OF. A: -20\nQ: Low temperature ___ oc.\nA: —5\n"
+                "气温{{c1::一 5}} 。 C。\n问：水的沸点 ___ 0 C。答：100\n室内温度{{c2::20::读数}} O C。")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (5, 5, {}))
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "度数符号" in hint], [[1, 3, 4, 5, 6]])
+        clean = ("Q: Temperature ___ °F. A: -20\n气温{{c1::−5}} ℃。\n问：气温编号 ___ OF。答：20\n"
+                 "Q: Temperature ___ of sample. A: 10\nQ: Temperature {{c1::reading}} of.\n问：单词 ___ OF。答：15")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_revising_temperature_rechecks_units_outside_the_blank(self):
+        prior = self.client.post("/upload", data={"text": "Temperature {{c1::-19}} OF."}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+        text = "Temperature {{c1::-20}} OF."
+
+        def export(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "v1.apkg"),
+                               update_cloze_answers="true", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                               **options).get_json()
+
+        data = export()
+        self.assertEqual(data["stats"]["review_revisions"], 1)
+        fixed = export(edits=json.dumps({"0": {"front": "Temperature {{c1::-20}} °F.", "back": ""}}))
+        # 修正空外的单位会改变题面，不得凭空位直接覆盖旧卡。
+        self.assertEqual((fixed["stats"]["notes_generated"], fixed["stats"]["answers_revised"]), (1, 0))
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_measurement_checks_cover_split_digits_and_leading_dots_without_rewriting(self):
         text = ("问：电压？答：1 2 V\nQ2. 温度？\nA2. 1 00 ℃\n问：气温？答：· 15 ℃\n问：容积？答：\n"
                 "1 2 cm³\nQ3. 强度？ A3. ＋ １　２ mA Q4. 误差？ A4. ± 1 6.8％")

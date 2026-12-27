@@ -189,6 +189,15 @@ class ChoiceTests(unittest.TestCase):
             self.assertIn("安培", str(stats["files"][0]["issues"]))
             self.assertNotIn(text[-2:], str(stats))
 
+    def test_signed_ampere_answers_stay_in_the_blank_without_swallowing_choices(self):
+        for answer in ("− 10", "±5", "– 2.5", "—23"):
+            with self.subTest(answer=answer):
+                cards, _ = generate_batch([], TYPES, text=f"Q: Current ___ A.\nA: {answer}")
+                self.assertEqual([card.card_type for card in cards], ["cloze"])
+                self.assertIn("{{c1::" + answer + "}} A", cards[0].front)
+        for tail in ("A: —IO", "A: —23 B. 10", "A: − 10 A: 2"):
+            self.assertFalse(generate_batch([], TYPES, text="Q: Current ___ A. " + tail)[0])
+
     def test_initials_in_names_do_not_count_as_options_in_english_answers_or_stems(self):
         text = ("Q: Who developed relativity?\nA: A. Einstein.\nQ: Author? A: C. S. Lewis.\n"
                 "Q: Where was A. Einstein born? A: Ulm\n"

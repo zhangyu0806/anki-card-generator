@@ -20,7 +20,7 @@ _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．�
 _DAMAGED_OPTION = re.compile(r"(?<!\S)([A-HＡ-Ｈb-h])(?:[ \t]*·|[ \t]+[.．]|(?<=[b-h])[.．])(?=[ \t]*\S)")
 _CURRENT_BLANK = re.compile(r"(?:电流(?:强度)?(?:约?[为是])?|\bcurrent\b(?:\s+(?:is|equals))?)\s*"
                             r"(?:[_＿]{3,}|}{2,})\s*$", re.I)
-_AMPERE_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*[+−-]?([\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
+_AMPERE_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*(?:[+±−–—-]\s*)?([\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     BRACKETED_ANSWER + r"|(?:" + ANSWER_KEYWORD + r"(?:是|为)?|(?<![回解作问抢简应对])答)\s*[:：]"

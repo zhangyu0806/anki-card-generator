@@ -12,6 +12,7 @@ from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, split_qa, s
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
 _TEMPERATURE = re.compile(r"温度|温差|气温|常温|低温|高温|摄氏|华氏|沸点|熔点|temperature", re.I)
 _ZERO = re.compile(r"(?<![A-Za-z])(?!(?:Q|A)\d+:)[A-Z][a-z]?\d*0")
+_DEGREE_HINT = "请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。"
 _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
@@ -28,7 +29,7 @@ _KILO_NUMBER = re.compile(
 _KILO_ANSWER = re.compile(r"(?:^|答(?:案)?[:·])" + _NUMERAL + r"干[。.]*$")
 _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _MEASUREMENT = re.compile(
-    r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
+    r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
     r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
@@ -51,7 +52,7 @@ _QUANTITY = re.compile(
     r"|\b(?:density|length|height|altitude|width|depth|distance|area|volume|flow rate|speed|acceleration|mass|weight|power|"
     r"current|voltage|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
 _READING = re.compile(
-    r"[+±−-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
+    r"[+±−–—-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
     r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[mμ]?L|k?Hz|"
     r"毫?升|[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
@@ -235,6 +236,10 @@ def _blank_unit_issues(row, previous, marker):
     for before, answer, after in cloze_contexts(row):
         if not answer or len(answer) > 64 or _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
             continue
+        # 温度单位在空外时，答标和填空编号会隔断数字和度数符号。「。C」也要先于分句检查。
+        if (_TEMPERATURE.search(before) and re.fullmatch(r"[+±−一–—-]?\d+(?:[.,·]\d+)?", "".join(answer.split()))
+                and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
+            yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
@@ -250,6 +255,8 @@ def _unit_issue(question, answer):
     value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
     if value and value["sign"] in {"·", "∙", "⋅"}:
         return "数值前有点号，请对照原页核对正负号和小数点。"
+    if value and value["sign"] in {"–", "—"}:
+        return "数值前的长横线可能是负号，请对照原页核对正负号、数字和小数点。"
     if value and _SPLIT_DIGITS.search(value["number"]):
         return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
     if len(answer) <= 64 and _QUANTITY.search(question) and not _CODE_CONTEXT.search(question):
@@ -265,8 +272,9 @@ def _unit_issue(question, answer):
                 return "请对照原页核对电学单位，留意微符号 μ 及前缀大小写对量级的影响。"
         reading = _READING.fullmatch(compact)
         if reading and re.search(r"[IO巧]|\dS\d", reading["number"]):
-            # 全是字母时要求数值和米、克类单位之间有间隔，避免把公式 IV 或缩写 Ig 当作读数。
-            if re.search(r"\d", reading["number"]) or re.search(r"[IO]\s+[kcdmμu]?[mg]", answer):
+            # 全是字母时要求数值和单位之间有间隔。电学单位前至少两个疑似数字，避开 I V。
+            if (re.search(r"\d", reading["number"]) or re.search(r"[IO]\s+[kcdmμu]?[mg]", answer)
+                    or re.search(r"[IO]{2}\s+[kμm]?[AVWw]", answer)):
                 return "读数中有形似数字的字母或汉字，请对照原页核对数值。"
         if _BROKEN_METRE.fullmatch(compact):
             return "单位中的 m 可能被读成连续的字母或数字，请对照原页核对单位。"
@@ -344,7 +352,7 @@ def symbol_checks(text):
         if _FORMULA.search(context) and _ZERO.search(compact):
             checks.setdefault("化学式中可能混淆了数字 0 和字母 O，请核对原页。", []).append(number)
         if _TEMPERATURE.search(context) and _DEGREE.search(compact):
-            checks.setdefault("请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。", []).append(number)
+            checks.setdefault(_DEGREE_HINT, []).append(number)
         if _kilo_issue(compact, previous):
             checks.setdefault("数字或单位中的「干」可能是「千」，请对照原页核对。", []).append(number)
         if _MILLI.search(compact):
