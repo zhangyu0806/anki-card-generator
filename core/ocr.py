@@ -1,7 +1,10 @@
 """调用本机已有的 OCR 引擎。只有显式选择的单页才会被渲染和识别。"""
 
 import argparse
-from contextlib import closing, contextmanager
+from base64 import b64decode
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager, suppress
+from functools import partial
 from io import BytesIO
 import math
 import os
@@ -22,6 +25,7 @@ class OCRError(ValueError):
 
 # PDFium 在同一进程内不能并发调用。渲染结束后即释放锁，识别在独立进程运行。
 _render_lock = Lock()
+_OCR_TIMEOUT = 45
 ROTATIONS = (0, 90, 180, 270)
 EDGE_LIMITS = (3000, 1600, 900)
 COLUMNS = (1, 2)
@@ -30,18 +34,80 @@ _CHINESE = r"\u3400-\u9fff\uf900-\ufaff，。！？：；、（）【】《》�
 _BETWEEN_CHINESE = re.compile(rf"(?<=[{_CHINESE}]) +(?=[{_CHINESE}])")
 
 
-def _windows(*args):
+def _windows_command():
     if os.name != "nt" or not os.environ.get("SystemRoot"):
         raise OCRError("此处需要 Windows 本机文字识别。也可将校对好的文字按页补录。")
     exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     script = Path(__file__).resolve().with_name("windows_ocr.ps1")
+    return [str(exe), "-NoProfile", "-NonInteractive", "-File", str(script)]
+
+
+class _WindowsBatch:
+    """一个批次只保留一个识别进程。每次只发送一张临时图片的路径。"""
+
+    def __init__(self, language):
+        self.language = language
+        self.process = None
+        self.io = ThreadPoolExecutor(max_workers=1)
+
+    def _stop(self, *, abort=False):
+        process, self.process = self.process, None
+        if process is not None:
+            with suppress(BrokenPipeError), process:
+                if not abort:
+                    try:
+                        process.stdin.close()
+                        process.wait(timeout=1)
+                        return
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                process.kill()
+
+    def close(self):
+        try:
+            self._stop()
+        finally:
+            self.io.shutdown()
+
+    @staticmethod
+    def _exchange(process, image):
+        try:
+            process.stdin.write((str(image) + "\n").encode("utf-8"))
+            process.stdin.flush()
+            line = process.stdout.readline()
+            if not line.endswith(b"\n"):
+                raise EOFError
+            return b64decode(line.rstrip(b"\r\n"), validate=True).decode("utf-8")
+        except (EOFError, OSError, ValueError) as exc:
+            raise OCRError("Windows 文字识别中断，请重试本页或手动补录。") from exc
+
+    def read(self, image):
+        if self.process is not None and self.process.poll() is not None:
+            self._stop()
+        if self.process is None:
+            self.process = subprocess.Popen(
+                [*_windows_command(), "-Language", self.language, "-Batch"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        try:
+            # 管道读写也受超时限制。失败或中断时先结束进程，再清理本页图片。
+            return self.io.submit(self._exchange, self.process, image).result(timeout=_OCR_TIMEOUT)
+        except BaseException:
+            self._stop(abort=True)
+            raise
+
+
+def _windows(*args, batch=None):
     try:
+        if batch is not None:
+            return batch.read(*args)
         result = subprocess.run(
-            [str(exe), "-NoProfile", "-NonInteractive", "-File", str(script), *map(str, args)],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=45,
+            [*_windows_command(), *map(str, args)],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=_OCR_TIMEOUT,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-    except subprocess.TimeoutExpired as exc:
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
         raise OCRError("本页识别超时，请重试或手动补录。") from exc
     except OSError as exc:
         raise OCRError("无法启动本机文字识别，请检查 Windows PowerShell 是否可用。") from exc
@@ -155,7 +221,7 @@ def _render(path, number, target, rotation, max_edge, columns):
         return _save_regions(image, target, columns)
 
 
-def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1):
+def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1, _reader=None):
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise OCRError("请选择有效的识别语言。")
     if type(max_edge) is not int or max_edge not in EDGE_LIMITS:
@@ -166,8 +232,9 @@ def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0
         image = Path(folder) / "page.png"
         images = _render(path, number, image, rotation, max_edge, columns)
         parts = []
+        read = _reader or partial(_windows, "-Language", language, "-ImagePath")
         for item in images:
-            value = _windows("-Language", language, "-ImagePath", item).strip()
+            value = read(item).strip()
             if not value and item.name in ("left.png", "right.png"):
                 side = "左" if item.name == "left.png" else "右"
                 raise OCRError(f"{side}栏没有识别出文字，请调整尺寸或改用整页识别。")
@@ -212,13 +279,18 @@ def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, 
         return
     if language not in languages():
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
-    for number in numbers:
-        try:
-            text = recognize_page(path, number, language, angles.get(number, rotation), max_edge=max_edge, columns=columns)
-        except OCRError as exc:
-            yield {"page": number, "error": str(exc)}
-        else:
-            yield {"page": number, "text": text}
+    with ExitStack() as scope:
+        options = dict(max_edge=max_edge, columns=columns)
+        if len(numbers) > 1:
+            batch = scope.enter_context(closing(_WindowsBatch(language)))
+            options["_reader"] = partial(_windows, batch=batch)
+        for number in numbers:
+            try:
+                text = recognize_page(path, number, language, angles.get(number, rotation), **options)
+            except OCRError as exc:
+                yield {"page": number, "error": str(exc)}
+            else:
+                yield {"page": number, "text": text}
 
 
 def _report_issues(number, text):

@@ -1,8 +1,9 @@
 """不依赖本机语言包的 OCR 渲染、结果处理和失败恢复回归。"""
 
 import io
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -48,6 +49,79 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(actual, "问：中国的首都是哪里？\n答：北京\nNew York 10 km")
         self.assertEqual(self.path.read_bytes(), before)
         self.assertFalse(rendered[0].parent.exists())
+
+    @contextmanager
+    def batch_workers(self, first="ok"):
+        # 走真实的管道和退出路径，不要求测试机安装 PowerShell 或识别语言包。
+        program = r"""
+import base64, sys, time
+from pathlib import Path
+mode = sys.argv[1]
+assert sys.argv[2:] == ["-Language", "zh-Hans-CN", "-Batch"]
+for i, raw in enumerate(sys.stdin.buffer, 1):
+    assert Path(raw.decode().rstrip()).is_file()
+    if mode == "stall":
+        time.sleep(15)
+    if mode == "truncated":
+        sys.stdout.buffer.write(base64.b64encode(b"private"))
+        break
+    if mode == "invalid":
+        print("!private!")
+        break
+    print(base64.b64encode(f"问 ： 城 市 {i} ？\r\n答 ： 北 京".encode()).decode())
+"""
+        processes = []
+        launch = subprocess.Popen
+
+        def start(command, **options):
+            process = launch(command, **options)
+            processes.append(process)
+            return process
+
+        def command():
+            return [sys.executable, "-I", "-u", "-c", program, "ok" if processes else first]
+
+        with patch.object(ocr, "languages", return_value=["zh-Hans-CN"]), \
+                patch.object(ocr, "_windows_command", side_effect=command), \
+                patch.object(subprocess, "CREATE_NO_WINDOW", getattr(subprocess, "CREATE_NO_WINDOW", 0), create=True), \
+                patch.object(subprocess, "Popen", side_effect=start):
+            yield processes
+        for process in processes:
+            self.assertIsNotNone(process.poll())
+            self.assertTrue(process.stdin.closed and process.stdout.closed)
+
+    def test_batch_reuses_only_its_own_worker_and_closes_on_disconnect(self):
+        def read():
+            return ocr.recognize_pages(self.path, "1-2", "zh-Hans-CN", max_edge=900)
+
+        with self.batch_workers() as workers:
+            with closing(read()) as first, closing(read()) as second:
+                self.assertEqual(next(first), {"page": 1, "text": "问：城市 1 ？\n答：北京"})
+                self.assertEqual(next(second)["text"], "问：城市 1 ？\n答：北京")
+                self.assertEqual(len(workers), 2)
+                second.close()
+                self.assertIsNotNone(workers[1].poll())
+                self.assertIsNone(workers[0].poll())
+                self.assertEqual(list(first), [{"page": 2, "text": "问：城市 2 ？\n答：北京"}])
+            self.assertEqual(len(workers), 2)
+            self.assertEqual(workers[0].returncode, 0)
+
+    def test_batch_restarts_after_timeout_incomplete_reply_or_idle_exit(self):
+        for mode in ("stall", "truncated", "invalid", "ok"):
+            with self.subTest(mode=mode), self.batch_workers(mode) as workers:
+                with closing(ocr.recognize_pages(self.path, "1-2", "zh-Hans-CN", max_edge=900)) as pages:
+                    with patch.object(ocr, "_OCR_TIMEOUT", 0.1 if mode == "stall" else 5):
+                        row = next(pages)
+                    if mode == "ok":
+                        self.assertIn("北京", row["text"])
+                        workers[0].terminate()
+                        workers[0].wait(timeout=5)
+                    else:
+                        self.assertIn("超时" if mode == "stall" else "中断", row["error"])
+                        self.assertNotIn("private", str(row))
+                        self.assertIsNotNone(workers[0].poll())
+                    self.assertEqual(list(pages), [{"page": 2, "text": "问：城市 1 ？\n答：北京"}])
+                self.assertEqual(len(workers), 2)
 
     def test_size_retry_limits_only_ocr_and_rejects_unsupported_dimensions(self):
         dimensions = []
