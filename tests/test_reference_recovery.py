@@ -124,6 +124,12 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ankiref"):
                 PackageIndex(self.out)
 
+    def test_partial_pages_cannot_refer_to_unknown_notes_or_invalid_page_numbers(self):
+        self.assertEqual(PackageIndex(self.first).partial_pages, {})
+        for pages in ([], {"missing": 1}, {"first": True}, {"first": 0}, {"first": 10**9}):
+            with self.subTest(pages=pages), self.assertRaisesRegex(ValueError, "索引无效"):
+                PackageIndex(self.package("invalid", 102, [self.planet], partial_pages=pages))
+
     def test_compact_reference_keeps_layout_versions_and_edits_after_the_next_partial(self):
         rows = [entry(str(i), f"question {i}", "answer") for i in range(100)]
         rows.append(entry("blank", "sample {{c2::two}}", "", "cloze"))

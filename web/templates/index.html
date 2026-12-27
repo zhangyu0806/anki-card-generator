@@ -1977,6 +1977,7 @@
                 let info = `匹配旧版 ${stats.previous_matches} 条，未匹配 ${stats.notes_generated - stats.previous_matches} 条。`;
                 if (stats.answers_revised !== undefined) {
                     info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answers_ambiguous - (stats.unverified_edits || 0)} 条。`;
+                    info += omittedPageWarning(stats);
                     if (stats.unverified_edits) info += `另有 ${stats.unverified_edits} 条分批改题无法核对，将单独保留。`;
                 }
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
@@ -2075,6 +2076,7 @@
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised
                     + ' 条，另有 ' + (data.stats.answers_ambiguous - (data.stats.unverified_edits || 0)) + ' 条同题多答未合并。';
+                summary.textContent += omittedPageWarning(data.stats);
                 if (data.stats.unverified_edits) summary.textContent += data.stats.unverified_edits
                     + ' 条分批改题无法核对其他批次，已单独保留。请在原材料改好后重新分批，或确认需要保留两版。';
             }

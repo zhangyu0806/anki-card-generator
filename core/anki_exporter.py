@@ -323,6 +323,7 @@ class AnkiExporter:
         self.session_versions = {}
         self._concept_prompts = {}
         self._cloze_prompts = {}
+        self._partial_pages = {}
         self.export_timestamp = None
         
     def _decks(self):
@@ -351,6 +352,8 @@ class AnkiExporter:
             target = self.subdecks[card.source_index] if self.subdecks else self.deck
             target.add_note(note)
             self._index.append(index_entry(card, note.guid))
+            if card.partial_page:
+                self._partial_pages[note.guid] = card.partial_page
             if card.card_type == "concept":
                 self._concept_prompts[note.guid] = fingerprint(card.front)
             elif card.card_type == "cloze":
@@ -412,14 +415,14 @@ class AnkiExporter:
                 package.writestr("media", "{}")
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
                             note_versions=versions, no_previous=previous_index is None,
-                            cloze_prompts=self._cloze_prompts, batch_edits=edited)
+                            cloze_prompts=self._cloze_prompts, batch_edits=edited, partial_pages=self._partial_pages)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
                     int(self.export_timestamp), concepts, note_versions=versions,
-                    cloze_prompts=self._cloze_prompts, batch_edits=edited)
+                    cloze_prompts=self._cloze_prompts, batch_edits=edited, partial_pages=self._partial_pages)
         return output_path
     
     def get_stats(self) -> Dict:

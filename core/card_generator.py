@@ -32,6 +32,7 @@ class AnkiCard:
     anki_identity: Optional[Tuple[int, str]] = None  # 编辑或排除前确定的模型 ID 和 GUID
     identity_section: str = ""  # 兼容旧版按整页分章的导入标识
     prefilled_sides: Optional[Tuple[str, str]] = None  # 仅记录明确核对过答案的旧选择题
+    partial_page: int = 0  # 只选部分 PDF 页时，记录实际收录的来源页码
 
     @property
     def display_source(self):

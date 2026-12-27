@@ -92,6 +92,49 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
+    def test_paginated_answer_revisions_keep_other_meanings_and_only_export_selected_page_numbers(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        first = "问：bank？答：银行\nbank 指 {{c2::银行}}。\n问：同题？答：相同\n问：保密？答：未导出"
+        second = first.replace("银行", "河岸")
+        pages = [SCAN, SCAN, SCAN]
+
+        def generate(values, prior=None, **extra):
+            form = dict(pages=",".join(map(str, values)), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=n, text=v) for n, v in values.items()]))
+            if prior:
+                form.update(previous_pdf=(io.BytesIO(prior.read_bytes()), "对照.ankiref"),
+                            update_answers="true", update_cloze_answers="true")
+            result = self.upload(pages, **form, **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            data = result.get_json()
+            output = self.root / "output"
+            return data, output / data["files"]["apkg"], output / Path(data["reference"]["url"]).name
+
+        _, old, ref = generate({1: first}, edits='{"3":null}')
+        original = PackageIndex(ref)
+        self.assertEqual(original.partial_pages, dict.fromkeys(original.guids, 1))
+        self.assertEqual(len(original.guids), 3)
+        data, selected, new = generate({2: second}, ref, edits='{"3":null}', export_indices="[0,1]")
+        self.assertEqual(data["stats"]["omitted_page_answers"], 2)
+        self.assertEqual(data["stats"]["answers_revised"], 0)
+        self.assertEqual([row["omitted_page"] for row in data["preview"]], [True, True])
+        part = PackageIndex(selected)
+        self.assertTrue(part.guids.isdisjoint(original.guids))
+        self.assertEqual(part.partial_pages, dict.fromkeys(part.guids, 2))
+        self.assertEqual(PackageIndex(new).partial_pages, original.partial_pages | part.partial_pages)
+        self.assertEqual(recover_reference([old, selected], from_empty=True), (new.read_bytes(), 5))
+        self.assertEqual(recover_reference([ref, selected]), (new.read_bytes(), 5))
+        again, _, _ = generate({2: second}, new, edits='{"3":null}')
+        self.assertEqual(again["stats"]["previous_matches"], 3)
+        self.assertNotIn("omitted_page_answers", again["stats"])
+
+        # 同页校正可以修订。确认移页后把旧页也选入，仍须只剩一份待修订的答案。
+        for values in ({1: second}, {1: "问：其他？答：原文", 2: second}):
+            updated, _, _ = generate(values, ref)
+            self.assertEqual(updated["stats"]["answers_revised"], 2)
+            self.assertNotIn("omitted_page_answers", updated["stats"])
+
     def test_pdf_upload_is_independent_of_server_console_encoding(self):
         with io.TextIOWrapper(io.BytesIO(), encoding="gbk") as log, redirect_stdout(log):
             data = self.upload([QA]).get_json()

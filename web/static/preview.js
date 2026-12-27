@@ -44,6 +44,11 @@ function revisionWarning(stats, checking = false) {
         + (checking ? '请先对照原页校对。' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。');
 }
 
+function omittedPageWarning(stats) {
+    return stats.omitted_page_answers ? '其中 ' + stats.omitted_page_answers
+        + ' 条旧题所在页未选，已单独保留。若确实移页改答，请在导入前选齐新旧页重新检查。' : '';
+}
+
 function metadataWarning(stats) {
     if (!stats.metadata_only) return '';
     return stats.metadata_only + ' 条旧笔记题答相同，但来源或标签有变化。重导可能覆盖 Anki 内的手工修改。'
@@ -195,7 +200,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') {
-                badge.textContent += card.unverified_edit ? ' · 分批改题未合并' : ' · 同题多答未合并';
+                badge.textContent += card.unverified_edit ? ' · 分批改题未合并'
+                    : card.omitted_page ? ' · 旧题所在页未选，未合并' : ' · 同题多答未合并';
             }
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
             if (card.repeated) {

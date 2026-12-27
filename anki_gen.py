@@ -343,8 +343,13 @@ def main():
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
-            if updates and updates.review_revisions:
+            if updates and (updates.review_revisions or updates.omitted_pages):
                 positions = sorted(included) if args.changes_only else range(len(cards))
+                omitted = [n for n, i in enumerate(positions, 1) if i in updates.omitted_pages]
+                if omitted:
+                    numbers = "、".join(map(str, omitted[:10])) + ("…" if len(omitted) > 10 else "")
+                    print(f"   ⚠️ {len(omitted)} 条旧题所在页未选，已单独保留，本次收录序号 {numbers}。"
+                          "若确实移页改答，请在导入前选齐新旧页重新检查。")
                 review = [n for n, i in enumerate(positions, 1) if i in updates.review_revisions]
                 if review:
                     numbers = "、".join(map(str, review[:10])) + ("…" if len(review) > 10 else "")

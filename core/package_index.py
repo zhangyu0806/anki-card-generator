@@ -42,7 +42,8 @@ def index_entry(card, guid):
 
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
-                  note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False):
+                  note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False,
+                  partial_pages=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -55,6 +56,9 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if cloze_prompts:
         # 累计对照重新打开时也按笔记顺序读取。修订后再追加一批，结果应与从历史包恢复一致。
         index["cloze_prompts"] = {row[0]: cloze_prompts[row[0]] for row in entries if row[0] in cloze_prompts}
+    if partial_pages:
+        # 只记录本索引中实际收录的题目页码，不保存原文件摘要或未选页内容。
+        index["partial_pages"] = {row[0]: partial_pages[row[0]] for row in entries if row[0] in partial_pages}
     if batch_edits:
         # 只标记本索引中的笔记。分批编辑时被排除的内容和旧标识不随分享包带出。
         index["batch_edits"] = [row[0] for row in entries if row[0] in batch_edits]
@@ -79,16 +83,17 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 
 
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
-                note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=()):
+                note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
-                            no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits)
+                            no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits,
+                            partial_pages=partial_pages)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
-                    note_versions=None, cloze_prompts=None, batch_edits=()):
+                    note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
@@ -96,7 +101,9 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     versions = {}
     legacy = set()
     edited = set()
+    pages = {}
     if previous is not None:
+        pages.update(previous.partial_pages)
         edited.update(previous.batch_edits)
         merged.update((row[0], row) for row in previous.entries)
         prompts.update(previous.concept_prompts)
@@ -116,10 +123,12 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
+        pages.pop(row[0], None)
     versions.update(note_versions or {})
+    pages.update(partial_pages or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited, compact=previous is not None and previous.compact)
+                            batch_edits=edited, compact=previous is not None and previous.compact, partial_pages=pages)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -179,6 +188,7 @@ class NoteIndex:
         self.by_cloze = {}
         self.cloze_prompts = {}
         self.batch_edits = {}  # 已导入的分批手改笔记。标识对应当时的成品摘要。
+        self.partial_pages = {}  # 仅选页包或累计对照提供。手动指定旧材料页码仍允许跨页修订。
         self.cloze_count = 0
         self.originals = {}
 
@@ -277,6 +287,11 @@ class PackageIndex(NoteIndex):
                 self._add_cloze(guid, key)
         if len(clozes) != len(self.cloze_prompts):
             raise ValueError(invalid)
+        pages = data.get("partial_pages", {})
+        if (not isinstance(pages, dict) or any(guid not in self.guids or type(page) is not int
+                                               or not 1 <= page <= 999999999 for guid, page in pages.items())):
+            raise ValueError(invalid)
+        self.partial_pages = pages
         # 老卡包只提供整包时间。不能假定此前的章节、来源或标签与这次相同。
         self.note_versions = data.get("note_versions", {})
         if not self.valid_versions(self.note_versions, self.modified):
@@ -314,6 +329,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
     if references and references[0] != 1:
         raise ValueError(f"第 {references[0]} 份是累计对照，只能放在首位。请核对顺序，后续仅追加已导入的 APKG。")
     rows, timestamps, owners, concepts = {}, {}, {}, {}
+    pages = {}
     clozes = {}
     edited = set()
     conflicts = set()
@@ -377,6 +393,8 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                 if version:
                     versions[guid] = version
             rows[guid] = row
+            pages.pop(guid, None)
+        pages.update(package.partial_pages)
         edited.update(package.batch_edits)
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
@@ -387,5 +405,5 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited, compact=compact)
+                            batch_edits=edited, compact=compact, partial_pages=pages)
     return content, len(rows)

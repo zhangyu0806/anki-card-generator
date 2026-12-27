@@ -17,7 +17,7 @@ from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
-                         joint_page_text_batches, page_text_batches, page_text_sizes)
+                         joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
 from .qa import BLANK_KEY_ISSUE, INDEXED_QUESTION, indexed_pair, repairable_blank_key, split_qa
 
@@ -256,6 +256,8 @@ class AnswerUpdates:
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
         self.before_edits = {}
         self.unverified_edits = set()
+        self.selected_pages = {}  # 分别记录各份 PDF 的本次选页。
+        self.omitted_pages = set()  # 旧题在另一个选页批次，不能只凭题面改答。
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
@@ -271,6 +273,7 @@ class AnswerUpdates:
         self.revised.clear()
         self.ambiguous.clear()
         self.unverified_edits.clear()
+        self.omitted_pages.clear()
         self.review_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
@@ -289,6 +292,11 @@ class AnswerUpdates:
         guid = prompts[key]
         if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
+            return None
+        old_page = index.partial_pages.get(guid)
+        if old_page and card.partial_page and old_page not in self.selected_pages.get(card.source_index, (card.partial_page,)):
+            self.ambiguous.add(i)
+            self.omitted_pages.add(i)
             return None
         if self.table_batch:
             # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
@@ -706,6 +714,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["page_range"] = ranges[index] or "*"
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
+        partial = "selected_pages" in row and row["selected_pages"] < row["total_pages"]
+        if partial and answer_updates is not None:
+            answer_updates.selected_pages[index] = page_numbers(ranges[index], row["total_pages"])
         matched_pages = set()
         for card, point in generated:
             if point is not None:
@@ -729,6 +740,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if answer_updates is not None and is_pdf and point and point.page in supplied.get(index, ()):
                 answer_updates.transcribed_notes.add(len(cards))
             card.source_index = index
+            if partial:
+                card.partial_page = point.page
             if not is_pdf:
                 card.source = ""
             if len(sources) > 1 or not is_pdf:
@@ -827,6 +840,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
+        updates.omitted_pages.intersection_update(range(limit))
     for card in cards[limit:]:
         row = stats["files"][card.source_index]
         row["limited_notes"] += 1

@@ -531,6 +531,23 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(status, 0, log)
         self.assertFalse(self.output.exists())
 
+    def test_changes_only_keeps_different_answers_from_disjoint_page_selections(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        path = self.root / "词义.pdf"
+        bank = b"BT /F 16 Tf 20 420 Td (Q: bank? A: money) Tj ET"
+        path.write_bytes(synthetic_pdf([QA + b"\n" + bank, QA + b"\n" + bank.replace(b"money", b"water")]))
+        self.export_notes("first", path, "--pages", "1")
+        [ref] = self.output.glob("*.ankiref")
+        self.output = self.root / "second"
+        status, log = self.run_cli(path, "--pages", "2", "--previous-file", ref, "--changes-only",
+                                   "--update-answers", "--limit", 1)
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条旧题所在页未选，已单独保留，本次收录序号 1", log)
+        [delta] = self.output.glob("*.apkg")
+        self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(ref).guids))
+        self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)
+
     def test_limited_reference_only_remembers_actual_exports_and_rejects_the_small_package(self):
         from core.package_index import recover_reference
 
