@@ -81,16 +81,27 @@ function createPageTexts(onChange, options) {
         line.onchange();
     }
 
-    // 仅在待核对的明确问句之后提示观察到的两种错标。数字开头的内容可能是小数。
+    // 只处理待核对的相邻问答。数字开头的内容可能是小数，不主动改动。
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
         const rows = text.value.split(plainLineBreak);
-        if (!/^\s*问题?\s*[:：].+[?？]\s*$/.test(rows[n - 1])) return;
-        const match = /^(\s*)(答案|答)\s*[·．]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(rows[n] || '');
+        const question = rows[n - 1] || '', following = rows[n] || '';
+        if (!/[?？]\s*$/.test(question) || question.includes('{{')) return;
+        const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const next = offset + question.length + 1;
+        const q = /^(\s*)(Q[1Il|])\s*[:：]\s*\S/i.exec(question);
+        const a = /^(\s*)(A[1Il|])\s*[:：]\s*\S/i.exec(following);
+        if (q && a && (q[2][1] === '1') !== (a[2][1] === '1')) {
+            const first = q[2][1] !== '1';
+            const item = first ? q : a;
+            return {number: first ? n : n + 1, start: (first ? offset : next) + item[1].length,
+                before: item[2], after: item[2][0] + '1', label: '编号'};
+        }
+        const match = /^(\s*)((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(following);
         if (!match) return;
-        const start = rows.slice(0, n).reduce((offset, row) => offset + row.length + 1, 0) + match[1].length;
-        return {number: n + 1, start, before: match[0].slice(match[1].length), after: match[2] + '：'};
+        return {number: n + 1, start: next + match[1].length, before: match[0].slice(match[1].length),
+            after: match[2] + '：', label: '答标'};
     }
 
     function changeMark(start, before, after) {
@@ -104,7 +115,7 @@ function createPageTexts(onChange, options) {
         const mark = answerMark();
         if (!mark || result.hidden) return;
         changeMark(mark.start, mark.before, mark.after);
-        undoMark.textContent = '撤销第 ' + mark.number + ' 行答标修正';
+        undoMark.textContent = '撤销第 ' + mark.number + ' 行' + mark.label + '修正';
         undoMark.onclick = () => changeMark(mark.start, mark.after, mark.before);
         undoMark.hidden = false;
     };

@@ -863,6 +863,33 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(undo.is_hidden())
         self.assertEqual(field.input_value(), "")
 
+    def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 500})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix = loc("#fixAnswerMark")
+        raw = ("1 ，水的化学式是什么？\n参考答案， H20\n  QI: First?\nA1 : Seven\n"
+               "Q1: Second?\n Al: April\nQ2: Color?\nA2: Green")
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="3 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for n, old, new, count in [(2, "参考答案， ", "参考答案：", 2), (3, "QI", "Q1", 3), (6, "Al", "A1", 4)]:
+            self.assertIn("第 " + str(n) + " 行", fix.inner_text())
+            self.assertIn("「" + old.strip() + "」", fix.inner_text())
+            fix.click()
+            summary.filter(has_text=str(count) + " 条笔记").wait_for()
+            raw = raw.replace(old, new)
+            self.assertEqual(field.input_value(), raw)
+        self.assertTrue(fix.is_hidden())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("A1: April", "Al: April"))
+
     def test_resized_ocr_can_be_compared_before_replacing_and_resets_at_next_file(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

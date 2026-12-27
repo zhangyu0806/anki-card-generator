@@ -24,6 +24,9 @@ _QUESTION_NUMBER = re.compile(
 _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
+_SUSPECT_ANSWER = re.compile(r"^(?:" + _KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
+_ANSWER_ONE = re.compile(r"^A([1Il|])\s*[:：]\s*\S", re.I)
 _INDEXED_ANSWER = re.compile(
     r"(?:(?P<wide>【)[ \t]*|(?P<square>(?<![a-z0-9_])\[)[ \t]*)?"
     r"(?:(?<![a-z0-9_])A(?:ns(?:wers?)?)?|(?<![回解作问抢简应对])(?:答|(?:参考|正确|标准)?答案))"
@@ -666,6 +669,18 @@ def numbered_entries(text, report=None, *, with_previous=False):
     yield from numbered_rows(text.splitlines(), report, with_previous=with_previous)
 
 
+def _suspect_pair(question, following):
+    """只提示紧邻的问答标记，不据此认定题意、编号或答案。"""
+    if not question.endswith(("?", "？")) or CLOZE_START.search(question):
+        return None
+    if _SUSPECT_ANSWER.match(following):
+        return "下一行疑似把答标的冒号识别成其他标点，请对照原页核对。"
+    q, a = _QUESTION_ONE.match(question), _ANSWER_ONE.match(following)
+    if q and a and (q[1] == "1") != (a[1] == "1"):
+        return "问答编号中的 1 可能被识别成字母或竖线，请核对这两行。"
+    return None
+
+
 def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
@@ -740,6 +755,11 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 report(number, "请每行写一道判断题并标明结果，例如「判断：题干（对）」或在下一行写「答案：错」。")
             continue
         next_answer = i < len(lines) and ANSWER.match(lines[i])
+        if (report and not pair and not next_answer and not QUESTION.match(line)
+                and i < len(lines) and numbers[i] == number + 1):
+            warning = _suspect_pair(line, lines[i])
+            if warning:
+                report(number, warning)
         if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
             if not pair and next_answer:
                 line += "\n" + lines[i]

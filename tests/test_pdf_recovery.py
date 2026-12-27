@@ -650,6 +650,20 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (2, 4))
         self.assertIn("第 1 页第 4 行", data["issue_report"])
 
+    def test_check_reports_lost_ocr_pairs_without_guessing_the_answer_or_number(self):
+        text = ("1 ，我国首都？\n答，北京\n2 ，化学式？\n参考答案， H20\n"
+                "QI: First?\nA1: Seven\nQ1: Other?\nAI: June\nQ2: Color?\nA2: Green")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (1, 1))
+        self.assertEqual(sorted(report["issues"].values()), [[1, 3], [5, 7]])
+        self.assertFalse(any(term in str(report) for term in ("北京", "H20", "Seven", "June", "Green")))
+
+        # A paragraph break or two unnumbered labels give no evidence for the proposed fix.
+        text = "题面？\n\n答，保留\nQI: First?\nAI: Seven\nQ2: Color?\nA2: Green"
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 1)
+        self.assertEqual(report["issues"], {})
+
     def test_ocr_checks_only_the_selected_types_and_reports_content_that_needs_review(self):
         with patch("web.app.ocr.recognize_page", return_value="问：题目？答：手录"):
             response = self.client.post("/ocr/page", data={"file": (io.BytesIO(synthetic_pdf([SCAN])), "页.pdf"),
