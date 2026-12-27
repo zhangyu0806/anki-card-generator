@@ -2,11 +2,18 @@
 setlocal DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 set "_ANKI_CARD_ENV=venv"
-if not exist "venv\pyvenv.cfg" goto launch
-if not exist "venv\Scripts\python.exe" goto launch
-rem A Windows venv launcher returns 103 if its base Python is gone.
-"venv\Scripts\python.exe" -I -S -B -c "pass" >nul 2>nul
-if "%errorlevel%"=="103" set "_ANKI_CARD_ENV=venv-recovery"
+set "_ANKI_RECOVERY=0"
+:probe
+if not exist "%_ANKI_CARD_ENV%\pyvenv.cfg" goto launch
+if not exist "%_ANKI_CARD_ENV%\Scripts\python.exe" goto launch
+rem Skip only a Windows venv whose base Python is gone (launcher exit 103).
+"%_ANKI_CARD_ENV%\Scripts\python.exe" -I -S -B -c "pass" >nul 2>nul
+if errorlevel 104 goto launch
+if not errorlevel 103 goto launch
+set /a "_ANKI_RECOVERY+=1" >nul
+set "_ANKI_CARD_ENV=venv-recovery"
+if not "%_ANKI_RECOVERY%"=="1" set "_ANKI_CARD_ENV=venv-recovery-%_ANKI_RECOVERY%"
+goto probe
 :launch
 if exist "%_ANKI_CARD_ENV%\Scripts\python.exe" (
     "%_ANKI_CARD_ENV%\Scripts\python.exe" -I -B -X utf8 start_web.py %*

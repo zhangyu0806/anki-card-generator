@@ -1,5 +1,6 @@
 venv/
 venv-recovery/
+venv-recovery-[0-9]*/
 __pycache__/
 *.pyc
 *.pyo

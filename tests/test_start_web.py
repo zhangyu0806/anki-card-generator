@@ -93,6 +93,29 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse((self.root / "venv-recovery").exists())
             self.assertEqual(config.read_text(encoding="utf8"), missing)
 
+            alternate = self.root / "venv-recovery"
+            venv.EnvBuilder(with_pip=False).create(alternate)
+            second = alternate / "pyvenv.cfg"
+            second.write_text(missing, encoding="utf8")
+            result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                    cwd=self.root, capture_output=True, timeout=30,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("venv-recovery-2", result.stderr.decode("utf8"))
+            self.assertFalse((self.root / "venv-recovery-2").exists())
+            self.assertEqual(second.read_text(encoding="utf8"), missing)
+            self.assertEqual(config.read_text(encoding="utf8"), missing)
+
+    def test_only_numbered_recovery_directories_in_the_project_are_eligible(self):
+        with patch.object(sys, "platform", "win32"), patch.dict(start_web.os.environ):
+            for name in ["venv-recovery", "venv-recovery-2", "venv-recovery-10"]:
+                start_web.os.environ["_ANKI_CARD_ENV"] = name
+                self.assertEqual(start_web._environment_name(), name)
+            for name in ["venv-recovery-0", "venv-recovery-02", "venv-recovery-2/../other",
+                         r"D:\venv-recovery-2", "venv-recovery-custom", "venv-recovery-2\n"]:
+                start_web.os.environ["_ANKI_CARD_ENV"] = name
+                self.assertEqual(start_web._environment_name(), "venv")
+
     def test_existing_environment_must_match_project_before_install(self):
         self.python.parent.mkdir(parents=True)
         self.python.touch()

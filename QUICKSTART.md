@@ -8,7 +8,9 @@
 
 更换 Python 后，若原环境找不到旧解释器（Windows 错误码 103），双击入口会保留原 `venv`，
 使用当前可用的 Python 3.11 或更高版本在项目内准备 `venv-recovery`。首次准备仍需可用的软件包来源。
-看到备用环境提示时，后续命令行示例可使用 `.\venv-recovery\Scripts\python.exe`。自检不会创建备用环境。
+若备用环境也因更换 Python 失效，启动器会依次检查 `venv-recovery-2`、`venv-recovery-3` 等，
+优先复用能启动的环境。后续命令行示例请以启动窗口显示的目录为准，例如 `.\venv-recovery-2\Scripts\python.exe`。
+旧环境保留在原处。自检只提示下一步，不创建目录或安装依赖。
 
 保持启动窗口开启。用完先保存卡包与草稿，然后回到启动窗口按 Ctrl+C 退出。
 想检查安装情况，可在项目目录的 PowerShell 运行 `.\启动制卡.cmd --check`，检查本机环境、首页和引用的本地脚本，不会下载软件或启动服务。
