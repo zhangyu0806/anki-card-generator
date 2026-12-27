@@ -73,6 +73,28 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(other.read_text(encoding="utf8"), "原稿")
 
     if sys.platform == "win32":
+        def test_cmd_tries_python_on_path_when_launcher_cannot_start_python_three(self):
+            import os
+            import shutil
+            import subprocess
+            import venv
+
+            source = Path(start_web.__file__).parent
+            for name in ("启动制卡.cmd", "start_web.py"):
+                shutil.copyfile(source / name, self.root / name)
+            # 只在子进程路径里模拟失效的 py.exe。普通解释器不接受启动器的 -3 选项。
+            folder = self.root / "独立解释器"
+            venv.EnvBuilder(with_pip=False).create(folder)
+            scripts = folder / "Scripts"
+            shutil.copyfile(scripts / "python.exe", scripts / "py.exe")
+            env = dict(os.environ, PATH=os.pathsep.join([str(scripts), str(Path(os.environ["SystemRoot"]) / "System32")]))
+            result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                    cwd=self.root, env=env, capture_output=True, timeout=30,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("尚未创建项目环境", result.stderr.decode("utf8"))
+            self.assertFalse(self.env.exists())
+
         def test_cmd_detects_removed_python_without_creating_or_changing_any_environment(self):
             import os
             import subprocess

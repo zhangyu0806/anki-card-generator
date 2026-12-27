@@ -20,7 +20,8 @@ goto probe
 if exist "%_ANKI_CARD_ENV%\Scripts\python.exe" (
     "%_ANKI_CARD_ENV%\Scripts\python.exe" -I -B -X utf8 start_web.py %*
 ) else (
-    where.exe py.exe >nul 2>nul
+    rem py.exe can still point at an uninstalled or older Python. Probe before starting the app.
+    where.exe py.exe >nul 2>nul && py.exe -3 -I -S -B -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>nul
     if errorlevel 1 (
         python.exe -I -B -X utf8 start_web.py %*
     ) else (
