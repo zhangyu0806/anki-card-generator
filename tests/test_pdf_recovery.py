@@ -963,6 +963,22 @@ class MixedPDFTests(unittest.TestCase):
                  "问 · {{c1::填空}}？答：备注\n问 · ___？答：填空\n问 · 哪个？还是哪个？答：甲")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": other}).get_json())
 
+    def test_only_flag_damaged_english_prompt_with_an_answer_and_supporting_context(self):
+        text = ("Q: Capital of Spain? A: Madrid\nQ Capital of France? A: Paris\n"
+                "Q'. Capital of Japan? A: Tokyo\n0 capital of Italy?\nA: Rome\n"
+                "Ｑ． 谁？Ａ：秘密\nQ: Who? A: test")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(list(report["symbols"].values()), [[2, 3, 4, 6]])
+        self.assertNotIn("Paris", str(report))
+        data = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        self.assertIn("Q: 问标", data["issue_report"])
+        self.assertNotIn("Tokyo", data["issue_report"])
+        self.assertEqual(data["stats"]["notes_generated"], report["notes"])
+        other = ("Q: What is current? A: 1 A\nQ factor? A: quality\n0 degrees? A: cold\n"
+                 "Q. Who? A. One B. Two Answer: A\nQ. Word? A: {{c1::term}}\n"
+                 "Q What?\n\nA: gap\nQ. Where? Why? A: unsure\nQ1: Plain? A1: normal")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": other}).get_json())
+
     def test_adjacent_numbered_questions_reveal_silent_ocr_omissions_without_guessing_content(self):
         for first in ("QI ：地球的卫星？\nAI: 月球", "Ql: 地球的卫星？ A|: 月球"):
             text = first + "\nQ2: 中国首都？\nA2: 北京\nQ3: 法国首都？ A3: 巴黎\nQ4 ：昆虫的足有几对？\n\n"
