@@ -14,9 +14,13 @@ _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
+_CHINESE_UNIT = r"(?:米(?:每小时|/小时)?|克|瓦时?|伏)"
+# 只有数量紧接单位时才检查「干」，不要把「若干米」和「晒干米饭」当作误读。
+_KILO = re.compile(r"[\d零〇一二三四五六七八九十百千两]干[干千]?" + _CHINESE_UNIT
+                   + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
-    r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)[。.]*", re.I)
+    r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz|(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
@@ -148,6 +152,8 @@ def symbol_checks(text):
             checks.setdefault("化学式中可能混淆了数字 0 和字母 O，请核对原页。", []).append(number)
         if _TEMPERATURE.search(context) and _DEGREE.search(compact):
             checks.setdefault("请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。", []).append(number)
+        if _KILO.search(compact):
+            checks.setdefault("计量单位前的「干」可能是「千」，请对照原页核对数字和单位。", []).append(number)
         if _POINT.search(row):
             checks.setdefault("数字间的点号可能是小数点或乘号，请核对原页。", []).append(number)
         # 中文识别常把负号读成汉字「一」。只看明确的答案和等式，避免把日期和序号当算式。

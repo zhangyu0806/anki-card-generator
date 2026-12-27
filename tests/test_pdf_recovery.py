@@ -1042,6 +1042,24 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("一 18", "470 0", "330 O"):
             self.assertNotIn(value, str(report) + data["issue_report"])
 
+    def test_kilo_and_split_chinese_units_flag_only_quantity_lines_without_rewriting_answers(self):
+        text = ("问：山路长？答：一干米\n问：速度？答：1 5 干米每小时\n问：重量？\n答：一干干克\n"
+                "问：一干米有多长？答：1000米\nQ5. 功率？ A5. ３ 干瓦\nQ6: 电压？\nA6: 四干伏\n问：路程？答：1 5 千米")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["issues"]), (7, {}))
+        symbols = report["symbols"]
+        self.assertEqual([v for k, v in symbols.items() if "「千」" in k], [[1, 2, 4, 5, 6, 8]])
+        self.assertEqual([v for k, v in symbols.items() if "分开的数字" in k], [[2, 9]])
+        self.assertNotIn("一干米", str(report))
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(data["stats"]["files"][0]["page_issues"], {"symbols": [1]})
+        self.assertIn("「千」", data["issue_report"])
+        self.assertNotIn("一干干克", data["issue_report"])
+        clean = ("问：路程？答：若干米\n问：食材？答：晒干米饭\n问：步行？答：1 000 千米\n"
+                 "问：用电量？答：15 千瓦时\n问：质量？答：一千千克\n问：解释？答：三干米粉")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_numbered_ocr_answers_use_only_matching_labels_and_do_not_flag_the_numbers(self):
         text = ("Q1. 低温是多少？ A1. 一 1 8 ℃\nQ2: 水的化学式？\nA2: H20\n问题３：冷库温度？\n"
                 "【答案３】一 1 50C\nQ4. 电阻是多少？ A4 ： 470 0\nQ5: 型号？\nA5: KO 卜 381\n"
