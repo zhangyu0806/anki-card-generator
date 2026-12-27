@@ -557,6 +557,40 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_restore_checks_real_pdf_bounds_without_sending_the_transcript_or_losing_edits(self):
+        import hashlib
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf = synthetic_pdf([SCAN, QA])
+        loc("#fileInput").set_input_files({"name": "双页.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextNumber").fill("2")
+        loc("#pageTextValue").fill("问：手改题？答：手改答案")
+        draft = {"format": "anki-card-generator/pdf-text-v1", "pdf_sha256": hashlib.sha256(pdf).hexdigest(),
+                 "pages": [{"page": n, "text": f"Q: added{n}? A: privateAnswer"} for n in (9, 2, 1, 3)]}
+        file = {"name": "稿.json", "mimeType": "application/json", "buffer": json.dumps(draft).encode()}
+        page.route("**/pdf/selected-pages", lambda r: r.abort())
+        loc("#pageTextFile").set_input_files(file)
+        loc("#pageTextStatus").filter(has_text="未合并").wait_for()
+        self.assertEqual(loc("#pageTextList option").count(), 2)
+        self.assertIn("手改答案", loc("#pageTextValue").input_value())
+        page.unroute("**/pdf/selected-pages")
+        with page.expect_request("**/pdf/selected-pages") as check:
+            loc("#pageTextFile").set_input_files(file)
+        self.assertNotIn(b"privateAnswer", check.value.post_data_buffer)
+        loc("#pageTextStatus").filter(has_text="第 3、9 页").wait_for()
+        self.assertIn("已读取 1 页，跳过已有补录 1 页", loc("#pageTextStatus").inner_text())
+        self.assertEqual(loc("#pageTextList option").count(), 3)
+        self.assertIn("added1", loc("#pageTextValue").input_value())
+        loc("#pageTextList").select_option("2")
+        self.assertIn("手改答案", loc("#pageTextValue").input_value())
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["added1?", "手改题？"])
+
     def test_continue_repair_wraps_within_current_batch_and_cancel_only_discards_active_file(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

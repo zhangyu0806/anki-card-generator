@@ -286,6 +286,18 @@ function createPageTexts(onChange, options) {
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
 
+    async function selectPages(spec, current) {
+        const body = new FormData();
+        body.append('file', active.file);
+        body.append('pages', spec);
+        const response = await fetch('/pdf/selected-pages', {method: 'POST', body, signal: current.signal});
+        const data = await response.json();
+        if (!response.ok) return {error: data.error || '无法核对页码，请重试。'};
+        if (!Number.isInteger(data.total) || data.total < 1 ||
+            !Array.isArray(data.pages) || !data.pages.length) throw new Error();
+        return data;
+    }
+
     async function transfer(file) {
         if (!active || controller || !candidate.hidden) return;
         if (!file && !pending.size) {
@@ -337,15 +349,30 @@ function createPageTexts(onChange, options) {
                     additions.has(row.page)) throw new Error();
                 additions.set(row.page, row.text);
             }
-            // 全部验证后再合并，保留窗口里刚输入、尚未应用的手工稿。
-            for (const n of pending.keys()) additions.delete(n);
-            for (const [n, value] of additions) {
-                pending.set(n, value);
-                active.errors.delete(n);
+            // 只向本机发送原 PDF 和固定的选页参数，核对页数时不传补录稿。
+            const bounds = await selectPages('1', current).catch(() => null);
+            if (controller !== current) return;
+            if (!bounds || bounds.error) {
+                status.textContent = (bounds?.error || '无法核对 PDF 页数，请重试。') + '本次未合并补录稿。';
+                return;
             }
-            if (additions.size) page.value = String(additions.keys().next().value);
+            const outside = [];
+            let skipped = 0, restored = 0;
+            for (const [n, value] of additions) {
+                if (n > bounds.total) outside.push(n);
+                else if (pending.has(n)) skipped++;
+                else {
+                    if (!restored) page.value = String(n);
+                    restored++;
+                    pending.set(n, value);
+                    active.errors.delete(n);
+                }
+            }
             showPage();
-            status.textContent = `已读取 ${additions.size} 页，跳过已有补录 ${data.pages.length - additions.size} 页。请核对后应用。`;
+            outside.sort((a, b) => a - b);
+            const warning = outside.length
+                ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
+            status.textContent = warning + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。请核对后应用。`;
         } catch {
             if (controller === current) status.textContent = file
                 ? '无法读取补录稿，请选择本工具下载的补录 JSON 文件。'
@@ -459,19 +486,14 @@ function createPageTexts(onChange, options) {
         const current = new AbortController();
         controller = current;
         updateActions();
-        const body = new FormData();
-        body.append('file', active.file);
-        body.append('pages', range.value.trim());
         status.textContent = '正在核对原文件页码…';
         try {
-            const response = await fetch('/pdf/selected-pages', {method: 'POST', body, signal: current.signal});
-            const data = await response.json();
+            const data = await selectPages(range.value.trim(), current);
             if (controller !== current) return;
-            if (!response.ok) {
-                status.textContent = data.error || '无法核对页码，请重试。';
+            if (data.error) {
+                status.textContent = data.error;
                 return;
             }
-            if (!Array.isArray(data.pages) || !data.pages.length) throw new Error();
             showTargets(data.pages.map(n => [n, '手动指定', 'manual']), range.value.trim());
             resetRange.hidden = false;
             status.textContent = '已列出 ' + data.pages.length + ' 页，其中 ' + remaining().length
