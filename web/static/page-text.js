@@ -93,12 +93,15 @@ function createPageTexts(onChange, options) {
         line.onchange = () => {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
-            const mark = issues.has(Number(line.value)) && answerMark();
+            const candidate = answerMark();
+            const rows = candidate?.prompt ? symbols : issues;
+            const mark = rows.has(Number(line.value)) && candidate;
             unmarkedAnswer = mark?.insert ? mark : null;
             fixMark.hidden = !mark || !!unmarkedAnswer;
             if (unmarkedAnswer) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」核对问号后的文字。如果是答案，可补上「答：」。';
-                fixMark.textContent = '确认第 ' + mark.number + ' 行问号后是答案，补「答：」';
+                fixMark.textContent = '确认第 ' + mark.number + ' 行问号后是答案，'
+                    + (mark.before ? '将「' + mark.before.trim() + '」改为' : '补') + '「答：」';
                 return;
             }
             if (mark) fixMark.textContent = (mark.missing ? '确认是答案后，将第 ' : '第 ') + mark.number + ' 行「' + mark.before.trim()
@@ -141,6 +144,8 @@ function createPageTexts(onChange, options) {
         }
     }
 
+    const damagedPrompt = /^(\s*)(问题?)\s*[·.．，,]\s*(?=[^\s0-9０-９?？:：.,．，])/;
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -151,20 +156,30 @@ function createPageTexts(onChange, options) {
         const numbered = numberMark(question, following, n, offset);
         if (numbered) return numbered;
         const prompt = /^\s*问题?\s*[:：]/;
+        const prefix = damagedPrompt.exec(question);
+        if (prefix && !question.includes('___') && question.match(/[?？]/g)?.length === 1) {
+            const answer = question.split(/[?？]/)[1].trim() || following.trim();
+            if (/^(?:(?:参考|正确|标准)?答案|答|[:：·])\s*\S/.test(answer)) {
+                return {number: n, start: offset + prefix[1].length, before: prefix[0].slice(prefix[1].length),
+                    after: prefix[2] + '：', label: '问标', prompt: true};
+            }
+        }
         if (!/[?？]\s*$/.test(question)) {
             const end = question.search(/[?？]/) + 1;
             const tail = question.slice(end);
-            if (!end || question.includes('___') || /[?？:：]/.test(tail)) return;
+            if (!end || question.includes('___') || /[?？]/.test(tail)) return;
+            const missing = /^\s*([·:：]\s+)/.exec(tail)?.[1] || '';
+            if (/[：:]/.test(tail) && !missing) return;
             const damaged = damagedMark(tail, n, offset + end);
             if (damaged) return damaged;
             // OCR 有时把整段答标漏掉。只允许定位后确认简短中文，不推断数字、选项和续行。
-            const answer = tail.trim();
+            const answer = tail.trimStart().slice(missing.length).trimEnd();
             if (!prompt.test(question) || !question.slice(0, end - 1).replace(prompt, '').trim()
                 || !/^[\u3400-\u9fff]{1,16}$/.test(answer)
                 || /^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(answer)) return;
             const after = rows.slice(n).find(row => row.trim());
-            if (after && !prompt.test(after)) return;
-            return {number: n, start: offset + end + tail.indexOf(answer), before: '', after: '答：',
+            if (after && !prompt.test(after) && !damagedPrompt.test(after)) return;
+            return {number: n, start: offset + end + tail.indexOf(answer) - missing.length, before: missing, after: '答：',
                 label: '答标', insert: true};
         }
         const next = offset + question.length + 1;

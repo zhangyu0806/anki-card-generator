@@ -864,6 +864,24 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_damaged_prompt_is_flagged_even_when_a_pair_was_generated(self):
+        text = ("问 · 左列 1 城市？答：北京\n问 · 左列 2 城市？ · 上海\n\n问题．右列水果？答苹果\n"
+                "问 ，型号？\n答：机密编号\n问 · 水果？答 · 西瓜")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (2, 2))
+        self.assertEqual(list(report["symbols"].values()), [[1, 2, 4, 5, 7]])
+        self.assertEqual(list(report["issues"].values()), [[7]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 2)
+        self.assertIn("题首问标", data["issue_report"])
+        for value in ("城市", "北京", "上海", "苹果", "机密编号", "西瓜"):
+            self.assertNotIn(value, str(report) + data["issue_report"])
+
+        other = ("问，路在何方？\n问 · 句子？\n\n答：另起一段\n问：完整？答：是\n"
+                 "问 · {{c1::填空}}？答：备注\n问 · ___？答：填空\n问 · 哪个？还是哪个？答：甲")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": other}).get_json())
+
     def test_adjacent_numbered_questions_reveal_silent_ocr_omissions_without_guessing_content(self):
         for first in ("QI ：地球的卫星？\nAI: 月球", "Ql: 地球的卫星？ A|: 月球"):
             text = first + "\nQ2: 中国首都？\nA2: 北京\nQ3: 法国首都？ A3: 巴黎\nQ4 ：昆虫的足有几对？\n\n"

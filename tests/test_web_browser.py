@@ -1370,6 +1370,56 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), raw.replace("答 · 华", "答：华"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_a_damaged_prompt_and_locate_residual_answer_mark_before_replacing_it(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "双栏.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix, undo = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        summary, line = loc("#pageCheckSummary"), loc("#pageCheckLine")
+        raw = "问 · 📖城市？答：上海\n  问题 ． 水果？ · 苹果\n问 · 颜色？答红色"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="3 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        self.assertIn("改为「问：」", fix.inner_text())
+        self.assertNotIn("上海", fix.inner_text())
+        line.select_option("2")
+        self.assertIn("改为「问题：」", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="2 行需核对字符").wait_for()
+        changed = raw.replace("问题 ． ", "问题：")
+        self.assertEqual(field.input_value(), changed)
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("问标", undo.inner_text())
+        undo.click()
+        summary.filter(has_text="3 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        line.select_option("2")
+        fix.click()
+        summary.filter(has_text="2 行需核对字符").wait_for()
+        loc("#gotoPageLine").click()
+        self.assertIn("将「·」改为「答：」", fix.inner_text())
+        self.assertNotIn("苹果", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), changed.replace(" · 苹果", " 答：苹果"))
+        undo.click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertEqual(field.input_value(), changed)
+        line.select_option("3")
+        fix.click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        line.select_option("3")
+        loc("#gotoPageLine").click()
+        self.assertTrue(fix.is_hidden())
+        self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_unmarked_inline_answer_requires_location_and_confirmation_before_insertion(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
@@ -1402,7 +1452,8 @@ class BrowserTests(unittest.TestCase):
         summary.filter(has_text="2 行待核对").wait_for()
         self.assertEqual(field.input_value(), original)
         self.assertTrue(fix.is_hidden())
-        for tail in ("5秒", "A. 苹果", "答", "答案错误", "苹果？香蕉", "苹果\n下一行文字"):
+        for tail in ("5秒", "A. 苹果", "答", "答案错误", "苹果？香蕉", "苹果\n下一行文字",
+                     "· 5秒", "： A. 苹果", "· 苹果\n· 香蕉", "· 苹果\n答：香蕉"):
             field.fill("问：哪种水果？" + tail)
             loc("#checkPageText").click()
             locate.click()

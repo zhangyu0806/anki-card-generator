@@ -50,11 +50,20 @@ def _pair_end(rows, i, number):
     return None
 
 
-def _number_checks(rows, checks):
+_BROKEN_PROMPT = re.compile(r"^问题?\s*[·.,]\s*[^\s?:.,]")
+_ANSWER_CUE = re.compile(r"(?:(?:参考|正确|标准)?答案|答|[:·])\s*\S")
+
+
+def _label_checks(rows, checks):
     for i, row in enumerate(rows):
         if not row or row[0] not in "Qq问" or CLOZE_START.search(row) or BLANK.search(row):
             continue
         following = rows[i + 1] if i + 1 < len(rows) else None
+        # 问标损坏时，整行可能被跳过，也可能带着错标制成卡片。仅提示，不改变题面和标识。
+        if _BROKEN_PROMPT.match(row) and row.count("?") == 1:
+            tail = row.partition("?")[2].strip()
+            if _ANSWER_CUE.match(tail or following or ""):
+                checks.setdefault("题首问标的冒号可能识别有误，请对照原页核对问标和答标。", []).append(i + 1)
         # QI 和 AI 单独出现不能证明是第一题。紧接两道完整的编号题时才建议核对。
         end = None
         if _LETTER_PAIR.match(row):
@@ -110,7 +119,7 @@ def symbol_checks(text):
     checks = {}
     previous = ""
     rows = [normalize("NFKC", raw).strip() for raw in text.rstrip().splitlines()]
-    _number_checks(rows, checks)
+    _label_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。
