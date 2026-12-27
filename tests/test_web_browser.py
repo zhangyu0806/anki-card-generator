@@ -4463,6 +4463,71 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#selectionStatus").text_content(), "")
         self.assertEqual(page.locator("#saveSelection").inner_text(), "另存筛选结果")
 
+    def test_edit_again_after_matching_a_manually_renamed_package_in_the_same_tab(self):
+        from zipfile import ZipFile
+        from core.package_index import INDEX_FILE
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：原题？答：原始\n问：不要打包？答：私有")
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+
+        def save(selector):
+            with page.expect_response("**/upload") as response:
+                loc(selector).click()
+            self.assertTrue(response.value.ok)
+            loc("#editor").wait_for(state="hidden")
+            return response.value.json()
+
+        def edit(answer):
+            loc("#openEditor").click()
+            loc("#noteFront").fill("改名后？")
+            loc("#noteBack").fill(answer)
+            return save("#saveNotes")
+
+        def ids(selector):
+            with page.expect_download() as event:
+                loc(selector).click()
+            with ZipFile(event.value.path()) as archive:
+                return [row[0] for row in json.loads(archive.read(INDEX_FILE))["notes"]]
+
+        edit("第一次")
+        first = ids("#downloadButtons a")
+        loc("#previousLabel").click()
+        loc("#useLastPackage").click()
+        loc("#previousNames").filter(has_text=".apkg").wait_for()
+        self.assertEqual(save("#generateBtn")["stats"]["previous_matches"], 2)
+        for answer in ("第二次", "第三次"):
+            data = edit(answer)
+            self.assertEqual(data["stats"]["matched_changes"], 1)
+            self.assertTrue(data["preview"][0]["previous_changed"])
+            self.assertNotIn(answer, str(data))
+            self.assertEqual(ids("#downloadButtons a"), first)
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="匹配旧版 2 条").wait_for()
+            self.assertEqual(save("#generateBtn")["stats"]["matched_changes"], 1)
+        loc("#questionSearch").fill("改名")
+        filtered = save("#saveSelection")
+        self.assertEqual(filtered["stats"]["matched_changes"], 1)
+        self.assertEqual(ids("#selectionDownloads a"), first[:1])
+        loc("#openEditor").click()
+        loc("#includeNote").uncheck()
+        with page.expect_request("**/upload") as request:
+            excluded = save("#saveNotes")
+        self.assertNotIn(b"matched_edits", request.value.post_data_buffer)
+        self.assertEqual(excluded["stats"]["notes_generated"], 1)
+        self.assertEqual(ids("#downloadButtons a"), first[1:])
+        loc("#openEditor").click()
+        loc("#includeNote").check()
+        self.assertEqual(save("#saveNotes")["stats"]["matched_changes"], 1)
+        self.assertEqual(ids("#downloadButtons a"), first)
+        loc("#clearPrevious").click()
+        with page.expect_request("**/upload") as request:
+            result = save("#generateBtn")
+        self.assertNotIn(b"matched_edits", request.value.post_data_buffer)
+        self.assertNotIn("previous_matches", result["stats"])
+
     def test_manual_edits_can_be_studied_and_saved_without_a_reference_then_reverted(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

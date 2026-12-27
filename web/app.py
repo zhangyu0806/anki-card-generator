@@ -27,7 +27,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
-from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
+from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
 from core import ocr
 from core.package_index import recover_reference
 from core.pasted_table import HEADERS
@@ -457,6 +457,9 @@ def upload(editing, checking=False, progress=None):
         return response
 
     indices = range(len(cards))
+    prior_edits = {}
+    if 'matched_edits' in request.form and (not previous_index or 'edits' not in request.form):
+        return jsonify(error='请同时提供上次匹配的对照和本次编辑。'), 400
     # 手动修改与本次生成的内容比较。旧版标识和自动修订不计入。
     originals = cards
     changed = set(updates.revised) if updates else set()
@@ -467,8 +470,11 @@ def upload(editing, checking=False, progress=None):
             cards = apply_edits(originals, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:
-                changed = match_package_edits(cards, indices, matched, previous_index, updates)
-        except json.JSONDecodeError:
+                if 'matched_edits' in request.form:
+                    prior_edits = matched_edit_ids(originals, indices, json.loads(request.form['matched_edits']),
+                                                   previous_index)
+                changed = match_package_edits(cards, indices, matched, previous_index, updates, prior_edits=prior_edits)
+        except (json.JSONDecodeError, RecursionError):
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
             return edit_error(error)

@@ -32,6 +32,7 @@ function createNoteEditor(showResult) {
     let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
+    let matchedEdits = new Map();
     let edited = false;
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
@@ -57,6 +58,7 @@ function createNoteEditor(showResult) {
         source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
+        matchedEdits.clear();
         edited = false;
         front.value = back.value = '';
         index = 0;
@@ -99,8 +101,42 @@ function createNoteEditor(showResult) {
         return edits;
     }
 
+    function sameReference(body) {
+        return matchesOptions({previous_pages: body.get('previous_pages'),
+            previous_page_texts: body.get('previous_page_texts')}, body.getAll('previous_pdf'));
+    }
+
+    // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
+    function rememberMatches(data) {
+        const next = new Map();
+        if (!saved) return matchedEdits.clear();
+        // 临时排除不会删除已经导入的笔记。仍在本页保留其匹配依据，排除期间不提交。
+        for (const [i, before] of matchedEdits) {
+            if (!saved[i].include) next.set(i, before);
+        }
+        for (const note of data.preview) {
+            if (!note.previous_match || note.answer_status) continue;
+            const i = note.index;
+            if (!note.previous_changed && note.manual_edit) {
+                const {front, back} = saved[i];
+                next.set(i, {front, back});
+            } else if (note.previous_changed && matchedEdits.has(i)) {
+                next.set(i, matchedEdits.get(i));
+            }
+        }
+        matchedEdits = next;
+    }
+
     function appendEdits(body, items) {
         body.set('edits', JSON.stringify(changes(items)));
+        if (!candidate && matchedEdits.size && sameReference(body)) {
+            const bases = {};
+            for (const [i, before] of matchedEdits) {
+                const item = items[i];
+                if (item.include && (before.front !== item.front || before.back !== item.back)) bases[i] = before;
+            }
+            if (Object.keys(bases).length) body.set('matched_edits', JSON.stringify(bases));
+        }
         if (modified) body.set('previous_mod', modified);
     }
 
@@ -134,7 +170,9 @@ function createNoteEditor(showResult) {
 
     function accept(body, timestamp, reuse) {
         if (!reuse) reset();
+        else if (!sameReference(body)) matchedEdits.clear();
         body.delete('edits');
+        body.delete('matched_edits');
         body.delete('previous_mod');
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
@@ -730,6 +768,7 @@ function createNoteEditor(showResult) {
         if (controller.signal.aborted) return;
         const replacing = !!candidate;
         if (candidate) {
+            matchedEdits.clear();
             source = candidate.source;
             notes = candidate.notes;
             batchKey = candidate.batchKey;
@@ -744,5 +783,5 @@ function createNoteEditor(showResult) {
         byId('downloadButtons').scrollIntoView({block: 'center'});
     };
     return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, matchBatch,
-        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasPendingEdits};
+        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasPendingEdits, rememberMatches};
 }

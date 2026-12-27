@@ -278,6 +278,55 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_verified_manual_versions_survive_further_edits_but_cannot_claim_another_exact_note(self):
+        from core.package_index import INDEX_FILE
+
+        def identities(result):
+            with ZipFile(io.BytesIO(self.download(result, "apkg"))) as archive:
+                return [r[0] for r in json.loads(archive.read(INDEX_FILE))["notes"]]
+
+        prior = {"0": dict(front="新题？", back="第一版"), "1": dict(front="地名{{c2::甲}}{{c5::乙}}", back="补充")}
+        revised = {"0": dict(front="再改名？", back="第二版"), "1": dict(front="地名{{c2::丙}}{{c5::丁}}", back="")}
+        source = "问：原题？答：原答\n城市{{c2::甲}}{{c5::乙}}\n问：待排除？答：私有"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.client.post("/upload", data={"text": source, "bidirectional": "true",
+                                                    "edits": json.dumps({**prior, "2": None})}).get_json()
+        original_ids = identities(old)
+        previous = self.download(old, "apkg")
+
+        def save(bases, changes, route="/upload", **options):
+            return self.client.post(route, data={"previous_pdf": (io.BytesIO(previous), "上次.apkg"),
+                                                 "text": source, "bidirectional": "true", "format": "all",
+                                                 "edits": json.dumps(changes), "matched_edits": json.dumps(bases),
+                                                 **options})
+
+        edits = {**revised, "2": None}
+        for route in ("/check", "/upload"):
+            result = save(prior, edits, route).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (2, 2, 4))
+            self.assertFalse(any(word in str(result) for word in ("第一版", "第二版", "补充", "私有")))
+        self.assertEqual(identities(result), original_ids)
+        selection = save(prior, edits, export_indices="[1]").get_json()
+        self.assertEqual(identities(selection), [original_ids[1]])
+        self.assertEqual(selection["reference"]["count"], 2)
+        self.assertEqual(selection["stats"]["matched_changes"], 1)
+        exported = json.loads(self.download(selection, "flashcards"))
+        self.assertEqual([row["back"] for row in exported], ["地名丙丁"])
+        conflict = save(prior, {**revised, "2": prior["0"]}, update_answers="true").get_json()
+        guids = identities(conflict)
+        self.assertEqual(guids[1:], original_ids[::-1])
+        self.assertNotIn(guids[0], original_ids)
+        self.assertFalse(conflict["preview"][0]["previous_match"])
+        files = set((self.root / "output").iterdir())
+        for invalid in ([], {"0": revised["0"]}, {"0": {"guid": original_ids[0]}}, {"2": prior["0"]},
+                        {"1": dict(front="地名{{c2::甲}}{{c3::乙}}", back="")}):
+            response = save(invalid, edits)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn("第一版", str(response.get_json()))
+        self.assertEqual(save({"0": prior["0"], "2": prior["0"]}, revised).status_code, 400)
+        self.assertEqual(set((self.root / "output").iterdir()), files)
+
     def test_old_embedded_cloze_key_is_a_change_but_missing_or_changed_extras_are_not_matches(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze

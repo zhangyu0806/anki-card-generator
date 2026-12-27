@@ -570,25 +570,27 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     return matched
 
 
-def match_package_edits(cards, indices, matched, index, updates):
+def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None):
     """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
     exact = {i: guid for i, card in zip(indices, cards) if (guid := index.exact(card))}
     claimed = set(exact.values())
     matched.intersection_update(indices)
-    # 编辑前完整匹配的旧题仍可手动改名。只靠题面推断的修订必须按成品重新判断。
-    original = matched.difference(updates.revised if updates else ())
-    retained = {i for i, card in zip(indices, cards)
-                if i in original and i not in exact and card.anki_identity[1] not in claimed}
+    # 用户可能已将原题改名，再用改名后的包作对照。再次编辑时优先沿用已核对的版本。
+    prior_edits = prior_edits or {}
+    retained = {i: guid for i, guid in prior_edits.items() if i not in exact and guid not in claimed}
+    claimed.update(retained.values())
+    # 只靠题面推断的修订仍须按成品重新判断。已被其他成品占用的标识不能回退借用。
+    original = matched.difference(updates.revised if updates else (), prior_edits)
+    retained.update((i, card.anki_identity[1]) for i, card in zip(indices, cards)
+                    if i in original and i not in exact and card.anki_identity[1] not in claimed)
     if updates is not None:
-        claimed.update(card.anki_identity[1] for i, card in zip(indices, cards) if i in retained)
+        claimed.update(retained.values())
         updates.prepare(cards, indices)
     displaced = []
     for i, card in zip(indices, cards):
-        if i in retained:
-            continue
-        guid = exact.get(i)
+        guid = exact.get(i) or retained.get(i)
         if not guid and updates is not None:
             guid = updates.match_answer(i, card, index, claimed)
         if guid:

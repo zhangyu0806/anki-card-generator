@@ -1888,6 +1888,7 @@
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             const originals = editor.materials();
+            editor.rememberMatches(data);
             lastPackage.remember(data, originals);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
