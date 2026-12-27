@@ -535,6 +535,9 @@
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
         #pageTextNumber { width: 6em; padding: 7px; }
+        #reviewPages { margin-top: 10px; }
+        #reviewPages summary { color: #4338ca; cursor: pointer; }
+        #reviewRange { width: 100%; min-width: 0; }
         #pageTextList, #pageTextTargets, #ocrLanguage { max-width: 100%; }
         .pdf-issue-link:not([hidden]) { display: block; margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
@@ -970,6 +973,16 @@
                 </select>
             </div>
             <small role="status" id="pageImageStatus"></small>
+            <details id="reviewPages">
+                <summary>指定核对页码</summary>
+                <div class="editor-row">
+                    <input class="option-input" id="reviewRange" type="text" aria-label="手动核对的原页码"
+                        placeholder="例如 2,4-6" autocomplete="off">
+                    <button type="button" id="setReviewRange" class="editor-button">列出页码</button>
+                    <button type="button" id="resetReviewRange" class="editor-button" hidden>恢复原列表</button>
+                </div>
+                <small>只改变本窗口的核对列表，不改变制卡范围。列出后可逐页校对或批量识别，已有文字会保留。</small>
+            </details>
             <div id="pageTextContent">
                 <div id="pageImagePanel" hidden>
                     <div class="editor-row">
@@ -989,7 +1002,7 @@
                         <button class="editor-button" type="button" id="batchOcr" hidden></button>
                         <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
                     </div>
-                    <small id="batchOcrHint" hidden>批量识别只处理待核对列表中尚未补录的缺字页。仅有题目格式问题的页请载入原页文字校对。</small>
+                    <small id="batchOcrHint" hidden>批量识别只处理列表中尚未补录的缺字页或手动指定页。请对照原图校对后再应用。</small>
                     <div id="ocrCandidate" hidden>
                         <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
                         <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>

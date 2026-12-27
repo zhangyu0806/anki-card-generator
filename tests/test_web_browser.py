@@ -368,6 +368,46 @@ class BrowserTests(unittest.TestCase):
         page.locator("#fileList .page-text-open").click()
         self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
 
+    def test_manual_review_range_is_independent_of_export_and_keeps_original_issues_and_drafts(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-3")
+        with patch("pdfplumber.page.Page.extract_text", lambda p: "" if p.page_number == 1 else "问：已有？答：甲"), \
+                patch("web.app.ocr.languages", return_value=["en-US"]) as languages, \
+                patch("web.app.ocr.recognize_page", return_value="Q: OCR? A: Yes") as recognize:
+            loc("#checkBtn").click()
+            loc("#checkResult .pdf-issue-link").click()
+            loc("#pageTextValue").fill("问：手录？答：保留")
+            loc("#reviewPages summary").click()
+            loc("#reviewRange").fill("３，１—２,3")
+            loc("#reviewRange").press("Enter")
+            loc("#pageTextStatus").filter(has_text="已列出 3 页，其中 2 页尚未补录").wait_for()
+            self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+            languages.assert_not_called()
+            recognize.assert_not_called()
+            loc("#loadOcr").click()
+            loc("#batchOcr").filter(has_text="2 页").wait_for()
+            loc("#reviewRange").fill("2-999999")
+            self.assertTrue(loc("#batchOcr").is_disabled())
+            loc("#setReviewRange").click()
+            loc("#pageTextStatus").filter(has_text="PDF 页码").wait_for()
+            self.assertTrue(loc("#batchOcr").is_disabled())
+            loc("#reviewRange").fill("３，１—２,3")
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            self.assertEqual([call.args[1] for call in recognize.call_args_list], [2, 3])
+            loc("#resetReviewRange").click()
+            self.assertEqual(loc("#pageTextTargets option").count(), 2)
+            self.assertEqual(loc("#pageTextValue").input_value(), "问：手录？答：保留")
+            self.assertEqual(loc("#pageTextList option").count(), 4)
+            self.assertLessEqual(loc("#pageTextDialog").evaluate("d=>d.scrollWidth-d.clientWidth"), 0)
+            loc("#applyPageText").click()
+            self.assertEqual(loc("#pageRange").input_value(), "1-3")
+            self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_rotating_one_scan_updates_preview_and_ocr_without_turning_other_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

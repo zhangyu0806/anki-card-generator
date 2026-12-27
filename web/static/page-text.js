@@ -8,6 +8,8 @@ function createPageTexts(onChange, options) {
     const text = byId('pageTextValue');
     const list = byId('pageTextList');
     const targets = byId('pageTextTargets');
+    const reviewPages = byId('reviewPages'), range = byId('reviewRange');
+    const setRange = byId('setReviewRange'), resetRange = byId('resetReviewRange');
     const status = byId('pageTextStatus');
     const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
@@ -96,6 +98,7 @@ function createPageTexts(onChange, options) {
         const busy = !!controller;
         stop.hidden = !busy;
         layer.disabled = busy || !candidate.hidden || !page.validity.valid;
+        range.disabled = setRange.disabled = resetRange.disabled = busy || !candidate.hidden;
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
         language.hidden = !language.options.length;
@@ -104,7 +107,7 @@ function createPageTexts(onChange, options) {
         read.disabled = !page.validity.valid;
         const count = remaining().length;
         batch.hidden = read.hidden || !count || active.pages.length < 2;
-        batch.disabled = read.disabled;
+        batch.disabled = read.disabled || range.value.trim() !== (active?.listedRange || '');
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
@@ -419,6 +422,67 @@ function createPageTexts(onChange, options) {
         updateActions();
     }
 
+    function showTargets(pages, spec = '') {
+        active.pages = pages;
+        active.listedRange = spec;
+        targets.hidden = !pages.length;
+        targets.replaceChildren(new Option('待核对 ' + pages.length + ' 页', ''),
+            ...pages.map(([n, reason]) => new Option('第 ' + n + ' 页 · ' + reason, String(n))));
+        const first = spec && pages.find(([n]) => !pending.has(n));
+        page.value = String(first?.[0] || pages[0]?.[0] || entries(pending)[0]?.[0] || 1);
+        showPage();
+    }
+
+    range.oninput = () => {
+        const changed = range.value.trim() !== active.listedRange;
+        status.textContent = changed ? '核对范围已改变，请先列出页码或恢复原列表。' : '';
+        resetRange.hidden = !changed && !active.listedRange;
+        updateActions();
+    };
+    range.onkeydown = event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        setRange.click();
+    };
+    resetRange.onclick = () => {
+        range.value = '';
+        showTargets(active.originalPages);
+        resetRange.hidden = true;
+        status.textContent = '已恢复原核对列表，保留所有补录。';
+    };
+    setRange.onclick = async () => {
+        if (!range.value.trim()) {
+            status.textContent = '请输入需要核对的原页码，例如 2,4-6。';
+            range.focus();
+            return;
+        }
+        const current = new AbortController();
+        controller = current;
+        updateActions();
+        const body = new FormData();
+        body.append('file', active.file);
+        body.append('pages', range.value.trim());
+        status.textContent = '正在核对原文件页码…';
+        try {
+            const response = await fetch('/pdf/selected-pages', {method: 'POST', body, signal: current.signal});
+            const data = await response.json();
+            if (controller !== current) return;
+            if (!response.ok) {
+                status.textContent = data.error || '无法核对页码，请重试。';
+                return;
+            }
+            if (!Array.isArray(data.pages) || !data.pages.length) throw new Error();
+            showTargets(data.pages.map(n => [n, '手动指定', 'manual']), range.value.trim());
+            resetRange.hidden = false;
+            status.textContent = '已列出 ' + data.pages.length + ' 页，其中 ' + remaining().length
+                + ' 页尚未补录。未启动文字识别。';
+        } catch {
+            if (controller === current) status.textContent = '无法核对页码，原列表已保留。';
+        } finally {
+            if (controller === current) resetOcr();
+        }
+    };
+
     function issueLinks(container) {
         const group = [];
         return (file, issues, valid) => offer(container, group, file, issues, valid);
@@ -462,16 +526,15 @@ function createPageTexts(onChange, options) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
-            active = {file, open, previous, pages, rest, errors: new Map(), checks: new Map(), rotations: new Map()};
+            active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(), rotations: new Map()};
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
-            targets.hidden = !pages.length;
-            targets.replaceChildren(new Option('待核对 ' + pages.length + ' 页', ''),
-                ...pages.map(([n, reason]) => new Option('第 ' + n + ' 页 · ' + reason, String(n))));
-            page.value = String(pages[0]?.[0] || entries(pending)[0]?.[0] || 1);
-            showPage();
+            reviewPages.open = false;
+            range.value = '';
+            resetRange.hidden = true;
+            showTargets(pages);
             dialog.showModal();
             page.select();
         };

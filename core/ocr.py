@@ -134,8 +134,8 @@ def recognize_page(path, number, language, rotation=0):
     return text
 
 
-def recognize_pages(path, spec, language, *, completed=(), rotation=0, page_rotations=None):
-    """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
+def selected_pages(path, spec):
+    """只核对实际页数和选页范围，不渲染页面或加载识别引擎。"""
     import pypdfium2 as pdfium
 
     try:
@@ -144,11 +144,18 @@ def recognize_pages(path, spec, language, *, completed=(), rotation=0, page_rota
     except (pdfium.PdfiumError, OSError, ValueError) as exc:
         raise OCRError("无法读取 PDF，请检查文件或密码保护。") from exc
     try:
-        numbers = sorted(page_numbers(spec, total).difference(completed))
+        return total, sorted(page_numbers(spec, total))
     except PageRangeError as exc:
         raise OCRError(str(exc)) from exc
+
+
+def recognize_pages(path, spec, language, *, completed=(), rotation=0, page_rotations=None):
+    """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
+    total, numbers = selected_pages(path, spec)
     if completed and max(completed) > total:
         raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
+    if completed:
+        numbers = [n for n in numbers if n not in completed]
     angles = page_rotations or {}
     if angles.keys() - set(numbers):
         raise OCRError("旋转设置含有本次未识别的页码。")

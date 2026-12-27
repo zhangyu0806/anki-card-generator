@@ -113,6 +113,7 @@ def page_check():
     return response
 
 
+@app.post('/pdf/selected-pages', defaults={'mode': 'range'})
 @app.post('/pdf/page-image', defaults={'mode': 'image'})
 @app.post('/pdf/page-text', defaults={'mode': 'text'})
 @app.post('/ocr/page', defaults={'mode': 'ocr'})
@@ -122,7 +123,7 @@ def pdf_page(mode):
     if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
         return jsonify(error='请选择一份 PDF 进行识别。'), 400
     number = request.form.get('page', '')
-    if not number.isdecimal() or len(number) > 9 or not int(number):
+    if mode != 'range' and (not number.isdecimal() or len(number) > 9 or not int(number)):
         return jsonify(error='请输入从 1 开始的 PDF 页码，最多 9 位。'), 400
     rotation = request.form.get('rotation', '0')
     if rotation not in map(str, ocr.ROTATIONS):
@@ -131,7 +132,10 @@ def pdf_page(mode):
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             [(path, _)] = save_materials(files, folder)
-            if mode == 'image':
+            if mode == 'range':
+                total, selected = ocr.selected_pages(path, request.form.get('pages', ''))
+                response = jsonify(total=total, pages=selected)
+            elif mode == 'image':
                 response = Response(ocr.page_preview(path, int(number), int(rotation)), mimetype='image/png')
             else:
                 if mode == 'text':

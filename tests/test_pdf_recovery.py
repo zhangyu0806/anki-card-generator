@@ -555,6 +555,22 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(list((self.root / "uploads").iterdir()))
         self.assertFalse((self.root / "output").exists())
 
+    def test_manual_review_ranges_validate_real_page_count_before_loading_ocr(self):
+        with patch("web.app.ocr._windows") as engine, patch("web.app.ocr._page_image") as image:
+            for spec in ("４，２—３,2", "", "0", "4-3", "1-999999999", "1|2"):
+                with self.client.post("/pdf/selected-pages", data={
+                    "file": (io.BytesIO(synthetic_pdf([SCAN] * 4)), "选页.pdf"), "pages": spec}) as result:
+                    if spec.startswith("４"):
+                        self.assertTrue(result.cache_control.no_store)
+                        self.assertEqual(result.get_json(), {"total": 4, "pages": [2, 3, 4]})
+                    else:
+                        self.assertEqual(result.status_code, 422)
+                        self.assertIn("页码", result.get_json()["error"])
+                self.assertFalse(any((self.root / "uploads").glob("*")))
+            engine.assert_not_called()
+            image.assert_not_called()
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_rotations_are_validated_before_render_or_ocr_and_match_selected_pages(self):
         def submit(endpoint, **values):
             return self.client.post(endpoint, data={
