@@ -1,5 +1,5 @@
 // 编辑始终使用生成当前结果时选定的文件和参数，草稿仅保留在此页面。
-function createNoteEditor(showResult) {
+function createNoteEditor(showResult, readyToEdit) {
     const byId = id => document.getElementById(id);
     const dialog = byId('editor');
     const open = byId('openEditor');
@@ -423,6 +423,8 @@ function createNoteEditor(showResult) {
     async function openAt(position, matches = null, trigger = open) {
         if (!source) return;
         cancelRead();
+        // 笔记序号、修订依据和旧包必须来自同一版结果，避免用过期标识保存到新牌组。
+        if (!readyToEdit()) return;
         const controller = new AbortController();
         pendingRead = controller;
         open.disabled = true;
@@ -436,7 +438,7 @@ function createNoteEditor(showResult) {
                     trigger.focus({preventScroll: true});
                 };
                 const data = await send('/editor', source, controller.signal);
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || !readyToEdit()) return;
                 previousAnswers = data.previous_answers ?? {};
                 if (!notes) {
                     batchKey = data.batch_key;
@@ -539,6 +541,28 @@ function createNoteEditor(showResult) {
         });
         return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
     }
+    function downloadDraft(file, failure) {
+        const content = JSON.stringify(file);
+        const blob = new Blob([content], {type: 'application/json'});
+        if (blob.size > maxDraftBytes) {
+            failure.textContent = '草稿超过 8 MB，请减少单批笔记数量。';
+            return false;
+        }
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'anki-edits-' + Date.now() + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        return true;
+    }
+
+    byId('backupApplied').onclick = () => {
+        if (!edited || !saved || candidate) return;
+        const result = byId('backupAppliedStatus');
+        const file = draftData(saved);
+        if (downloadDraft(file, result)) result.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
+    };
+
     byId('exportDraft').onclick = () => {
         clearError();
         status.textContent = '';
@@ -547,18 +571,8 @@ function createNoteEditor(showResult) {
             status.textContent = '暂时没有要保存的修改。';
             return;
         }
-        const content = JSON.stringify(file);
-        const blob = new Blob([content], {type: 'application/json'});
-        if (blob.size > maxDraftBytes) {
-            error.textContent = '草稿超过 8 MB，请减少单批笔记数量。';
-            return;
-        }
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'anki-edits-' + Date.now() + '.json';
-        link.click();
+        if (!downloadDraft(file, error)) return;
         for (const entry of file.entries) draftCopies.set(entry.index, entry);
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
     };
 

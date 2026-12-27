@@ -4463,6 +4463,60 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#selectionStatus").text_content(), "")
         self.assertEqual(page.locator("#saveSelection").inner_text(), "另存筛选结果")
 
+    def test_replacing_reference_cancels_old_editor_and_keeps_applied_draft_on_failure(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 530})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：第一题？答：原答\n问：第二题？答：另外")
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        loc("#previousLabel").click()
+        delayed = []
+        page.route("**/editor", lambda route: delayed.append(route), times=1)
+        with page.expect_request("**/editor"):
+            loc("#openEditor").click()
+        ref = {"name": "上次.txt", "mimeType": "text/plain", "buffer": "问：第一题？答：原答".encode()}
+        with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/editor")):
+            loc("#previousFiles").set_input_files(ref)
+            delayed.pop().fulfill(json={"success": True})
+        self.assertTrue(loc("#editor").is_hidden())
+        self.assertTrue(loc("#backupApplied").is_hidden())
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        self.assertEqual(page.evaluate("document.activeElement.id"), "generateBtn")
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 1 条").wait_for()
+        loc("#openEditor").click()
+        loc("#noteBack").fill("手工校正")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        old = loc("#downloadButtons a").get_attribute("href")
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(dict(ref, name="坏包.apkg", buffer=b"not a package"))
+        loc("#generateBtn").click()
+        loc("#error").wait_for()
+        loc("#openEditor").click()
+        self.assertTrue(loc("#editor").is_hidden())
+        self.assertTrue(loc("#comparisonNotice").is_visible())
+        self.assertEqual(loc("#downloadButtons a").get_attribute("href"), old)
+        with page.expect_download() as event:
+            loc("#backupApplied").click()
+        entries = json.loads(event.value.path().read_bytes())["entries"]
+        self.assertEqual([(row["index"], row["include"]) for row in entries], [(0, True), (1, False)])
+        self.assertEqual(entries[0]["back"], "手工校正")
+        self.assertNotIn("手工校正", loc("#comparisonNotice").inner_text())
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(ref)
+        loc("#generateBtn").click()
+        loc("#comparisonNotice").wait_for(state="hidden")
+        self.assertEqual(loc("#statNotes").inner_text(), "1")
+        page.get_by_label("查看与编辑第 1 条笔记").click()
+        loc("#noteBack").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "手工校正")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_edit_again_after_matching_a_manually_renamed_package_in_the_same_tab(self):
         from zipfile import ZipFile
         from core.package_index import INDEX_FILE

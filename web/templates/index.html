@@ -870,6 +870,11 @@
                 <button class="btn btn-primary" id="generateBtn" disabled>🚀 生成学习卡片</button>
                 <button class="editor-button" type="button" id="checkBtn" disabled>检查材料（不导出）</button>
             </div>
+            <small id="comparisonNotice" role="status" hidden>
+                重导对照或答案修订选项已变更。现有下载仍沿用原对照。请先重新生成并核对匹配数，再编辑或另存筛选包。
+                <button type="button" class="editor-button" id="backupApplied" hidden>下载已应用的编辑草稿（含答案）</button>
+                <span id="backupAppliedStatus"></span>
+            </small>
             <small id="stopStatus" role="status"></small>
             <section class="paste-area" id="checkResult" aria-label="材料检查结果" aria-live="polite" hidden></section>
             
@@ -1334,7 +1339,8 @@
             () => !previousInput.disabled && !pendingUpload);
         const recovery = createReferenceRecovery(file => selectFiles([file], true));
         let lastTitle = '';
-        const editor = createNoteEditor(showResult);
+        const comparisonNotice = document.getElementById('comparisonNotice');
+        const editor = createNoteEditor(showResult, readyToEdit);
         window.addEventListener('beforeunload', event => {
             if (!editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
                 && !references.some(pageTexts.unbacked)) return;
@@ -1549,6 +1555,20 @@
             }, previous);
         }
 
+        function readyToEdit() {
+            if (previousFiles().length && recovery.blocked()) return false;
+            if (lastPackage.reading()) {
+                document.getElementById('previousTools').open = true;
+                document.getElementById('cancelLastPackage').focus();
+                return false;
+            }
+            if (comparisonNotice.hidden) return true;
+            const action = document.getElementById('matchChanges').hidden ? generateBtn : matchEdits;
+            action.focus({preventScroll: true});
+            action.scrollIntoView({block: 'center'});
+            return false;
+        }
+
         // CSV、JSON 和纯填空临时禁用双向选项，回到问答卡时恢复本页的选择。
         let reversePreference = bidirectional.checked;
         bidirectional.onchange = () => { reversePreference = bidirectional.checked; };
@@ -1603,11 +1623,15 @@
             if (lastTitle) {
                 let title = lastTitle;
                 const options = selectedOptions(), previous = previousFiles();
-                preview.setComparisonCurrent(sameComparison(options, previous));
+                const stale = preview.setComparisonCurrent(sameComparison(options, previous));
+                comparisonNotice.hidden = !stale;
+                document.getElementById('backupApplied').hidden = !editor.hasEdits();
+                if (stale) editor.cancelRead();
                 if (changed) title = '上次的结果（使用更改前的材料）';
                 else if (!editor.matchesOptions(options, previous)) title = '上次的结果（新选项尚未应用）';
                 result.querySelector('.result-title').textContent = title;
-            }
+            } else comparisonNotice.hidden = true;
+            if (comparisonNotice.hidden) document.getElementById('backupAppliedStatus').textContent = '';
             if (!editor.hasEdits()) {
                 generateBtn.textContent = '🚀 生成学习卡片';
             } else if (changed) {

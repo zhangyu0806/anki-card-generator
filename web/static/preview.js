@@ -73,6 +73,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
         if (stale && pending) clearSelection();
         saveSelection.disabled = stale;
         byId('selectionOutdated').hidden = !stale;
+        return stale;
     }
 
     saveSelection.onclick = async () => {
