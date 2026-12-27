@@ -113,6 +113,33 @@ function createPageTexts(onChange, options) {
             after: match[2] + '：', label: '答标'};
     }
 
+    function numberMark(question, following, n, offset) {
+        const end = question.search(/[?？]/) + 1;
+        if (!end || question.includes('___')) return;
+        const tail = question.slice(end);
+        const inline = !!tail.trim();
+        const answer = inline ? tail : following;
+        const zero = /^(\s*)([0０]([1-9１-９][0-9０-９]{0,3}))\s*[:：](?![0-9０-９]{2}(?![0-9０-９]))\s*\S/.exec(question);
+        if (zero) {
+            // 有相同的答号才提供修正。两个标记都可疑时只提示手工核对。
+            const key = /^\s*A([0-9０-９]{1,4})\s*[:：]\s*\S/i.exec(answer);
+            if (key && key[1].normalize('NFKC') === zero[3].normalize('NFKC')) {
+                return {number: n, start: offset + zero[1].length, before: zero[2],
+                    after: 'Q' + zero[3], label: '问标'};
+            }
+            return;
+        }
+        const q = /^(\s*)(Q[1Il|])\s*[:：]\s*\S/i.exec(question);
+        const a = /^(\s*)(A[1Il|])\s*[:：]\s*\S/i.exec(answer);
+        if (q && a && (q[2][1] === '1') !== (a[2][1] === '1')) {
+            const first = q[2][1] !== '1';
+            const item = first ? q : a;
+            const start = first ? offset : offset + (inline ? end : question.length + 1);
+            return {number: first || inline ? n : n + 1, start: start + item[1].length,
+                before: item[2], after: item[2][0] + '1', label: '编号'};
+        }
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -120,6 +147,8 @@ function createPageTexts(onChange, options) {
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const numbered = numberMark(question, following, n, offset);
+        if (numbered) return numbered;
         const prompt = /^\s*问题?\s*[:：]/;
         if (!/[?？]\s*$/.test(question)) {
             const end = question.search(/[?？]/) + 1;
@@ -138,14 +167,6 @@ function createPageTexts(onChange, options) {
                 label: '答标', insert: true};
         }
         const next = offset + question.length + 1;
-        const q = /^(\s*)(Q[1Il|])\s*[:：]\s*\S/i.exec(question);
-        const a = /^(\s*)(A[1Il|])\s*[:：]\s*\S/i.exec(following);
-        if (q && a && (q[2][1] === '1') !== (a[2][1] === '1')) {
-            const first = q[2][1] !== '1';
-            const item = first ? q : a;
-            return {number: first ? n : n + 1, start: (first ? offset : next) + item[1].length,
-                before: item[2], after: item[2][0] + '1', label: '编号'};
-        }
         const match = damagedMark(following, n + 1, next);
         if (match) return match;
 

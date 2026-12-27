@@ -864,6 +864,25 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_lost_question_letters_are_skipped_and_reported_without_joining_answers(self):
+        text = ("01 ：低温是多少？\nAI: 一 18 ℃\n０２：水的化学式？\nA2: H20\n"
+                "03: 电阻是多少？ A3: 470 0\n04: {{c1::盐}}？ A4. NaCl\n"
+                "05: 题面？\nA6: 保密\nQ1: First? AI: Secret\nQI: Second? A1: Another\n"
+                "07: 哪个？ A7: 隐藏 Q8: 保留？ A8: 正常")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (1, 1))
+        self.assertEqual(sorted(report["issues"].values()), [[1], [3, 5, 6, 11], [7], [9, 10]])
+        for value in ("H20", "NaCl", "470 0", "保密", "Secret", "隐藏"):
+            self.assertNotIn(value, str(report))
+        mixed = "01: 漏题？ A1: 错 问：保留？答：对\nQ1: Title? AI: a tool. Why? A1: to think"
+        checked = self.client.post("/pdf/check-text", data={"text": mixed}).get_json()
+        self.assertEqual(checked["notes"], 2)
+        self.assertEqual(list(checked["issues"].values()), [[1]])
+        ordinary = ("01:20 发车？\nA1: 车次\n02: 没有相邻答标？\n\nA2: 不相邻\n"
+                    "01: 普通正文\nA1: 独立编号\nQI: Prompt?\nAI: Not a number\nQ9: 九？ A9: 九")
+        checked = self.client.post("/pdf/check-text", data={"text": ordinary}).get_json()
+        self.assertEqual(checked["issues"], {})
+
     def test_damaged_inline_answer_labels_are_reported_without_guessing_or_revealing_text(self):
         text = ("问：型号？答 · 华夏一号\n编号？ 答 · 京 AI 2345\nQ: City? 标准答案， Paris\n"
                 "问：保留标点？答：原样 · 不改\n问：水果？平果")

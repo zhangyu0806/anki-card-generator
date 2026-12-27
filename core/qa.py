@@ -29,6 +29,8 @@ INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-�
 _SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
+# Q2 常被识别成 02。排除 01:20 这样的时间，只有问号后紧接答标才提示。
+_ZERO_QUESTION = re.compile(r"^[0０]([1-9１-９][0-9０-９]{0,3})\s*[:：](?!\d{2}(?!\d))\s*\S")
 _ANSWER_ONE = re.compile(r"^A([1Il|])\s*[:：]\s*\S", re.I)
 _ANSWER_PREFIX = (
     r"(?P<wrapped>(?:(?P<wide>【)|(?P<square>(?<![a-z0-9_])\[)|(?P<book>〖)|(?P<shell>〔))[ \t]*)?"
@@ -402,7 +404,7 @@ def _indexed_parts(rows):
                 previous = line if later else ""
                 line = line[cut:]
         start = 0
-        if INDEXED_QUESTION.match(line) or _PAIRED_ANSWER.match(line):
+        if INDEXED_QUESTION.match(line) or _PAIRED_ANSWER.match(line) or _ZERO_QUESTION.match(line):
             visible = outside_cloze(line)
             key = _PAIRED_ANSWER.search(visible)
             for marker in _question_boundaries(visible, following):
@@ -450,6 +452,44 @@ def single_cloze_prompt(text):
     return normalized
 
 
+def _suspect_number(part, following):
+    """只提示问号后同行或下一行的疑似编号，绝不代填题目或答案。"""
+    zero = _ZERO_QUESTION.match(part)
+    one = _QUESTION_ONE.match(part)
+    if not (zero or one):
+        return None
+    visible = outside_cloze(part)
+    stop = re.search(r"[?？]\s*", visible)
+    if not stop or stop.start() < (zero or one).end():
+        return None
+    tail = visible[stop.end():]
+    answer = tail or following
+    a = _ANSWER_ONE.match(answer)
+    if zero:
+        key = _PAIRED_ANSWER.match(answer)
+        if key and answer[key.end():].strip():
+            if int(key["number"]) != int(zero[1]):
+                return "题首的 0 可能是 Q，问答编号也可能不一致，请核对原页。", not tail
+            return "题首的数字 0 可能是问标 Q，请核对原页和问答编号。", not tail
+        if a and int(zero[1]) == 1:
+            return "题首的 0 可能是 Q，答标中的 1 也可能识别有误，请核对原页。", not tail
+    elif a and (one[1] == "1") != (a[1] == "1"):
+        if one[1] == "1" and (_indexed_key(visible, 0) or _QUESTION_ANSWER.search(visible)):
+            return None  # 题面里的 AI: 之后已有明确答标。
+        return "问答编号中的 1 可能被识别成字母或竖线，请核对原页。", not tail
+    return None
+
+
+def _skip_indexed(part, number):
+    yield "", "", number
+    # 同行后面的完整普通问答不受前一题错号影响。
+    for marker in _NEXT_QUESTION.finditer(outside_cloze(part)):
+        following = part[marker.start():]
+        if split_qa(following):
+            yield following, "", number
+            break
+
+
 def _indexed_rows(rows, report):
     """配对同一行或紧接下一行的编号问答。错号时保留空行边界，不把答案接到上一题。"""
     parts = list(_indexed_parts(rows))
@@ -457,6 +497,16 @@ def _indexed_rows(rows, report):
     while i < len(parts):
         part, number, prior = parts[i]
         i += 1
+        following = parts[i][0] if i < len(parts) and parts[i][1] == number + 1 else ""
+        if suspect := _suspect_number(part, following):
+            message, paired = suspect
+            if report:
+                report(number, message)
+            if paired:
+                part = following
+                i += 1
+            yield from _skip_indexed(part, number + int(paired))
+            continue
         prefix = INDEXED_QUESTION.match(part)
         if not prefix:
             yield part, prior, number
@@ -482,13 +532,7 @@ def _indexed_rows(rows, report):
         except ValueError as error:
             if report:
                 report(number, str(error))
-            yield "", "", number
-            # 同行后面的完整普通问答不受前一题错号影响。
-            for marker in _NEXT_QUESTION.finditer(outside_cloze(part)):
-                following = part[marker.start():]
-                if split_qa(following):
-                    yield following, "", number
-                    break
+            yield from _skip_indexed(part, number)
         else:
             # 旧版可能把「Q4. 电阻是多少？ A4: …」误当作定义。不能让这条错误定义
             # 仅在单选问答卡时决定新题标识，也不能让变更问标标点导致重复导入。
@@ -754,9 +798,6 @@ def _suspect_pair(question, following):
         return None
     if _SUSPECT_ANSWER.match(following):
         return "下一行疑似把答标的冒号识别成其他标点，请对照原页核对。"
-    q, a = _QUESTION_ONE.match(question), _ANSWER_ONE.match(following)
-    if q and a and (q[1] == "1") != (a[1] == "1"):
-        return "问答编号中的 1 可能被识别成字母或竖线，请核对这两行。"
     return None
 
 

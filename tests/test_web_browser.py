@@ -1446,6 +1446,38 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(fix.is_hidden(), tail)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_lost_question_letter_and_inline_number_repairs_preserve_text_and_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 550})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "问答.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, check = loc("#pageTextValue"), loc("#checkPageText")
+        summary, fix, line = loc("#pageCheckSummary"), loc("#fixAnswerMark"), loc("#pageCheckLine")
+        raw = ("01 ：低温？ AI: 一 18 ℃\n  ０２：水的化学式？\n A2: H20\n"
+               "06 ：哪个？ A6: 06 倍\nQ1: 字𠀀？  Al: 另一个 Al: 值\n08: 无法配对？\nA9: 原文")
+        field.fill(raw)
+        check.click()
+        summary.filter(has_text="5 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for n in ("1", "6"):
+            line.select_option(n)
+            self.assertTrue(fix.is_hidden())
+        for n, old, new, notes in (("2", "０２", "Q２", 1), ("4", "06", "Q6", 2), ("5", "Al", "A1", 3)):
+            line.select_option(n)
+            self.assertIn("「" + old + "」", fix.inner_text())
+            fix.click()
+            summary.filter(has_text=str(notes) + " 条笔记").wait_for()
+            raw = raw.replace(old, new, 1)
+            self.assertEqual(field.input_value(), raw)
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="3 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("A1:", "Al:", 1))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
