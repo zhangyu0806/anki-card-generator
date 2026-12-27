@@ -24,6 +24,7 @@ function createPageTexts(onChange, options) {
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
+    const draftParts = byId('pageDraftParts');
     const differences = byId('draftDifferences');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const checkPending = byId('checkPendingPages');
@@ -459,6 +460,67 @@ function createPageTexts(onChange, options) {
         return data;
     }
 
+    function clearParts() {
+        draftParts.replaceChildren();
+        draftParts.hidden = true;
+    }
+
+    function downloadDraft(digest) {
+        const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest, pages})],
+            {type: 'application/json'});
+        const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
+        const save = (pages, suffix = '') => {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(encode(pages));
+            link.download = prefix + suffix + '.json';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            const copy = backed.get(active.file) || new Map();
+            for (const {page, text} of pages) copy.set(page, text);
+            backed.set(active.file, copy);
+            showBackupHint();
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。请确认文件已保存并妥善保管。';
+        };
+        // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
+        const encoder = new TextEncoder();
+        const base = encode([]).size;
+        let group = [];
+        const groups = [group];
+        let bytes = base;
+        for (const [page, text] of entries(pending)) {
+            const row = {page, text};
+            const size = encoder.encode(JSON.stringify(row)).length;
+            if (base + size > maxDraft) {
+                status.textContent = '第 ' + page + ' 页单独超过 8 MB，请先另存本页文字并缩短后重试。';
+                return;
+            }
+            if (bytes + size + (group.length ? 1 : 0) > maxDraft) {
+                group = [];
+                groups.push(group);
+                bytes = base;
+            }
+            bytes += size + (group.length ? 1 : 0);
+            group.push(row);
+        }
+        if (groups.length === 1) return save(groups[0]);
+        groups.forEach((pages, i) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'editor-button';
+            const label = '第 ' + (i + 1) + ' 份（' + pages.length + ' 页）';
+            button.textContent = '下载' + label;
+            button.onclick = () => {
+                if (controller || !candidate.hidden) return;
+                save(pages, '-part' + (i + 1) + '-of-' + groups.length);
+                button.textContent = '已请求' + label;
+            };
+            draftParts.appendChild(button);
+        });
+        draftParts.hidden = false;
+        draftParts.firstElementChild.focus();
+        status.textContent = '补录稿超过 8 MB，已按原页码分为 ' + groups.length + ' 份，请逐份下载。';
+    }
+
     async function transfer(file) {
         if (!active || controller || !candidate.hidden) return;
         if (!file && !pending.size) {
@@ -469,6 +531,7 @@ function createPageTexts(onChange, options) {
             status.textContent = '补录稿超过 8 MB，请检查文件。';
             return;
         }
+        clearParts();
         const current = new AbortController();
         controller = current;
         updateActions();
@@ -478,24 +541,7 @@ function createPageTexts(onChange, options) {
             const hash = await crypto.subtle.digest('SHA-256', bytes);
             const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
             if (controller !== current) return;
-            if (!file) {
-                const pages = entries(pending).map(([page, text]) => ({page, text}));
-                const content = JSON.stringify({format: draftFormat, pdf_sha256: digest, pages});
-                const blob = new Blob([content], {type: 'application/json'});
-                if (blob.size > maxDraft) {
-                    status.textContent = '补录稿超过 8 MB，请减少本次保存的页数。';
-                    return;
-                }
-                const link = document.createElement('a');
-                link.href = URL.createObjectURL(blob);
-                link.download = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now() + '.json';
-                link.click();
-                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-                backed.set(active.file, new Map(pending));
-                showBackupHint();
-                status.textContent = '已请求下载 ' + pages.length + ' 页补录。请确认文件已保存并妥善保管。';
-                return;
-            }
+            if (!file) return downloadDraft(digest);
             const data = JSON.parse(await file.text());
             if (controller !== current) return;
             if (data?.format !== draftFormat || !Array.isArray(data.pages) || !data.pages.length) {
@@ -645,6 +691,7 @@ function createPageTexts(onChange, options) {
     }
 
     function renderList() {
+        clearParts();
         const index = page.valueAsNumber;
         movePanel.hidden = !pending.has(index);
         const length = Array.from(text.value.normalize('NFC')).length;
@@ -889,6 +936,7 @@ function createPageTexts(onChange, options) {
     }
 
     function close() {
+        clearParts();
         original.reset();
         resetMark();
         resetOcr();

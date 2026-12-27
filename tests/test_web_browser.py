@@ -905,6 +905,50 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
+        from core.page_draft import MAX_BYTES, read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = self.root / "教材.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 32))
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        page.evaluate("""() => {
+            const number = document.getElementById('pageTextNumber');
+            const field = document.getElementById('pageTextValue');
+            for (let i = 1; i <= 32; ++i) {
+                number.value = i;
+                number.dispatchEvent(new Event('input'));
+                field.value = '第"' + i + '"页\\n' + '字'.repeat(90000);
+                field.dispatchEvent(new Event('input'));
+            }
+        }""")
+        loc("#exportPageText").click()
+        loc("#pageTextStatus").filter(has_text="分为 2 份").wait_for()
+        self.assertFalse(self.can_leave())
+        buttons = loc("#pageDraftParts button")
+        self.assertEqual(buttons.count(), 2)
+        self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+        all_rows = []
+        for i in range(2):
+            with page.expect_download() as download:
+                buttons.nth(i).click()
+            self.assertIn(f"part{i + 1}-of-2", download.value.suggested_filename)
+            path = download.value.path()
+            self.assertLessEqual(path.stat().st_size, MAX_BYTES)
+            all_rows.extend(read_draft(pdf, path))
+            self.assertEqual(self.can_leave(), i == 1)
+        self.assertEqual([row["page"] for row in all_rows], list(range(1, 33)))
+        for row in all_rows:
+            self.assertEqual(row["text"], '第"{}"页\n'.format(row["page"]) + "字" * 90000)
+        loc("#pageTextValue").fill("手动修改")
+        self.assertFalse(self.can_leave())
+        self.assertEqual(buttons.count(), 0)
+        self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
+
     def test_imported_alternatives_are_opt_in_per_page_and_scoped_to_one_transcript(self):
         import hashlib
         from test_pdf_recovery import SCAN, synthetic_pdf

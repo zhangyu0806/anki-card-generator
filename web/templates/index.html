@@ -543,6 +543,7 @@
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
+        #pageDraftParts:not([hidden]) { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
         #pageImageStatus:empty { display: none; }
         #pageCheckResult { padding: 8px 10px; margin-top: 8px; background: #eef2ff; border-radius: 8px; }
         #pageCheckResult.needs-review { background: #fffbeb; color: #854d0e; }
@@ -1092,6 +1093,7 @@
                         <button class="editor-button" type="button" id="importPageText">读取补录稿</button>
                         <input type="file" id="pageTextFile" accept=".json" hidden>
                     </div>
+                    <div id="pageDraftParts" role="group" aria-label="分份下载补录稿" hidden></div>
                     <small>仅保存这份 PDF 的补录文字，可能包含答案。读取时核对原文件，不覆盖本页及其他页已有的补录。</small>
                     </div>
                 </div>
