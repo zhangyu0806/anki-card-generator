@@ -25,7 +25,7 @@ function createPageTexts(onChange, options) {
     const columns = byId('ocrColumns');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
-    const batchLayer = byId('batchPageText');
+    const batchLayer = byId('batchPageText'), compareOcr = byId('compareOcr');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview'), append = byId('appendOcr');
     const lineComparison = createPageComparison(byId('candidateLines'), byId('candidateDifference'));
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
@@ -292,6 +292,25 @@ function createPageTexts(onChange, options) {
         }).map(([n]) => n);
     }
 
+    function recognitionSettings() {
+        return [language.value, size.value, columns.value, joinLines.checked].join('|');
+    }
+
+    // 仅对照明确列出的已填页。中止后用相同设置只补未完成的页，不覆盖其他稿件的待选差异。
+    function comparisonPages() {
+        if (!language.value || !active?.pages || active.pages.length < 2) return [];
+        const pass = active.comparison;
+        const same = pass?.settings === recognitionSettings();
+        if (active.differences.size && !same) return [];
+        return active.pages.filter(([n]) => {
+            if (!pending.has(n) || active.invalid.has(n) || active.differences.has(n)) return false;
+            const prior = same && pass.done.get(n);
+            return !prior || prior.text !== pending.get(n) || prior.angle !== (active.rotations.get(n) || 0);
+        }).map(([n]) => n);
+    }
+
+    language.onchange = size.onchange = columns.onchange = joinLines.onchange = updateActions;
+
     function updateActions() {
         const busy = !!controller;
         stop.hidden = !busy;
@@ -311,6 +330,10 @@ function createPageTexts(onChange, options) {
         batch.disabled = read.disabled || range.value.trim() !== (active?.listedRange || '');
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
+        const filled = comparisonPages().length;
+        compareOcr.hidden = byId('compareOcrHint').hidden = read.hidden || !filled;
+        compareOcr.disabled = batch.disabled;
+        compareOcr.textContent = '重新识别并对照 ' + filled + ' 页';
         const nativeCount = remaining(true).length;
         batchLayer.hidden = byId('batchPageHint').hidden = !nativeCount || active.pages.length < 2;
         batchLayer.disabled = layer.disabled || batch.disabled;
@@ -361,11 +384,11 @@ function createPageTexts(onChange, options) {
         text.focus();
     }
 
-    function showCandidate(value, source, report, {fromDraft = false, fromOcr = false}) {
+    function showCandidate(value, source, report, {fromList = false, fromOcr = false}) {
         preview.value = value;
         if (text.value.trim()) lineComparison.show(text.value, preview.value);
         else lineComparison.reset();
-        candidateInfo = {source, report, fromDraft};
+        candidateInfo = {source, report, fromList};
         append.hidden = !fromOcr || !text.value.trim();
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
@@ -441,7 +464,7 @@ function createPageTexts(onChange, options) {
         status.textContent = '已停止等待，已保留 ' + pending.size + ' 页补录。';
     };
     byId('keepPageText').onclick = () => {
-        if (candidateInfo?.fromDraft) finishComparison();
+        if (candidateInfo?.fromList) finishComparison();
         resetOcr();
         status.textContent = '已保留本页原文。';
         text.focus();
@@ -464,10 +487,11 @@ function createPageTexts(onChange, options) {
                 return;
             }
         }
-        const comparison = candidateInfo.fromDraft && active.differences.get(n);
+        const comparison = candidateInfo.fromList && active.differences.get(n);
         const wasBacked = backed.get(active.file)?.get(n) === before;
-        if (candidateInfo.fromDraft) {
-            if (!active.progressDraft) backed.get(active.file).set(n, replacement);
+        if (comparison) {
+            if (comparison.saved) backed.get(active.file).set(n, replacement);
+            if (comparison.ocr) active.comparison.done.get(n).text = replacement;
             finishComparison();
         }
         // 两份单页试算都不能代表合并结果。追加后让用户按实际题型重新检查。
@@ -483,6 +507,7 @@ function createPageTexts(onChange, options) {
             if (report === undefined) active.checks.delete(n);
             else active.checks.set(n, report);
             if (comparison) {
+                if (comparison.ocr) active.comparison.done.get(n).text = before;
                 active.differences.set(n, comparison);
                 renderDifferences();
             }
@@ -517,15 +542,22 @@ function createPageTexts(onChange, options) {
         }
     }
 
-    batch.onclick = batchLayer.onclick = async event => {
+    batch.onclick = batchLayer.onclick = compareOcr.onclick = async event => {
         const fromLayer = event.currentTarget === batchLayer;
-        const action = fromLayer ? '载入' : '识别';
-        const numbers = remaining(fromLayer);
+        const comparing = event.currentTarget === compareOcr;
+        const action = comparing ? '对照' : fromLayer ? '载入' : '识别';
+        const numbers = comparing ? comparisonPages() : remaining(fromLayer);
         if (!numbers.length || controller) return;
-        // 手动列表沿用原范围。从整批报告开始时，只记下这次实际要求处理的页。
-        const requested = new Set(numbers);
-        active.run = active.listedRange ? {pages: active.pages, spec: active.listedRange}
-            : {pages: active.pages.filter(([n]) => requested.has(n)), spec: pageSpec(numbers)};
+        if (comparing) {
+            resetUndo();
+            const settings = recognitionSettings();
+            if (active.comparison?.settings !== settings) active.comparison = {settings, done: new Map()};
+        } else {
+            // 手动列表沿用原范围。从整批报告开始时，只记下这次实际要求处理的页。
+            const requested = new Set(numbers);
+            active.run = active.listedRange ? {pages: active.pages, spec: active.listedRange}
+                : {pages: active.pages.filter(([n]) => requested.has(n)), spec: pageSpec(numbers)};
+        }
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
@@ -541,6 +573,7 @@ function createPageTexts(onChange, options) {
         updateActions();
         let count = 0;
         let flagged = 0;
+        let showDifferences = false;
         const failed = [];
         // 每页立即保留。大量结果连续返回时，合并刷新整份页码列表，停止或结束时同步最后一批。
         let listTimer;
@@ -550,7 +583,7 @@ function createPageTexts(onChange, options) {
             listTimer = undefined;
             if (controller === current) renderList();
         }
-        current.signal.addEventListener('abort', refreshList, {once: true});
+        current.signal.addEventListener('abort', comparing ? renderDifferences : refreshList, {once: true});
         status.textContent = '正在本机' + action + ' ' + numbers.length + ' 页…';
         try {
             const url = fromLayer ? '/pdf/page-texts' : '/ocr/pages';
@@ -559,6 +592,13 @@ function createPageTexts(onChange, options) {
                 if (controller !== current) return;
                 if (row.done && count === numbers.length) {
                     const retry = failed.length ? '未' + action + '第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
+                    if (comparing) {
+                        showDifferences = !!active.differences.size;
+                        const result = showDifferences ? '请在「对照识别稿」逐页核对差异。'
+                            : count > failed.length ? '已对照的页面未发现差异。' : '';
+                        status.textContent = '已对照 ' + (count - failed.length) + ' 页，原文未改动。' + retry + result;
+                        return;
+                    }
                     const review = flagged ? '，其中 ' + flagged + ' 页待校对' : '';
                     status.textContent = '已填入 ' + (count - failed.length) + ' 页' + review + '，请逐页核对。' + retry;
                     return;
@@ -569,17 +609,23 @@ function createPageTexts(onChange, options) {
                 }
                 if (row.page !== numbers[count] || !row.page) throw new Error();
                 if (row.error) {
-                    active.errors.set(row.page, row.error);
+                    if (!comparing) active.errors.set(row.page, row.error);
                     failed.push(row.page);
                 } else {
                     if (typeof row.text !== 'string' || !row.text.trim()) throw new Error();
-                    active.errors.delete(row.page);
-                    if (row.check) active.checks.set(row.page, row.check);
-                    if (needsReview(row.check)) flagged++;
-                    pending.set(row.page, row.text);
-                    if (page.valueAsNumber === row.page) text.value = row.text;
+                    if (comparing) {
+                        const before = pending.get(row.page);
+                        active.comparison.done.set(row.page, {text: before, angle: active.rotations.get(row.page) || 0});
+                        if (row.text !== before) active.differences.set(row.page, {text: row.text, check: row.check, ocr: true});
+                    } else {
+                        active.errors.delete(row.page);
+                        if (row.check) active.checks.set(row.page, row.check);
+                        if (needsReview(row.check)) flagged++;
+                        pending.set(row.page, row.text);
+                        if (page.valueAsNumber === row.page) text.value = row.text;
+                    }
                 }
-                if (listTimer === undefined) listTimer = setTimeout(refreshList, 100);
+                if (!comparing && listTimer === undefined) listTimer = setTimeout(refreshList, 100);
                 status.textContent = '已处理 ' + (++count) + ' / ' + numbers.length + ' 页，未' + action + ' ' + failed.length + ' 页。';
             }
             throw new Error();
@@ -590,10 +636,12 @@ function createPageTexts(onChange, options) {
             }
         } finally {
             refreshList();
-            current.signal.removeEventListener('abort', refreshList);
+            current.signal.removeEventListener('abort', comparing ? renderDifferences : refreshList);
             if (controller === current) {
+                if (comparing) renderDifferences();
                 controller = null;
                 updateActions();
+                if (showDifferences) differences.focus();
             }
         }
     };
@@ -647,7 +695,9 @@ function createPageTexts(onChange, options) {
     function renderDifferences() {
         const pages = entries(active.differences);
         differences.hidden = !pages.length;
-        differences.replaceChildren(new Option('对照补录稿 · ' + pages.length + ' 页不同', ''),
+        const label = active.comparison ? '对照识别稿' : '对照补录稿';
+        differences.setAttribute('aria-label', active.comparison ? label : '对照上次读取的补录稿');
+        differences.replaceChildren(new Option(label + ' · ' + pages.length + ' 页不同', ''),
             ...pages.map(([n]) => new Option('对照第 ' + n + ' 页', String(n))));
     }
 
@@ -662,7 +712,9 @@ function createPageTexts(onChange, options) {
         differences.value = '';
         page.value = String(n);
         showPage();
-        showCandidate(active.differences.get(n), active.progressDraft ? '识别进度' : '补录稿', null, {fromDraft: true});
+        const row = active.differences.get(n);
+        const source = row.ocr ? '识别稿' : row.saved ? '补录稿' : '识别进度';
+        showCandidate(row.text, source, row.check, {fromList: true, fromOcr: !!row.ocr});
     };
 
     // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
@@ -993,14 +1045,14 @@ function createPageTexts(onChange, options) {
             }
             const fresh = !active.pages.length && !pending.size && !range.value.trim();
             active.differences.clear();
-            active.progressDraft = !!progress;
+            active.comparison = null;
             let skipped = 0, restored = 0;
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of entries(additions)) {
                 if (n > bounds.total) outside.push(n);
                 else if (pending.has(n)) {
                     skipped++;
-                    if (pending.get(n) !== value) active.differences.set(n, value);
+                    if (pending.get(n) !== value) active.differences.set(n, {text: value, saved: !progress});
                 }
                 else {
                     if (!restored) page.value = String(n);
@@ -1429,6 +1481,7 @@ function createPageTexts(onChange, options) {
         else active.rotations.delete(n);
         original.rotate();
         renderList();
+        updateActions();
         status.textContent = '已调整本页预览和识别方向。现有文字不会改变。';
     };
     targets.onchange = problems.onchange = list.onchange = event => {

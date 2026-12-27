@@ -2835,6 +2835,93 @@ class BrowserTests(unittest.TestCase):
             loc("#generateBtn").click()
             loc("#statNotes").filter(has_text="3").wait_for()
 
+    def test_batch_ocr_comparison_keeps_text_and_retries_only_unfinished_pages(self):
+        from core.page_draft import read_draft, write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf, draft = self.root / "讲义.pdf", self.root / "校对稿.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 5))
+        rows = [dict(page=n, text=f"问：第{n}题？答：手录{n}") for n in (1, 3, 4, 5)]
+        write_draft(pdf, draft, rows)
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-2")
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取 4 页").wait_for()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-4")
+        loc("#setReviewRange").click()
+        loc("#pageTextTargets").select_option("3")
+        loc("#pageRotation").select_option("180")
+        resume = threading.Event()
+        calls = []
+
+        def recognize(path, spec, language, **settings):
+            calls.append((spec, language, settings["max_edge"], settings["page_rotations"]))
+            if len(calls) == 1:
+                yield dict(page=1, text="问：第一题？答：识别")
+                resume.wait(8)
+                yield dict(page=3, text="迟到的旧稿")
+            elif len(calls) == 2:
+                yield dict(page=3, error="没有文字")
+                yield rows[2].copy()
+            else:
+                yield dict(page=3, text="问：第三题？答：新稿")
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_pages", recognize):
+            loc("#loadOcr").click()
+            loc("#ocrSize").select_option("1600")
+            compare, status = loc("#compareOcr"), loc("#pageTextStatus")
+            picker = loc("#draftDifferences")
+            compare.filter(has_text="对照 3 页").wait_for()
+            self.assertIn("识别 1 页", loc("#batchOcr").inner_text())
+            try:
+                with page.expect_request("**/ocr/pages") as event:
+                    compare.click()
+                status.filter(has_text="已处理 1 / 3").wait_for()
+                self.assertNotIn("手录".encode(), event.value.post_data_buffer)
+                loc("#stopOcr").click()
+            finally:
+                resume.set()
+            self.assertIn("对照识别稿 · 1 页不同", picker.inner_text())
+            compare.filter(has_text="对照 2 页").click()
+            status.filter(has_text="未对照第 3 页").wait_for()
+            compare.filter(has_text="对照 1 页").click()
+            status.filter(has_text="已对照 1 页").wait_for()
+            self.assertEqual(calls, [(spec, "zh-Hans-CN", 1600, {3: 180}) for spec in ("1,3,4", "3,4", "3")])
+            self.assertTrue(compare.is_hidden())
+            self.assertEqual(picker.locator("option").evaluate_all("os=>os.map(o=>o.value)"), ["", "1", "3"])
+            with page.expect_download() as saved:
+                loc("#exportPageText").click()
+            self.assertEqual(read_draft(pdf, saved.value.path()), rows)
+
+            picker.select_option("1")
+            loc("#keepPageText").click()
+            self.assertEqual(loc("#pageTextValue").input_value(), rows[0]["text"])
+            picker.select_option("3")
+            self.assertIn("新稿", loc("#ocrPreview").input_value())
+            self.assertIn("1 条笔记", loc("#candidateCheck").inner_text())
+            loc("#useOcr").click()
+            self.assertIn("新稿", loc("#pageTextValue").input_value())
+            self.assertIn("尚未备份", loc("#pageBackupHint").inner_text())
+            loc("#undoAnswerMark").click()
+            self.assertEqual(loc("#pageTextValue").input_value(), rows[1]["text"])
+            picker.select_option("3")
+            loc("#keepPageText").click()
+            self.assertTrue(compare.is_hidden())
+            loc("#pageTextValue").fill("问：新手改？答：保留")
+            self.assertIn("对照 1 页", compare.inner_text())
+            loc("#ocrSize").select_option("3000")
+            self.assertIn("对照 3 页", compare.inner_text())
+            loc("#reviewRange").fill("1-3")
+            self.assertTrue(compare.is_disabled())
+            loc("#applyPageText").click()
+            self.assertEqual(loc("#pageRange").input_value(), "1-2")
+
     def test_batch_ocr_preserves_page_results_on_cancel_and_retries_only_missing_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

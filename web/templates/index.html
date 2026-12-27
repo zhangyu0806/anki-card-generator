@@ -1114,7 +1114,9 @@
                         <label hidden><input type="checkbox" id="ocrJoinLines" aria-describedby="ocrSizeHint"> 按行合并识别片段</label>
                         <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
                         <button class="editor-button" type="button" id="batchOcr" hidden></button>
+                        <button class="editor-button" type="button" id="compareOcr" aria-describedby="compareOcrHint" hidden></button>
                     </div>
+                    <small id="compareOcrHint" hidden>只对照列表内已填的页，逐页选择是否替换。应用和备份只保存已采用的文字。</small>
                     <small id="batchPageHint" hidden>只载入待校对、未匹配题型或手动指定的原页文字。跳过已有补录，不启动 OCR。</small>
                     <small id="ocrSizeHint" hidden>双栏要求正文中线留白。标点不准可换尺寸重试。900 像素可能漏读小字，请核对大小写和冒号。同一行被拆散时可按行合并，请核对有无串题。批量识别沿用这些设置，建议先试一页。</small>
                     <small id="batchOcrHint" hidden>批量识别只处理列表中尚未补录的缺字页或手动指定页。请对照原图校对后再应用。</small>
