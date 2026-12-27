@@ -906,6 +906,39 @@ class WebExportTests(unittest.TestCase):
                     old = package.read_bytes()
                     initial = current
 
+    def test_legacy_warning_counts_exported_notes_and_session_versions_stay_out_of_excluded_rows(self):
+        from core.package_index import INDEX_FILE, PackageIndex
+
+        raw = "问：原始？答：内容\n问：另一题？答：保留"
+        base = self.client.post("/upload", data={"text": raw}).get_json()
+        with ZipFile(io.BytesIO(self.download(base, "apkg"))) as archive:
+            index = json.loads(archive.read(INDEX_FILE))
+        original, kept = [row[0] for row in index["notes"]]
+        digest = index.pop("note_versions")[original][0]
+        legacy = io.BytesIO()
+        with ZipFile(legacy, "w") as archive:
+            archive.writestr(INDEX_FILE, json.dumps(index))
+            archive.writestr("collection.anki2", b"not a database")
+
+        def send(endpoint, **options):
+            return self.client.post(endpoint, data={"text": raw, "edits": '{"0":null}',
+                "previous_pdf": (io.BytesIO(legacy.getvalue()), "旧.apkg"),
+                "previous_mod": str(base["modified"]), **options})
+
+        for versions in ("bad", {"other": [digest, 0]}, {original: [digest, base["modified"] + 1]}):
+            response = send("/upload", session_versions=json.dumps(versions))
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(send("/check").get_json()["stats"]["unversioned_matches"], 1)
+        result = send("/upload", session_versions=json.dumps({original: [digest, base["modified"]]})).get_json()
+        self.assertEqual(result["stats"]["unversioned_matches"], 1)
+        self.assertEqual(set(result["session_versions"]), {kept})
+        package = self.root / "output" / result["files"]["apkg"]
+        self.assertEqual(PackageIndex(package).guids, {kept})
+        with self.client.get(result["reference"]["url"]) as ref:
+            history = json.loads(ref.get_data())
+        self.assertEqual(set(history["note_versions"]), {kept})
+        self.assertNotIn(digest, str(history))
+
     def test_legacy_recovery_is_explicit_and_keeps_private_history_out_of_the_output_directory(self):
         from core.package_index import INDEX_FILE
 

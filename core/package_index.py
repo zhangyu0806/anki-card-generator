@@ -27,7 +27,8 @@ def index_entry(card, guid):
     return [guid, card.card_type, fingerprint(card.note_key), prompt]
 
 
-def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=()):
+def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
+                  note_versions=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -35,6 +36,8 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     # 新问答可能在后续批次出现。保留四列记录和旧版冲突标记，另存实际导出的概念题面摘要。
     if concept_prompts:
         index["concept_prompts"] = concept_prompts
+    if note_versions:
+        index["note_versions"] = note_versions
     protected = set(legacy_conflicts).union(concept_prompts.values())
     conflicts = protected.intersection(row[3] for row in entries if row[1] == "qa")
     if conflicts:
@@ -45,29 +48,34 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     return content
 
 
-def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=()):
+def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *, note_versions=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
-                            modified, concept_prompts or {}, scope)
+                            modified, concept_prompts or {}, scope, note_versions=note_versions)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
-def write_reference(path, previous, entries, bidirectional, modified, concept_prompts):
+def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *, note_versions=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
+    versions = {}
     legacy = set()
     if previous is not None:
         merged.update((row[0], row) for row in previous.entries)
         prompts.update(previous.concept_prompts)
+        versions.update(previous.note_versions)
         legacy = previous.conflicts.difference(prompts.values())
         modified = max(previous.modified, modified)
         if all(row[1] == "cloze" for row in entries):
             bidirectional = previous.bidirectional
     merged.update((row[0], row) for row in entries)
     prompts.update(concept_prompts)
+    for row in entries:
+        versions.pop(row[0], None)
+    versions.update(note_versions or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
-                            legacy_conflicts=legacy)
+                            legacy_conflicts=legacy, note_versions=versions)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -175,6 +183,11 @@ class PackageIndex(NoteIndex):
                     or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
                 raise ValueError(invalid)
             self.add(guid, kind, sides, prompt)
+        # 老卡包只提供整包时间。不能假定此前的章节、来源或标签与这次相同。
+        self.note_versions = data.get("note_versions", {})
+        if not self.valid_versions(self.note_versions, self.modified):
+            raise ValueError(invalid)
+        self.session_versions = {}
         self.concept_prompts = data.get("concept_prompts", {})
         if (not isinstance(self.concept_prompts, dict)
                 or any(guid not in self.concept_guids or not isinstance(key, str) or not _DIGEST.fullmatch(key)
@@ -189,11 +202,19 @@ class PackageIndex(NoteIndex):
         self.protect_concepts(conflicts)
         self.protect_concepts(self.concept_prompts.values())
 
+    def valid_versions(self, versions, latest):
+        return (isinstance(versions, dict) and type(latest) is int
+                and all(guid in self.guids and isinstance(pair, list) and len(pair) == 2
+                        and isinstance(pair[0], str) and _DIGEST.fullmatch(pair[0])
+                        and type(pair[1]) is int and 0 <= pair[1] <= latest
+                        for guid, pair in versions.items()))
+
 
 def recover_reference(paths):
     """从用户确认已入库的历史包按顺序恢复对照。绝不打开包内数据库或读取个人库。"""
     rows, timestamps, owners, concepts = {}, {}, {}, {}
     conflicts = set()
+    versions = {}
     direction = None
     latest = 0
     for number, path in enumerate(paths, 1):
@@ -219,10 +240,15 @@ def recover_reference(paths):
         for row in package.entries:
             guid, kind, sides, prompt = row
             old = rows.get(guid)
+            version = package.note_versions.get(guid)
+            modified = version[1] if version else package.modified
             if old:
                 if (kind == "cloze") != (old[1] == "cloze"):
                     raise ValueError(f"第 {number} 份的笔记类型与旧标识冲突，请核对原包。")
-                if sides != old[2] and timestamps[guid] >= latest:
+                changed = sides != old[2] or (version and guid in versions and version[0] != versions[guid][0])
+                if changed and timestamps[guid] > modified:
+                    raise ValueError(f"第 {number} 份含有更早的笔记版本，请核对导入顺序和当时的对照文件。")
+                if changed and timestamps[guid] == modified:
                     raise ValueError(f"第 {number} 份在同一秒改写了同一笔记，无法确定导入结果，请核对原包。")
                 if old[1] == "concept" and kind == "qa":
                     concepts[guid] = prompt
@@ -233,7 +259,13 @@ def recover_reference(paths):
             if key in owners:
                 raise ValueError(f"第 {number} 份含有相同题目和答案但标识不同的笔记，请先核对重复项。")
             owners[key] = guid
-            timestamps[guid] = latest
+            # 新包可能带有未改动的旧笔记。相同内容不应让时间倒退。
+            if guid not in timestamps or modified >= timestamps[guid]:
+                timestamps[guid] = modified
+                if version:
+                    versions[guid] = version
+                else:
+                    versions.pop(guid, None)
             rows[guid] = row
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
@@ -242,5 +274,5 @@ def recover_reference(paths):
     if direction is None:
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
-                            legacy_conflicts=conflicts)
+                            legacy_conflicts=conflicts, note_versions=versions)
     return content, len(rows)

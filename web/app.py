@@ -22,7 +22,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.anki_exporter import normalize_deck_name, source_conflicts
+from core.anki_exporter import normalize_deck_name, source_conflicts, unversioned_matches
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
@@ -544,6 +544,7 @@ def upload(editing, checking=False, progress=None):
                 for i, card in zip(indices, cards))
         if package:
             stats['previous_package'] = True
+            stats['unversioned_matches'] = unversioned_matches(cards, previous_index)
             conflicts = source_conflicts(cards, previous_index, indices=indices, originals=originals)
             if conflicts:
                 stats['source_conflicts'] = conflicts
@@ -556,7 +557,16 @@ def upload(editing, checking=False, progress=None):
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
     if output_format in {'apkg', 'all'}:
         try:
-            wait_for_newer_timestamp(cards, previous_index, updates, request.form.get('previous_mod', type=int))
+            previous_mod = request.form.get('previous_mod', type=int)
+            if 'session_versions' in request.form:
+                try:
+                    versions = json.loads(request.form['session_versions'])
+                except (ValueError, RecursionError):
+                    versions = None
+                if not package or not previous_index.valid_versions(versions, previous_mod):
+                    return jsonify(error='无法核对本页编辑记录，请重新选择上次实际导入的对照。'), 400
+                previous_index.session_versions = versions
+            wait_for_newer_timestamp(cards, previous_index, updates, previous_mod)
         except BatchReadError as error:
             return jsonify(error=str(error)), 422
     counts = Counter(card.source_index for card in cards)
@@ -609,6 +619,7 @@ def upload(editing, checking=False, progress=None):
         success=True,
         issue_report=report,
         modified=anki_stats.get('modified'),
+        session_versions=anki_stats.get('session_versions', {}),
         stats=dict(stats, notes_generated=anki_stats.get('note_count', len(cards)),
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,

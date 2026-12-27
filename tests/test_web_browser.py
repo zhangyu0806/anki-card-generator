@@ -6134,6 +6134,43 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#noteBack").input_value(), "手工校正")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_undo_against_same_package_renews_only_reverted_note_and_survives_filtered_export(self):
+        from core.package_index import PackageIndex
+
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：第一题？答：原答\n问：另一题？答：保留")
+
+        def export(button):
+            with page.expect_response("**/upload") as response:
+                loc(button).click()
+            self.assertTrue(response.value.ok)
+            loc("#editor").wait_for(state="hidden")
+            data = response.value.json()
+            return PackageIndex(self.root / "output" / data["files"]["apkg"])
+
+        original = export("#generateBtn")
+        loc("#previousLabel").click()
+        loc("#useLastPackage").click()
+        loc("#previousNames").filter(has_text=".apkg").wait_for()
+        self.assertEqual(export("#generateBtn").note_versions, original.note_versions)
+        first, other = [row[0] for row in original.entries]
+        loc("#openEditor").click()
+        loc("#noteBack").fill("中间版")
+        update = export("#saveNotes")
+        self.assertNotEqual(update.note_versions[first], original.note_versions[first])
+        loc("#openEditor").click()
+        loc("#resetNote").click()
+        restored = export("#saveNotes")
+        self.assertEqual(restored.note_versions[first], [original.note_versions[first][0], restored.modified])
+        self.assertGreater(restored.modified, update.modified)
+        self.assertEqual(restored.note_versions[other], original.note_versions[other])
+        loc("#questionSearch").fill("第一题")
+        selected = export("#saveSelection")
+        self.assertEqual(selected.note_versions, {first: restored.note_versions[first]})
+        self.assertEqual(export("#generateBtn").note_versions, restored.note_versions)
+
     def test_edit_again_after_matching_a_manually_renamed_package_in_the_same_tab(self):
         from zipfile import ZipFile
         from core.package_index import INDEX_FILE

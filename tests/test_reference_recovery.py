@@ -57,6 +57,29 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertEqual(repeated, before)
 
+    def test_preserve_actual_note_versions_and_reject_stale_or_conflicting_revisions(self):
+        digest = fingerprint("one")
+        changed = fingerprint("changed metadata")
+        version = {"first": [digest, 101]}
+        second = self.package("edited", 102, [self.revised], note_versions=version)
+        copy = self.package("copy", 103, [self.revised], note_versions={"first": [digest, 100]})
+        self.out.write_bytes(recover_reference([self.first, second, copy])[0])
+        self.assertEqual(PackageIndex(self.out).note_versions, version)
+        for stamp, error in [(100, "更早"), (101, "同一秒")]:
+            stale = self.package("stale", 104, [self.revised], note_versions={"first": [changed, stamp]})
+            with self.assertRaisesRegex(ValueError, error):
+                recover_reference([self.out, stale])
+        legacy = self.package("legacy", 105, [self.revised])
+        self.out.write_bytes(recover_reference([self.out, legacy])[0])
+        self.assertEqual(PackageIndex(self.out).note_versions, {})
+
+    def test_note_versions_must_belong_to_the_package_and_not_exceed_its_time(self):
+        digest = fingerprint("original")
+        for bad in ([], {"absent": [digest, 10]}, {"first": ["bad", 1]}, {"first": [digest, True]},
+                    {"first": [digest, -1]}, {"first": [digest, 101]}, {"first": 100}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "索引"):
+                PackageIndex(self.package("bad", 100, [self.planet], note_versions=bad))
+
     def test_reject_ambiguous_histories_without_guessing_which_answer_was_imported(self):
         changed = self.package("same-time", 100, [self.revised])
         earlier = self.package("earlier", 99, [self.apple])

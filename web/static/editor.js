@@ -33,6 +33,8 @@ function createNoteEditor(showResult, readyToEdit) {
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
     let matchedEdits = new Map();
+    // 同一组材料和对照下已导出的修订。只用于修改时间，不代替用户确认的导入历史。
+    const sessionVersions = new Map();
     const restoredEdits = new Map();
     // 上次排除项未能按原题和原答案恢复。同题面只用于提示，不能自动排除。
     const reviewExclusions = new Set();
@@ -62,6 +64,7 @@ function createNoteEditor(showResult, readyToEdit) {
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
         matchedEdits.clear();
+        sessionVersions.clear();
         edited = false;
         front.value = back.value = '';
         index = 0;
@@ -111,6 +114,7 @@ function createNoteEditor(showResult, readyToEdit) {
 
     // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
     function rememberMatches(data) {
+        for (const [guid, version] of Object.entries(data.session_versions || {})) sessionVersions.set(guid, version);
         const next = new Map();
         if (!saved) return matchedEdits.clear();
         // 临时排除不会删除已经导入的笔记。仍在本页保留其匹配依据，排除期间不提交。
@@ -140,11 +144,14 @@ function createNoteEditor(showResult, readyToEdit) {
     }
 
     function appendEdits(body, items) {
-        body.set('edits', JSON.stringify(changes(items)));
-        if (!candidate && matchedEdits.size && sameReference(body)) {
+        if (items) body.set('edits', JSON.stringify(changes(items)));
+        if (items && !candidate && matchedEdits.size && sameReference(body)) {
             appendBases(body, 'matched_edits', matchedEdits, items);
         }
         if (modified) body.set('previous_mod', modified);
+        if (!candidate && sessionVersions.size && sameReference(body)) {
+            body.set('session_versions', JSON.stringify(Object.fromEntries(sessionVersions)));
+        }
     }
 
     function copySource(material) {
@@ -155,8 +162,8 @@ function createNoteEditor(showResult, readyToEdit) {
 
     async function exportSelection(indices, signal) {
         const body = copySource(source);
-        if (saved) appendEdits(body, saved);
-        body.delete('previous_mod');
+        if (saved || sessionVersions.size) appendEdits(body, saved);
+        if (!body.has('session_versions')) body.delete('previous_mod');
         body.delete('all_issues');
         body.delete('full_preview');
         body.set('export_indices', JSON.stringify(indices));
@@ -171,13 +178,17 @@ function createNoteEditor(showResult, readyToEdit) {
         if (!matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '',
                               body.get('paste_format'), body.get('page_texts') || '[]')
             || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
-        if (saved) appendEdits(body, saved);
+        if (saved || sessionVersions.size) appendEdits(body, saved);
         return true;
     }
 
     function accept(body, timestamp, reuse) {
         if (!reuse) reset();
-        else if (!sameReference(body)) matchedEdits.clear();
+        else if (!sameReference(body)) {
+            matchedEdits.clear();
+            sessionVersions.clear();
+        }
+        body.delete('session_versions');
         body.delete('edits');
         body.delete('matched_edits');
         body.delete('previous_mod');
@@ -870,6 +881,7 @@ function createNoteEditor(showResult, readyToEdit) {
         const replacing = !!candidate;
         if (candidate) {
             matchedEdits.clear();
+            sessionVersions.clear();
             source = candidate.source;
             notes = candidate.notes;
             batchKey = candidate.batchKey;

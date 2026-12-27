@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
-from core.anki_exporter import normalize_deck_name, source_conflicts
+from core.anki_exporter import normalize_deck_name, source_conflicts, unversioned_matches
 from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_batch, limit_batch,
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
@@ -313,6 +313,9 @@ def main():
                 cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes)
             elif cloze_changes & matched:
                 print(f"   其中 {len(cloze_changes & matched)} 条填空已整理问答编号或将答案、解析移至背面")
+            missing = unversioned_matches(cards, previous_index)
+            if missing:
+                print(f"   ⚠️ 本次有 {missing} 条旧笔记缺少逐题版本，重导可能覆盖 Anki 内的手工修改。请先备份，或用 --changes-only 缩小范围。")
             conflicts = source_conflicts(cards, previous_index)
             if conflicts:
                 print("   ⚠️ 原材料的标识曾用于不同内容。请核对上次的改题和排除项，必要时在网页读取编辑草稿。")

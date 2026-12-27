@@ -479,6 +479,52 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(db.db.first(review, cid), state)
             self.assertEqual(db.db.all("SELECT * FROM revlog"), history)
 
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_full_export_keeps_local_answer_and_tags_after_delta_and_history_recovery(self):
+        from time import time
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from core.package_index import recover_reference
+
+        path = self.root / "deck.tsv"
+        initial = "planet\told answer\nriver\twater\n"
+        with closing(Collection(str(self.root / "test.anki2"))) as db:
+            def build(name, stamp, text, *args):
+                path.write_text(text, encoding="utf8")
+                with patch("core.anki_exporter.time", return_value=stamp):
+                    self.export_notes(name, path, *args)
+                [package] = self.output.glob("*.apkg")
+                for _ in range(2):
+                    db.import_anki_package(ImportAnkiPackageRequest(
+                        package_path=str(package), options=ImportAnkiPackageOptions()))
+                return package
+
+            stamp = int(time()) - 60
+            first = build("old", stamp, initial)
+            nid = db.db.scalar("SELECT id FROM notes WHERE sfld='planet'")
+            note = db.get_note(nid)
+            note["Back"] = "my local answer"
+            note.add_tag("private-study")
+            db.update_note(note)
+            second = build("delta", stamp + 1, initial + "apple\tfruit\n", "--previous-file", first,
+                           "--changes-only")
+            self.assertEqual(len(PackageIndex(second).note_versions), 1)
+            reference = self.root / "history.ankiref"
+            reference.write_bytes(recover_reference([first, second])[0])
+            versions = PackageIndex(second.with_suffix(".ankiref")).note_versions
+            self.assertEqual(PackageIndex(reference).note_versions, versions)
+            latest = initial + "apple\tfruit\npear\tanother fruit\n"
+            now = int(time()) + 1
+            full = build("full", now, latest, "--previous-file", reference)
+            self.assertEqual(db.note_count(), 4)
+            self.assertTrue(versions.items() <= PackageIndex(full).note_versions.items())
+            self.assertEqual(db.get_note(nid)["Back"], "my local answer")
+            self.assertIn("private-study", db.get_note(nid).tags)
+            with patch("core.batch.time", return_value=now + 1):
+                build("revised", now + 1, latest.replace("old answer", "revised"), "--previous-file", full,
+                      "--update-answers")
+            self.assertEqual(db.note_count(), 4)
+            self.assertEqual(db.get_note(nid)["Back"], "revised")
+
     def test_omitted_source_id_is_partial_without_guessing_what_was_imported(self):
         from core.package_index import recover_reference
 

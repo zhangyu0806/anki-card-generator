@@ -72,6 +72,14 @@ def _identity_fields(card, model_id):
     return fields
 
 
+def unversioned_matches(cards, previous):
+    """旧索引无法验证上次导出的完整字段和标签，仅提示本次会重导的旧题。"""
+    if not isinstance(previous, PackageIndex):
+        return 0
+    return sum(card.anki_identity[1] in previous.guids and card.anki_identity[1] not in previous.note_versions
+               for card in cards if card.anki_identity)
+
+
 def source_conflicts(cards, previous, *, indices=None, originals=None):
     """原材料的标识曾以其他内容导出。只提示本次可能重复或回退的笔记，不据此推断匹配。"""
     conflicts = {}
@@ -228,6 +236,26 @@ class AnkiModel:
         )
 
 
+def _note_versions(conn, previous, modified):
+    """仅处理本次新建的暂存库。实际导出字段和标签均未变时保留笔记时间。"""
+    previous = previous if isinstance(previous, PackageIndex) else None
+    versions = {}
+    unchanged = []
+    for nid, guid, fields, tags in conn.execute("SELECT id, guid, flds, tags FROM notes"):
+        digest = fingerprint([fields, tags])
+        # 同页连续编辑可能仍在对照第一版。主动还原也要比中间版新。
+        prior = previous and previous.session_versions.get(guid, previous.note_versions.get(guid))
+        if prior and prior[0] == digest:
+            if prior[1] > modified:
+                raise ValueError("旧笔记修改时间晚于本次导出，请核对本机时间。")
+            unchanged.append((prior[1], nid))
+            versions[guid] = prior
+        else:
+            versions[guid] = [digest, modified]
+    conn.executemany("UPDATE notes SET mod=? WHERE id=?", unchanged)
+    return versions
+
+
 class AnkiExporter:
     """Anki导出器"""
     
@@ -242,6 +270,7 @@ class AnkiExporter:
         self._seen = set()
         self._index = []
         self.reference_count = 0
+        self.session_versions = {}
         self._concept_prompts = {}
         self.export_timestamp = None
         
@@ -310,7 +339,13 @@ class AnkiExporter:
                     conn.execute("PRAGMA journal_mode=MEMORY")
                     conn.execute("PRAGMA synchronous=OFF")
                     genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
+                    versions = _note_versions(conn, previous_index, int(self.export_timestamp))
                     conn.commit()
+                # 只返回对照中已有且本次实际写入的变化。网页状态不参与合并累计对照。
+                self.session_versions = {}
+                if isinstance(previous_index, PackageIndex):
+                    self.session_versions = {g: v for g, v in versions.items()
+                                             if g in previous_index.guids and previous_index.note_versions.get(g) != v}
             except sqlite3.OperationalError as error:
                 # 扩展错误码的低八位是主错误码。只将存储问题转换为和其他格式相同的写入失败。
                 code = getattr(error, "sqlite_errorcode", 0) & 0xff
@@ -321,11 +356,12 @@ class AnkiExporter:
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
-                write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope)
+                write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
+                            note_versions=versions)
             if reference_path is not None:
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
-                    int(self.export_timestamp), concepts)
+                    int(self.export_timestamp), concepts, note_versions=versions)
         return output_path
     
     def get_stats(self) -> Dict:
@@ -457,6 +493,8 @@ def export_cards(
         publish_files(sorted(staged.values(), key=lambda file: file.suffix == ".apkg"), output, place=Path.rename)
         if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
+            if private_reference and exporter.session_versions:
+                anki_stats["session_versions"] = exporter.session_versions
             if package_scope:
                 anki_stats["package_scope"] = list(package_scope)
             if exporter.reference_count:
