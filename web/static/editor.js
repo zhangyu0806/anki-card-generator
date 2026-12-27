@@ -493,11 +493,15 @@ function createNoteEditor(showResult, readyToEdit) {
             else if (group.has(i)) note.include = action === 'include';
             if (before !== note.include) changed.set(i, before);
         });
-        if (changed.size) previousSelection = changed;
+        if (changed.size) {
+            previousSelection = changed;
+            invalidateParts();
+        }
         display(index);
     }
     // 只回退本次批量操作改动的勾选，保留题面、答案和后续逐条决定。
     undoSelection.onclick = () => {
+        invalidateParts();
         for (const [i, before] of previousSelection) draft[i].include = before;
         previousSelection.clear();
         display(index);
@@ -532,6 +536,7 @@ function createNoteEditor(showResult, readyToEdit) {
     };
     function updateField(key, value) {
         clearError();
+        invalidateParts();
         const original = originals()[index][key];
         const wasChanged = draft[index][key] !== original;
         draft[index][key] = value;
@@ -542,12 +547,14 @@ function createNoteEditor(showResult, readyToEdit) {
     back.oninput = () => updateField('back', back.value);
     include.onchange = () => {
         clearError();
+        invalidateParts();
         clozeTools.cancel();
         previousSelection.delete(index);
         draft[index].include = include.checked;
         refreshCount();
     };
     byId('resetNote').onclick = () => {
+        invalidateParts();
         previousSelection.delete(index);
         restoredEdits.delete(index);
         draft[index] = {...originals()[index]};
@@ -556,7 +563,13 @@ function createNoteEditor(showResult, readyToEdit) {
 
     // 草稿只在用户点击下载时生成，不把题库写入浏览器存储。
     const draftFormat = 'anki-card-generator/edits-v2';
-    const maxDraftBytes = 8 * 1024 * 1024;
+    const draftFiles = createEditDraftFiles();
+    const parts = byId('editParts');
+    function invalidateParts() {
+        if (!parts.childElementCount) return;
+        parts.replaceChildren();
+        status.textContent = '草稿已有改动，请重新下载整组。';
+    }
     function draftData(items) {
         const initial = originals();
         const before = baseline();
@@ -570,39 +583,30 @@ function createNoteEditor(showResult, readyToEdit) {
         });
         return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
     }
-    function downloadDraft(file, failure) {
-        const content = JSON.stringify(file);
-        const blob = new Blob([content], {type: 'application/json'});
-        if (blob.size > maxDraftBytes) {
-            failure.textContent = '草稿超过 8 MB，请减少单批笔记数量。';
-            return false;
-        }
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'anki-edits-' + Date.now() + '.json';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        return true;
-    }
-
     byId('backupApplied').onclick = () => {
         if (!edited || !saved || candidate) return;
         const result = byId('backupAppliedStatus');
         const file = draftData(saved);
-        if (downloadDraft(file, result)) result.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
+        const message = document.createElement('small');
+        draftFiles.download(file, result, () => {
+            message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
+            result.append(message);
+        });
     };
 
     byId('exportDraft').onclick = () => {
         clearError();
         status.textContent = '';
+        parts.replaceChildren();
         const file = draftData(draft);
         if (!file.entries.length) {
             status.textContent = '暂时没有要保存的修改。';
             return;
         }
-        if (!downloadDraft(file, error)) return;
-        for (const entry of file.entries) draftCopies.set(entry.index, entry);
-        status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
+        draftFiles.download(file, parts, () => {
+            for (const entry of file.entries) draftCopies.set(entry.index, entry);
+            status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
+        });
     };
 
     // 不使用遮盖后的题面匹配。同题不同答案、不同填空编号应当是不同的笔记。
@@ -741,25 +745,18 @@ function createNoteEditor(showResult, readyToEdit) {
     const draftFile = byId('draftFile');
     byId('importDraft').onclick = () => draftFile.click();
     draftFile.onchange = async () => {
-        const [file] = draftFile.files;
+        const files = [...draftFile.files];
         draftFile.value = '';
-        if (!file) return;
+        if (!files.length) return;
         clearError();
         status.textContent = '';
         dialog.inert = true;
         try {
-            if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
-            // File.text() 会把损坏字节默默替换成 �，导致答案被改写后仍显示恢复成功。
-            const raw = await file.arrayBuffer();
-            let content;
-            try {
-                content = new TextDecoder('utf-8', {fatal: true}).decode(raw);
-            } catch {
-                throw new Error('草稿不是有效的 UTF-8 文件，本次未恢复。请重新选择完好的 JSON 文件。');
-            }
-            const merged = mergeDraft(JSON.parse(content), originals(), draft, byId('matchDraft').checked);
+            const file = await draftFiles.read(files);
+            const merged = mergeDraft(file, originals(), draft, byId('matchDraft').checked);
             const selected = await selectRestored(merged);
             if (!selected) return;
+            parts.replaceChildren();
             previousSelection.clear();
             for (const i of selected) {
                 draft[i] = merged.next[i];
@@ -800,6 +797,7 @@ function createNoteEditor(showResult, readyToEdit) {
     };
     dialog.onclose = () => {
         if (dialog.open) return;
+        parts.replaceChildren();
         reviewExclusions.clear();
         restoredEdits.clear();
         draftCopies.clear();

@@ -3600,6 +3600,67 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#noteBack").input_value(), "已保存🪐")
         self.assertTrue(self.can_leave())
 
+    def test_large_edit_backup_requires_a_complete_set_and_keeps_exclusions(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+
+        def enter():
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：甲？答：旧\n问：乙？答：原答\n问：丙？答：初版\n问：排除？答：不导出")
+            loc("#outputFormat").select_option("flashcards")
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+
+        def download(button, name):
+            with page.expect_download() as event:
+                button.click()
+            path = self.root / (name + ".json")
+            event.value.save_as(path)
+            self.assertLessEqual(path.stat().st_size, 8 * 1024 * 1024)
+            return path
+
+        enter()
+        for i in range(3):
+            loc("#noteBack").evaluate("""(e, n) => {
+                e.value = n + '𠀀' + '字'.repeat(950000);
+                e.dispatchEvent(new Event('input', {bubbles: true}));
+            }""", str(i))
+            loc("#nextNote").click()
+        loc("#exportDraft").click()
+        buttons = loc("#editParts button")
+        self.assertEqual(buttons.count(), 2)
+        stale = download(buttons.first, "旧分份")
+        self.assertFalse(self.can_leave())
+        loc("#includeNote").uncheck()
+        self.assertEqual(buttons.count(), 0)
+        loc("#exportDraft").click()
+        first = download(buttons.first, "第一份")
+        self.assertFalse(self.can_leave())
+        last = download(buttons.last, "第二份")
+        self.assertTrue(self.can_leave())
+        self.assertTrue(loc("#editor").evaluate("d => d.scrollWidth <= d.clientWidth"))
+        page.reload()
+        enter()
+        for bad in ([first], [first, first], [stale, last]):
+            loc("#draftFile").set_input_files(bad)
+            loc("#editorError").filter(has_text="选齐").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), "旧")
+            self.assertIn("排除 0 条", loc("#editorCount").inner_text())
+        loc("#draftFile").set_input_files([last, first])
+        loc("#draftStatus").filter(has_text="已恢复 4 条").wait_for()
+        self.assertIn("排除 1 条", loc("#editorCount").inner_text())
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        [saved] = (self.root / "output").glob("*.json")
+        notes = json.loads(saved.read_bytes())
+        self.assertEqual(len(notes), 3)
+        for i, note in enumerate(notes):
+            self.assertTrue(note["back"] == str(i) + "𠀀" + "字" * 950000)
+        loc("#backupApplied").click()
+        self.assertEqual(loc("#backupAppliedStatus button").count(), 2)
+
     def test_draft_requires_original_batch_even_when_edited_question_and_page_match(self):
         page = self.page
 
