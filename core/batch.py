@@ -166,7 +166,7 @@ def _pdf_ranges(sources, spec):
     return {i: ("" if pages == "*" else pages) for i, pages in zip(positions, groups)}
 
 
-def _failed_pdfs(sources, ranges, failures):
+def _failed_pdfs(sources, ranges, failures, review):
     """一次报告多份 PDF 的失败位置。只有每份均能保留选页时才提供整批重试建议。"""
     messages, issues, replacements = [], [], {}
     for i, (reason, alternative, groups) in failures.items():
@@ -174,6 +174,10 @@ def _failed_pdfs(sources, ranges, failures):
         replacements[i] = alternative
         if groups:
             issues.append({"index": i, "page_issues": groups})
+    for i, (warnings, groups) in review.items():
+        messages.append(f"第 {i + 1} 份材料「{sources[i][1]}」可读取，请核对。" + "".join(warnings))
+        issues.append({"index": i, "page_issues": groups})
+    issues.sort(key=lambda item: item["index"])
     messages.append("本次未导出。")
     retry = None
     if all(replacements.values()):
@@ -245,7 +249,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
-    failures = {}
+    failures, review = {}, {}
     stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
         suffix = Path(name).suffix.lower() if path is not None else ".txt"
@@ -305,8 +309,6 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 except (PdfminerException, OSError):
                     failures[index] = ("无法读取，请检查 PDF 是否损坏或受到密码保护。", None, None)
                     continue
-                if failures:
-                    continue
             source_issues = parser.issues
             generated = ((card, point) for point in parser.get_key_points()
                          for card in generator.generate_from_keypoints([vars(point)], card_types))
@@ -341,6 +343,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 if is_pdf:
                     matched_pages.add(point.page)
                     matched_pages.update(point.repeated_pages)
+            if failures:
+                # 仍要检查其他 PDF 的匹配页，但不再收录卡片或登记修订。
+                continue
             if card.note_key in seen:
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
                 first = seen[card.note_key]
@@ -361,6 +366,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if is_pdf:
             _pdf_coverage(row, summary, source_issues, matched_pages, check_pages)
         row["warnings"] = list(_page_warnings(summary))
+        if is_pdf and "page_issues" in row:
+            review[index] = (row["warnings"] + row["issues"], row["page_issues"])
+        if failures:
+            continue
         matched = row["notes_generated"] or row["duplicate_notes"]
         reason = ""
         if not matched and (summary["key_points"] or not source_issues):
@@ -385,7 +394,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             report.append("")
         stats["files"].append(row)
     if failures:
-        raise _failed_pdfs(sources, ranges, failures)
+        raise _failed_pdfs(sources, ranges, failures, review)
     if report:
         stats["issue_report"] = "\n".join(report)
     limit_batch(cards, stats, limit)

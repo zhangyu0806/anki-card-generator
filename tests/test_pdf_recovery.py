@@ -258,6 +258,33 @@ class MixedPDFTests(unittest.TestCase):
             self.assertFalse(any((self.root / "uploads").glob("*")))
             self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_failed_batch_includes_review_links_for_intact_pdfs_on_either_side_of_the_failure(self):
+        for previous in (False, True):
+            for broken in (b"not a pdf", synthetic_pdf([QA, BROKEN, QA])):
+                with self.subTest(previous=previous, partial=broken.startswith(b"%PDF")):
+                    docs = [(io.BytesIO(synthetic_pdf([SCAN, QA, SCAN, SCAN])), "同名.pdf"),
+                            (io.BytesIO(b"Q: Example? A: Private"), "例题.txt"),
+                            (io.BytesIO(broken), "同名.pdf"), (io.BytesIO(synthetic_pdf([TWO_COLUMNS])), "同名.pdf")]
+                    fields = {"previous_pdf": docs, "previous_pages": "2-3|*|1", "text": "问：新题？答：保密"} \
+                        if previous else {"file": docs, "pages": "2-3|*|1"}
+                    with fail_marked_pages(), self.client.post("/check", data=fields) as result:
+                        self.assertEqual(result.status_code, 422)
+                        data = result.get_json()
+                    expected = [(0, {"images": [3]}), (3, {"questions": [1]})]
+                    if broken.startswith(b"%PDF"):
+                        expected.insert(1, (2, {"failed": [2]}))
+                        self.assertEqual(data["page_retry"], {"pages": "2-3|1,3|1", "previous": previous})
+                    else:
+                        self.assertNotIn("page_retry", data)
+                    self.assertEqual([(i["index"], i["page_issues"]) for i in data["pdf_issues"]], expected)
+                    self.assertTrue(all(i.get("previous", False) == previous for i in data["pdf_issues"]))
+                    self.assertIn("第 3 页，有图片", data["error"])
+                    self.assertIn("第 4 份材料", data["error"])
+                    for secret in ("Private", "保密", "Rome", "Tokyo", "Capital"):
+                        self.assertNotIn(secret, str(data))
+                    self.assertFalse(any((self.root / "uploads").glob("*")))
+                    self.assertFalse((self.root / "output").exists())
+
     def test_no_combined_retry_if_one_pdf_has_no_usable_pages(self):
         for content in (synthetic_pdf([BROKEN]), b"not a pdf"):
             docs = [(io.BytesIO(synthetic_pdf([BROKEN, QA])), "甲.pdf"), (io.BytesIO(content), "乙.pdf")]
