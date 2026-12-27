@@ -458,7 +458,9 @@ def upload(editing, checking=False, progress=None):
 
     indices = range(len(cards))
     prior_edits = {}
-    if 'matched_edits' in request.form and (not previous_index or 'edits' not in request.form):
+    restored = {}
+    if ('matched_edits' in request.form or 'restored_edits' in request.form) and (
+            not previous_index or 'edits' not in request.form):
         return jsonify(error='请同时提供上次匹配的对照和本次编辑。'), 400
     # 手动修改与本次生成的内容比较。旧版标识和自动修订不计入。
     originals = cards
@@ -473,6 +475,16 @@ def upload(editing, checking=False, progress=None):
                 if 'matched_edits' in request.form:
                     prior_edits = matched_edit_ids(originals, indices, json.loads(request.form['matched_edits']),
                                                    previous_index)
+                if package and 'restored_edits' in request.form:
+                    candidates = matched_edit_ids(originals, indices, json.loads(request.form['restored_edits']),
+                                                  previous_index, restored=True)
+                    # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
+                    original_matches = matched.difference(updates.revised) if updates else matched
+                    taken = set(prior_edits.values())
+                    taken.update(card.anki_identity[1] for i, card in zip(indices, cards) if i in original_matches)
+                    restored = {i: guid for i, guid in candidates.items()
+                                if i not in original_matches and i not in prior_edits and guid not in taken}
+                    prior_edits.update(restored)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates, prior_edits=prior_edits)
         except (json.JSONDecodeError, RecursionError):
             return jsonify(error='无法读取编辑内容。'), 400
@@ -487,6 +499,9 @@ def upload(editing, checking=False, progress=None):
             indices = [i for i in indices if i in selection]
 
     if references:
+        if restored:
+            stats['restored_matches'] = [i for i, card in zip(indices, cards)
+                                         if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
         stats['matched_changes'] = len(changed.intersection(indices))
         if cloze_changes:

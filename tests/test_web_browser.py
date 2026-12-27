@@ -4611,6 +4611,55 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn(b"matched_edits", request.value.post_data_buffer)
         self.assertNotIn("previous_matches", result["stats"])
 
+    def test_revise_restored_draft_before_saving_and_keep_the_verified_identity(self):
+        from zipfile import ZipFile
+        from core.package_index import INDEX_FILE
+        page = self.page
+        loc = page.locator
+        draft, package = self.root / "草稿.json", self.root / "第一次.apkg"
+
+        def start(previous=False):
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：原题？答：原始")
+            if previous:
+                loc("#previousLabel").click()
+                loc("#previousFiles").set_input_files(package)
+            loc("#generateBtn").click()
+            loc("#openEditor").click()
+            loc("#draftTools summary").click()
+
+        def save(path=None):
+            with page.expect_response("**/upload") as response:
+                loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            with page.expect_download() as event:
+                loc("#downloadButtons a").click()
+            if path:
+                event.value.save_as(path)
+            with ZipFile(event.value.path()) as archive:
+                return response.value.json()["stats"], json.loads(archive.read(INDEX_FILE))["notes"][0][0]
+
+        start()
+        loc("#noteFront").fill("改名后？")
+        loc("#noteBack").fill("第一次")
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        event.value.save_as(draft)
+        _, guid = save(package)
+        page.reload()
+        start(previous=True)
+        loc("#draftFile").set_input_files(draft)
+        loc("#draftStatus").filter(has_text="已恢复").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "第一次")
+        loc("#noteBack").fill("第二次")
+        stats, updated = save()
+        self.assertEqual((stats["restored_matches"], stats["matched_changes"], updated), ([0], 1, guid))
+        loc("#openEditor").click()
+        loc("#noteBack").fill("第三次")
+        stats, updated = save()
+        self.assertEqual((stats["matched_changes"], updated), (1, guid))
+        self.assertNotIn("restored_matches", stats)
+
     def test_manual_edits_can_be_studied_and_saved_without_a_reference_then_reverted(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

@@ -327,6 +327,33 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(save({"0": prior["0"], "2": prior["0"]}, revised).status_code, 400)
         self.assertEqual(set((self.root / "output").iterdir()), files)
 
+        # 草稿在恢复后、首次应用前又被修改。只接受与导入包相符的旧版本。
+        restored = json.dumps(prior)
+        result = save({}, edits, restored_edits=restored).get_json()
+        self.assertEqual(result["stats"]["restored_matches"], [0, 1])
+        self.assertEqual(identities(result), original_ids)
+        selection = save({}, edits, restored_edits=restored, export_indices="[1]").get_json()
+        self.assertEqual(selection["stats"]["restored_matches"], [1])
+        self.assertEqual(identities(selection), original_ids[1:])
+        self.assertFalse(any(word in str(selection) for word in ("第一版", "补充", "私有")))
+        # 另一个成品完整匹配、草稿无法核实或重复指向同一笔记时不抢占。
+        conflict = save({}, {**revised, "2": prior["0"]}, restored_edits=restored).get_json()
+        self.assertEqual(conflict["stats"]["restored_matches"], [1])
+        self.assertEqual(identities(conflict), guids)
+        for draft in ({"0": dict(front="新题？", back="未导入"), "1": dict(front="地名{{c2::乙}}", back="")},
+                      {"0": prior["0"], "2": prior["0"]}):
+            result = save({}, revised, restored_edits=json.dumps(draft)).get_json()
+            self.assertEqual(result["stats"]["previous_matches"], 0)
+            self.assertTrue(set(original_ids).isdisjoint(identities(result)))
+        source = source.replace("原题？", "新题？")
+        renamed = save({}, edits, restored_edits=restored, update_answers="true").get_json()
+        self.assertEqual(renamed["stats"]["restored_matches"], [0, 1])
+        self.assertEqual(identities(renamed), original_ids)
+        source = source.replace("原答", "第一版")
+        existing = save({}, edits, restored_edits=restored, update_answers="true").get_json()
+        self.assertEqual(existing["stats"]["restored_matches"], [1])
+        self.assertEqual(identities(existing), original_ids)
+
     def test_old_embedded_cloze_key_is_a_change_but_missing_or_changed_extras_are_not_matches(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze

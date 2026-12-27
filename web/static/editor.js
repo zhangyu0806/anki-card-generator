@@ -33,6 +33,7 @@ function createNoteEditor(showResult, readyToEdit) {
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
     let matchedEdits = new Map();
+    const restoredEdits = new Map();
     let edited = false;
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
@@ -127,15 +128,19 @@ function createNoteEditor(showResult, readyToEdit) {
         matchedEdits = next;
     }
 
+    function appendBases(body, field, versions, items) {
+        const bases = {};
+        for (const [i, before] of versions) {
+            const item = items[i];
+            if (item.include && (before.front !== item.front || before.back !== item.back)) bases[i] = before;
+        }
+        if (Object.keys(bases).length) body.set(field, JSON.stringify(bases));
+    }
+
     function appendEdits(body, items) {
         body.set('edits', JSON.stringify(changes(items)));
         if (!candidate && matchedEdits.size && sameReference(body)) {
-            const bases = {};
-            for (const [i, before] of matchedEdits) {
-                const item = items[i];
-                if (item.include && (before.front !== item.front || before.back !== item.back)) bases[i] = before;
-            }
-            if (Object.keys(bases).length) body.set('matched_edits', JSON.stringify(bases));
+            appendBases(body, 'matched_edits', matchedEdits, items);
         }
         if (modified) body.set('previous_mod', modified);
     }
@@ -407,7 +412,16 @@ function createNoteEditor(showResult, readyToEdit) {
         };
     }
 
+    function rememberRestored(i) {
+        const {front, back, include} = draft[i];
+        const original = originals()[i];
+        if (include && (front !== original.front || back !== original.back)) restoredEdits.set(i, {front, back});
+        else restoredEdits.delete(i);
+    }
+
     function showDraft(position, matches, message = '') {
+        restoredEdits.clear();
+        if (candidate) draft.forEach((_, i) => rememberRestored(i));
         previousSelection.clear();
         draftCopies.clear();
         previewMatches = matches;
@@ -521,6 +535,7 @@ function createNoteEditor(showResult, readyToEdit) {
     };
     byId('resetNote').onclick = () => {
         previousSelection.delete(index);
+        restoredEdits.delete(index);
         draft[index] = {...originals()[index]};
         display(index);
     };
@@ -720,6 +735,7 @@ function createNoteEditor(showResult, readyToEdit) {
             previousSelection.clear();
             for (const i of selected) {
                 draft[i] = merged.next[i];
+                rememberRestored(i);
                 draftCopies.set(i, {...draft[i]});
             }
             prepareScopes(selected);
@@ -755,6 +771,7 @@ function createNoteEditor(showResult, readyToEdit) {
     };
     dialog.onclose = () => {
         if (dialog.open) return;
+        restoredEdits.clear();
         draftCopies.clear();
         clozeTools.cancel();
         previousSelection.clear();
@@ -772,6 +789,10 @@ function createNoteEditor(showResult, readyToEdit) {
     save.onclick = async () => {
         const body = copySource(activeSource());
         appendEdits(body, draft);
+        // 刚恢复就继续改题时，旧稿仅用于向已导入的包核对。排除项和未改动项无需附带。
+        if (restoredEdits.size && /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name)) {
+            appendBases(body, 'restored_edits', restoredEdits, draft);
+        }
         clearError();
         const controller = new AbortController();
         byId('stopSaving').onclick = () => controller.abort();
@@ -800,6 +821,7 @@ function createNoteEditor(showResult, readyToEdit) {
             previousAnswers = candidate.previousAnswers;
             candidate = null;
         }
+        for (const i of data.stats.restored_matches || []) matchedEdits.set(i, restoredEdits.get(i));
         modified = data.modified ?? modified;
         saved = draft;
         edited = Object.keys(changes(saved)).length > 0;

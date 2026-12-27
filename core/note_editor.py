@@ -94,18 +94,27 @@ def card_side(card, position, bidirectional, reveal):
     return result
 
 
-def matched_edit_ids(originals, indices, edits, index):
-    """只接受能与同一对照完整匹配的已应用内容，不从网页接收 Anki 标识。"""
+def matched_edit_ids(originals, indices, edits, index, *, restored=False):
+    """已应用的版本必须完整匹配。刚恢复的草稿可能尚未导入，只采用唯一的完整匹配。"""
     error = "上次编辑的内容与当前对照不符，请重新生成后再修改。"
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in indices}:
         raise ValueError(error)
-    matched, used = {}, set()
+    matched, used = {}, {}
     for key, edit in edits.items():
         i = int(key)
-        guid = index.exact(_revise(originals[i], edit, i))
+        try:
+            guid = index.exact(_revise(originals[i], edit, i))
+        except NoteEditError:
+            if restored:  # 恢复后才改对的旧稿不能作为匹配依据。
+                continue
+            raise
         if not guid or guid in used:
-            raise ValueError(error)
-        used.add(guid)
+            if not restored:
+                raise ValueError(error)
+            if guid:
+                matched.pop(used[guid], None)
+            continue
+        used[guid] = i
         matched[i] = guid
     return matched
 
