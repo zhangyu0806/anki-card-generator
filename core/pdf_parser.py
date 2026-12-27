@@ -25,6 +25,14 @@ class PageRangeError(ValueError):
     """页码表达式无效或超出当前材料。"""
 
 
+class PageTextRangeError(PageRangeError):
+    """保留每个待改的补录页码，方便回到原稿。"""
+
+    def __init__(self, pages, total):
+        self.pages = sorted(pages)
+        super().__init__(f"补录的第 {_page_spec(self.pages)} 页超过文件总页数 {total}。")
+
+
 def _page_spec(numbers):
     """按原文件的顺序将页码合并成可直接重试的范围。"""
     ranges = []
@@ -205,8 +213,9 @@ class PDFParser:
             total = len(pdf.pages)
             selected = page_numbers(page_range, total) if page_range else None
             supplied = page_texts or {}
-            if supplied and max(supplied) > total:
-                raise PageRangeError(f"补录的第 {max(supplied)} 页超过文件总页数 {total}。")
+            invalid = [n for n in supplied if n > total]
+            if invalid:
+                raise PageTextRangeError(invalid, total)
             replaced = sorted(n for n in supplied if selected is None or n in selected)
             # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
             used = 0

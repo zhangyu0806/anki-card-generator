@@ -463,6 +463,42 @@ class BrowserTests(unittest.TestCase):
         page.locator("#fileList .page-text-open").click()
         self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
 
+    def test_move_misnumbered_transcripts_without_overwriting_or_losing_text(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "校对.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN] * 3)})
+        loc(".page-text-open").click()
+        for n in (1, 9, 8):
+            loc("#pageTextNumber").fill(str(n))
+            loc("#pageTextValue").fill(f"问：题目{n}？答：隐答")
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#error .pdf-issue-link").filter(has_text="2 页").click()
+        self.assertTrue(loc("#moveToPage").is_visible())
+        for target, warning in [(1, "已有补录"), (4, "PDF 页码"), (3, "原补录已保留")]:
+            if target == 3:
+                page.route("**/pdf/selected-pages", lambda r: r.abort(), times=1)
+            loc("#moveToPage").fill(str(target))
+            loc("#movePage").click()
+            loc("#pageTextStatus").filter(has_text=warning).wait_for()
+            self.assertEqual(loc("#pageTextValue").input_value(), "问：题目8？答：隐答")
+        for n, dest in [(8, 3), (9, 2)]:
+            self.assertEqual(loc("#pageTextNumber").input_value(), str(n))
+            loc("#moveToPage").fill(str(dest))
+            loc("#movePage").click()
+            loc("#pageTextStatus").filter(has_text=f"已将第 {n} 页").wait_for()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：题目9？答：隐答")
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["题目1？", "题目9？", "题目8？"])
+        self.assertNotIn("隐答", loc("#result").inner_text())
+
     def test_manual_review_range_is_independent_of_export_and_keeps_original_issues_and_drafts(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

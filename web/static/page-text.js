@@ -10,6 +10,7 @@ function createPageTexts(onChange, options) {
     const list = byId('pageTextList');
     const targets = byId('pageTextTargets');
     const problems = byId('pageProblems');
+    const movePanel = byId('movePageText'), moveTo = byId('moveToPage'), move = byId('movePage');
     const reviewPages = byId('reviewPages'), range = byId('reviewRange');
     const setRange = byId('setReviewRange'), resetRange = byId('resetReviewRange');
     const status = byId('pageTextStatus');
@@ -39,6 +40,7 @@ function createPageTexts(onChange, options) {
     }
 
     function issueState(n) {
+        if (active.invalid.has(n)) return pending.has(n) ? '页码越界' : '';
         if (active.errors.has(n)) return '待重试';
         const report = active.checks.get(n);
         // null 表示问题页已手改，原检查结果过期，尚未复查。
@@ -158,7 +160,7 @@ function createPageTexts(onChange, options) {
     };
 
     function remaining() {
-        return active ? active.pages.filter(([n, , kind]) => !['questions', 'unmatched'].includes(kind) && !pending.has(n))
+        return active ? active.pages.filter(([n, , kind]) => !['questions', 'unmatched', 'out_of_range'].includes(kind) && !pending.has(n))
             .map(([n]) => n) : [];
     }
 
@@ -167,6 +169,7 @@ function createPageTexts(onChange, options) {
         stop.hidden = !busy;
         layer.disabled = busy || !candidate.hidden || !page.validity.valid;
         range.disabled = setRange.disabled = resetRange.disabled = busy || !candidate.hidden;
+        move.disabled = moveTo.disabled = busy || !candidate.hidden;
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
         size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
@@ -626,6 +629,7 @@ function createPageTexts(onChange, options) {
 
     function renderList() {
         const index = page.valueAsNumber;
+        movePanel.hidden = !pending.has(index);
         const length = Array.from(text.value.normalize('NFC')).length;
         byId('checkPageText').textContent = length ? '检查本页（' + length + ' 字符）' : '检查本页';
         const options = entries(pending).map(([n]) => [String(n), '第 ' + n + ' 页']);
@@ -635,7 +639,7 @@ function createPageTexts(onChange, options) {
         const unresolved = [];
         active.pages.forEach(([n, reason], i) => {
             const issue = issueState(n);
-            const state = issue || (pending.has(n) ? '已填' : reason);
+            const state = issue || (active.invalid.has(n) ? '已处理' : pending.has(n) ? '已填' : reason);
             const angle = active.rotations.get(n);
             const direction = angle ? ' · ' + rotation.querySelector('[value="' + angle + '"]').textContent : '';
             const label = '第 ' + n + ' 页 · ' + state + direction;
@@ -662,6 +666,8 @@ function createPageTexts(onChange, options) {
         resetOcr();
         const number = page.valueAsNumber;
         const valid = page.validity.valid;
+        moveTo.value = '';
+        movePanel.open = active.invalid.has(number);
         rotation.value = String(active.rotations.get(number) || 0);
         text.disabled = submit.disabled = !valid;
         text.value = valid ? pending.get(number) || '' : '';
@@ -682,6 +688,43 @@ function createPageTexts(onChange, options) {
         page.value = String(first?.[0] || pages[0]?.[0] || entries(pending)[0]?.[0] || 1);
         showPage();
     }
+
+    move.onclick = async () => {
+        if (!moveTo.reportValidity()) return;
+        const from = page.valueAsNumber, to = moveTo.valueAsNumber;
+        if (!pending.has(from)) return;
+        if (pending.has(to)) {
+            status.textContent = from === to ? '请输入不同的页码。' : '第 ' + to + ' 页已有补录，未移动。';
+            return;
+        }
+        const current = new AbortController();
+        controller = current;
+        updateActions();
+        status.textContent = '正在核对目标页码…';
+        try {
+            const data = await selectPages(String(to), current);
+            if (controller !== current) return;
+            if (data.error) {
+                status.textContent = data.error;
+                return;
+            }
+            pending.set(to, pending.get(from));
+            pending.delete(from);
+            for (const n of [from, to]) {
+                active.checks.delete(n);
+                active.errors.delete(n);
+            }
+            const next = [...active.invalid].find(n => pending.has(n));
+            page.value = String(next || to);
+            showPage();
+            status.textContent = '已将第 ' + from + ' 页补录移到第 ' + to + ' 页。'
+                + (next ? '请继续更正第 ' + next + ' 页。' : '请核对后应用。');
+        } catch {
+            if (controller === current) status.textContent = '无法核对页码，原补录已保留。';
+        } finally {
+            if (controller === current) resetOcr();
+        }
+    };
 
     range.oninput = () => {
         const changed = range.value.trim() !== active.listedRange;
@@ -735,7 +778,7 @@ function createPageTexts(onChange, options) {
 
     function offer(container, group, file, issues, valid) {
         if (!file || !issues || !openers.has(file)) return;
-        const labels = {failed: '提取失败', images: '图片页', sparse: '核对正文', damaged: '疑似乱码',
+        const labels = {out_of_range: '页码越界', failed: '提取失败', images: '图片页', sparse: '核对正文', damaged: '疑似乱码',
             other: '无文字', questions: '题目待校对', unmatched: '未匹配题型'};
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
             (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
@@ -772,6 +815,7 @@ function createPageTexts(onChange, options) {
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
             active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(),
+                invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
                 rotations: new Map(), differences: new Map()};
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';

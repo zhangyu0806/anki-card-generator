@@ -534,9 +534,9 @@
         .cloze-tools [role=status] { display: block; color: #4338ca; }
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
-        #pageTextNumber { width: 6em; padding: 7px; }
-        #reviewPages { margin-top: 10px; }
-        #reviewPages summary { color: #4338ca; cursor: pointer; }
+        #pageTextNumber, #moveToPage { width: 6em; padding: 7px; }
+        #reviewPages, #movePageText { margin-top: 10px; }
+        #reviewPages summary, #movePageText summary { color: #4338ca; cursor: pointer; }
         #reviewRange { width: 100%; min-width: 0; }
         #pageTextList, #pageTextTargets, #pageProblems, #draftDifferences, #ocrLanguage, #ocrSize { max-width: 100%; }
         .pdf-issue-link:not([hidden]) { display: block; margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
@@ -1000,6 +1000,15 @@
                 </select>
             </div>
             <small role="status" id="pageImageStatus"></small>
+            <details id="movePageText" hidden>
+                <summary>更正本页补录的页码</summary>
+                <div class="editor-row">
+                    <label for="moveToPage">移到第</label>
+                    <input id="moveToPage" class="option-input" type="number" min="1" max="999999999" required>
+                    <button type="button" id="movePage" class="editor-button">确认移动</button>
+                </div>
+                <small>只移动本页文字，目标页已有补录时不会覆盖。应用补录后生效。</small>
+            </details>
             <details id="reviewPages">
                 <summary>指定核对页码</summary>
                 <div class="editor-row">

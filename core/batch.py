@@ -11,7 +11,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
-from .pdf_parser import PDFParser, PageExtractionError, PageRangeError
+from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextRangeError
 from .plain_text import material_text
 
 
@@ -293,6 +293,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                         remaining -= exc.details["replaced_chars"]
                     reason += "".join(_page_warnings(exc.details))
                     failures[index] = (reason, exc.retry, {"failed": exc.failed, **_page_issues(exc.details)})
+                    continue
+                except PageTextRangeError as exc:
+                    failures[index] = (str(exc), None, {"out_of_range": exc.pages})
                     continue
                 except PageRangeError as exc:
                     if not failures:

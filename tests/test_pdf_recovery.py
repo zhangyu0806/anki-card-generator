@@ -343,6 +343,24 @@ class MixedPDFTests(unittest.TestCase):
         invalid = self.upload([SCAN, SCAN], pages="1", page_texts=json.dumps([value(1), value(3)]))
         self.assertIn("超过文件总页数", invalid.get_json()["error"])
 
+    def test_misnumbered_transcripts_link_all_affected_files_and_reference_pages(self):
+        for previous in (False, True):
+            with self.subTest(previous=previous):
+                files = [(io.BytesIO(synthetic_pdf([SCAN])), "同名.pdf") for _ in range(2)]
+                rows = [dict(file=i, page=n, text="隐藏") for i, n in [(2, 7), (1, 9), (1, 8)]]
+                options = {"previous_pdf" if previous else "file": files,
+                           "previous_page_texts" if previous else "page_texts": json.dumps(rows)}
+                result = self.upload([QA], **options)
+                self.assertEqual(result.status_code, 422)
+                data = result.get_json()
+                self.assertNotIn("隐藏", str(data))
+                self.assertIn("第 8-9 页超过文件总页数 1", data["error"])
+                self.assertNotIn("page_retry", data)
+                self.assertEqual([(item["index"], item["page_issues"], item.get("previous", False))
+                                  for item in data["pdf_issues"]],
+                                 [(0, {"out_of_range": [8, 9]}, previous), (1, {"out_of_range": [7]}, previous)])
+        self.assertFalse((self.root / "output").exists())
+
     def test_shared_text_budget_handles_both_file_orders_multiple_ranges_and_exact_boundary(self):
         for position in (0, 2):
             for delta in (0, 1):
