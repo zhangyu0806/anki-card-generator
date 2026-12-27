@@ -70,6 +70,38 @@ class LauncherTests(unittest.TestCase):
             start_web._check_packages(False)
             run.assert_not_called()
 
+    def test_missing_required_dependencies_are_repaired_without_installing_optional_packages(self):
+        from importlib.metadata import PackageNotFoundError
+
+        (self.root / "requirements.txt").write_text("direct==2.1\n", encoding="utf8")
+        installed = {"direct": "2.1", "Plugin_Base": "1.1"}
+        dependencies = {"direct": ["Plugin_Base>=1", "feature; extra == 'optional'", "unsupported; os_name == 'xyz'"],
+                        "Plugin_Base": ["missing.module>=4", "direct", "plugin-base"], "missing.module": []}
+
+        def version(name):
+            if name not in installed:
+                raise PackageNotFoundError(name)
+            return installed[name]
+
+        with patch("importlib.metadata.version", side_effect=version), \
+                patch("importlib.metadata.requires", side_effect=dependencies.__getitem__), \
+                patch.object(start_web, "_in_project_env", return_value=True), \
+                patch.object(start_web.subprocess, "call", return_value=0) as run:
+            with self.assertRaisesRegex(RuntimeError, r"missing\.module"):
+                start_web._check_packages(True)
+            run.assert_not_called()
+            start_web._check_packages(False)
+            self.assertEqual(run.call_count, 2)
+            command = run.call_args.args[0]
+            self.assertIn("--require-virtualenv", command)
+            self.assertIn("--no-user", command)
+            self.assertEqual(command[-2:], ["-r", str(self.root / "requirements.txt")])
+            self.assertNotIn("missing.module", command)
+            installed["missing.module"] = "4.2"
+            run.reset_mock()
+            start_web._check_packages(False)
+            run.assert_not_called()
+
     def test_repair_interrupted_pip_only_in_the_project_environment_before_install(self):
         (self.root / "requirements.txt").write_text("example==2.1\n", encoding="utf8")
         with patch.object(start_web.subprocess, "call") as run, \

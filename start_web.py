@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import webbrowser
@@ -36,10 +37,37 @@ def _prepare(check):
     return subprocess.call([str(PYTHON), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
+def _missing_dependencies(packages):
+    """检查已声明的必需依赖是否齐全。版本范围、条件依赖和可选项交给 pip。"""
+    from importlib.metadata import PackageNotFoundError, requires, version
+
+    pending = list(packages)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            version(name)
+        except PackageNotFoundError:
+            yield name
+            continue
+        try:
+            dependencies = requires(name)
+        except PackageNotFoundError:
+            continue
+        for item in dependencies or ():
+            if ";" not in item and (match := re.match(r"[A-Za-z0-9_.-]+", item)):
+                pending.append(match[0])
+
+
 def _check_packages(check):
     from importlib.metadata import PackageNotFoundError, version
 
     missing = []
+    installed = []
     for line in (ROOT / "requirements.txt").read_text(encoding="utf-8-sig").splitlines():
         pin = line.partition("#")[0].strip()
         if not pin:
@@ -47,10 +75,13 @@ def _check_packages(check):
         name, _, expected = pin.partition("==")
         try:
             if version(name) == expected:
+                installed.append(name)
                 continue
         except PackageNotFoundError:
             pass
         missing.append(pin)
+    if not missing:
+        missing.extend(_missing_dependencies(installed))
     if not missing:
         return
     if check:
