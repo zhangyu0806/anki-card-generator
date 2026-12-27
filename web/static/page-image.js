@@ -3,6 +3,8 @@ function createPageImage(dialog, page, currentFile, rotation) {
     const byId = id => document.getElementById(id);
     const toggle = byId('showPageImage'), panel = byId('pageImagePanel');
     const image = byId('pageImage'), zoom = byId('zoomPageImage');
+    const viewport = byId('pageImageViewport'), zoomTools = byId('pageScaleControls');
+    const scale = byId('pageScale'), percent = byId('pageScalePercent');
     const status = byId('pageImageStatus');
     let controller, url;
 
@@ -13,7 +15,9 @@ function createPageImage(dialog, page, currentFile, rotation) {
         url = null;
         image.removeAttribute('src');
         image.alt = '';
-        image.classList.remove('expanded');
+        image.style.removeProperty('width');
+        zoomTools.hidden = true;
+        scale.value = scale.defaultValue;
         zoom.setAttribute('aria-pressed', 'false');
         zoom.textContent = '放大';
         toggle.textContent = '查看原页';
@@ -23,11 +27,28 @@ function createPageImage(dialog, page, currentFile, rotation) {
         status.textContent = '';
     }
 
+    function resize() {
+        // 保持已滚动到的阅读位置；从页首放大时继续显示开头。
+        function center(offset, visible, length) {
+            return offset && length ? (offset + visible / 2) / length : 0;
+        }
+        const x = center(viewport.scrollLeft, viewport.clientWidth, image.offsetWidth);
+        const y = center(viewport.scrollTop, viewport.clientHeight, image.offsetHeight);
+        const size = scale.value + '%';
+        percent.textContent = size;
+        scale.setAttribute('aria-valuetext', size);
+        image.style.width = zoomTools.hidden ? '' : size;
+        viewport.scrollTo(Math.max(0, x * image.offsetWidth - viewport.clientWidth / 2),
+            Math.max(0, y * image.offsetHeight - viewport.clientHeight / 2));
+    }
+
+    scale.oninput = resize;
     zoom.onclick = () => {
-        const expanded = image.classList.toggle('expanded');
+        const expanded = zoomTools.hidden;
+        zoomTools.hidden = !expanded;
         zoom.setAttribute('aria-pressed', String(expanded));
         zoom.textContent = expanded ? '适合宽度' : '放大';
-        image.parentElement.scrollTo(0, 0);
+        resize();
     };
 
     // 窄屏上只滚动到另一处，不重新载图，也不改变图片内部的缩放、滚动和文字选区。
@@ -36,7 +57,7 @@ function createPageImage(dialog, page, currentFile, rotation) {
         byId('pageTextHeading').scrollIntoView({block: 'start'});
     };
     byId('toPageImage').onclick = () => {
-        byId('pageImageViewport').focus({preventScroll: true});
+        viewport.focus({preventScroll: true});
         panel.scrollIntoView({block: 'start'});
     };
 
@@ -74,9 +95,10 @@ function createPageImage(dialog, page, currentFile, rotation) {
             toggle.textContent = '收起原页';
             toggle.setAttribute('aria-expanded', 'true');
             image.alt = 'PDF 第 ' + page.valueAsNumber + ' 页原图';
-            image.parentElement.scrollTo(0, 0);
             panel.hidden = false;
             dialog.classList.add('with-image');
+            // 隐藏时浏览器可能忽略滚动，换页后必须从新页开头开始核对。
+            viewport.scrollTo(0, 0);
         } catch {
             if (controller !== current) return;
             reset();
