@@ -626,6 +626,16 @@ def _cloze_label_match(card, index):
     return candidates.pop() if len(candidates) == 1 else None
 
 
+_CHINESE_MARKS = tuple(
+    label + separator
+    for label in ("问", "问题")
+    for mark in "·.．，,"
+    for separator in (mark, " " + mark, mark + " ", " " + mark + " ")
+)
+# Q 和 0 可能是题意的一部分。仅处理有明确错标、隔一个空格接英文词的题首。
+_ENGLISH_MARKS = ("Q. ", "Q． ", "Q· ", "Q . ", "Q ． ", "Q · ", "Q'. ", "Q’. ")
+
+
 def _repaired_prompt_match(card, index, current):
     """用户确认改过问标后，只接受完整旧题、旧答都吻合的唯一配对。"""
     front = card.front
@@ -634,19 +644,19 @@ def _repaired_prompt_match(card, index, current):
             or fingerprint(front) in index.by_question):
         return None
     match = None
-    # 与网页问标修正的标点范围一致。只核对常见的零或一个空格，不规范化题目正文。
-    for label in ("问", "问题"):
-        for mark in "·.．，,":
-            for separator in (mark, " " + mark, mark + " ", " " + mark + " "):
-                old = label + separator + front
-                if old in current:
-                    return None
-                key = fingerprint(old)
-                if key in index.by_question:
-                    guid = index.by_question[key]
-                    if not guid or match or index.find_note("qa", (old, card.back)) != guid:
-                        return None
-                    match = guid
+    prefixes = _CHINESE_MARKS
+    if front[:2].isascii() and front[:2].isalpha():
+        prefixes += _ENGLISH_MARKS
+    for prefix in prefixes:
+        old = prefix + front
+        if old in current:
+            return None
+        key = fingerprint(old)
+        if key in index.by_question:
+            guid = index.by_question[key]
+            if not guid or match or index.find_note("qa", (old, card.back)) != guid:
+                return None
+            match = guid
     return match
 
 

@@ -55,6 +55,32 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(note["back"], "🪐𠀀 圆形")
         self.assertIn(source.name, note["source"])
 
+    def test_english_prompt_repairs_require_clear_markers_and_one_unchanged_answer(self):
+        path = self.root / "deck.tsv"
+        items = [
+            ("Q. Capital of Italy?", "Rome"), ("Q'. Capital of Japan?", "Tokyo"),
+            ("Q · Capital of Peru?", "Lima"), ("Q. Capital of France?", "old"),
+            ("Q. Which?", "yes"), ("问 · Which?", "yes"),
+            ("Q Factor?", "quality"), ("0 Degrees?", "cold"), ("Q.method?", "value"),
+            ("Q. A. Smith?", "name"), ("Q, R?", "variables"), ("Q. Stayed?", "original"),
+        ]
+        path.write_text("\n".join(q + "\t" + a for q, a in items), encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.export_notes("old", path)
+        [package] = self.output.glob("*.apkg")
+        path.write_text("Capital of Italy?\tRome\nCapital of Japan?\tTokyo\nCapital of Peru?\tLima\n"
+                        "Capital of France?\tParis\nWhich?\tyes\nFactor?\tquality\nDegrees?\tcold\n"
+                        "method?\tvalue\nA. Smith?\tname\nR?\tvariables\nStayed?\toriginal\nQ. Stayed?\toriginal",
+                        encoding="utf8")
+        flags = ["--previous-file", package, "--changes-only"]
+        fresh = self.export_notes("first", path, *flags)
+        old_ids = {row[0] for row in old.values()}
+        self.assertTrue(old_ids.isdisjoint(row[0] for row in fresh.values()))
+        revised = self.export_notes("second", path, *flags, "--repair-ocr-prompts")
+        self.assertEqual(set(fresh), set(revised))
+        reused = {q: row[0] for q, row in revised.items() if row[0] in old_ids}
+        self.assertEqual(reused, {q[q.index("Capital"):]: old[q][0] for q, _ in items[:3]})
+
     def test_prompt_repair_is_opt_in_keeps_review_ids_and_is_only_exported_once(self):
         text = self.root / "练习.txt"
         text.write_text("问 · 地名？答：京都\n问题．河名？答：长江\n问：保留？答：不变", encoding="utf8")

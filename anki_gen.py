@@ -22,7 +22,7 @@ Options:
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
-    --repair-ocr-prompts 核对已修正中文问标、答案不变的旧问答
+    --repair-ocr-prompts 核对已修正中英文问标、答案不变的旧问答
     --changes-only       只导出未匹配旧版或内容有修订的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
     --check              只检查材料和预计数量，不导出文件
@@ -126,7 +126,7 @@ def parse_args():
     )
     parser.add_argument(
         "--repair-ocr-prompts", action="store_true",
-        help="配合旧 APKG 或累计 .ankiref，修正中文问标后沿用答案不变且唯一的旧问答标识"
+        help="配合旧 APKG 或累计 .ankiref，修正中英文问标后沿用答案不变且唯一的旧问答标识"
     )
     parser.add_argument(
         "--changes-only", action="store_true",

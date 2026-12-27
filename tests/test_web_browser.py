@@ -1597,6 +1597,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), raw.replace("答 · 华", "答：华"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_english_prompt_marker_on_its_own_without_changing_the_question_or_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix, undo = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        summary = loc("#pageCheckSummary")
+        raw = "Q: Capital of Italy? A: Rome\n  Q'. Capital Of Japan? A: Tokyo\nQ · Capital of Peru?\nAnswer: Lima"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        self.assertIn("第 2 行「Q'.」改为「Q:」", fix.inner_text())
+        self.assertNotIn("Tokyo", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("Q'.", "Q:"))
+        undo.click()
+        summary.filter(has_text="2 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        loc("#pageCheckLine").select_option("3")
+        fix.click()
+        summary.filter(has_text="1 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("Q ·", "Q:"))
+        for start in ("Q", "0", "Q.Capital", "Q,", "Q. A."):
+            field.fill(f"Q: Capital of Italy? A: Rome\n{start} Capital of Japan? A: Tokyo")
+            with self.page.expect_response("**/pdf/check-text"):
+                loc("#checkPageText").click()
+            summary.wait_for()
+            self.assertTrue(fix.is_hidden(), start)
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_a_damaged_prompt_and_locate_residual_answer_mark_before_replacing_it(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -186,6 +186,14 @@ function createPageTexts(onChange, options) {
         }
         const marked = numberMark(question, following, n, offset) || englishAnswerMark(rows, n, offset);
         if (marked) return marked;
+        const english = /^(\s*)(Q(?: ?[.．·]|['’]\.)) [A-Za-z]{2}/.exec(question);
+        if (english && !/[_＿]{3}/.test(question) && question.match(/[?？]/g)?.length === 1) {
+            const answer = question.split(/[?？]/)[1].trim() || following.trim();
+            if (/^A(?:nswer)?\s*[:：]\s*\S/i.test(answer) && !answer.includes('{{')) {
+                return {number: n, start: offset + english[1].length, before: english[2],
+                    after: 'Q:', label: '问标', prompt: true};
+            }
+        }
         const prompt = /^\s*问题?\s*[:：]/;
         const prefix = damagedPrompt.exec(question);
         if (prefix && !question.includes('___') && question.match(/[?？]/g)?.length === 1) {
