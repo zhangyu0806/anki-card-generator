@@ -1285,6 +1285,30 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 4)
         self.assertEqual(list(report["issues"].values()), [[5]])
 
+    def test_damaged_key_after_an_underline_never_pairs_with_a_later_answer(self):
+        text = ("问：长度 ___ 厘米。答 · 私密读数\n答：错位内容\n"
+                "高度 ＿＿＿米答.私密高度 答：错位数值\n"
+                "Q: Colour ___ . Answer. Hidden\nA: Misplaced\n"
+                "问：距离 ___ （看刻度）答 · 1 2 千米\n"
+                "问：首都 ___ ？答罗马\n答：伦敦\n问：保留？答：正常")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (1, 1))
+        self.assertEqual(list(report["issues"].values()), [[1, 3, 4, 6, 7]])
+        self.assertIn("下划线后的答标", str(report["issues"]))
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        output = self.root / "output"
+        exported = (output / data["files"]["flashcards"]).read_text("utf8")
+        quizlet = (output / data["files"]["quizlet"]).read_text("utf8")
+        self.assertEqual([row["back"] for row in json.loads(exported)], ["正常"])
+        for value in ("私密", "错位", "Hidden", "Misplaced", "罗马", "伦敦"):
+            self.assertNotIn(value, str(report) + str(data) + exported + quizlet)
+        fixed = ("问：长度 ___ 厘米。答：20\n问：距离 ___ （看刻度）答：12 千米\n"
+                 "Q: Code ___ Answer.id A: 13\n问：填入 ___ 后回答，注意单位。答：千米\n"
+                 "问：电流 ___ A。答：3\n问：先写下答案，再填写 ___ 。答：结果")
+        check = self.client.post("/pdf/check-text", data={"text": fixed}).get_json()
+        self.assertEqual((check["notes"], check["issues"]), (6, {}))
+
     def test_damaged_answer_words_do_not_expose_answers_or_generate_standalone_definitions(self):
         for label in ("Answer. ", "Ans. ", "ANSWER · ", "答. ", "a. ", "A, ", "A - "):
             for separator in (" ", "\n"):

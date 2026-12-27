@@ -270,6 +270,16 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
 
+    def test_table_answer_cannot_hide_a_damaged_key_on_the_left_of_a_blank(self):
+        for fmt, sep in (("csv", ","), ("tsv", "\t")):
+            text = (f"题目{sep}答案\n问：长度 ___ 厘米。答 · 私密内容{sep}错位数值\n"
+                    f"Q: Example ___ . Answer. Private{sep}Misplaced\n高度 ___ 米{sep}15")
+            cards, stats = generate_batch([], ["cloze"], text=text, paste_format=fmt)
+            self.assertEqual([card.front for card in cards], ["高度 {{c1::15}} 米"])
+            self.assertEqual(stats["paste_issue_lines"], [2, 3])
+            for value in ("私密", "错位", "Private", "Misplaced"):
+                self.assertNotIn(value, str(stats))
+
     def test_pasted_table_keeps_the_answer_column_off_cloze_fronts(self):
         question = "{{c2::春}}与{{c3::秋}}"
         for answer, extra in (("春与秋", ""), ("两个季节", "两个季节")):

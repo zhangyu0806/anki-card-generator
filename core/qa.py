@@ -32,6 +32,11 @@ _SUSPECT_ANSWER = re.compile(
     r"(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,、]|"
     r"(?i:Ans(?:wers?)?)\s*(?:[·．，,、]|\.(?=\s|[\u3400-\u9fff])))\s*\S"
 )
+# 填空题通常没有问号。只核对下划线后独立的残缺答标，避免匹配「回答，…」或 Answer.id。
+_BLANK_KEY_ISSUE = re.compile(
+    r"(?<=[\s_＿。.!！?？;；,，）)】])" + _SUSPECT_ANSWER.pattern
+    + r"|(?<![回解作问抢简应对])(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．]\s*\S"
+)
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
 # 仅用于「两题在前、一条明确答案在后」的排版。孤立的冒号或点号不能单独证明是答标。
@@ -651,6 +656,8 @@ def blank_sides(text, answer=None):
             raise ValueError("下划线填空请只在表格右列填写答案。")
         answer = text[divider.end():]
         text = text[:divider.start()].rstrip(" ，,")
+    if _BLANK_KEY_ISSUE.search(text, blank.end()) or has_extra_answer(text[blank.end():]):
+        raise ValueError("下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。")
     prompt = re.sub(r"^填空题?\s*[:：]\s*", "", text[start:])
     key = answer or ""
     # CSV / TSV 的右列可能自带答案标签。仅移除开头的一次，不拆答案正文。
