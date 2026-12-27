@@ -160,12 +160,13 @@ def parse_args():
 
 def _read_page_texts(entries, drafts, files):
     rows = []
+    expected = {}
     for number, path in drafts:
         if (not number.isdecimal() or len(number) > 9 or not 1 <= int(number) <= len(files)
                 or files[int(number) - 1].suffix.lower() != ".pdf"):
             raise BatchReadError("补录稿的材料序号必须对应一份 PDF，从 1 开始计数。")
         try:
-            pages = read_draft(files[int(number) - 1], path)
+            pages = read_draft(files[int(number) - 1], path, expected_pages=expected.setdefault(int(number), set()))
         except ValueError as exc:
             raise BatchReadError(f"第 {number} 份材料「{Path(path).name}」{exc}") from exc
         rows.extend({"file": int(number), **row} for row in pages)
@@ -177,6 +178,12 @@ def _read_page_texts(entries, drafts, files):
         except (OSError, UnicodeError) as exc:
             raise BatchReadError(f"无法读取补录文件「{Path(path).name}」，请检查路径和 UTF-8 编码。") from exc
         rows.append({"file": int(number), "page": int(page), "text": content})
+    # 允许按页分批和用 TXT 单独补齐。只要本次选中了缺失页，就不能悄悄退回原文字层。
+    for row in rows:
+        if row["file"] in expected:
+            expected[row["file"]].discard(row["page"])
+    for number, missing in expected.items():
+        rows.extend({"file": number, "page": n, "omitted": True} for n in sorted(missing))
     return rows
 
 

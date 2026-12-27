@@ -431,10 +431,17 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             self.assertIn(second.name, log.getvalue())
             for i, (file, expected) in enumerate([(output, first_text), (second, second_text)], 1):
                 self.assertLessEqual(file.stat().st_size, 300)
+                self.assertEqual(json.loads(file.read_bytes())["backup_pages"], [1, 2])
                 self.assertEqual(read_draft(self.path, file), [{"page": i, "text": expected}])
             argv[-1] = str(new)
-            argv.extend(["--resume-from", str(second), "--resume-from", str(output)])
+            argv.extend(["--resume-from", str(second)])
             recognize.reset_mock()
+            with self.assertRaises(SystemExit):
+                ocr.main()
+            self.assertIn("分份补录稿还缺第 1 页", log.getvalue())
+            recognize.assert_not_called()
+            self.assertFalse(new.exists())
+            argv.extend(["--resume-from", str(output)])
             self.assertEqual(ocr.main(), 0)
             self.assertFalse(new.exists())
             recognize.assert_not_called()

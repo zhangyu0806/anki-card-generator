@@ -320,18 +320,23 @@ def _batch(args):
     except OSError as exc:
         raise OCRError("无法核对 PDF，请检查原文件。") from exc
     completed = {}
+    expected = set()
     recovered = False
     for path in args.resume_from or ():
         if path.suffix.lower() == ".ocr-progress":
             pages = read_progress(path, digest)
             recovered = True
         else:
-            pages = read_draft(args.pdf, path, digest=digest)
+            pages = read_draft(args.pdf, path, digest=digest, expected_pages=expected)
         for row in pages:
             number = row["page"]
             if number in completed:
                 raise ValueError(f"多份补录稿都包含第 {number} 页，请核对后只保留一份。")
             completed[number] = row
+    missing = expected.difference(completed)
+    if missing:
+        raise ValueError(f"分份补录稿还缺第 {min(missing)} 页等 {len(missing)} 页。"
+                         "请用 --resume-from 补齐各份，避免重新识别时丢失原稿。")
     try:
         selection = selected_pages(args.pdf, args.pages)
     except KeyboardInterrupt:

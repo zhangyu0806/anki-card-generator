@@ -1801,6 +1801,49 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(self.can_leave())
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_missing_draft_pages_survive_apply_reopen_and_download_until_restored(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        pdf = self.root / "练习.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, QA.replace(b"Rome", b"wrong")]))
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("2")
+        loc(".page-text-open").click()
+        status = loc("#pageTextStatus")
+
+        def restore(n, numbers):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_pages=numbers,
+                        pages=[dict(page=n, text=f"问：校对？答：修订{n}")])
+            loc("#pageTextFile").set_input_files({
+                "name": f"{n}.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()})
+
+        restore(1, [1, 2])
+        status.filter(has_text="分份稿还缺第 2 页").wait_for()
+        loc("#applyPageText").click()
+        self.assertIn("分份缺 1 页", loc(".page-text-open").inner_text())
+        with page.expect_response("**/upload") as blocked:
+            loc("#generateBtn").click()
+        self.assertEqual(blocked.value.status, 422)
+        self.assertIn("缺少补录文字", blocked.value.json()["error"])
+        loc(".page-text-open").click()
+        self.assertIn("分份稿还缺第 2 页", loc("#pageBackupHint").inner_text())
+        with page.expect_download() as backup:
+            loc("#exportPageText").click()
+        self.assertEqual(json.loads(backup.value.path().read_bytes())["backup_pages"], [1, 2])
+        restore(2, [2, 3])
+        status.filter(has_text="整组页码超过").wait_for()
+        self.assertIn("分份稿还缺第 2 页", loc("#pageBackupHint").inner_text())
+        restore(2, [1, 2])
+        status.filter(has_text="已读取 1 页").wait_for()
+        self.assertNotIn("分份稿还缺", loc("#pageBackupHint").inner_text())
+        loc("#applyPageText").click()
+        with page.expect_response("**/upload") as accepted:
+            loc("#generateBtn").click()
+        self.assertEqual(accepted.value.status, 200)
+        self.assertEqual(accepted.value.json()["stats"]["files"][0]["replaced_pages"], [2])
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
@@ -1835,6 +1878,7 @@ class BrowserTests(unittest.TestCase):
             self.assertIn(f"part{i + 1}-of-2", download.value.suggested_filename)
             path = download.value.path()
             self.assertLessEqual(path.stat().st_size, MAX_BYTES)
+            self.assertEqual(json.loads(path.read_bytes())["backup_pages"], list(range(1, 33)))
             all_rows.extend(read_draft(pdf, path))
             self.assertEqual(self.can_leave(), i == 1)
         self.assertEqual([row["page"] for row in all_rows], list(range(1, 33)))

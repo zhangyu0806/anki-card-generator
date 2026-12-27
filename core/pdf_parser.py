@@ -357,10 +357,12 @@ class PDFParser:
             # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
             selected, sizes = _selected_text_sizes(total, page_range, supplied)
             replaced = sorted(sizes)
+            # 缺少文字的页无法估算分批大小。先指出漏读的分份，避免只提示超限。
+            missing = next((n for n in replaced if sizes[n] is None), None)
+            if missing is not None:
+                raise PageRangeError(f"第 {missing} 页已选中但缺少补录文字，请读齐分份稿、补录该页或调整页码后重试。")
             used = 0
             for number in replaced:
-                if sizes[number] is None:
-                    raise PageRangeError(f"第 {number} 页已选中但缺少补录文字，请核对页码后重新提交。")
                 if max_page_text_chars is not None and used + sizes[number] > max_page_text_chars:
                     numbers = sorted(selected) if selected is not None else range(1, total + 1)
                     raise PageTextLimitError(number, used, max_page_text_chars, numbers, sizes)

@@ -47,6 +47,7 @@ def _groups(pages, base, split):
 
 def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=()):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
+    pages = list(pages)
     if not pages:
         raise ValueError("没有可保存的补录页。")
     digest = pdf_digest(pdf)
@@ -54,7 +55,6 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
         raise ValueError("识别期间原 PDF 发生变更，未写入补录稿。请核对原文件后重试。")
     data = {"format": FORMAT, "pdf_sha256": digest, "pages": []}
     if review_pages:
-        pages = list(pages)  # 可能需要按不附页码的字节数重新分份
         data["review_pages"] = review_pages
     try:
         groups = list(_groups(pages, len(_encode(data)), split))
@@ -65,6 +65,14 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
         del data["review_pages"]
         groups = list(_groups(pages, len(_encode(data)), split))
         print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
+    if len(groups) > 1:
+        # 核对列表可能包含未完成的页。只有实际保存过的文字才需要防止漏读后回退到 PDF 原文。
+        data["backup_pages"] = sorted(row["page"] for row in pages)
+        try:
+            groups = list(_groups(pages, len(_encode(data)), split))
+        except ValueError:
+            del data["backup_pages"]
+            print("单页已接近 8 MB，无法记录整组补录页码。请核对所有分份均已保存及读取。")
     path = Path(path)
     paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
                       for i in range(2, len(groups) + 1)]
@@ -72,7 +80,7 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
     return paths
 
 
-def read_draft(pdf, path, *, digest=None):
+def read_draft(pdf, path, *, digest=None, expected_pages=None):
     """校验补录稿后才可继续识别或制卡。与单页 TXT 间的冲突另在生成前检查。"""
     try:
         with Path(path).open("rb") as stream:
@@ -96,7 +104,19 @@ def read_draft(pdf, path, *, digest=None):
             raise ValueError("无法核对 PDF，请检查原文件。") from exc
     if data.get("pdf_sha256") != digest:
         raise ValueError("补录稿与当前 PDF 不匹配，请核对材料序号和原文件。")
-    return _checked_pages(data["pages"], invalid)
+    pages = _checked_pages(data["pages"], invalid)
+    if "backup_pages" in data:
+        numbers = data["backup_pages"]
+        if (not isinstance(numbers, list) or
+                any(type(n) is not int or not 1 <= n <= 999999999 for n in numbers) or
+                any(a >= b for a, b in zip(numbers, numbers[1:]))):
+            raise ValueError(invalid)
+        expected = set(numbers)
+        if any(row["page"] not in expected for row in pages):
+            raise ValueError(invalid)
+        if expected_pages is not None:
+            expected_pages.update(expected)
+    return pages
 
 
 def _checked_pages(rows, invalid):

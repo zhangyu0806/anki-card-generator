@@ -444,6 +444,9 @@ class MixedPDFTests(unittest.TestCase):
             return self.upload([QA, SCAN], pages=pages, page_texts=json.dumps(rows))
 
         second = {"file": 1, "page": 2, "omitted": True}
+        large = submit([{"file": 1, "page": 1, "chars": 100001}, second], "*")
+        self.assertEqual(large.status_code, 422)
+        self.assertIn("第 2 页已选中但缺少补录文字", large.get_json()["error"])
         accepted = submit([second])
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.get_json()["stats"]["files"][0]["page_issues"]["unselected"], [2])
@@ -1073,6 +1076,45 @@ class MixedPDFTests(unittest.TestCase):
         record, = json.loads(path.read_text("utf8"))
         self.assertEqual((record["back"], record["source"]), ("订正", "讲义.pdf · 第2页"))
 
+    def test_missing_draft_parts_cannot_replace_reviewed_answers_with_the_pdf_text(self):
+        from core.page_draft import FORMAT, pdf_digest
+
+        pdf = self.root / "校对.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, QA.replace(b"Rome", b"wrong")]))
+        first, second = self.root / "前.json", self.root / "后.json"
+        for n, path in enumerate((first, second), 1):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_pages=[1, 2],
+                        pages=[dict(page=n, text=f"Q: Capital of Italy? A: fixed{n}")])
+            path.write_text(json.dumps(data), encoding="utf8")
+
+        def run(label, *options):
+            folder = self.root / label
+            cmd = ["anki_gen.py", str(pdf), "--types", "qa", "--output-dir", str(folder), *map(str, options)]
+            with patch.object(sys, "argv", cmd), redirect_stdout(io.StringIO()) as log:
+                code = main()
+            return code, log.getvalue(), folder
+
+        code, _, prior = run("旧", "--page-draft", 1, second, "--pages", 2)
+        self.assertEqual(code, 0)  # 未选择第 1 页，不要求补齐。
+        [reference] = prior.glob("*.ankiref")
+        current = ["--page-draft", 1, first, "--pages", 2, "--previous-file", reference,
+                   "--update-answers", "--changes-only"]
+        code, log, folder = run("漏读", *current)
+        self.assertEqual(code, 1)
+        self.assertIn("第 2 页已选中但缺少补录文字", log)
+        self.assertFalse(folder.exists())
+        code, log, folder = run("旧稿漏读", "--previous-file", pdf, "--previous-page-draft", 1, first)
+        self.assertEqual(code, 1)
+        self.assertIn("缺少补录文字", log)
+        self.assertFalse(folder.exists())
+        manual = self.root / "修订.txt"
+        manual.write_text("Q: Capital of Italy? A: fixed2", encoding="utf8")
+        for extra in (["--page-draft", 1, second], ["--page-text", 1, 2, manual]):
+            code, log, folder = run("已补齐", *current, *extra)
+            self.assertEqual(code, 0)
+            self.assertIn("没有需要导出", log)
+            self.assertFalse(folder.exists())
+
     def test_cli_invalid_page_drafts_stop_before_writing(self):
         pdf = self.root / "扫描页.pdf"
         pdf.write_bytes(synthetic_pdf([QA]))
@@ -1082,6 +1124,9 @@ class MixedPDFTests(unittest.TestCase):
                  "pages": [page]}
         cmd = ["anki_gen.py", str(pdf), "--output-dir", str(self.root / "output"), "--page-draft", "1", str(draft)]
         for data, reason in [({}, "JSON"), ({**valid, "pdf_sha256": "0" * 64}, "不匹配"),
+                             ({**valid, "backup_pages": [True]}, "JSON"),
+                             ({**valid, "backup_pages": [2]}, "JSON"),
+                             ({**valid, "backup_pages": [1, 1]}, "JSON"),
                              ({**valid, "pages": [page, page]}, "重复补录"),
                              ({**valid, "pages": [dict(page, file=2)]}, "JSON"),
                              ({**valid, "pages": [dict(page, page=2)]}, "超过文件总页数")]:
