@@ -17,6 +17,18 @@ def pdf_digest(pdf):
     return sha.hexdigest()
 
 
+def write_draft(pdf, path, pages):
+    """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
+    if not pages:
+        raise ValueError("没有可保存的补录页。")
+    data = {"format": FORMAT, "pdf_sha256": pdf_digest(pdf), "pages": pages}
+    raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    if len(raw) > MAX_BYTES:
+        raise ValueError("补录稿超过 8 MB，请分段选择页码。")
+    with Path(path).open("xb") as stream:
+        stream.write(raw)
+
+
 def read_draft(pdf, path):
     """返回逐页补录。页号、重复和文字校验与单页 TXT 一起在生成前执行。"""
     try:

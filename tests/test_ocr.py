@@ -11,6 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from core import ocr
+from core.page_draft import read_draft
 
 
 class OCRTests(unittest.TestCase):
@@ -83,3 +84,49 @@ class OCRTests(unittest.TestCase):
         self.assertNotIn("Hidden", log.getvalue())
         self.assertNotIn("Private", log.getvalue())
         self.assertEqual(target.read_text(encoding="utf8"), "手动订正")
+
+    def test_footer_is_recognized_separately_without_discarding_faint_ink(self):
+        with Image.new("RGB", (300, 420), "white") as image:
+            image.putpixel((120, 90), (0, 0, 0))
+            image.putpixel((220, 390), (248, 248, 248))
+            files = ocr._save_regions(image, self.root / "render.png")
+        self.assertEqual(len(files), 2)
+        with Image.open(files[0]) as body, Image.open(files[1]) as footer:
+            self.assertEqual(body.getextrema()[0], (0, 255))
+            self.assertEqual(footer.getextrema()[0], (248, 255))
+        with patch.object(ocr, "_render", return_value=files), \
+                patch.object(ocr, "_windows", side_effect=["问 ： 城 市 ？\n答 ： 北 京\n", "Page 2\r\n"]):
+            self.assertEqual(ocr.recognize_page(self.path, 1, "zh-Hans-CN"), "问：城市？\n答：北京\nPage 2")
+
+    def test_cli_partial_batch_keeps_original_numbers_and_does_not_expose_content(self):
+        target = self.root / "多页.json"
+        argv = ["core.ocr", str(self.path), "--pages", "2,1-2", "--language", "en-US", "-o", str(target)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=[ocr.OCRError("无法识别"), "Private"]) as engine:
+            self.assertEqual(ocr.main(), 1)
+        self.assertEqual([call.args[1] for call in engine.call_args_list], [1, 2])
+        self.assertIn("可单独重试的页码 1", log.getvalue())
+        self.assertNotIn("Private", log.getvalue())
+        self.assertEqual(read_draft(self.path, target), [{"page": 2, "text": "Private"}])
+
+    def test_invalid_range_prevents_recognition_and_interrupt_keeps_completed_pages(self):
+        target = self.root / "手动停止.json"
+        with patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=["First", KeyboardInterrupt]) as engine:
+            with self.assertRaises(ocr.OCRError):
+                list(ocr.recognize_pages(self.path, "1,3", "en-US"))
+            engine.assert_not_called()
+            argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(target)]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(ocr.main(), 130)
+            self.assertEqual(read_draft(self.path, target), [{"page": 1, "text": "First"}])
+
+    def test_cli_no_success_does_not_create_a_draft(self):
+        target = self.root / "全部失败.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(target)]
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), \
+                patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=ocr.OCRError("无法读取")):
+            self.assertEqual(ocr.main(), 1)
+        self.assertFalse(target.exists())

@@ -10,6 +10,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock
 
+from .page_draft import write_draft
+from .pdf_parser import PageRangeError, page_numbers
+
 
 class OCRError(ValueError):
     """可直接展示的提示，避免把底层错误、材料内容或临时路径传给网页。"""
@@ -54,6 +57,28 @@ def languages():
     return available
 
 
+def _save_regions(image, target):
+    """远离正文的页脚可能干扰分词。仅在纯白间隔内分区，保留所有着色内容。"""
+    width, height = image.size
+    with image.convert("L") as gray, gray.point(lambda value: int(value < 255), mode="1") as ink:
+        lines = [y for y, content in enumerate(ink.getprojection()[1]) if content]
+        split = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
+                      if b >= height * 0.9 and b - a >= height * 0.1), None)
+        if split is None:
+            image.save(target, format="PNG")
+            return [target]
+        files = [target, target.with_name("footer.png")]
+        padding = max(8, round(width * 0.03))
+        for path, top, bottom in ((files[0], 0, split), (files[1], split, height)):
+            with ink.crop((0, top, width, bottom)) as mask:
+                left, y1, right, y2 = mask.getbbox()
+            box = (max(0, left - padding), max(top, top + y1 - padding),
+                   min(width, right + padding), min(bottom, top + y2 + padding))
+            with image.crop(box) as part:
+                part.save(path, format="PNG")
+        return files
+
+
 def _render(path, number, target):
     import pypdfium2 as pdfium
 
@@ -67,7 +92,7 @@ def _render(path, number, target):
                     raise OCRError("页面尺寸无效，请检查原文件。")
                 scale = min(3, 3000 / max(width, height))
                 with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
-                    image.save(target, format="PNG")
+                    return _save_regions(image, target)
     except OCRError:
         raise
     except (pdfium.PdfiumError, OSError, IndexError, ValueError, OverflowError) as exc:
@@ -81,8 +106,8 @@ def recognize_page(path, number, language):
         raise OCRError("请选择有效的识别语言。")
     with TemporaryDirectory() as folder:
         image = Path(folder) / "page.png"
-        _render(path, number, image)
-        raw = _windows("-Language", language, "-ImagePath", image)
+        images = _render(path, number, image)
+        raw = "\n".join(_windows("-Language", language, "-ImagePath", item).strip() for item in images)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
     if not text:
         raise OCRError("这一页未识别出文字，请核对页码、识别语言或手动补录。")
@@ -92,31 +117,84 @@ def recognize_page(path, number, language):
     return text
 
 
+def recognize_pages(path, spec, language):
+    """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
+    import pypdfium2 as pdfium
+
+    try:
+        with _render_lock, closing(pdfium.PdfDocument(path)) as doc:
+            total = len(doc)
+    except (pdfium.PdfiumError, OSError, ValueError) as exc:
+        raise OCRError("无法读取 PDF，请检查文件或密码保护。") from exc
+    try:
+        numbers = sorted(page_numbers(spec, total))
+    except PageRangeError as exc:
+        raise OCRError(str(exc)) from exc
+    if language not in languages():
+        raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
+    for number in numbers:
+        try:
+            text = recognize_page(path, number, language)
+        except OCRError as exc:
+            yield {"page": number, "error": str(exc)}
+        else:
+            yield {"page": number, "text": text}
+
+
+def _batch(args):
+    rows, failed = [], []
+    stopped = False
+    try:
+        for item in recognize_pages(args.pdf, args.pages, args.language):
+            if "error" in item:
+                failed.append(item["page"])
+                print(f"第 {item['page']} 页，{item['error']}", flush=True)
+            else:
+                rows.append(item)
+                print(f"已识别第 {item['page']} 页", flush=True)
+    except KeyboardInterrupt:
+        stopped = True
+        print("已停止识别。")
+    if rows:
+        write_draft(args.pdf, args.output, rows)
+        print(f"已保存 {len(rows)} 页补录稿到 {args.output}，请在网页读取或核对后用 --page-draft 制卡。")
+    else:
+        print("没有识别出可用文字，未写入补录稿。")
+    if failed:
+        print("可单独重试的页码 " + ",".join(map(str, failed)))
+    return 130 if stopped else int(bool(failed))
+
+
 def main():
-    parser = argparse.ArgumentParser(description="离线识别 PDF 的一页，校对后用 --page-text 按原页码制卡。")
+    parser = argparse.ArgumentParser(description="离线识别 PDF，校对后按原页码制卡。")
     parser.add_argument("pdf", nargs="?", type=Path, help="扫描件路径")
     parser.add_argument("page", nargs="?", type=int, help="原页码，从 1 开始")
+    parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
-    parser.add_argument("-o", "--output", type=Path, help="新建的 UTF-8 校对稿路径")
+    parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.languages:
-        if any(value is not None for value in (args.pdf, args.page, args.language, args.output)):
+        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output)):
             parser.error("--languages 请单独使用。")
-    elif args.pdf is None or args.page is None or not args.language or not args.output:
+    elif args.pdf is None or (args.page is None) == (args.pages is None) or not args.language or not args.output:
         parser.error("请提供 PDF、页码、--language 和 --output，或用 --languages 查看本机语言。")
+    elif args.pages is not None and args.output.suffix.lower() != ".json":
+        parser.error("--pages 需要以 .json 结尾的补录稿路径。")
     try:
         if args.languages:
             print("\n".join(languages()))
             return 0
         if args.output.exists():
             raise FileExistsError
+        if args.pages is not None:
+            return _batch(args)
         text = recognize_page(args.pdf, args.page, args.language)
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(text + "\n")
     except FileExistsError:
         parser.error("输出文件已存在，请另选校对稿文件名。")
-    except OCRError as exc:
+    except ValueError as exc:
         parser.error(str(exc))
     except OSError:
         parser.error("无法写入校对稿，请检查输出目录。")
