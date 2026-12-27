@@ -39,7 +39,7 @@ function createPageTexts(onChange, options, firstPage) {
     const checkPending = byId('checkPendingPages');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     const fixMark = byId('fixAnswerMark'), undo = byId('undoAnswerMark');
-    let unmarkedAnswer;
+    let needsLocation;
     let active, pending, controller, candidateInfo, excerpt;
     const rotation = byId('pageRotation');
     const original = createPageImage(dialog, page, () => active.file, rotation);
@@ -87,7 +87,7 @@ function createPageTexts(onChange, options, firstPage) {
 
     function renderCheck(followLine) {
         const report = active.checks.get(page.valueAsNumber);
-        unmarkedAnswer = null;
+        needsLocation = null;
         fixMark.hidden = true;
         result.hidden = !report;
         if (!report) return;
@@ -105,9 +105,14 @@ function createPageTexts(onChange, options, firstPage) {
             const candidate = answerMark();
             const rows = candidate?.prompt ? symbols : issues;
             const mark = rows.has(Number(line.value)) && candidate;
-            unmarkedAnswer = mark?.insert ? mark : null;
-            fixMark.hidden = !mark || !!unmarkedAnswer;
-            if (unmarkedAnswer) {
+            needsLocation = mark?.insert || mark?.gap ? mark : null;
+            fixMark.hidden = !mark || !!needsLocation;
+            if (mark?.gap) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，确认两行属于同一题，谨防串栏。';
+                fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 2) + ' 行是同一题，去掉空行';
+                return;
+            }
+            if (mark?.insert) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」核对问号后的文字。如果是答案，可补上「答：」。';
                 fixMark.textContent = '确认第 ' + mark.number + ' 行问号后是答案，'
                     + (mark.before ? '将「' + mark.before.trim() + '」改为' : '补') + '「答：」';
@@ -198,6 +203,29 @@ function createPageTexts(onChange, options, firstPage) {
             before: mark[2], after: mark[2] + '：', label: '答标', missing: true};
     }
 
+    // 按行识别用空行隔开可能的分栏。仅在定位后允许手动去掉单个空行，不越过分页或猜测配对顺序。
+    function questionGap(rows, n, offset) {
+        const question = rows[n - 1], answer = rows[n + 1];
+        if (!answer || rows[n].trim() || /[_＿]{3}|\t/.test(question)) return;
+        const prompt = /^\s*(问题?|Q(?:uestion)?)\s*[:：]([^:：?？]+)[?？]\s*$/i.exec(question);
+        if (!prompt || !prompt[2].trim()) return;
+        const pattern = prompt[1].startsWith('问')
+            ? /^\s*(?:(?:参考|正确|标准)?答案|答)\s*(?:[:：]|[·．，,](?=\s*[A-Za-z\u3400-\u9fff]))\s*(.+?)\s*$/
+            : /^\s*A(?:nswer)?\s*[:：]\s*(.+?)\s*$/i;
+        const value = pattern.exec(answer)?.[1];
+        if (!value?.trim() || value.length > 64 || /[?？:：\t]|\{\{|[_＿]{3}/.test(value)
+            || /^(?:[A-H][A-H、,， ]*$|[a-h][a-h、,， ]*$|[A-Ha-h][.．、)）])/.test(value.normalize('NFKC'))) return;
+        const before = rows.slice(0, n - 1).reverse().find(row => row.trim());
+        const after = rows.slice(n + 2).find(row => row.trim());
+        if (before && /[?？]\s*$/.test(before)) return;
+        if (after && !/^\s*(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(after)) return;
+        const end = offset + question.length;
+        const gap = text.value.slice(end, end + rows[n].length + 2);
+        if (!/^[\n\u2028][ \t　]*[\n\u2028]$/.test(gap)) return;
+        return {number: n, start: end + 1, before: gap.slice(1), after: '', label: '空行',
+            gap: true, selectionEnd: end + gap.length + answer.length};
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -219,7 +247,7 @@ function createPageTexts(onChange, options, firstPage) {
             return;
         }
         const marked = numberMark(question, following, n, offset) || englishAnswerMark(rows, n, offset)
-            || spacedAnswerMark(rows, n, offset);
+            || spacedAnswerMark(rows, n, offset) || questionGap(rows, n, offset);
         if (marked) return marked;
         const english = /^(\s*)(Q(?: ?[.．·]|['’]\.)) [A-Za-z]{2}/.exec(question);
         if (english && !/[_＿]{3}/.test(question) && question.match(/[?？]/g)?.length === 1) {
@@ -283,7 +311,7 @@ function createPageTexts(onChange, options, firstPage) {
         const mark = answerMark();
         if (!mark || result.hidden || fixMark.hidden) return;
         // 同一行的问标和答标都可能读错。修正问标后先完成这一行，撤销仍按默认顺序检查。
-        changeMark(mark.start, mark.before, mark.after, mark.prompt ? mark.number : undefined);
+        changeMark(mark.start, mark.before, mark.after, mark.prompt || mark.gap ? mark.number : undefined);
         offerUndo('撤销第 ' + mark.number + ' 行' + mark.label + '修正',
             () => changeMark(mark.start, mark.after, mark.before));
     };
@@ -294,9 +322,10 @@ function createPageTexts(onChange, options, firstPage) {
         if (i < 0 || i >= rows.length) return;
         const start = rows.slice(0, i).reduce((n, row) => n + row.length + 1, 0);
         text.focus();
-        text.setSelectionRange(start, start + rows[i].length);
+        const target = needsLocation?.number === i + 1 ? needsLocation : null;
+        text.setSelectionRange(start, target?.selectionEnd ?? start + rows[i].length);
         scrollToPasteLine(text, start);
-        if (unmarkedAnswer?.number === i + 1) fixMark.hidden = false;
+        if (target) fixMark.hidden = false;
     };
 
     function uncheckedPages() {

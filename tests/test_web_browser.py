@@ -2600,6 +2600,59 @@ class BrowserTests(unittest.TestCase):
             line.select_option(n)
             self.assertTrue(fix.is_hidden(), n)
 
+    def test_confirm_only_one_blank_ocr_row_between_explicit_question_and_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc("#fileInput").set_input_files({"name": "间距.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, locate = loc("#fixAnswerMark"), loc("#gotoPageLine")
+        first = "  问：🧊二氧化碳的化学式？\u2028　\u2028  答 ． C02"
+        raw = first + "\n\nQ: Name?\n\nA: Ada"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertEqual(field.input_value(), raw)
+        locate.click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"), first)
+        self.assertIn("第 1、3 行", fix.inner_text())
+        self.assertNotIn("C02", fix.inner_text())
+        fix.click()
+        fix.filter(has_text="第 2 行").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("　\u2028", ""))
+        loc("#undoAnswerMark").click()
+        locate.wait_for()
+        self.assertEqual(field.input_value(), raw)
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        fix.click()
+        fix.filter(has_text="第 2 行").click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        fix.filter(has_text="第 4、6 行").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertIn("1 行需核对字符", summary.inner_text())
+        self.assertEqual(field.input_value(), "  问：🧊二氧化碳的化学式？\u2028  答：C02\n\nQ: Name?\nA: Ada")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        field.fill("问：左？\n问：右？\n\n答：甲\n答：乙\n问：选项？\n\n答：AB\n"
+                   "问：双栏？\n\n\n答：另一栏\nQ: Two?\n\nA: First\nA: Second\n"
+                   "问：换页？\f\n答：第二页\nQ: Numbered?\n\nA1: Alice")
+        loc("#checkPageText").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        line = loc("#pageCheckLine")
+        numbers = line.locator("option").evaluate_all("os => os.map(o => o.value)")
+        self.assertTrue({"1", "2", "6", "9", "13", "17", "20"} <= set(numbers), numbers)
+        for n in numbers:
+            line.select_option(n)
+            self.assertNotIn("点「定位原文」", loc("#pageCheckMessage").inner_text(), n)
+            self.assertTrue(fix.is_hidden(), n)
+
     def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
