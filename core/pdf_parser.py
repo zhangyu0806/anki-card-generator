@@ -8,7 +8,7 @@ PDF解析器 - 从PDF中提取文本内容
 import re
 from bisect import bisect_right
 from typing import List, Dict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import pdfplumber
 from pdfplumber.utils.exceptions import PdfminerException
 
@@ -175,6 +175,7 @@ class KeyPoint:
     previous_text: str = ""
     subsection: str = ""
     identity_section: str = ""
+    repeated_pages: List[int] = field(default_factory=list)
 
 
 class PDFParser:
@@ -239,10 +240,11 @@ class PDFParser:
                     page.close()
                 pages.append(text)
             details = dict(pages_without_text=no_text, sparse_image_pages=sparse, damaged_text_pages=damaged,
+                           page_numbers=sorted(selected) if selected is not None else list(range(1, total + 1)),
                            replaced_pages=replaced, replaced_chars=used,
                            ignored_page_texts=sorted(set(supplied).difference(replaced)))
             if failed:
-                raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1), details)
+                raise PageExtractionError(failed, details["page_numbers"], details)
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total, **details)
 
@@ -403,7 +405,10 @@ class PDFParser:
         unique_points = {}
         for point in self.key_points:
             if point.text in unique_points:
-                unique_points[point.text].occurrences += 1
+                first = unique_points[point.text]
+                first.occurrences += 1
+                if first.page != point.page and first.repeated_pages[-1:] != [point.page]:
+                    first.repeated_pages.append(point.page)
             else:
                 unique_points[point.text] = point
         self.key_points = list(unique_points.values())

@@ -239,13 +239,13 @@ def main():
         previous_index = None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
-                                      page_texts=_read_page_texts(args.page_text, args.page_draft, paths))
+                                      page_texts=_read_page_texts(args.page_text, args.page_draft, paths), check_pages=args.check)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
             old_texts = _read_page_texts(args.previous_page_text, args.previous_page_draft, args.previous_file)
             previous_index = load_previous_index(previous, card_types, args.bidirectional,
                                                  previous_pages=args.previous_pages, previous_page_texts=old_texts,
-                                                 diagnostics=stats, full_issues=args.all_issues)
+                                                 diagnostics=stats, full_issues=args.all_issues, check_pages=args.check)
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
@@ -271,6 +271,9 @@ def main():
             print(f'   核对后可用 {option} "{error.page_retry["pages"]}" 重试。')
         return 1
     for item in stats["files"]:
+        if "matched_pages" in item:
+            print(f"   {item['name']}  匹配所选题型 {item['matched_pages']} / "
+                  f"{item.get('selected_pages', item['total_pages'])} 页（去重和限量前）")
         if "replaced_pages" in item:
             print(f"   {item['name']}  已使用 {len(item['replaced_pages'])} 页补录文字")
         if "selected_pages" in item:

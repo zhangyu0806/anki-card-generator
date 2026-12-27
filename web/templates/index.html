@@ -1644,6 +1644,10 @@
                 note(info);
             }
             if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);
+            if (stats.total_pages) {
+                const matched = stats.files.reduce((sum, row) => sum + (row.matched_pages || 0), 0);
+                note(`匹配所选题型 ${matched} / ${stats.selected_pages ?? stats.total_pages} 页（去重、限量和编辑前）。`);
+            }
             const duplicates = stats.files.reduce((n, file) => n + file.duplicate_notes, 0);
             const limited = stats.files.reduce((n, file) => n + file.limited_notes, 0);
             if (duplicates || limited) note(`跳过重复 ${duplicates} 条，超出上限 ${limited} 条。`);

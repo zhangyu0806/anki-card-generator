@@ -132,6 +132,43 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(repaired["stats"]["notes_generated"], 2)
         self.assertEqual(self.upload([glyphs]).get_json()["pdf_issues"][0]["page_issues"], {"damaged": [1]})
 
+    def test_coverage_distinguishes_blank_skipped_and_unmatched_pages_before_dedup_limit_and_edits(self):
+        pages = [QA, FOOTER, QA, SCAN, b"", INCOMPLETE, QA.replace(b"Italy", b"Spain"), FOOTER]
+        entries = [dict(file=1, page=4, text="本页仅包含一些文字")]
+
+        def send(url, **options):
+            data = {"file": (io.BytesIO(synthetic_pdf(pages)), "讲义.pdf"), "all_issues": "1",
+                    "page_texts": json.dumps(entries), "pages": "1-7", **options}
+            return self.client.post(url, data=data).get_json()
+
+        for options in ({"card_limit": "1"}, {"edits": '{"0":null}'}):
+            data = send("/check", **options)
+            row, = data["stats"]["files"]
+            self.assertEqual((row["matched_pages"], row["selected_pages"]), (3, 7))
+            self.assertEqual(row["page_issues"], {"blank": [5], "questions": [6], "unmatched": [2, 4]})
+            self.assertEqual((row["notes_generated"], row["duplicate_notes"]), (1, 1))
+            self.assertIn("第 2、4 页，有文字", data["issue_report"])
+            self.assertNotIn("本页仅", str(data))
+        actual = send("/upload")
+        row, = actual["stats"]["files"]
+        self.assertEqual(row["page_issues"]["unmatched"], [4])
+        self.assertEqual(actual["stats"]["notes_generated"], 2)
+
+    def test_check_distinguishes_matching_card_types_and_preserves_old_material_diagnostics(self):
+        page_texts = json.dumps([dict(file=1, page=2, text="本页{{c1::隐答}}")])
+        data = self.client.post("/check", data={
+            "file": (io.BytesIO(synthetic_pdf([QA, SCAN])), "新版.pdf"),
+            "page_texts": page_texts, "card_types": "cloze",
+            "previous_pdf": (io.BytesIO(synthetic_pdf([QA, SCAN, FOOTER])), "旧版.pdf"),
+            "previous_page_texts": page_texts, "previous_pages": "2-3"}).get_json()
+        stats = data["stats"]
+        self.assertEqual(stats["previous_matches"], 1)
+        self.assertEqual(stats["files"][0]["matched_pages"], 1)
+        self.assertEqual(stats["files"][0]["page_issues"], {"unmatched": [1]})
+        self.assertEqual(stats["previous_issues"][0]["page_issues"], {"unmatched": [3]})
+        self.assertNotIn("隐答", str(data))
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_short_summary_and_complete_report_when_no_page_generated_cards(self):
         result = self.upload([SCAN + FOOTER] * 7 + [LOGO + FOOTER])
         self.assertEqual(result.status_code, 422)

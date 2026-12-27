@@ -49,6 +49,7 @@ def _read_text(path, name, max_chars):
 
 def _page_issues(summary):
     groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", []),
+              "unmatched": summary.get("unmatched_pages", []),
               "damaged": summary.get("damaged_text_pages", []), "unselected": summary.get("ignored_page_texts", [])}
     return {kind: pages for kind, pages in groups.items() if pages}
 
@@ -67,6 +68,7 @@ def _page_warnings(summary, *, full=False):
         "sparse": "大图覆盖至少半页，只提取到少量文字。请核对图片中的正文，必要时做文字识别（OCR）。",
         "damaged": "文字层含无法识别的字符。请对照原页检查题目和答案，必要时识别或补录整页。",
         "unselected": "不在选页范围内，本次未使用这些页的补录文字。",
+        "unmatched": "有文字，但未匹配所选题型。若为目录或说明页可忽略，否则请核对题型、格式或补录内容。",
     }
     for kind, pages in _page_issues(summary).items():
         positions = "、".join(map(str, pages if full else pages[:5]))
@@ -210,8 +212,25 @@ def _page_texts(sources, entries):
     return result
 
 
+def _pdf_coverage(row, summary, issues, matched, check_pages):
+    """题型匹配先于去重、限量与编辑。普通生成只额外检查主动补录的页。"""
+    groups = _page_issues(summary)
+    located = {n for pages in groups.values() for n in pages}
+    questions = {issue["page"] for issue in issues} - located
+    if questions:
+        groups["questions"] = sorted(questions)
+    if check_pages:
+        row["matched_pages"] = len(matched)
+    selected = summary["page_numbers"] if check_pages else summary.get("replaced_pages", [])
+    unmatched = set(selected) - located - questions - matched
+    if unmatched:
+        summary["unmatched_pages"] = groups["unmatched"] = sorted(unmatched)
+    if groups:
+        row["page_issues"] = groups
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
-                   answer_updates=None, page_range="", page_texts=None):
+                   answer_updates=None, page_range="", page_texts=None, check_pages=False):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if paste_format not in ("auto", "text", "csv", "tsv"):
@@ -254,7 +273,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if table:
             notes, source_issues = table
             summary = {"total_pages": 0, "sections": 0, "key_points": len({c.note_key for c in notes})}
-            generated = ((card, 1) for card in notes if card.card_type in card_types)
+            generated = ((card, None) for card in notes if card.card_type in card_types)
         else:
             parser = PDFParser(path)
             if not is_pdf:
@@ -286,25 +305,16 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 if failures:
                     continue
             source_issues = parser.issues
-            generated = ((card, point.occurrences) for point in parser.get_key_points()
+            generated = ((card, point) for point in parser.get_key_points()
                          for card in generator.generate_from_keypoints([vars(point)], card_types))
         for field in ("total_pages", "sections", "key_points"):
             stats[field] += summary[field]
         row = {
             "name": name, "total_pages": summary["total_pages"], "key_points": summary["key_points"],
-            "is_pdf": is_pdf, "text_lines": lines, "warnings": list(_page_warnings(summary)),
+            "is_pdf": is_pdf, "text_lines": lines,
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
-        if is_pdf:
-            groups = _page_issues(summary)
-            # 同页多个跳过项只提供一个入口。少字或乱码页仍可参加批量识别。
-            located = {n for pages in groups.values() for n in pages}
-            questions = {issue["page"] for issue in source_issues} - located
-            if questions:
-                groups["questions"] = sorted(questions)
-            if groups:
-                row["page_issues"] = groups
         if summary.get("replaced_pages"):
             row["replaced_pages"] = summary["replaced_pages"]
         if path is None and source_issues:
@@ -321,8 +331,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["page_range"] = ranges[index] or "*"
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
-        for card, occurrences in generated:
-            row["duplicate_notes"] += occurrences - 1
+        matched_pages = set()
+        for card, point in generated:
+            if point is not None:
+                row["duplicate_notes"] += point.occurrences - 1
+                if is_pdf:
+                    matched_pages.add(point.page)
+                    matched_pages.update(point.repeated_pages)
             if card.note_key in seen:
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
                 first = seen[card.note_key]
@@ -340,6 +355,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 card.source_file = name
             cards.append(card)
             row["notes_generated"] += 1
+        if is_pdf:
+            _pdf_coverage(row, summary, source_issues, matched_pages, check_pages)
+        row["warnings"] = list(_page_warnings(summary))
         matched = row["notes_generated"] or row["duplicate_notes"]
         reason = ""
         if not matched and (summary["key_points"] or not source_issues):
@@ -477,7 +495,7 @@ def match_package_edits(cards, indices, matched, index, updates):
 
 
 def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                        previous_pages="", previous_page_texts=None, diagnostics=None, full_issues=False):
+                        previous_pages="", previous_page_texts=None, diagnostics=None, full_issues=False, check_pages=False):
     """保留到编辑完成，避免同一条成品因对照方式不同而重复导入。"""
     previous_documents = list(previous_documents)
     index = load_previous_package(previous_documents, previous_pages)
@@ -487,7 +505,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
         return index
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars, full_issues=full_issues,
-                                         page_range=previous_pages, page_texts=previous_page_texts)
+                                         page_range=previous_pages, page_texts=previous_page_texts, check_pages=check_pages)
     except BatchReadError as exc:
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
         issues = [dict(item, previous=True) for item in exc.pdf_issues or []]
