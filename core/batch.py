@@ -286,8 +286,10 @@ class AnswerUpdates:
         self.revised[i] = index.originals.get(guid)
         # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
         if i in self.transcribed_notes:
-            content = reveal_cloze(card.front) if card.card_type == "cloze" else card.front
-            if symbol_checks(f"{content}\n答：{card.back}"):
+            text = f"{card.front}\n答：{card.back}"
+            if card.card_type == "cloze":
+                text += "\n" + reveal_cloze(card.front)
+            if symbol_checks(text):
                 self.review_revisions.add(i)
         return guid
 

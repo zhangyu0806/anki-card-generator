@@ -5,8 +5,8 @@ from unicodedata import normalize
 
 from .choices import QUESTION
 from .equations import equation_matches
-from .cloze import BLANK, CLOZE_START
-from .qa import ANSWER, INDEXED_QUESTION, indexed_pair, split_qa, symbol_rows
+from .cloze import BLANK, CLOZE_START, cloze_contexts
+from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, split_qa, symbol_rows
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -31,7 +31,7 @@ _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
     r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|[mμ]?L|k?Hz|"
-    r"(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
+    r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 # NFKC 会把正确的 10³ 也压成 103。仅在校对用的副本中保留上标边界。
 _TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])")
@@ -47,13 +47,13 @@ _UNIT_POWERS = (
 )
 # 扫描件中 10 km 可变成 IO km，150 mg 可变成「巧 0 mg」。只检查询问物理量的短读数。
 _QUANTITY = re.compile(
-    r"密度|长度|高度|宽度|深度|距离|面积|体积|容积|速度|质量|重量|功率|电流|电压|容量|频率|多长|多高|多宽|多深|多重"
-    r"|\b(?:density|length|height|width|depth|distance|area|volume|speed|acceleration|mass|weight|power|"
+    r"密度|长度|高度|海拔|宽度|深度|距离|面积|体积|容积|流量|速度|质量|重量|功率|电流|电压|容量|频率|多长|多高|多宽|多深|多重"
+    r"|\b(?:density|length|height|altitude|width|depth|distance|area|volume|flow rate|speed|acceleration|mass|weight|power|"
     r"current|voltage|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
 _READING = re.compile(
     r"[+±−-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
     r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[mμ]?L|k?Hz|"
-    r"[千厘毫]?[米克])[。.]*")
+    r"毫?升|[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
@@ -203,6 +203,38 @@ def _measurement_issue(row, previous, marker, raw):
         if (_NOTATION.search("".join(question.split())) or tail.startswith("一")
                 or (power["unit"] and "等于多少" in question and re.fullmatch(r"[1-9]", tail))):
             return "请核对科学记数法中 10 的上标和负号，留意指数被读成普通数字或遗漏。"
+    return _unit_issue(question, answer)
+
+
+def _blank_unit_issues(row, previous, marker):
+    """只核对明确的填空。单位可能留在空的后面，答标后只写了数字。"""
+    if not CLOZE_START.search(row):
+        if not marker:
+            return
+        prompt = previous + "\n" + row if marker.start() == 0 else row
+        if not BLANK.search(prompt):
+            return
+        try:
+            filled = blank_sides(prompt)
+        except ValueError:
+            return
+        if not filled:
+            return
+        row = filled[0]
+    for before, answer, after in cloze_contexts(row):
+        if not answer or len(answer) > 64 or _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
+            continue
+        suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
+        question = before.rstrip("是为 ") + "?"
+        # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
+        issue = _unit_issue(before if suffix else question, answer)
+        if not issue and suffix:
+            issue = _unit_issue(question, answer + " " + suffix)
+        if issue:
+            yield issue
+
+
+def _unit_issue(question, answer):
     # 仅看带单位的短数值。保留正常的三位分组，不把算式、列表或型号当成读数。
     value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
     if value and value["sign"] in {"·", "∙", "⋅"}:
@@ -310,6 +342,8 @@ def symbol_checks(text):
             if _DECIMAL_COMMA.fullmatch(value):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
         if issue := _measurement_issue(row, previous, marker, raw_rows[number - 1]):
+            checks.setdefault(issue, []).append(number)
+        for issue in _blank_unit_issues(row, previous, marker):
             checks.setdefault(issue, []).append(number)
         if (marker or "?" in row) and _word_with_digit(row, context):
             checks.setdefault("英文单词中间出现 0 或 1，请对照原页核对字母和空格。", []).append(number)

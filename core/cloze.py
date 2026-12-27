@@ -80,6 +80,16 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
+def cloze_contexts(text):
+    """给扫描稿校对提供每处空附近的文字。提示和相邻空不属于这个答案。"""
+    start = 0
+    for match in _CLOZE.finditer(text):
+        before = text[max(start, match.start() - 128):match.start()]
+        after = text[match.end():match.end() + 64].partition("{{")[0]
+        yield before.strip(), match[2].partition("::")[0].strip(), after.strip()
+        start = match.end()
+
+
 def cloze_layout(text):
     """保留每个空的位置、编号和提示。无固定文字的题不能仅凭编号推断是同一道题。"""
     parts = []

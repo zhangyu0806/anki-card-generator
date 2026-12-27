@@ -849,6 +849,46 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(data["stats"]["review_revisions"], expected)
             self.assertTrue(data["preview"][0]["review_revision"])
 
+    def test_check_units_after_blanks_and_keep_the_answer_line_for_each_measurement(self):
+        text = ("问：电压 ___ V。答：1 5\n问：长度 ___ 厘米。\n答：2O\n"
+                "问：质量 ___ g。答：1 200\n海拔{{c1::3OO}}米\n功率为{{c1::150 mw}}\n"
+                "问：面积 ___ m。答：15\n问：编号 ___ m。答：1 5\nQ: Voltage ___ V. A: 15\n"
+                "问：电流为 ___ mA，电压为 ___ V。答：2O、3 5\n问：容量 ___ 毫升。答：1 8\n"
+                "问：流量 ___ 升。答：2O\n速度{{c1::15::1 5}} m/s。")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 12)
+        self.assertEqual(set(map(tuple, report["symbols"].values())),
+                         {(1, 10, 11), (3, 5, 10, 12), (6,), (7,)})
+        good = ("问：面积{{c1::2 m}}²。\n体积{{c1::3 cm}}³。\n加速度{{c1::10 m/s}}²。\n"
+                "问：代码 ___ V。答：1 5\n问：质量 ___ 克。答：1 200")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": good}).get_json())
+        for word in ("2O", "3OO", "150 mw", "3 5"):
+            self.assertNotIn(word, str(report))
+
+    def test_review_ocr_cloze_revisions_again_after_corrections_and_selection(self):
+        old = "问：路线 ___ 千米。答：12\n问：流量 ___ 升。答：20\n电压{{c1::15::电表}} V\n问：正常 ___ 克。答：20"
+        text = old.replace("12", "1 2").replace("20\n", "2O\n").replace("15", "1 5").replace("答：20", "答：21")
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "旧版.apkg"),
+                               update_cloze_answers="true", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                               **options).get_json()
+
+        result = export()
+        self.assertEqual((result["stats"]["answers_revised"], result["stats"]["review_revisions"]), (4, 3))
+        self.assertEqual([c["index"] for c in result["preview"] if c.get("review_revision")], [0, 1, 2])
+        for value in ("1 2", "2O", "1 5", "电表"):
+            self.assertNotIn(value, str(result))
+        subset = export(export_indices="[3]")
+        self.assertEqual(subset["stats"]["answers_revised"], 1)
+        self.assertNotIn("review_revisions", subset["stats"])
+        fixed = export(edits=json.dumps({"0": None, "1": {"front": "流量 {{c1::25}} 升。", "back": ""},
+                                          "2": {"front": "电压{{c1::15::电表}} V", "back": ""}}))
+        self.assertEqual(fixed["stats"]["answers_revised"], 2)
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_revision_alerts_only_include_suspicious_changes_in_this_export(self):
         old = "Q: Same? A: kept\nQ: Other? A: original\nQ: Speed? A: 150 km/h\nQ: Result? A: 56÷7=8"
         text = old.replace("original", "new").replace("150 km/h", "1 50 km/h").replace("÷", "+")
