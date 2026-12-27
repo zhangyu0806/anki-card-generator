@@ -66,6 +66,14 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
         saveSelection.hidden = batchEdit.hidden;
     }
 
+    function setComparisonCurrent(current) {
+        // 另存沿用已生成的笔记序号和对照。换过对照后须重新匹配，不能只换请求里的文件。
+        const stale = !!data?.files.apkg && !current;
+        if (stale && pending) clearSelection();
+        saveSelection.disabled = stale;
+        byId('selectionOutdated').hidden = !stale;
+    }
+
     saveSelection.onclick = async () => {
         if (pending) return clearSelection();
         pending = new AbortController();
@@ -329,5 +337,5 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
         comparison.value = '';
         revisions.checked = false;
     }
-    return {update, clearSelection, clearComparison};
+    return {update, clearSelection, clearComparison, setComparisonCurrent};
 }

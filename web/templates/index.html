@@ -957,6 +957,7 @@
                         <button type="button" class="editor-button" id="saveSelection">另存筛选结果</button>
                         <button type="button" class="editor-button" id="batchEdit"></button>
                         <button type="button" class="editor-button" id="clearFilter">清除筛选</button>
+                        <small id="selectionOutdated" role="status" hidden>重导对照或答案修订选项已变更。现有结果仍沿用原对照，请先重新生成再另存筛选结果。</small>
                     </div>
                     <div id="selectionStatus" role="status"></div>
                     <div id="selectionDownloads" class="download-buttons"></div>
@@ -1539,6 +1540,13 @@
             };
         }
 
+        function sameComparison(options, previous) {
+            return editor.matchesOptions({
+                previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
+                update_answers: options.update_answers
+            }, previous);
+        }
+
         // CSV、JSON 和纯填空临时禁用双向选项，回到问答卡时恢复本页的选择。
         let reversePreference = bidirectional.checked;
         bidirectional.onchange = () => { reversePreference = bidirectional.checked; };
@@ -1592,8 +1600,10 @@
             for (const button of document.querySelectorAll('#issuesDetails .pdf-issue-link')) button.hidden = changed;
             if (lastTitle) {
                 let title = lastTitle;
+                const options = selectedOptions(), previous = previousFiles();
+                preview.setComparisonCurrent(sameComparison(options, previous));
                 if (changed) title = '上次的结果（使用更改前的材料）';
-                else if (!editor.matchesOptions(selectedOptions(), previousFiles())) title = '上次的结果（新选项尚未应用）';
+                else if (!editor.matchesOptions(options, previous)) title = '上次的结果（新选项尚未应用）';
                 result.querySelector('.result-title').textContent = title;
             }
             if (!editor.hasEdits()) {
@@ -1669,7 +1679,8 @@
                 formData.append('text', text);
                 formData.append('paste_format', pasteFormat.value);
             }
-            for (const [key, value] of Object.entries(selectedOptions())) formData.append(key, value);
+            const options = selectedOptions();
+            for (const [key, value] of Object.entries(options)) formData.append(key, value);
             formData.append('full_preview', '1');
             formData.append('all_issues', '1');
             const reuse = !matching && editor.prepare(formData);
@@ -1707,10 +1718,7 @@
                     editor.matchBatch(formData, data);
                     return;
                 }
-                if (reuse && !editor.matchesOptions({
-                    previous_pages: formData.get('previous_pages'), previous_page_texts: formData.get('previous_page_texts'),
-                    update_answers: formData.get('update_answers')
-                }, previous)) preview.clearComparison();
+                if (reuse && !sameComparison(options, previous)) preview.clearComparison();
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
                 showResult(data, reuse);

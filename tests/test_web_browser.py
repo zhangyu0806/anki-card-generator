@@ -2191,6 +2191,53 @@ class BrowserTests(unittest.TestCase):
         loc("#previousMatchFilter").select_option("unmatched")
         self.assertEqual(loc(".preview-card-front").all_text_contents(), ["下次？"])
 
+    def test_changing_reference_stops_stale_filtered_export_until_the_next_match(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：planet？答：旧答\n问：river？答：保密\n问：apple？答：未导入")
+        loc("#generateBtn").click()
+        search, save = loc("#questionSearch"), loc("#saveSelection")
+        search.fill("planet")
+        save.click()
+        with page.expect_download() as download:
+            loc("#selectionReference a").click()
+        first = self.root / "上次.ankiref"
+        download.value.save_as(first)
+        before = json.loads(first.read_bytes())["notes"]
+        self.assertEqual(len(before), 1)
+        loc("#previousLabel").click()
+        search.fill("river")
+        delayed = []
+        page.route("**/upload", lambda route: delayed.append(route), times=1)
+        with page.expect_request("**/upload"):
+            save.click()
+        with page.expect_event("requestfailed", predicate=lambda req: req.url.endswith("/upload")):
+            loc("#previousFiles").set_input_files(first)
+            delayed.pop().fulfill(json={"success": True})
+        self.assertEqual(loc("#selectionDownloads a").count(), 0)
+        self.assertTrue(loc("#selectionOutdated").is_visible())
+        self.assertTrue(save.is_disabled())
+        search.fill("riv")
+        self.assertTrue(save.is_disabled())
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 1 条").wait_for()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["river？"])
+        self.assertTrue(save.is_enabled())
+        loc("#updateAnswers").check()
+        self.assertTrue(save.is_disabled())
+        loc("#updateAnswers").uncheck()
+        self.assertTrue(loc("#selectionOutdated").is_hidden())
+        save.click()
+        with page.expect_download() as download:
+            loc("#selectionReference a").click()
+        after = json.loads(download.value.path().read_bytes())["notes"]
+        self.assertEqual(len(after), 2)
+        self.assertIn(before[0], after)
+        self.assertNotIn("保密", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})
