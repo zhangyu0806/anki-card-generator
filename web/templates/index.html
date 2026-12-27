@@ -1040,6 +1040,10 @@
                         <button class="editor-button" type="button" id="loadPageText">载入原页文字</button>
                         <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
                         <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
+                        <select id="ocrColumns" class="editor-button" aria-label="识别版式" aria-describedby="ocrSizeHint" hidden>
+                            <option value="1">整页识别</option>
+                            <option value="2">等宽双栏 · 先左后右</option>
+                        </select>
                         <select id="ocrSize" class="editor-button" aria-label="识别图片最长边上限" aria-describedby="ocrSizeHint" hidden>
                             {% for edge in ocr_limits %}
                             <option value="{{ edge }}">{{ '默认' if loop.first else '缩图' }} · 最长边 {{ edge }} 像素</option>
@@ -1049,7 +1053,7 @@
                         <button class="editor-button" type="button" id="batchOcr" hidden></button>
                         <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
                     </div>
-                    <small id="ocrSizeHint" hidden>标点或问答识别不准时可缩图重试。缩图可能漏掉小字，批量识别前请先试一页。</small>
+                    <small id="ocrSizeHint" hidden>双栏要求正文中线留白。标点不准可缩图重试，注意核对小字。版式和尺寸也用于批量识别，请先试一页。</small>
                     <small id="batchOcrHint" hidden>批量识别只处理列表中尚未补录的缺字页或手动指定页。请对照原图校对后再应用。</small>
                     <div id="ocrCandidate" hidden>
                         <label for="ocrPreview">新识别稿，尚未替换本页文字</label>

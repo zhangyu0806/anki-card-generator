@@ -17,6 +17,7 @@ function createPageTexts(onChange, options) {
     const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
     const size = byId('ocrSize');
+    const columns = byId('ocrColumns');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
@@ -172,8 +173,8 @@ function createPageTexts(onChange, options) {
         move.disabled = moveTo.disabled = busy || !candidate.hidden;
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
-        size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
-        size.disabled = language.disabled = busy || !candidate.hidden;
+        columns.hidden = size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
+        columns.disabled = size.disabled = language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
         const count = remaining().length;
@@ -280,6 +281,7 @@ function createPageTexts(onChange, options) {
         if (!fromLayer) {
             body.append('language', language.value);
             body.append('max_edge', size.value);
+            body.append('columns', columns.value);
             body.append('rotation', rotation.value);
         }
         addOptions(body);
@@ -336,6 +338,7 @@ function createPageTexts(onChange, options) {
             .map(n => [n, active.rotations.get(n)]))));
         body.append('language', language.value);
         body.append('max_edge', size.value);
+        body.append('columns', columns.value);
         addOptions(body);
         const current = new AbortController();
         controller = current;
@@ -821,7 +824,7 @@ function createPageTexts(onChange, options) {
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
-            size.selectedIndex = 0;
+            columns.selectedIndex = size.selectedIndex = 0;
             reviewPages.open = false;
             range.value = '';
             resetRange.hidden = true;

@@ -493,7 +493,8 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(read(2).status_code, 422)
 
     def test_ocr_is_request_only_and_cleans_up_on_success_and_failure(self):
-        def recognize(path, page, language, rotation, *, max_edge):
+        def recognize(path, page, language, rotation, *, max_edge, columns):
+            self.assertEqual(columns, 1)
             self.assertEqual(max_edge, 3000)
             self.assertTrue(Path(path).is_file())
             self.assertEqual((page, language), (2, "zh-Hans-CN"))
@@ -620,6 +621,8 @@ class MixedPDFTests(unittest.TestCase):
             for path in ("/ocr/page", "/ocr/pages"):
                 for edge in ("", "0", "-900", "1600.0", "2000000", "0900"):
                     self.assertEqual(submit(path, max_edge=edge).status_code, 400)
+                for columns in ("", "0", "-1", "2.0", "02", "3"):
+                    self.assertEqual(submit(path, columns=columns).status_code, 400)
             for angles in ([], {"1": True}, {"0": 90}, {"1": 180.0}, {"01": 90}, {"2": -90}):
                 self.assertEqual(submit("/ocr/pages", rotations=json.dumps(angles)).status_code, 400)
             with submit("/ocr/pages", rotations='{"3":180}') as response:
@@ -628,12 +631,13 @@ class MixedPDFTests(unittest.TestCase):
             with submit("/pdf/page-image", rotation="270") as response:
                 with Image.open(io.BytesIO(response.data)) as preview:
                     self.assertGreater(preview.width, preview.height)
-            with submit("/ocr/pages", rotations='{"2":90}', max_edge="1600") as response:
+            with submit("/ocr/pages", rotations='{"2":90}', max_edge="1600", columns="2") as response:
                 self.assertTrue(json.loads(response.data.splitlines()[-1])["done"])
             self.assertEqual(submit("/ocr/page", rotation="180", max_edge="900").status_code, 200)
             self.assertEqual([call.args[1:] for call in engine.call_args_list],
                              [(1, "en-US", 0), (2, "en-US", 90), (1, "en-US", 180)])
             self.assertEqual([call.kwargs["max_edge"] for call in engine.call_args_list], [1600, 1600, 900])
+            self.assertEqual([call.kwargs["columns"] for call in engine.call_args_list], [2, 2, 1])
         self.assertFalse(any((self.root / "uploads").glob("*")))
 
     def test_batch_ocr_rejects_out_of_bounds_range_before_reading_a_page(self):

@@ -69,6 +69,57 @@ class OCRTests(unittest.TestCase):
                 ocr.main()
             engine.assert_not_called()
 
+    def test_two_columns_preserve_header_and_footer_and_reject_crossing_text(self):
+        with Image.new("RGB", (301, 1000), "white") as image:
+            for x, y, value in [(150, 20, 32), (75, 200, 64), (220, 240, 96), (150, 950, 128)]:
+                image.putpixel((x, y), (value,) * 3)
+            files = ocr._save_regions(image, self.root / "page.png", 2)
+            self.assertEqual(len(files), 4)
+            for path, value in zip(files, (32, 64, 96, 128)):
+                with Image.open(path) as part:
+                    self.assertEqual(part.getextrema()[0], (value, 255))
+            with patch.object(ocr, "_render", return_value=files), \
+                    patch.object(ocr, "_windows", side_effect=["标题", "左栏", "右栏", "页脚"]):
+                self.assertEqual(ocr.recognize_page(self.path, 1, "zh-Hans-CN", columns=2), "标题\n左栏\n右栏\n页脚")
+            image.putpixel((150, 250), (254, 254, 254))
+            with self.assertRaisesRegex(ocr.OCRError, "连续留白"):
+                ocr._save_regions(image, self.root / "other.png", 2)
+
+    def test_two_column_cli_keeps_only_complete_pages_and_never_saves_half_a_page(self):
+        with Image.new("RGB", (300, 400), "white") as image:
+            image.paste("black", (40, 150, 100, 200))
+            image.paste("black", (180, 120, 245, 240))
+            image.save(self.path, save_all=True, append_images=[image], resolution=72)
+        target = self.root / "双栏.json"
+        argv = ["core.ocr", str(self.path), "--language", "en-US", "--columns", "2"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", [*argv, "--pages", "1-2", "-o", str(target)]), \
+                patch.object(ocr, "languages", return_value=["en-US"]), redirect_stdout(log), \
+                patch.object(ocr, "_windows", side_effect=["保密", " ", "Q: Left? A: L", "Q: Right? A: R"]):
+            self.assertEqual(ocr.main(), 1)
+        self.assertNotIn("保密", log.getvalue())
+        self.assertIn("右栏没有识别出文字", log.getvalue())
+        self.assertEqual(read_draft(self.path, target), [{"page": 2, "text": "Q: Left? A: L\nQ: Right? A: R"}])
+        single = self.root / "单页.txt"
+        with patch.object(sys, "argv", [*argv, "1", "-o", str(single)]), \
+                patch.object(ocr, "_windows", return_value=""), redirect_stderr(log), self.assertRaises(SystemExit):
+            ocr.main()
+        self.assertIn("左栏没有识别出文字", log.getvalue())
+        self.assertFalse(single.exists())
+
+    def test_invalid_column_requests_and_unsuitable_pages_do_not_start_ocr(self):
+        with patch.object(ocr, "_windows") as engine:
+            for columns in (True, 0, 2.0, "2", 3):
+                with self.assertRaisesRegex(ocr.OCRError, "整页或双栏"):
+                    ocr.recognize_page(self.path, 1, "en-US", columns=columns)
+            for page in (1, 2):
+                with self.assertRaisesRegex(ocr.OCRError, "连续留白"):
+                    ocr.recognize_page(self.path, page, "en-US", columns=2)
+            with patch.object(sys, "argv", ["core.ocr", "--languages", "--columns", "2"]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                ocr.main()
+            engine.assert_not_called()
+
     def test_clockwise_rotation_is_identical_in_preview_and_ocr_without_editing_the_pdf(self):
         with Image.new("RGB", (240, 160), "white") as page:
             page.paste("black", (0, 0, 40, 40))
@@ -102,7 +153,7 @@ class OCRTests(unittest.TestCase):
         with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), patch.object(ocr, "languages", return_value=["en-US"]), \
                 patch.object(ocr, "recognize_page", return_value="Q: Test? A: Yes") as engine:
             self.assertEqual(ocr.main(), 0)
-            engine.assert_called_once_with(self.path, 2, "en-US", 270, max_edge=3000)
+            engine.assert_called_once_with(self.path, 2, "en-US", 270, max_edge=3000, columns=1)
         self.assertEqual(read_draft(self.path, new)[0]["text"], "原稿")
 
     def test_bad_page_or_unreadable_pdf_never_calls_recognizer(self):
@@ -222,7 +273,7 @@ class OCRTests(unittest.TestCase):
         with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "languages", return_value=["en-US"]), \
                 patch.object(ocr, "recognize_page", return_value="Q: New? A: Private") as engine:
             self.assertEqual(ocr.main(), 0)
-            engine.assert_called_once_with(self.path, 1, "en-US", 0, max_edge=3000)
+            engine.assert_called_once_with(self.path, 1, "en-US", 0, max_edge=3000, columns=1)
         self.assertEqual(read_draft(self.path, new), [{"page": 1, "text": "Q: New? A: Private"}, reviewed])
         self.assertEqual(old.read_bytes(), saved)
         self.assertNotIn("保密", log.getvalue())
@@ -305,7 +356,8 @@ class OCRTests(unittest.TestCase):
         new = self.root / "续录.json"
         argv = ["core.ocr", str(self.path), "--pages", "1", "--language", "en-US", "-o", str(new)]
 
-        def replace(*args, max_edge):
+        def replace(*args, max_edge, columns):
+            self.assertEqual(columns, 1)
             self.assertEqual(max_edge, 3000)
             self.path.write_bytes(b"changed")
             return "Q: Test? A: Hidden"

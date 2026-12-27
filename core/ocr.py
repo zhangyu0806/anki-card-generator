@@ -23,6 +23,7 @@ class OCRError(ValueError):
 _render_lock = Lock()
 ROTATIONS = (0, 90, 180, 270)
 EDGE_LIMITS = (3000, 1600, 900)
+COLUMNS = (1, 2)
 _LANGUAGE = re.compile(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*")
 _CHINESE = r"\u3400-\u9fff\uf900-\ufaff，。！？：；、（）【】《》“”‘’…"
 _BETWEEN_CHINESE = re.compile(rf"(?<=[{_CHINESE}]) +(?=[{_CHINESE}])")
@@ -60,7 +61,26 @@ def languages():
     return available
 
 
-def _save_regions(image, target):
+def _save_columns(image, ink, target, top, bottom):
+    """按正文中线分栏，不截断穿过中线的文字，也不把单侧空白当作完整识别。"""
+    width = image.width
+    middle = width // 2
+    gap = max(1, round(width * 0.005))
+    with ink.crop((0, top, width, bottom)) as body:
+        occupied = body.getprojection()[0]
+    if (not any(occupied[:middle]) or not any(occupied[middle:])
+            or any(occupied[middle - gap:middle + gap])):
+        raise OCRError("正文中间没有连续留白，或一栏为空。请改用整页识别或手动补录。")
+    paths = []
+    for name, left, right in (("left.png", 0, middle), ("right.png", middle, width)):
+        path = target.with_name(name)
+        with image.crop((left, top, right, bottom)) as part:
+            part.save(path, format="PNG")
+        paths.append(path)
+    return paths
+
+
+def _save_regions(image, target, columns=1):
     """孤立的页眉页脚可能干扰正文识别。仅在纯白间隔内分区，保留所有着色内容。"""
     width, height = image.size
     with image.convert("L") as gray, gray.point(lambda value: int(value < 255), mode="1") as ink:
@@ -69,7 +89,7 @@ def _save_regions(image, target):
                        if a <= height * 0.05 and b - a >= max(2, height * 0.03)), None)
         footer = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
                        if b >= height * 0.9 and b - a >= max(2, height * 0.1)), None)
-        if header is None and footer is None:
+        if columns == 1 and header is None and footer is None:
             image.save(target, format="PNG")
             return [target]
         # 只有顶、底两行时，两个候选分隔点可能位于同一片空白。
@@ -81,14 +101,19 @@ def _save_regions(image, target):
         if footer:
             regions.append((target.with_name("footer.png"), footer, height))
         padding = max(8, round(width * 0.03))
+        paths = []
         for path, top, bottom in regions:
+            if columns == 2 and path == target:
+                paths.extend(_save_columns(image, ink, target, top, bottom))
+                continue
             with ink.crop((0, top, width, bottom)) as mask:
                 left, y1, right, y2 = mask.getbbox()
             box = (max(0, left - padding), max(top, top + y1 - padding),
                    min(width, right + padding), min(bottom, top + y2 + padding))
             with image.crop(box) as part:
                 part.save(path, format="PNG")
-        return [path for path, _, _ in regions]
+            paths.append(path)
+        return paths
 
 
 @contextmanager
@@ -124,20 +149,29 @@ def page_preview(path, number, rotation=0):
         return output.getvalue()
 
 
-def _render(path, number, target, rotation, max_edge):
+def _render(path, number, target, rotation, max_edge, columns):
     with _page_image(path, number, max_edge, rotation) as image:
-        return _save_regions(image, target)
+        return _save_regions(image, target, columns)
 
 
-def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0]):
+def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1):
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise OCRError("请选择有效的识别语言。")
     if type(max_edge) is not int or max_edge not in EDGE_LIMITS:
         raise OCRError("请选择有效的识别尺寸。")
+    if type(columns) is not int or columns not in COLUMNS:
+        raise OCRError("请选择整页或双栏识别。")
     with TemporaryDirectory() as folder:
         image = Path(folder) / "page.png"
-        images = _render(path, number, image, rotation, max_edge)
-        raw = "\n".join(_windows("-Language", language, "-ImagePath", item).strip() for item in images)
+        images = _render(path, number, image, rotation, max_edge, columns)
+        parts = []
+        for item in images:
+            value = _windows("-Language", language, "-ImagePath", item).strip()
+            if not value and item.name in ("left.png", "right.png"):
+                side = "左" if item.name == "left.png" else "右"
+                raise OCRError(f"{side}栏没有识别出文字，请调整尺寸或改用整页识别。")
+            parts.append(value)
+        raw = "\n".join(parts)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
     if not text:
         raise OCRError("这一页未识别出文字，请核对页码、识别语言或手动补录。")
@@ -163,7 +197,7 @@ def selected_pages(path, spec):
 
 
 def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, rotation=0,
-                    page_rotations=None, max_edge=EDGE_LIMITS[0]):
+                    page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     total, numbers = selected_pages(path, spec)
     if completed and max(completed) > total:
@@ -179,7 +213,7 @@ def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, 
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
     for number in numbers:
         try:
-            text = recognize_page(path, number, language, angles.get(number, rotation), max_edge=max_edge)
+            text = recognize_page(path, number, language, angles.get(number, rotation), max_edge=max_edge, columns=columns)
         except OCRError as exc:
             yield {"page": number, "error": str(exc)}
         else:
@@ -213,7 +247,8 @@ def _batch(args):
     try:
         for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed,
                                     redo_selected=args.redo_selected,
-                                    rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0]):
+                                    rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0],
+                                    columns=args.columns or 1):
             number = item["page"]
             if "error" in item:
                 failed.append(number)
@@ -255,13 +290,14 @@ def main():
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
     parser.add_argument("--rotate", type=int, choices=ROTATIONS, help="识别前将选中页顺时针旋转指定度数，不修改原 PDF")
     parser.add_argument("--max-edge", type=int, choices=EDGE_LIMITS, help="识别用图片的最长边上限（像素），默认 3000")
+    parser.add_argument("--columns", type=int, choices=COLUMNS, help="默认整页。设为 2 时按左栏、右栏依次识别等宽双栏正文")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.redo_selected and not args.resume_from:
         parser.error("--redo-selected 需要同时指定 --pages 和 --resume-from。")
     if args.languages:
         if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output,
-                                               args.resume_from, args.rotate, args.max_edge)):
+                                               args.resume_from, args.rotate, args.max_edge, args.columns)):
             parser.error("--languages 请单独使用。")
     elif args.resume_from and args.pages is None:
         parser.error("--resume-from 只能与 --pages 一起使用。")
@@ -278,7 +314,7 @@ def main():
         if args.pages is not None:
             return _batch(args)
         text = recognize_page(args.pdf, args.page, args.language, args.rotate or 0,
-                              max_edge=args.max_edge or EDGE_LIMITS[0])
+                              max_edge=args.max_edge or EDGE_LIMITS[0], columns=args.columns or 1)
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(text + "\n")
     except FileExistsError:

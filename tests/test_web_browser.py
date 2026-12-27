@@ -769,24 +769,29 @@ class BrowserTests(unittest.TestCase):
         loc("#fileInput").set_input_files([pdf, pdf])
         loc("#fileList .page-text-open").first.click()
         self.assertTrue(loc("#ocrSize").is_hidden())
+        self.assertTrue(loc("#ocrColumns").is_hidden())
         loc("#pageTextValue").fill("人工核对稿")
         with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
                 patch("web.app.ocr.recognize_page", return_value="问：已有？答：是\n新题{{c1::春}}与{{c2::秋}}") as engine:
             loc("#loadOcr").click()
             loc("#ocrSize").select_option("900")
+            loc("#ocrColumns").select_option("2")
             for choice in ("keepPageText", "useOcr"):
                 loc("#readOcr").click()
                 loc("#candidateCheck").filter(has_text="2 条笔记 · 3 张 Anki 卡片").wait_for()
                 self.assertEqual(loc("#pageTextValue").input_value(), "人工核对稿")
                 self.assertTrue(loc("#ocrSize").is_disabled())
+                self.assertTrue(loc("#ocrColumns").is_disabled())
                 self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
                 loc("#" + choice).click()
             self.assertEqual([call.kwargs["max_edge"] for call in engine.call_args_list], [900, 900])
+            self.assertEqual([call.kwargs["columns"] for call in engine.call_args_list], [2, 2])
         self.assertIn("新题", loc("#pageTextValue").input_value())
         self.assertIn("3 张", loc("#pageCheckSummary").inner_text())
         loc("#applyPageText").click()
         loc("#fileList .page-text-open").last.click()
         self.assertEqual(loc("#ocrSize").input_value(), "3000")
+        self.assertEqual(loc("#ocrColumns").input_value(), "1")
         self.assertTrue(loc("#ocrCandidate").is_hidden())
         self.assertEqual(loc("#pageTextValue").input_value(), "")
 
@@ -1086,7 +1091,8 @@ class BrowserTests(unittest.TestCase):
         resume = threading.Event()
         requested = []
 
-        def recognize(path, spec, language, *, page_rotations, max_edge):
+        def recognize(path, spec, language, *, page_rotations, max_edge, columns):
+            self.assertEqual(columns, 2 if requested else 1)
             self.assertEqual(page_rotations, {})
             self.assertEqual(max_edge, 1600 if requested else 3000)
             requested.append((spec, language))
@@ -1120,6 +1126,7 @@ class BrowserTests(unittest.TestCase):
                 resume.set()
             self.assertEqual(field.input_value(), "问：第一题？\n答：校订")
             page.locator("#ocrSize").select_option("1600")
+            page.locator("#ocrColumns").select_option("2")
             self.assertIn("2 页", run.inner_text())
             run.click()
             status.filter(has_text="未识别第 3 页").wait_for()
