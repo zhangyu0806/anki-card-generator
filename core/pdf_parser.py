@@ -404,6 +404,20 @@ def page_text_sizes(path, page_range, supplied):
         return sorted(selected) if selected is not None else range(1, total + 1), sizes
 
 
+_SUPPLEMENT_MIN = 15
+_KEY_PATTERN = re.compile(r"定义[：:]|是指|的特点是|包括|分为|的作用是|的优点是|的缺点是|重要[：:]|注意[：:]|所谓.+?是|称为|叫做")
+
+
+def _matches_statement(sent):
+    if not 8 <= len(sent) <= 300 or re.fullmatch(r"[\d\s\-—·•]+", sent):
+        return False
+    if len(sent) < 20 and not any(kw in sent for kw in ("是", "为", "指", "包括")):
+        return False
+    if not sent.startswith(("这", "那", "它", "其", "本")) and DEFINITION.match(sent):
+        return True
+    return _KEY_PATTERN.search(sent) is not None
+
+
 def _page_pass(pages, progress, stage):
     """版面读取完成后仍需多次遍历正文。各阶段按原页码汇报，并在下一页开始前响应停止。"""
     for number, text in enumerate(pages, 1):
@@ -595,7 +609,8 @@ class PDFParser:
         """提取知识点（基于完整句子）"""
         self.key_points = []
         self.issues = []
-        
+        review = [""] * len(pages)
+
         for i, text in _page_pass(pages, progress, "extract"):
             def report(line, message):
                 self.issues.append({"page": i, "line": line, "message": message})
@@ -604,44 +619,16 @@ class PDFParser:
                 if (is_exercise(sent) or labelled_definition(sent) or list_statement(sent)
                         or named_formula(sent) or study_relation(sent)):
                     self.key_points.append(self._point(sent, i, line, previous))
-                    continue
-                if len(sent) < 8 or len(sent) > 300:
-                    continue
-                # 过滤纯数字、页码等噪音
-                if re.match(r'^[\d\s\-—·•]+$', sent):
-                    continue
-                # 过滤目录行（短且无动词）
-                if len(sent) < 20 and not any(kw in sent for kw in ['是', '为', '指', '包括', '分为']):
-                    continue
-                
-                # 匹配知识点模式（在完整句子中匹配）
-                is_keypoint = (not sent.startswith(("这", "那", "它", "其", "本"))
-                               and DEFINITION.match(sent) is not None)
-                for pattern in [
-                    r'定义[：:]',
-                    r'是指',
-                    r'的特点是',
-                    r'包括',
-                    r'分为',
-                    r'的作用是',
-                    r'的优点是',
-                    r'的缺点是',
-                    r'重要[：:]',
-                    r'注意[：:]',
-                    r'所谓.+?是',
-                    r'称为',
-                    r'叫做',
-                ]:
-                    if re.search(pattern, sent):
-                        is_keypoint = True
-                        break
-                
-                if is_keypoint:
+                elif _matches_statement(sent):
                     self.key_points.append(self._point(sent, i, line))
-        
-        # 如果基于规则提取的知识点太少，使用句子级提取作为补充
+                elif len(sent) >= _SUPPLEMENT_MIN:
+                    review[i - 1] = text
+
+        # 小批材料照常复查全文。知识点多时，只跳过没有候选句的页，页码和顺序不变。
         if len(self.key_points) < 5:
-            self._extract_key_sentences(pages, progress)
+            review = pages
+        if any(review):
+            self._extract_key_sentences(review, progress)
         
         # 去重
         unique_points = {}
@@ -656,7 +643,7 @@ class PDFParser:
         self.key_points = list(unique_points.values())
     
     def _extract_key_sentences(self, pages, progress) -> None:
-        """基于句子的知识点提取（当规则匹配不足时的补充方案）"""
+        """在整题和明确知识点之后补查普通段落。"""
         # 同一句被两套提取规则命中，不代表原材料重复。
         primary = {point.text for point in self.key_points}
         for i, text in _page_pass(pages, progress, "supplement"):
@@ -669,7 +656,7 @@ class PDFParser:
             for sent, number in sentences:
                 sent = sent.strip()
                 # 过滤太短或太长的句子
-                if sent in primary or len(sent) < 15 or len(sent) > 200:
+                if sent in primary or len(sent) < _SUPPLEMENT_MIN or len(sent) > 200:
                     continue
                 # 过滤纯数字、页码等噪音
                 if re.match(r'^[\d\s\-—]+$', sent):

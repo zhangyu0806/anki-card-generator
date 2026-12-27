@@ -703,6 +703,32 @@ class ParserTests(unittest.TestCase):
         cards = AnkiCardGenerator().generate_from_keypoints([vars(k) for k in parser.key_points], ["qa"])
         self.assertEqual([c.front for c in cards], ["什么是不等式？", "什么是集合？"])
 
+    def test_supplementary_definitions_survive_more_questions_and_keep_page_order(self):
+        first = "本初子午线是地理坐标系中经度为零的经线"
+        last = "行星是沿椭圆轨道环绕恒星运动的天体"
+        pages = ["第一章 地理\n1.1 定义\n" + first, "", "第三章 天文\n先复习，再练习；" + last,
+                 "第四章 复习\n" + first, "附录；隐藏定义是排除页面不应出现在卡包中的说明"]
+        parser = PDFParser("")
+        generator = AnkiCardGenerator()
+        parser.parse_pages(pages, selected={1, 3})
+        original = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual(len(original), 5)
+        for n in (4, 5, 9):
+            with self.subTest(n=n):
+                pages[1] = "\n".join(f"问：练习{i}？答：保留" for i in range(n))
+                seen = []
+                parser.parse_pages(pages, selected={1, 2, 3, 4}, progress=lambda **kw: seen.append(kw))
+                points = parser.key_points
+                self.assertEqual([p.text for p in points[n:]], [first, last])
+                self.assertEqual((points[n].page, points[n].occurrences, points[n].repeated_pages), (1, 2, [4]))
+                self.assertEqual((points[n].section, points[n].subsection), ("第一章 地理", "1.1 定义"))
+                self.assertEqual((points[-1].page, points[-1].section), (3, "第三章 天文"))
+                cards = generator.generate_from_keypoints([vars(p) for p in points])
+                self.assertEqual([c.front for c in cards[:n]], [f"练习{i}？" for i in range(n)])
+                self.assertEqual([c.note_key for c in cards[n:]], [c.note_key for c in original])
+                if n >= 5:
+                    self.assertEqual([r["page"] for r in seen if r["stage"] == "supplement"], [1, 3, 4])
+
     def test_attribute_order_and_semicolon_do_not_create_an_extra_half_sentence(self):
         parser = PDFParser("")
         parser.parse_pages(["抽象层的缺点是需要额外的空间开销；优点是增强了代码的可维护性。"])
