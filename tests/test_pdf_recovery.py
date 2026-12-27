@@ -564,6 +564,38 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("page_batches", blocked)
         self.assertIn("分别处理", blocked["error"])
 
+    def test_table_batches_reserve_fixed_materials_and_only_selected_transcripts_in_both_orders(self):
+        raw = ('\ufeffTerm,Definition\r\n' + ''.join(f'city{i},"secret\n{"文" * 29960}"\r\n'
+                                                    for i in range(3))).encode()
+        for index in (0, 2):
+            def submit(data, *, parts=None, pages="1", text=3500):
+                files = [(io.BytesIO(b'Q: hello? A: yes'.ljust(1500)), "附录.txt")]
+                files.insert(0 if index else 1, (io.BytesIO(synthetic_pdf([SCAN, SCAN])), "页.pdf"))
+                files.insert(index, (io.BytesIO(data), "练习.csv"))
+                rows = [dict(file=3 - index, page=n, text=f"问：第{n}页？答：保密".ljust(35000)) for n in (1, 2)]
+                return self.client.post("/check", data={
+                    "file": files, "pages": pages, "page_texts": json.dumps(rows),
+                    "text": "Q: Next? A: No".ljust(text, "a"), "table_parts": json.dumps(parts or [])})
+
+            response = submit(raw)
+            self.assertEqual(response.status_code, 422)
+            self.assertNotIn("secret", str(response.get_json()))
+            plan = response.get_json()["table_plan"]
+            self.assertEqual(plan["file"], index + 1)
+            self.assertEqual([g["line"] for g in plan["groups"]], [2, 6])
+            for g in plan["groups"]:
+                part = raw[slice(*plan["header"])] + raw[g["start"]:g["end"]]
+                meta = [dict(file=index + 1, header=True, line=g["line"])]
+                result = submit(part, parts=meta).get_json()
+                self.assertEqual(result["stats"]["files"][index]["table_lines"], [g["line"], g["through"]])
+                self.assertEqual(result["stats"]["notes_generated"], 3 + (g["through"] - g["line"] + 1) // 2)
+            changed = submit(part, parts=meta, text=35000).get_json()
+            self.assertIn("切回原表", changed["error"])
+            self.assertNotIn("table_plan", changed)
+            # 选页足以解决超限时，保留原有的页码建议。
+            single = b"one,answer".ljust(30000)
+            self.assertEqual([g["pages"] for g in submit(single, pages="*").get_json()["page_batches"]], ["1", "2"])
+
     def test_multiple_pdfs_reserve_other_ranges_and_attachments_before_splitting_one(self):
         def submit(spec, rows, old=False):
             pdf = synthetic_pdf([SCAN, QA, SCAN, SCAN])

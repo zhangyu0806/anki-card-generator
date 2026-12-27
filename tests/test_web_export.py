@@ -418,6 +418,42 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_table_progress_identifies_the_table_even_if_another_file_was_measured_last(self):
+        from core.batch import BatchReadError, generate_batch
+
+        table, other = self.root / "大表.tsv", self.root / "小表.tsv"
+        table.write_bytes(b"planet\tblue\n" * 530)
+        other.write_bytes(b"apple\tfruit")
+        state, seen = {}, []
+
+        def progress(**fields):
+            state.update(fields)
+            if fields.get("stage") == "table":
+                seen.append((state.get("file"), state["item"]))
+
+        with self.assertRaises(BatchReadError) as caught:
+            generate_batch([(table, table.name), (other, other.name)], ["qa"], plan_table=True,
+                           max_text_chars=2000, progress=progress)
+        self.assertEqual(caught.exception.table_plan["file"], 1)
+        self.assertIn((1, 501), seen)
+        self.assertEqual({i for i, _ in seen}, {1})
+
+    def test_mixed_batch_skips_unsplittable_table_and_never_offers_unusable_groups(self):
+        def check(*tables, text=""):
+            return self.client.post("/check", data={
+                "file": [(io.BytesIO(t), "同名.tsv") for t in tables], "text": text}).get_json()
+
+        single = b"one\t" + b"s" * 65000
+        smaller = b"two\t" + b"x" * 23000 + b"\nthree\t" + b"y" * 23000
+        self.assertEqual(check(single, smaller)["table_plan"]["file"], 2)
+        malformed = check(smaller * 3 + b'\n"unfinished', b'word\tmeaning')
+        self.assertIn("第 5 行", malformed["error"])
+        self.assertNotIn("table_plan", malformed)
+        for result in [check(single, single), check(smaller * 4, smaller * 4),
+                       check(b"a\tb\n" * 2001, text="Q: Full? A: No".ljust(99996, "x"))]:
+            self.assertNotIn("table_plan", result)
+            self.assertIn("其他材料", result["error"])
+
     def test_blank_table_records_do_not_displace_headers_or_hide_missing_cells(self):
         for sep in ("\t", ","):
             with self.subTest(sep=sep):

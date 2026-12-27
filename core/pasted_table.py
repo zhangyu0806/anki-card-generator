@@ -328,6 +328,9 @@ def table_batches(path, delimiter, limit, progress=None):
                     raise ValueError(f"第 {first_line} 行开始的记录连同表头超过 {limit} 个字符，请先缩短这一条。")
                 if not group or chars - base + header_chars > limit:
                     base = before
+                    # 其他材料挤占容量时可能每条都要单独一批，避免生成海量浏览器选项。
+                    if len(groups) >= 2000:
+                        raise ValueError("表格分批超过 2000 批，请减少其他材料或分开处理。")
                     group = {"start": start, "line": first_line}
                     groups.append(group)
                 group.update(end=end, through=reader.line_num, chars=chars - base + header_chars)

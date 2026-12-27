@@ -1849,7 +1849,10 @@
                 }
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 if (err.locations?.page_batches) offerPageBatches(err.locations.page_batches, formData);
-                if (err.locations?.table_plan) tableBatches.offer(err.locations.table_plan, formData, selectedFiles, error);
+                if (err.locations?.table_plan && (formData.get('text') || '') === pastedText()
+                    && formData.get('pages') === selectedPages() && formData.get('page_texts') === pageTexts.value(selectedFiles)) {
+                    tableBatches.offer(err.locations.table_plan, formData, selectedFiles, error);
+                }
                 const offerRepair = pageTexts.issueLinks(error);
                 for (const item of err.locations?.pdf_issues || []) {
                     const key = item.previous ? 'previous_pdf' : 'file';

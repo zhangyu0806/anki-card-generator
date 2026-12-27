@@ -235,6 +235,7 @@ function createTableBatches(container, selectFiles) {
                 select.add(new Option((n + 1) + '/' + groups.length + ' 批 · ' + line + '–' + through + ' 行', String(n)));
             });
             select.value = String(index);
+            select.dataset.file = String(i + 1);
             const position = container.querySelectorAll('select').length;
             select.onchange = () => {
                 const next = Number(select.value);
@@ -267,7 +268,8 @@ function createTableBatches(container, selectFiles) {
         if (!container.hidden) {
             const hint = document.createElement('small');
             hint.textContent = '保留表头和完整记录。不同批有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
-                + '确认导入成功再用这份对照继续。';
+                + '确认导入成功再用这份对照继续。'
+                + '变更其他材料后，请切回原表重新检查。';
             container.append(hint);
         }
     }
@@ -275,14 +277,16 @@ function createTableBatches(container, selectFiles) {
     return {
         render,
         offer(plan, request, files, error) {
-            if (files.length !== 1 || files[0] !== request.get('file')) return;
-            plans.set(files[0], {...plan, source: files[0], index: -1});
+            const sent = request.getAll('file');
+            const source = files[plan.file - 1];
+            if (!source || sent.length !== files.length || sent.some((file, i) => file !== files[i])) return;
+            plans.set(source, {...plan, source, index: -1});
             render(files);
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'editor-button';
             button.textContent = '查看建议的 ' + plan.groups.length + ' 批记录';
-            button.onclick = () => container.querySelector('select')?.focus();
+            button.onclick = () => container.querySelector('select[data-file="' + plan.file + '"]')?.focus();
             error.append(document.createElement('br'), button);
         },
         append(body, files) {

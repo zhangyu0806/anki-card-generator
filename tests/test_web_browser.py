@@ -508,6 +508,28 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "2")
             self.assertEqual(requests.count("upload"), 1)
 
+    def test_table_suggestion_tracks_the_file_after_reordering_and_keeps_pasted_questions(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        small = {"name": "表.csv", "mimeType": "text/csv", "buffer": b"first,yes"}
+        big = dict(small, buffer=b"planet," + b"x" * 54000 + b"\nriver," + b"y" * 54000)
+        loc("#fileInput").set_input_files([small, big])
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: Another? A: Fruit")
+        loc("#checkBtn").click()
+        loc("#error button").filter(has_text="2 批记录").click()
+        self.assertIn("第 2 份", loc("#tableBatches").inner_text())
+        loc("#fileList button").filter(has_text="上移").last.click()
+        self.assertIn("第 1 份", loc("#tableBatches").inner_text())
+        loc("#tableBatches select").select_option("1")
+        with page.expect_response("**/upload") as event:
+            loc("#generateBtn").click()
+        result = event.value.json()
+        self.assertEqual([card["front"] for card in result["preview"]], ["river", "first", "Another?"])
+        self.assertEqual(result["stats"]["files"][0]["table_lines"], [2, 2])
+        self.assertEqual(result["package_scope"], ["rows"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_large_table_review_reuses_only_the_selected_records_and_restores_the_edited_batch(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 560})

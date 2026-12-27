@@ -42,7 +42,11 @@ class PDFReadError(BatchReadError):
     """当前或旧版 PDF 解析失败。"""
 
 
-def _read_text(path, name, max_chars, *, plan_table=False, progress=None):
+class _TextLimitError(BatchReadError):
+    """可在核对其他材料实际占用后尝试拆分表格。"""
+
+
+def _read_text(path, name, max_chars, *, measure=False):
     try:
         with Path(path).open(encoding="utf-8-sig") as stream:
             content = stream.read(max_chars + 1 if max_chars is not None else -1)
@@ -50,20 +54,65 @@ def _read_text(path, name, max_chars, *, plan_table=False, progress=None):
         raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
     if "\x00" in content:
         raise BatchReadError(f"「{name}」不是有效的 UTF-8 文本，请检查文件格式。")
-    if max_chars is not None and len(content) > max_chars:
-        message = f"「{name}」超出文本容量。选中页补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。"
-        delimiter = DELIMITERS.get(Path(name).suffix.lower())
-        if plan_table and delimiter:
-            try:
-                plan = table_batches(path, delimiter, max_chars, progress)
-            except (UnicodeDecodeError, OSError) as exc:
-                raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
-            except ValueError as exc:
-                raise BatchReadError(f"「{name}」{exc}") from exc
-            if plan["groups"]:
-                raise BatchReadError(message + "可按完整表格记录分批，无需手动拆文件。", table_plan=plan)
-        raise BatchReadError(message)
+    if not measure and max_chars is not None and len(content) > max_chars:
+        raise _TextLimitError(f"「{name}」超出文本容量。选中页补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
     return content
+
+
+def _suggest_table(sources, parts, ranges, supplied, budget, progress, error):
+    """仅超限且无法拆 PDF 时尝试拆一份原表。按材料位置区分同名文件。"""
+    if parts:
+        raise BatchReadError(f"{error}请先将已分批的表格切回原表，再检查材料并重新分批。")
+    if budget <= 0:
+        return
+    for i, pages in supplied.items():
+        if progress:
+            progress(stage="reading", file=i + 1, files=len(sources), page=0, through=0)
+        try:
+            _, sizes = page_text_sizes(sources[i][0], ranges.get(i), pages)
+        except (PageRangeError, PdfminerException, OSError):
+            return
+        if None in sizes.values():
+            return
+        budget -= sum(sizes.values())
+        if budget <= 0:
+            return
+
+    # 只计到上限多一个字符即可判定能否保留该附件，不将大文件全文读入内存。
+    lengths = {}
+    for i, (path, name) in enumerate(sources):
+        if path and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
+            if progress:
+                progress(stage="reading", file=i + 1, files=len(sources), page=0, through=0)
+            lengths[i] = len(_read_text(path, name, budget, measure=True))
+    total = sum(lengths.values())
+    tables = [i for i in lengths if Path(sources[i][1]).suffix.lower() in DELIMITERS]
+    issue = ""
+    for i in sorted(tables, key=lengths.get, reverse=True):
+        available = budget - (total - lengths[i])
+        if available <= 0:
+            break
+        path, name = sources[i]
+        if progress:
+            progress(stage="table", file=i + 1, files=len(sources), item=1)
+        try:
+            plan = table_batches(path, DELIMITERS[Path(name).suffix.lower()], available, progress)
+        except (UnicodeDecodeError, OSError) as exc:
+            raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
+        except TableReadError as exc:
+            raise BatchReadError(f"「{name}」{exc}") from exc
+        except ValueError as exc:
+            issue = issue or f"「{name}」{exc}"
+            continue
+        if plan["groups"]:
+            message = ("选中页补录、文本文件与粘贴内容合计最多 10 万个字符。"
+                       f"第 {i + 1} 份「{name}」可按完整记录分批，每批最多 {available} 个字符。")
+            if len(sources) > 1:
+                message += "其他材料会保留在每批中。"
+            raise BatchReadError(message, table_plan=dict(plan, file=i + 1))
+    if issue and len(sources) == 1:
+        raise BatchReadError(issue)
+    raise BatchReadError(f"{error}无法只拆一份表格，请减少其他材料或单独添加表格后重试。")
 
 
 def _page_issues(summary):
@@ -373,12 +422,18 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         raise BatchReadError("粘贴内容最多 10 万个字符，请分批生成。")
     # 附件在每批都会参与。先预留其实际字符数，保留原列表的解析、去重和导出顺序。
     attachments = {}
-    if supplied and remaining is not None:
-        for i, (path, name) in enumerate(sources):
-            if path is not None and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
-                attachments[i] = _read_text(path, name, remaining)
-                remaining -= len(attachments[i])
-        _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
+    can_split = plan_table and any(Path(name).suffix.lower() in DELIMITERS for _, name in sources)
+    if remaining is not None and (supplied or can_split):
+        try:
+            for i, (path, name) in enumerate(sources):
+                if path is not None and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
+                    attachments[i] = _read_text(path, name, remaining)
+                    remaining -= len(attachments[i])
+            _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
+        except BatchReadError as error:
+            if can_split and (isinstance(error, _TextLimitError) or error.page_batches == []):
+                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, error)
+            raise
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
@@ -399,8 +454,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if index in attachments:
                 content = attachments[index]
             else:
-                content = text if path is None else _read_text(
-                    path, name, remaining, plan_table=plan_table and len(sources) == 1 and not part, progress=progress)
+                content = text if path is None else _read_text(path, name, remaining)
                 if remaining is not None and path is not None:
                     remaining -= len(content)
             try:
@@ -456,6 +510,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                         if isinstance(exc, PageTextLimitError) and sum(
                                 Path(n).suffix.lower() == ".pdf" for _, n in sources) == 1:
                             batches = exc.batches
+                            if can_split and not batches:
+                                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, exc)
                         raise BatchReadError(f"「{name}」{exc}", page_batches=batches) from exc
                     failures[index] = (str(exc), None, None)
                     continue
