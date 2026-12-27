@@ -637,6 +637,60 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "2")
             self.assertEqual(requests.count("upload"), 1)
 
+    def test_oversized_plain_reference_can_shrink_once_without_resending_material(self):
+        import bz2
+        from core.package_index import write_reference
+        from test_reference_recovery import entry
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        original = self.root / "大表.ankiref"
+        rows = [entry(str(i), f"题目{i}？", "参考") for i in range(650)]
+        rows[0] = entry("0", "问 · 题目0？", "参考")
+        write_reference(original, None, rows, False, 102, {})
+        requests = []
+        page.on("request", lambda r: requests.append(r.url.split("/")[-1]) if r.method == "POST" else None)
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=original.stat().st_size + 4096):
+            page.reload()
+            loc("#pasteSummary").click()
+            body = "问：题目0？答：参考\n问：补充题？答：" + "示例" * 2500
+            loc("#sourceText").fill(body)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(original)
+            loc("#repairOcrPrompts").check()
+            loc("#generateBtn").click()
+            loc("#error").filter(has_text="本次未发送").wait_for()
+            confirm = loc("#recoverHistory")
+            self.assertIn("压缩累计对照", confirm.inner_text())
+            self.assertEqual(requests, [])
+            confirm.click()
+            loc("#historyResult").filter(has_text="已节省").wait_for()
+            self.assertEqual(requests, ["recover"])
+            self.assertEqual(loc("#sourceText").input_value(), body)
+            with page.expect_download() as event:
+                loc("#historyResult a").click()
+            packed = event.value.path().read_bytes()
+            self.assertEqual(bz2.decompress(packed), original.read_bytes())
+            self.assertLess(len(packed), original.stat().st_size)
+            self.assertTrue(loc("#repairOcrPrompts").is_checked())
+            loc("#generateBtn").click()
+            loc("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+            self.assertEqual(loc("#statNotes").inner_text(), "2")
+            self.assertEqual(requests.count("upload"), 1)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+            # 仍超限时，不要反复建议压缩已经压缩的同一份文件。
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(body + "增加" * 9500)
+            loc("#generateBtn").click()
+            loc("#error").filter(has_text="本次未发送").wait_for()
+            self.assertFalse(loc("#historyRecovery").evaluate("d => d.open"))
+            self.assertNotIn("压缩", confirm.inner_text())
+            self.assertEqual(requests.count("upload"), 1)
+            loc("#clearPrevious").click()
+            loc("#previousFiles").set_input_files(original)
+            self.assertFalse(loc("#repairOcrPrompts").is_checked())
+
     def test_paste_questions_repair_and_restore_single_line_batches(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

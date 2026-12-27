@@ -334,7 +334,8 @@ def restore_reference():
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(files, folder)
             content, count = recover_reference((path for path, _ in documents),
-                                               from_empty=request.form.get('from_empty') == '1')
+                                               from_empty=request.form.get('from_empty') == '1',
+                                               compact=request.form.get('compact') == '1')
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except OSError:

@@ -124,6 +124,33 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ankiref"):
                 PackageIndex(self.out)
 
+    def test_compact_reference_keeps_layout_versions_and_edits_after_the_next_partial(self):
+        rows = [entry(str(i), f"question {i}", "answer") for i in range(100)]
+        rows.append(entry("blank", "sample {{c2::two}}", "", "cloze"))
+        versions = {row[0]: [fingerprint(row), 102] for row in rows}
+        write_reference(self.out, PackageIndex(self.first), rows, False, 102, {},
+                        note_versions=versions, cloze_prompts={"blank": fingerprint("sample")},
+                        batch_edits={"blank", "7"})
+        plain = self.out.read_bytes()
+        packed, count = recover_reference([self.out], compact=True)
+        self.assertEqual(count, 103)
+        self.assertLess(len(packed), len(plain))
+        self.assertEqual(bz2.decompress(packed), plain)
+        self.assertEqual(self.out.read_bytes(), plain)
+        small = self.root / "compact.ankiref"
+        small.write_bytes(packed)
+        previous = PackageIndex(small)
+        self.assertTrue(previous.compact)
+        self.assertEqual(previous.note_versions, versions)
+        self.assertEqual(previous.batch_edits, {"blank": rows[-1][2], "7": rows[7][2]})
+        self.assertEqual(previous.cloze_prompts, {"blank": fingerprint("sample")})
+        amended = self.package("revised", 103, [self.revised], format=PARTIAL_FORMAT, scope=["changes"])
+        write_reference(self.out, previous, [self.revised], False, 103, {})
+        updated = PackageIndex(self.out)
+        self.assertTrue(updated.compact)
+        self.assertEqual(updated.entries, [self.revised, self.river, *rows])
+        self.assertEqual(recover_reference([small, amended]), (self.out.read_bytes(), 103))
+
     def test_cloze_layout_order_matches_recovery_after_reopening_a_cumulative_reference(self):
         def row(guid, value):
             return entry(guid, guid + "{{c2::" + value + "}}", guid + value, "cloze")

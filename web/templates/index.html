@@ -1436,7 +1436,15 @@
         const stopStatus = document.getElementById('stopStatus');
         const lastPackage = createLastPackage(files => selectFiles(files, true),
             () => !previousInput.disabled && !pendingUpload);
-        const recovery = createReferenceRecovery(file => selectFiles([file], true));
+        const recovery = createReferenceRecovery((file, compact) => {
+            // 单独压缩不改变对照内容。合并历史或更换文件仍须重新确认问标修正。
+            const keepRepair = compact && repairPrompts.checked;
+            selectFiles([file], true);
+            if (keepRepair && references[0] === file) {
+                repairPrompts.checked = true;
+                updateAction();
+            }
+        });
         let lastTitle = '';
         const comparisonNotice = document.getElementById('comparisonNotice');
         const editor = createNoteEditor(showResult, readyToEdit);
@@ -1892,6 +1900,8 @@
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
                 if (err.batchSize && references === previous && previous.length === 1 && /\.apkg$/i.test(previous[0].name)) {
                     recovery.explain('本次总大小超限。若已导入这份完整卡包，可先恢复成较小的累计对照，再重新生成。');
+                } else if (err.compactReference && references === previous) {
+                    recovery.explain('可单独压缩这份累计对照，再重新生成。只发送对照文件，仍超限时请减少材料。', true);
                 }
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 if (err.locations?.page_batches) offerPageBatches(err.locations.page_batches, formData);

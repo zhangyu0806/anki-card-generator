@@ -49,6 +49,13 @@ async function checkBatchSize(body) {
     const hint = sources.some(f => /\.apkg$/i.test(f.name)) ? '请减少材料，或改用对应的累计对照。' : '请减少材料或分批处理。';
     const error = new Error('材料、补录和编辑等合计超过 ' + size + '，本次未发送。' + pdf + hint);
     error.batchSize = true;
+    const previous = body.getAll('previous_pdf');
+    const ref = previous[0];
+    if (previous.length === 1 && /\.ankiref$/i.test(ref.name) && ref.size >= 65536
+        && ref.size < limit && files + chars - ref.size < limit) {
+        // 只看文件开头，不重发材料。已压缩的对照不能再靠同一步缩小。
+        try { error.compactReference = (await ref.slice(0, 1).text()) === '{'; } catch { /* 文件可能已移走。 */ }
+    }
     throw error;
 }
 

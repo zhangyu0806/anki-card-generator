@@ -5,6 +5,7 @@ function createReferenceRecovery(attach) {
     const result = document.getElementById('historyResult');
     const fromEmpty = document.getElementById('fromEmpty');
     const standard = button.textContent;
+    let compact = false;
     fromEmpty.onchange = updateMode;
 
     function updateMode() {
@@ -35,6 +36,7 @@ function createReferenceRecovery(attach) {
         files = items;
         panel.hidden = !files.length;
         panel.open = files.length > 1;
+        compact = false;
         invalidOrder = orderProblem(files);
         fromEmpty.checked = false;
         fromEmpty.parentElement.hidden = !/\.apkg$/i.test(files[0]?.name || '');
@@ -47,7 +49,11 @@ function createReferenceRecovery(attach) {
         return /\.ankiref$/i.test(files[0].name) ? '重导时使用累计对照' : '重导时对照上一版卡包';
     }
 
-    function explain(message) {
+    function explain(message, offerCompression = false) {
+        if (offerCompression) {
+            compact = true;
+            button.textContent = '确认已导入，压缩累计对照';
+        }
         document.getElementById('previousTools').open = true;
         panel.open = true;
         result.textContent = message;
@@ -70,6 +76,7 @@ function createReferenceRecovery(attach) {
         result.textContent = '正在核对历史卡包…';
         const body = new FormData();
         body.append('confirmed', '1');
+        if (compact) body.append('compact', '1');
         if (fromEmpty.checked) body.append('from_empty', '1');
         for (const file of files) body.append('history', file);
         try {
@@ -82,13 +89,14 @@ function createReferenceRecovery(attach) {
             if (current !== controller) return;
             if (!Number.isSafeInteger(count) || count < 1 || !blob.size) throw new Error('恢复失败，请重新选择文件。');
             const file = new File([blob], '历史对照-' + Date.now() + '.ankiref', {type: blob.type});
-            attach(file);
+            const saving = compact ? '已节省 ' + Math.max(0, Math.floor((files[0].size - blob.size) / 1024)) + ' KB。' : '';
+            attach(file, compact);
             const link = document.createElement('a');
             url = URL.createObjectURL(file);
             link.href = url;
             link.download = file.name;
             link.textContent = '保存恢复的对照文件';
-            result.replaceChildren('已使用恢复的 ' + count + ' 条对照。文件含历史摘要，请勿分享。 ', link);
+            result.replaceChildren('已使用恢复的 ' + count + ' 条对照。' + saving + '文件含历史摘要，请勿分享。 ', link);
             link.focus();
         } catch (error) {
             if (current === controller) result.textContent = error.batchSize

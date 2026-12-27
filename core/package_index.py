@@ -42,7 +42,7 @@ def index_entry(card, guid):
 
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
-                  note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=()):
+                  note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -65,9 +65,11 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if conflicts:
         index["concept_conflicts"] = sorted(conflicts)
     content = json.dumps(index, separators=(",", ":")).encode("utf-8")
-    if fmt == REFERENCE_FORMAT and len(content) > MAX_INDEX_BYTES:
+    if fmt == REFERENCE_FORMAT and (compact or len(content) > MAX_INDEX_BYTES):
         if len(content) <= _MAX_REFERENCE_JSON:
-            content = bz2.compress(content, compresslevel=2)
+            packed = bz2.compress(content, compresslevel=2)
+            if len(packed) < len(content):
+                content = packed
         if len(content) > MAX_INDEX_BYTES:
             raise ValueError("累计对照超过容量（文件 32 MB、展开后 64 MB）。请保留原对照，"
                              "将新题另建独立牌组并单独保存对照。")
@@ -117,7 +119,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     versions.update(note_versions or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited)
+                            batch_edits=edited, compact=previous is not None and previous.compact)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -148,12 +150,13 @@ def _read_reference(path):
             content = stream.read(MAX_INDEX_BYTES + 1)
         if len(content) > MAX_INDEX_BYTES:
             raise ValueError
-        if content.startswith(b"BZh"):
+        compact = content.startswith(b"BZh")
+        if compact:
             reader = bz2.BZ2Decompressor()
             content = reader.decompress(content, max_length=_MAX_REFERENCE_JSON + 1)
             if len(content) > _MAX_REFERENCE_JSON or not reader.eof or reader.unused_data:
                 raise ValueError
-        return json.loads(content.decode("utf-8"))
+        return json.loads(content.decode("utf-8")), compact
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError("无法读取对照文件或超过限制（文件 32 MB、展开后 64 MB），请选择原始 .ankiref 文件。") from error
 
@@ -225,7 +228,7 @@ class PackageIndex(NoteIndex):
 
     def __init__(self, path, *, reference=None):
         self.is_reference = Path(path).suffix.lower() == ".ankiref" if reference is None else reference
-        data = _read_reference(path) if self.is_reference else _read_index(path)
+        data, self.compact = _read_reference(path) if self.is_reference else (_read_index(path), False)
         invalid = ("对照文件无效或包含重复笔记，请选择本工具生成的原始 .ankiref。" if self.is_reference
                    else "旧卡包索引无效或包含重复笔记，请选择本工具生成的原始 APKG。")
         if (not isinstance(data, dict)
@@ -301,7 +304,7 @@ class PackageIndex(NoteIndex):
                         for guid, pair in versions.items()))
 
 
-def recover_reference(paths, *, from_empty=False):
+def recover_reference(paths, *, from_empty=False, compact=False):
     """从用户确认已入库的历史包按顺序恢复对照。绝不打开包内数据库或读取个人库。"""
     paths = list(paths)
     references = [i for i, path in enumerate(paths, 1) if Path(path).suffix.lower() == ".ankiref"]
@@ -323,6 +326,7 @@ def recover_reference(paths, *, from_empty=False):
             raise ValueError("首份请选择完整 APKG 或 .ankiref，后续请按导入顺序选择 APKG。")
         package = PackageIndex(path)
         if number == 1:
+            compact = compact or package.compact
             if from_empty and not package.no_previous:
                 raise ValueError("从空白开始时，首批分批包须明确记录「未用旧版对照」。请核对导入历史或改用原累计对照。")
             if package.scope and not from_empty:
@@ -383,5 +387,5 @@ def recover_reference(paths, *, from_empty=False):
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited)
+                            batch_edits=edited, compact=compact)
     return content, len(rows)
