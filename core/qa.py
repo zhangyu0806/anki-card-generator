@@ -40,7 +40,10 @@ _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 # OCR 丢了「答」或识错冒号，后面的另一条答案不能再把这段文字挤进题面。
 # 保留程序片段中的半角连写 ?:、成组选项 a. … b. … 及 A - B 等算式。
 # 单独的 A 加横线容易与减号混淆，只拦截「A - Rome」这样横线后仅有英文单词的片段。
-_EXTRA_ANSWER = re.compile(r"(?:？|\?(?!:))\s*(?:[：:·]\s*\S|" + _SUSPECT_ANSWER.pattern +
+# 识别稿也可能只漏了冒号（如「？答罗马」）。保留常见的答题说明和答案格式要求。
+_BARE_ANSWER = ("(?:" + ANSWER_KEYWORD + r"(?!\s*(?:格式|要求|字数|保留|不超过|必须|应当|只能|请|需|须|限))"
+                r"|答(?!案|题|复|疑|辩|应|谢))(?!\s*[:：}])")
+_EXTRA_ANSWER = re.compile(r"(?:？|\?(?!:))\s*(?:[：:·]\s*\S|" + _SUSPECT_ANSWER.pattern + "|" + _BARE_ANSWER +
                            r"|[AaＡ]\s*[,，.．·、](?![^?？]*\b[Bb][.．、])\s+(?![a-zA-Z]\b)\S"
                            r"|[AＡ][ \t]+[-–—][ \t]+[a-zA-Z]{2,}(?:[ \t]+[a-zA-Z]+)*$)[^?？]*$")
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
@@ -585,6 +588,11 @@ def join_page_regions(parts):
     return "\n".join(result)
 
 
+def has_extra_answer(question):
+    """第二处答标或表格答案列之前，不应有疑似遗漏的答案。"""
+    return bool(_EXTRA_ANSWER.search(outside_cloze(question)))
+
+
 def split_qa(text):
     if is_judgment(text):
         return _judgment_pair(text)
@@ -1020,7 +1028,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     continue
                 if i > before:
                     pair = split_qa(line)
-            if pair and not judgment and _EXTRA_ANSWER.search(outside_cloze(pair[0])):
+            if pair and not judgment and has_extra_answer(pair[0]):
                 if report:
                     report(number, "问号后可能已有答案，又出现另一处答标。请对照原页核对题面和答案的对应关系。")
                 continue

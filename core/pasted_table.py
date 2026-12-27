@@ -11,8 +11,8 @@ from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text, normalize_newlines
-from .qa import (ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_cloze_key, numbered_rows,
-                 single_cloze_prompt, split_qa)
+from .qa import (ANSWER, QUESTION, blank_sides, has_extra_answer, indexed_columns, is_exercise, numbered_cloze_key,
+                 numbered_rows, single_cloze_prompt, split_qa)
 
 
 HEADERS = {
@@ -171,8 +171,11 @@ def _read_columns(front, back, *, was_text=False, literal=False):
         pair = split_qa(front)
     else:
         pair = _unprefixed_pair(front)
-        if not pair:
-            return _plain_note(front, back)
+    # 「题干？ A. 白」和「B. 黑」分列时，A. 是选项。旧版题面也用这一对列来匹配标识。
+    if not choice and has_extra_answer(pair[0] if pair else front) and not tabbed_options([front, back], ""):
+        raise ValueError("左列问号后可能已有答案，请核对答标和两列的对应关系，将答案放在右列。")
+    if not prefix and not choice and not pair:
+        return _plain_note(front, back)
     if literal and (not pair or pair[1] == "［…］" or (not choice and _matches_masked_front(front, back))):
         return _plain_note(front, back, choice=choice)
     question = front[prefix.end():].strip() if prefix else front

@@ -1701,6 +1701,21 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual([r["back"] for r in json.loads(self.download(data, "flashcards"))],
                          ["巴黎\n补充说明", "Rome", "首都？\n伦敦", "B. 乙\n解析内容", "氢\n正确答案补充"])
 
+    def test_misread_answers_in_table_prompts_are_reported_without_exposing_the_row(self):
+        text = ("题面\t答案\n问：城市？答罗马\t答：伦敦\n首都？答 · 东京都\t其他城市\n"
+                "Q: Place? Answer. Hidden A: Elsewhere\tDetails\n问：{{c1::地点}}？答秘密\t备注\n"
+                "问：格式？答案限两字\t正常\n问：填空？答：{{c1::内部}}\t说明\n"
+                "问：式子？ A - B\t差值\n问：例子？答：正确示范\t背面")
+        for source in ({"text": text}, {"file": (io.BytesIO(text.replace("\t", ",").encode()), "练习.csv")}):
+            data = self.client.post("/upload", data=dict(source, format="all")).get_json()
+            self.assertEqual(data["stats"]["files"][0]["issue_count"], 4)
+            self.assertIn("左列问号", str(data["stats"]["files"][0]["issues"]))
+            self.assertEqual([r["front"] for r in data["preview"]],
+                             ["格式？答案限两字", "填空？\n［…］", "式子？ A - B", "例子？"])
+            output = str(data) + self.download(data, "flashcards").decode() + self.download(data, "quizlet").decode()
+            for value in ("罗马", "伦敦", "东京都", "其他城市", "Hidden", "Details", "Elsewhere", "秘密", "备注"):
+                self.assertNotIn(value, output)
+
     def test_table_choice_stems_do_not_reveal_letters_in_preview_or_download(self):
         text = ('题面\t答案\n"下列质数（B）\nA. 4\nB. 5"\t答案：B\n'
                 '问：请选择（A） A. 甲 B. 乙 答案：A\t说明\n'

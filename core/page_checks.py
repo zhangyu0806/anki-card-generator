@@ -107,7 +107,9 @@ def _label_checks(rows, checks):
         # 问标损坏时，整行可能被跳过，也可能带着错标制成卡片。仅提示，不改变题面和标识。
         if _BROKEN_PROMPT.match(row) and row.count("?") == 1:
             tail = row.partition("?")[2].strip()
-            if _ANSWER_CUE.match(tail or following or ""):
+            if re.fullmatch(r"(?:(?:参考|正确|标准)?答案|答)", tail):
+                checks.setdefault("题首问标可能有误，行末答标后未见答案。请对照原页核对行序和答案。", []).append(i + 1)
+            elif _ANSWER_CUE.match(tail or following or ""):
                 checks.setdefault("题首问标的冒号可能识别有误，请对照原页核对问标和答标。", []).append(i + 1)
         elif row.count("?") == 1:
             missing = _MISSING_COLON.match(row)

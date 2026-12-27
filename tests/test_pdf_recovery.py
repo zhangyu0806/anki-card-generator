@@ -1217,6 +1217,29 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("5 kg", "35 ％", "私藏", "私有", "Private", "Redacted", "私密", "其他文字"):
             self.assertNotIn(value, str(report) + str(data) + exported + csv)
 
+    def test_ocr_colon_loss_cannot_put_another_answer_on_the_front(self):
+        text = ("问：甲国首都？答罗马\n答：伦敦\n问题：长度？答案 一千米 答：三升\n"
+                "问：重量？答\n答：一千瓦\n问：口令？参考答案秘密\n答：另一个值\n"
+                "问 · 城市？答\n问 · 名称？答案\n北京\n其他名称\n"
+                "问：颜色？答题要求写中文\n答：红色\n问：范围？答案格式为区间\n答：闭区间\n"
+                "问：检查？答案是什么？\n答：见上题\n问：{{c1::甲？答乙}}\n答：补充")
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (4, 7))
+        self.assertEqual(list(report["issues"].values()), [[1, 3, 4, 6]])
+        self.assertEqual(list(report["symbols"].values()), [[8, 9]])
+        self.assertIn("行序", str(report["symbols"]))
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all", bidirectional="true").get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 4)
+        self.assertIn("另一处答标", data["issue_report"])
+        self.assertIn("行序", data["issue_report"])
+        output = self.root / "output"
+        exported = (output / data["files"]["flashcards"]).read_text("utf8")
+        csv = (output / data["files"]["quizlet"]).read_text("utf8")
+        self.assertEqual([row["back"] for row in json.loads(exported)], ["红色", "闭区间", "见上题", "甲？答乙\n补充"])
+        for value in ("罗马", "伦敦", "一千米", "三升", "一千瓦", "秘密", "另一个值", "北京", "其他名称"):
+            self.assertNotIn(value, str(report) + str(data) + exported + csv)
+
     def test_symbol_checks_locate_suspect_answers_without_changing_counts_or_exposing_them(self):
         text = ("问：水的化学式？答：H20\r\n问：二氧化碳的分子式？\u2028答： C０2\n"
                 "问：温度？答：10 。 C\n问：小数？答：2 · 54\n问：编号？答：P101\n"
