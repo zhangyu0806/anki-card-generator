@@ -44,6 +44,55 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(original.read_text(encoding="utf8"), "保留")
             run.assert_not_called()
 
+    def test_recovery_environment_check_never_writes_and_install_preserves_both_directories(self):
+        fallback = self.root / "venv-recovery"
+        python = fallback / "Scripts" / "python.exe"
+        self.env.mkdir()
+        old = self.env / "保留.txt"
+        old.write_text("原项目", encoding="utf8")
+        with patch.multiple(start_web, RECOVERY=True, ENV=fallback, PYTHON=python), \
+                patch.object(start_web.subprocess, "call", return_value=0) as run:
+            with self.assertRaisesRegex(RuntimeError, "旧版 Python.*venv-recovery"):
+                start_web._prepare(True)
+            self.assertFalse(fallback.exists())
+            fallback.mkdir()
+            other = fallback / "原稿.txt"
+            other.write_text("原稿", encoding="utf8")
+            for check in (True, False):
+                with self.assertRaisesRegex(RuntimeError, "venv-recovery.*保留原目录"):
+                    start_web._prepare(check)
+            run.assert_not_called()
+            python.parent.mkdir()
+            python.touch()
+            (fallback / "pyvenv.cfg").touch()
+            with patch.object(sys, "argv", ["start_web.py", "--check"]):
+                self.assertEqual(start_web._prepare(True), 0)
+            self.assertEqual(run.call_args.args[0][0], str(python))
+            self.assertEqual(run.call_args.args[0][-1], "--check")
+        self.assertEqual(old.read_text(encoding="utf8"), "原项目")
+        self.assertEqual(other.read_text(encoding="utf8"), "原稿")
+
+    if sys.platform == "win32":
+        def test_cmd_detects_removed_python_without_creating_or_changing_any_environment(self):
+            import os
+            import subprocess
+            import venv
+
+            source = Path(start_web.__file__).parent
+            for name in ("启动制卡.cmd", "start_web.py"):
+                (self.root / name).write_bytes((source / name).read_bytes())
+            venv.EnvBuilder(with_pip=False).create(self.env)
+            config = self.env / "pyvenv.cfg"
+            missing = f"home = {self.root / '已移除的解释器'}\n"
+            config.write_text(missing, encoding="utf8")
+            result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                    cwd=self.root, capture_output=True, timeout=30,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("venv-recovery", result.stderr.decode("utf8"))
+            self.assertFalse((self.root / "venv-recovery").exists())
+            self.assertEqual(config.read_text(encoding="utf8"), missing)
+
     def test_existing_environment_must_match_project_before_install(self):
         self.python.parent.mkdir(parents=True)
         self.python.touch()

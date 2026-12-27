@@ -13,7 +13,9 @@ import webbrowser
 
 
 ROOT = Path(__file__).resolve().parent
-ENV = ROOT / "venv"
+# 启动脚本仅在旧环境已找不到基础 Python 时选择备用目录，不接受外部传入的路径。
+RECOVERY = sys.platform == "win32" and os.environ.get("_ANKI_CARD_ENV") == "venv-recovery"
+ENV = ROOT / ("venv-recovery" if RECOVERY else "venv")
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
@@ -25,11 +27,17 @@ def _in_project_env():
 def _prepare(check):
     """首次准备独立环境，已有环境不重建。自检不安装或下载任何东西。"""
     if not PYTHON.is_file():
-        if check:
-            raise RuntimeError("尚未创建项目环境，请先按快速启动指南完成首次准备。")
         if ENV.exists():
-            raise RuntimeError("已有 venv 目录缺少 Python，已保留原目录。请核对项目路径或在空目录重新解压。")
-        print("首次启动，正在创建项目专用的 Python 环境…", flush=True)
+            raise RuntimeError(f"已有 {ENV.name} 目录缺少 Python，已保留原目录。请核对项目路径或在空目录重新解压。")
+        if check:
+            if RECOVERY:
+                raise RuntimeError("原 venv 找不到旧版 Python。双击「启动制卡.cmd」可在独立目录 "
+                                   "venv-recovery 准备备用环境，保留原 venv。")
+            raise RuntimeError("尚未创建项目环境，请先按快速启动指南完成首次准备。")
+        if RECOVERY:
+            print("原 venv 找不到旧版 Python。正在单独创建 venv-recovery，不改动原环境…", flush=True)
+        else:
+            print("首次启动，正在创建项目专用的 Python 环境…", flush=True)
         if subprocess.call([sys.executable, "-I", "-m", "venv", str(ENV)]):
             raise RuntimeError("创建环境失败。请确认 Python 包含 venv 和 pip，项目目录可写且空间充足。")
     if not (ENV / "pyvenv.cfg").is_file():
@@ -180,6 +188,8 @@ def main():
         if Path(sys.executable).absolute() == PYTHON:
             raise RuntimeError("无法确认项目虚拟环境。请参考 QUICKSTART.md，检查 venv 目录。")
         return _prepare(args.check)
+    if RECOVERY:
+        print("原 venv 找不到旧版 Python。已保留原环境，本次使用 venv-recovery。", flush=True)
     _check_packages(args.check)
     sys.path.insert(0, str(ROOT))
     try:
