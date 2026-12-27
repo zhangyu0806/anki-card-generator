@@ -134,6 +134,31 @@ class OCRTests(unittest.TestCase):
                 patch.object(ocr, "_windows", side_effect=["问 ： 城 市 ？\n答 ： 北 京\n", "Page 2\r\n"]):
             self.assertEqual(ocr.recognize_page(self.path, 1, "zh-Hans-CN"), "问：城市？\n答：北京\nPage 2")
 
+    def test_header_and_footer_keep_reading_order_and_do_not_split_on_faint_content(self):
+        with Image.new("RGB", (300, 1000), "white") as image:
+            image.putpixel((0, 40), (235, 235, 235))
+            image.putpixel((120, 72), (12, 12, 12))
+            image.putpixel((299, 990), (222, 222, 222))
+            files = ocr._save_regions(image, self.root / "body.png")
+            self.assertEqual(len(files), 3)
+            for path, value in zip(files, (235, 12, 222)):
+                with Image.open(path) as part:
+                    self.assertEqual(part.getextrema()[0], (value, 255))
+            with patch.object(ocr, "_render", return_value=files), \
+                    patch.object(ocr, "_windows", side_effect=["Unit 1", "Q: A? A: B", "Page 2"]):
+                self.assertEqual(ocr.recognize_page(self.path, 1, "en-US"), "Unit 1\nQ: A? A: B\nPage 2")
+            image.putpixel((120, 56), (254, 254, 254))
+            self.assertEqual(len(ocr._save_regions(image, self.root / "kept.png")), 2)
+
+    def test_single_gap_between_top_and_bottom_does_not_make_an_empty_body(self):
+        with Image.new("RGB", (300, 400), "white") as image:
+            image.putpixel((5, 5), (32, 32, 32))
+            image.putpixel((220, 390), (12, 12, 12))
+            files = ocr._save_regions(image, self.root / "render.png")
+        self.assertEqual(len(files), 2)
+        with Image.open(files[0]) as first, Image.open(files[1]) as last:
+            self.assertEqual((first.getextrema()[0][0], last.getextrema()[0][0]), (32, 12))
+
     def test_cli_partial_batch_keeps_original_numbers_and_does_not_expose_content(self):
         target = self.root / "多页.json"
         argv = ["core.ocr", str(self.path), "--pages", "2,1-2", "--language", "en-US", "-o", str(target)]

@@ -60,25 +60,34 @@ def languages():
 
 
 def _save_regions(image, target):
-    """远离正文的页脚可能干扰分词。仅在纯白间隔内分区，保留所有着色内容。"""
+    """孤立的页眉页脚可能干扰正文识别。仅在纯白间隔内分区，保留所有着色内容。"""
     width, height = image.size
     with image.convert("L") as gray, gray.point(lambda value: int(value < 255), mode="1") as ink:
         lines = [y for y, content in enumerate(ink.getprojection()[1]) if content]
-        split = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
-                      if b >= height * 0.9 and b - a >= height * 0.1), None)
-        if split is None:
+        header = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
+                       if a <= height * 0.05 and b - a >= max(2, height * 0.03)), None)
+        footer = next(((a + b) // 2 for a, b in zip(lines, lines[1:])
+                       if b >= height * 0.9 and b - a >= max(2, height * 0.1)), None)
+        if header is None and footer is None:
             image.save(target, format="PNG")
             return [target]
-        files = [target, target.with_name("footer.png")]
+        # 只有顶、底两行时，两个候选分隔点可能位于同一片空白。
+        if header == footer:
+            header = None
+        regions = [(target, header or 0, footer or height)]
+        if header:
+            regions.insert(0, (target.with_name("header.png"), 0, header))
+        if footer:
+            regions.append((target.with_name("footer.png"), footer, height))
         padding = max(8, round(width * 0.03))
-        for path, top, bottom in ((files[0], 0, split), (files[1], split, height)):
+        for path, top, bottom in regions:
             with ink.crop((0, top, width, bottom)) as mask:
                 left, y1, right, y2 = mask.getbbox()
             box = (max(0, left - padding), max(top, top + y1 - padding),
                    min(width, right + padding), min(bottom, top + y2 + padding))
             with image.crop(box) as part:
                 part.save(path, format="PNG")
-        return files
+        return [path for path, _, _ in regions]
 
 
 @contextmanager
