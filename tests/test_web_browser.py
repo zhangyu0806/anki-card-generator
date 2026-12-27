@@ -99,6 +99,83 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_reviewed_page_text_follows_same_named_files_and_survives_material_restore(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files([pdf, pdf])
+        page.locator("#pageRange").fill("1-2")
+        page.locator("#outputFormat").select_option("all")
+        page.locator("#bidirectional").check()
+        openers = page.locator("#fileList .page-text-open")
+        number = page.locator("#pageTextNumber")
+        text = page.locator("#pageTextValue")
+        openers.first.click()
+        text.fill("问：原题？答：保密答案")
+        number.fill("2")
+        text.fill("次序{{c2::春}}和{{c500::秋}}")
+        page.keyboard.press("Escape")
+        self.assertIn("未保存", page.locator("#pageTextStatus").inner_text())
+        self.assertLessEqual(page.locator("#pageTextStatus").evaluate("s => s.getBoundingClientRect().bottom"), 480)
+        page.locator("#pageTextList").select_option("1")
+        self.assertEqual(text.input_value(), "问：原题？答：保密答案")
+        page.locator("#applyPageText").click()
+        openers.last.click()
+        text.fill("问：另一题？答：另一个答案")
+        page.locator("#applyPageText").click()
+        page.get_by_label("上移第 2 份 demo_ai_textbook.pdf").click()
+        self.assertEqual(openers.all_inner_texts(), ["已补录 1 页", "已补录 2 页"])
+        with patch("pdfplumber.page.Page.extract_text", return_value=""):
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertEqual(page.locator("#statCards").inner_text(), "6")
+            self.assertNotIn("保密答案", page.locator("#result").inner_text())
+            self.assertEqual(page.locator(".preview-card-front").all_text_contents(),
+                             ["另一题？", "原题？", "次序［…］和［…］"])
+            page.get_by_label("查看与编辑第 2 条笔记").click()
+            page.locator("#noteBack").fill("校正答案")
+            page.locator("#saveNotes").click()
+            page.locator("#editor").wait_for(state="hidden")
+            openers.last.click()
+            text.fill("问：换题？答：替换答案")
+            page.locator("#applyPageText").click()
+            self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
+            page.locator("#restoreMaterials").click()
+            openers.last.click()
+            self.assertEqual(text.input_value(), "问：原题？答：保密答案")
+            page.locator("#cancelPageText").click()
+            with page.expect_response(lambda r: r.url.endswith("/upload")):
+                page.locator("#generateBtn").click()
+            with page.expect_download() as download:
+                page.locator("#downloadButtons a[download$='.json']").click()
+            records = json.loads(download.value.path().read_text("utf8"))
+            self.assertEqual([r["back"] for r in records], ["另一个答案", "校正答案", "次序春和秋"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_previous_page_text_is_used_only_for_comparison_and_can_be_cleared(self):
+        page = self.page
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#pageRange").fill("1")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files(pdf)
+        page.locator("#previousPages").fill("1")
+        page.locator("#updateAnswers").check()
+        for selector, value in [("#fileList", "已订正"), ("#previousNames", "旧值")]:
+            page.locator(selector + " .page-text-open").click()
+            page.locator("#pageTextValue").fill("问：原题？答：" + value)
+            page.locator("#applyPageText").click()
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        self.assertIn("修订答案 1 条", page.locator("#previousSummary").inner_text())
+        self.assertNotIn("旧值", page.locator("#result").inner_text())
+        page.locator("#previousNames .page-text-open").click()
+        page.locator("#pageTextValue").clear()
+        page.locator("#applyPageText").click()
+        self.assertIn("尚未应用", page.locator(".result-title").inner_text())
+        self.assertIn("已补录 1 页", page.locator("#fileList").inner_text())
+        self.assertNotIn("已补录", page.locator("#previousNames").inner_text())
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

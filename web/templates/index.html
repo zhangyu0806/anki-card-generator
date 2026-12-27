@@ -139,7 +139,7 @@
         #fileList, #previousNames { max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
         #fileOrderHint { font-size: 0.9rem; color: #475569; line-height: 1.6; }
         #fileList .file-row + .file-row, #previousNames .file-row + .file-row { border-top: 1px solid #dbeafe; }
-        .file-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+        .file-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; max-width: 100%; flex-shrink: 0; }
         .file-actions .file-remove { margin-left: 0; }
         .file-actions button { min-height: 34px; }
         #batchStats { margin-bottom: 16px; font-size: 0.92rem; color: #166534; }
@@ -527,6 +527,10 @@
         .cloze-tools [role=status] { display: block; color: #4338ca; }
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
+        #pageTextNumber { width: 6em; padding: 7px; }
+        #pageTextList { max-width: 100%; }
+        #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
+        #pageTextStatus:empty { display: none; }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
         #oldAnswer, #originalNote .original-text {
             white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto;
@@ -612,7 +616,7 @@
         @media (max-width: 560px) {
             .header h1 { font-size: clamp(1.35rem, 6vw, 1.8rem); }
             #fileList { max-height: 320px; }
-            #fileList .sortable { flex-direction: column; align-items: stretch; }
+            #fileList .file-row { flex-direction: column; align-items: stretch; }
             .file-actions { justify-content: flex-end; }
             .card { padding: 20px; }
             .result { padding: 15px; }
@@ -911,6 +915,27 @@
         </div>
     </div>
     
+    <dialog class="editor" id="pageTextDialog" aria-labelledby="pageTextTitle">
+        <h2 id="pageTextTitle">按页补录 PDF 文字</h2>
+        <div class="editor-body">
+            <strong id="pageTextSource"></strong>
+            <div class="editor-row">
+                <label for="pageTextNumber">原页码</label>
+                <input id="pageTextNumber" class="option-input" type="number" min="1" max="999999999" required>
+                <select id="pageTextList" class="editor-button" aria-label="跳到已补录的页"></select>
+            </div>
+            <label class="option-label" for="pageTextValue">本页完整文字</label>
+            <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"
+                placeholder="问：离太阳最近的行星？&#10;答：水星"></textarea>
+            <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。可切换页码连续填写，再一次应用。只保留在当前页面，刷新前请另存原文。</small>
+        </div>
+        <small role="status" id="pageTextStatus"></small>
+        <div class="editor-row editor-actions">
+            <button class="editor-button" type="button" id="cancelPageText">放弃</button>
+            <button class="editor-button primary" type="button" id="applyPageText">应用补录</button>
+        </div>
+    </dialog>
+
     <dialog class="editor" id="editor" aria-labelledby="editorTitle">
         <div class="note-heading">
             <h2 id="editorTitle">编辑笔记</h2>
@@ -1050,6 +1075,7 @@
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
+    <script src="{{ url_for('static', filename='page-text.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -1080,6 +1106,12 @@
         const cardLimit = document.getElementById('cardLimit');
         const ranges = createPageRanges('pageRange', 'perFilePages', updateAction);
         const previousRanges = createPageRanges('previousPages', 'perPreviousPages', updateAction);
+        const pageTexts = createPageTexts(previous => {
+            if (previous) {
+                error.classList.remove('show');
+                updateAction();
+            } else materialsChanged();
+        });
         const selectedPages = ranges.value;
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
@@ -1090,7 +1122,8 @@
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
         const preview = createQuestionPreview(editor);
-        const sameMaterials = () => editor.matchesMaterials(selectedFiles, pastedText(), selectedPages(), pasteFormat.value);
+        const sameMaterials = () => editor.matchesMaterials(selectedFiles, pastedText(), selectedPages(),
+            pasteFormat.value, pageTexts.value(selectedFiles));
 
         function materialsChanged(typing = false) {
             if (!typing) pasteIssues.clear();
@@ -1123,8 +1156,9 @@
             sourceText.focus();
         };
         document.getElementById('restoreMaterials').onclick = () => {
-            const {files, text, pages, pasteFormat: format} = editor.materials();
+            const {files, text, pages, pasteFormat: format, pageTexts: original} = editor.materials();
             ranges.setFiles(files, pages);
+            pageTexts.restore(files, original);
             pasteFormat.value = format;
             sourceText.value = text;
             sourceText.dispatchEvent(new Event('input'));
@@ -1239,6 +1273,7 @@
                         actions.appendChild(move);
                     }
                 }
+                if (/\.pdf$/i.test(file.name)) actions.appendChild(pageTexts.button(file, i, previous));
                 actions.appendChild(remove);
                 row.append(name, actions);
                 list.appendChild(row);
@@ -1263,6 +1298,8 @@
                 card_limit: cardLimit.value,
                 pages: selectedPages(),
                 previous_pages: previousInput.disabled ? '' : previousRanges.value(),
+                page_texts: pageTexts.value(selectedFiles),
+                previous_page_texts: pageTexts.value(previousFiles()),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
@@ -1402,7 +1439,8 @@
                     return;
                 }
                 if (reuse && !editor.matchesOptions({
-                    previous_pages: formData.get('previous_pages'), update_answers: formData.get('update_answers')
+                    previous_pages: formData.get('previous_pages'), previous_page_texts: formData.get('previous_page_texts'),
+                    update_answers: formData.get('update_answers')
                 }, previous)) preview.clearComparison();
                 editor.accept(formData, data.modified, reuse);
                 pasteArea.open = false;
@@ -1504,10 +1542,12 @@
             offerIssueReport(issues, data.issue_report);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             const groups = batch.filter(row => row.subdeck).length;
+            const replaced = batch.reduce((sum, row) => sum + (row.replaced_pages?.length || 0), 0);
             document.getElementById('batchStats').hidden = !groups && batch.length < 2 && !duplicates
-                && !batch[0].limited_notes && !batch[0].excluded_notes;
+                && !batch[0].limited_notes && !batch[0].excluded_notes && !replaced;
             const groupCount = groups ? ' · ' + groups + ' 个子牌组' : '';
-            document.getElementById('batchSummary').textContent = `${batch.length} 份材料${groupCount} · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
+            const pageCount = replaced ? ' · 已补录 ' + replaced + ' 页' : '';
+            document.getElementById('batchSummary').textContent = `${batch.length} 份材料${groupCount}${pageCount} · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
             const details = document.getElementById('batchDetails');
             details.replaceChildren();
             batch.forEach((row, i) => {
@@ -1516,6 +1556,7 @@
                     : row.is_pdf ? `${row.total_pages} 页` : `${row.text_lines} 行`;
                 let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.page_range) text += ' · 页码 ' + (row.page_range === '*' ? '全部' : row.page_range);
+                if (row.replaced_pages) text += ' · 补录第 ' + row.replaced_pages.join('、') + ' 页';
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
                 if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;
