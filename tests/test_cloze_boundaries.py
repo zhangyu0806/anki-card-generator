@@ -77,7 +77,8 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(cloze_preview("{{c1::m²}} m2 {{c2::①}} 1"), ("［…］ m2 ［…］ 1", ""))
 
     def test_invisible_layout_characters_cannot_reveal_a_repeat_or_rewrite_the_source(self):
-        for gap in ("\u200b", "\u2060", "\ufeff", "\u00ad"):
+        for gap in ("\u200b", "\u2060", "\ufeff", "\u00ad", "\u061c", "\u200e", "\u200f",
+                    "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"):
             with self.subTest(gap=ascii(gap)):
                 raw = "{{c4::北" + gap + "京::北京}} 中文北京 {{c2::New York}} ＮＥ" + gap + "Ｗ  York"
                 card, note, preview = self.marked_note(raw)
@@ -195,7 +196,8 @@ class ClozeBoundaryTests(unittest.TestCase):
         original = "{{c1::甲}}与{{c1::乙}}"
         card, _, _ = self.marked_note(original)
         for bad in ("{c1::乙}", "｛｛c1::乙｝｝", "｛ｃ１：：乙｝", "{{c1::乙}}}", "{{{c1::乙}}",
-                    "{c1\u20601::乙}", "{{\u200bc1::乙}}", "{{c\u20601::乙}}", "{\ufeffc1:\u200b:乙}", "{{c1::\u200b::乙}}"):
+                    "{c1\u20601::乙}", "{{\u200bc1::乙}}", "{{c\u20601::乙}}", "{\ufeffc1:\u200b:乙}", "{{c1::\u200b::乙}}",
+                    "{{c1::\u061c::乙}}", "{{c\u061c1::乙}}"):
             with self.subTest(marker=bad):
                 front = "{{c1::甲}}与" + bad
                 for text in (front, f"问：{bad}？答：补充", f"题面\t答案\n{front}\t补充"):

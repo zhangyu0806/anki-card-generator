@@ -6037,6 +6037,9 @@ class BrowserTests(unittest.TestCase):
                 ("{{c3::Paris::city}} or ", "PARIS", 3),
                 ("{{c7::P\u200baRis}} or ", "ＰＡＲ\u2060ＩＳ", 7),
                 ("{{c2::New York}} or ", "New\u00ad York", 2),
+                ("{{c4::Par\u200fis}} or ", "ＰＡ\u200eＲＩＳ", 4),
+                ("{{c6::New York}} or ", "New \u2066Yo\u061crk\u2069", 6),
+                ("{{c2::👩‍💻}} and ", "👩💻", 1),
                 ("{{c2::Café}} or ", "CAFE\u0301", 2),
                 ("{{c2::Café}} or ", "CAFE\u200b\u0301", 2),
                 ("{{c1::A}} versus ", "a", 2),
@@ -6058,6 +6061,11 @@ class BrowserTests(unittest.TestCase):
         tools.locator("[data-mark]").click()
         self.assertIn("请先", tools.inner_text())
         self.assertEqual(field.input_value(), "不要挖空\u200b\u2060")
+        field.fill("不要挖空\u061c")
+        field.evaluate("t => t.setSelectionRange(t.value.length - 1, t.value.length)")
+        tools.locator("[data-mark]").click()
+        self.assertIn("请先", tools.inner_text())
+        self.assertEqual(field.input_value(), "不要挖空\u061c")
 
     def test_clear_and_restore_pasted_materials_keep_one_local_text_undo(self):
         page, loc = self.page, self.page.locator

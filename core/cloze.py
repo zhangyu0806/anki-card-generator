@@ -15,7 +15,7 @@ def bracketed_label(pattern):
 
 
 # 单括号和全角标记也需要进入校验，不能把打错的答案当作普通题面。
-_INVISIBLE = r"\s\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff"
+_INVISIBLE = r"\s\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff"
 _GAP = f"[{_INVISIBLE}]*"
 _VISIBLE = re.compile(f"[^{_INVISIBLE}]")
 CLOZE_START = re.compile(
@@ -102,8 +102,9 @@ _WIDE = re.compile(r"[\uff01-\uff5e]")
 _NARROW = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
 
 
-# 只在比较时忽略软连字符、零宽空格、禁止换行符和 BOM。保留表情和其他文字中的连接符。
-_LAYOUT = "\u00ad\u200b\u2060\ufeff"
+# 只在比较时忽略排版和双向文字控制字符。保留表情和其他文字中的连接符 U+200C、U+200D。
+_LAYOUT = ("\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f"
+           "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 _LAYOUT_CHAR = re.compile("[" + _LAYOUT + "]")
 
 
