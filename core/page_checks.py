@@ -16,9 +16,16 @@ _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
 _CHINESE_UNIT = r"(?:米(?:每小时|/小时)?|克|瓦时?|伏)"
-# 只有数量紧接单位时才检查「干」，不要把「若干米」和「晒干米饭」当作误读。
-_KILO = re.compile(r"[\d零〇一二三四五六七八九十百千两]干[干千]?" + _CHINESE_UNIT
+_NUMERAL = r"[\d零〇一二三四五六七八九十百千两]"
+_MILLI_UNIT = r"(?:米|升|克|秒|安时?|伏|瓦)"
+# 仅在数字、单位或算术语境核对「干」，避免「若干米」「晒干米饭」「一干二净」。
+_KILO = re.compile(_NUMERAL + r"干(?:[干千]?" + _CHINESE_UNIT + r"|升|毫" + _MILLI_UNIT + r")"
                    + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
+_KILO_NUMBER = re.compile(
+    _NUMERAL + r"干(?:万|亿|分之|[一二三四五六七八九两][百十]|(?:乘以?|除以?|加|减)" + _NUMERAL
+    + r"|等于|(?:的|用)?科学[记计]数)|的干分之" + _NUMERAL)
+_KILO_ANSWER = re.compile(r"(?:^|答(?:案)?[:·])" + _NUMERAL + r"干[。.]*$")
+_MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz|(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
@@ -192,6 +199,19 @@ def ocr_language_warning(text, language):
         return "当前使用中文识别，结果以拉丁字母为主。若原页是英文且本机有英语（如 en-US），可切换后重新识别并对照原稿。"
 
 
+def _kilo_issue(compact, previous):
+    if "干" not in compact:
+        return False
+    if _KILO.search(compact) or _KILO_NUMBER.search(compact):
+        return True
+    # 单独的「一干」也有其他含义。只参考本题或紧邻的数量问句，不跨空行。
+    match = _KILO_ANSWER.search(compact)
+    if not match:
+        return False
+    prompt = compact[:match.start()] or previous
+    return "?" in prompt and re.search(r"多少|等于|几倍", prompt) is not None
+
+
 def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
@@ -207,8 +227,10 @@ def symbol_checks(text):
             checks.setdefault("化学式中可能混淆了数字 0 和字母 O，请核对原页。", []).append(number)
         if _TEMPERATURE.search(context) and _DEGREE.search(compact):
             checks.setdefault("请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。", []).append(number)
-        if _KILO.search(compact):
-            checks.setdefault("计量单位前的「干」可能是「千」，请对照原页核对数字和单位。", []).append(number)
+        if _kilo_issue(compact, previous):
+            checks.setdefault("数字或单位中的「干」可能是「千」，请对照原页核对。", []).append(number)
+        if _MILLI.search(compact):
+            checks.setdefault("计量单位中的「亳」可能是「毫」，请对照原页核对。", []).append(number)
         if _POINT.search(row):
             checks.setdefault("数字间的点号可能是小数点或乘号，请核对原页。", []).append(number)
         # 中文识别常把负号读成汉字「一」。只看明确的答案和等式，避免把日期和序号当算式。

@@ -1249,6 +1249,29 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("一 18", "470 0", "330 O"):
             self.assertNotIn(value, str(report) + data["issue_report"])
 
+    def test_ocr_reviews_thousands_fractions_and_milli_units_without_changing_values(self):
+        text = ("问：一干的科学记数法？答：10³\n问：一毫升是多少升？答：一干分之一升\n"
+                "问：三干二百的百分之一是多少？答：三十二\n问：五干乘二等于多少？答：一万\n"
+                "问：四干万元是多少钱？答：四千万\n问：十的一百倍是多少？\n答：一干\n"
+                "问：一秒是多少亳秒？答：一干毫秒\n问：一克多少毫克？答：一千亳克\n"
+                "问：一立方米是多少升？答：一干升\n问：长度？答：15 亳米")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 10)
+        self.assertEqual([v for k, v in report["symbols"].items() if "「千」" in k], [[1, 2, 3, 4, 5, 7, 8, 10]])
+        self.assertEqual([v for k, v in report["symbols"].items() if "「毫」" in k], [[8, 9, 11]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        issue = self.upload([SCAN], page_texts=pages).get_json()["issue_report"]
+        self.assertIn("「毫」", issue)
+        self.assertNotIn("一干分之一升", str(report) + issue)
+        payload = {"file": (io.BytesIO(synthetic_pdf([SCAN])), "算术.pdf"), "page_texts": pages}
+        notes = self.client.post("/editor", data=payload).get_json()["notes"]
+        self.assertEqual((notes[1]["back"], notes[8]["front"]), ("一干分之一升", "一立方米是多少升？"))
+
+        clean = ("问：数量？答：若干升\n问：成语？答：一干二净\n问：人物？答：一干人等\n"
+                 "问：地名？答：亳州\n问：单位？答：一千毫秒\n问：吃什么？答：饼干和米饭\n"
+                 "问：几倍？答：一千\n\n答：一干\n问：地点？答：亳米街")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_kilo_and_split_chinese_units_flag_only_quantity_lines_without_rewriting_answers(self):
         text = ("问：山路长？答：一干米\n问：速度？答：1 5 干米每小时\n问：重量？\n答：一干干克\n"
                 "问：一干米有多长？答：1000米\nQ5. 功率？ A5. ３ 干瓦\nQ6: 电压？\nA6: 四干伏\n问：路程？答：1 5 千米")
