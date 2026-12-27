@@ -9,9 +9,23 @@ function createReferenceRecovery(attach) {
 
     function updateMode() {
         button.textContent = fromEmpty.checked ? '确认从首批开始且均已导入，恢复对照' : standard;
-        result.replaceChildren();
+        result.textContent = invalidOrder;
+        button.disabled = fromEmpty.disabled = !!invalidOrder;
     }
-    let files = [], controller, url;
+    let files = [], controller, url, invalidOrder = '';
+
+    function orderProblem(items) {
+        const references = items.filter(file => /\.ankiref$/i.test(file.name));
+        if (references.length > 1) {
+            return '多份累计对照不能直接合并。逐批接续时，请移除旧对照，只保留覆盖已导入历史的那一份。'
+                + '同批另存了多个筛选包时，保留首个已导入包的对照，再按导入顺序追加后续 APKG。';
+        }
+        if (references.length && references[0] !== items[0]) {
+            return '第 ' + (items.indexOf(references[0]) + 1) + ' 份是累计对照，只能放在首位。'
+                + '核对导入记录后，用「上移」调整顺序，后面只放尚未计入的已导入 APKG。';
+        }
+        return '';
+    }
 
     function reset(items) {
         controller?.abort();
@@ -21,13 +35,14 @@ function createReferenceRecovery(attach) {
         files = items;
         panel.hidden = !files.length;
         panel.open = files.length > 1;
-        button.disabled = fromEmpty.disabled = false;
+        invalidOrder = orderProblem(files);
         fromEmpty.checked = false;
         fromEmpty.parentElement.hidden = !/\.apkg$/i.test(files[0]?.name || '');
         updateMode();
     }
 
     function label() {
+        if (invalidOrder) return '请核对累计对照 · ' + files.length + ' 份历史文件';
         if (files.length > 1) return '待恢复对照 · ' + files.length + ' 份历史文件';
         return /\.ankiref$/i.test(files[0].name) ? '重导时使用累计对照' : '重导时对照上一版卡包';
     }
@@ -36,18 +51,19 @@ function createReferenceRecovery(attach) {
         document.getElementById('previousTools').open = true;
         panel.open = true;
         result.textContent = message;
-        if (!button.disabled) button.focus();
+        if (invalidOrder) result.focus();
+        else if (!button.disabled) button.focus();
     }
 
     function blocked() {
         if (controller) return true;
         if (files.length < 2 && !fromEmpty.checked) return false;
-        explain('请先核对文件顺序并恢复对照，再继续生成。');
+        explain(invalidOrder || '请先核对文件顺序并恢复对照，再继续生成。');
         return true;
     }
 
     button.onclick = async () => {
-        if (controller || !files.length) return;
+        if (controller || !files.length || invalidOrder) return;
         const current = new AbortController();
         controller = current;
         button.disabled = fromEmpty.disabled = true;

@@ -499,6 +499,11 @@ class CliBatchTests(unittest.TestCase):
         self.assertTrue(PackageIndex(first).no_previous)
         self.assertFalse(PackageIndex(second).no_previous)
         self.assertEqual(recover_reference([first, second], from_empty=True), (second_ref.read_bytes(), 2))
+        with self.assertRaisesRegex(ValueError, "多份累计对照不能直接合并"):
+            recover_reference(iter([ref, second_ref]))
+        with self.assertRaisesRegex(ValueError, "第 2 份是累计对照"):
+            recover_reference([second, ref])
+        self.assertEqual(recover_reference([ref, second]), (second_ref.read_bytes(), 2))
         for term in ("deck.tsv", "planet", "old answer", "a flow of water"):
             self.assertNotIn(term, second_ref.read_text())
         self.output = self.root / "unchanged"

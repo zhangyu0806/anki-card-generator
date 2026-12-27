@@ -4604,6 +4604,41 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(option.is_hidden())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_history_validates_cumulative_references_before_sending_and_preserves_the_list(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        sent = []
+        page.on("request", lambda r: sent.append(r.url) if r.method == "POST" else None)
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: planet A: earth")
+        loc("#previousLabel").click()
+        old, new, package = [{"name": name, "buffer": b"placeholder", "mimeType": "application/octet-stream"}
+                             for name in ("旧.ankiref", "累计.ANKIREF", "下一批.apkg")]
+        loc("#previousFiles").set_input_files(old)
+        loc("#previousFiles").set_input_files(new)
+        status, recover = loc("#historyResult"), loc("#recoverHistory")
+        self.assertIn("多份累计对照不能直接合并", status.inner_text())
+        self.assertTrue(recover.is_disabled())
+        loc("#checkBtn").click()
+        self.assertEqual(page.evaluate("document.activeElement.id"), "historyResult")
+        self.assertIn("筛选包", status.inner_text())
+        self.assertEqual(loc("#previousNames .file-name").count(), 2)
+        page.get_by_role("button", name="移除旧版 旧.ankiref").click()
+        self.assertEqual(status.inner_text(), "")
+        self.assertIn("累计.ANKIREF", loc("#previousNames").inner_text())
+        loc("#previousFiles").set_input_files(package)
+        self.assertTrue(recover.is_enabled())
+        page.get_by_role("button", name="上移旧版第 2 份 下一批.apkg").click()
+        self.assertTrue(loc("#fromEmpty").is_disabled())
+        self.assertTrue(recover.is_disabled())
+        loc("#generateBtn").click()
+        self.assertIn("第 2 份是累计对照", status.inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.get_by_role("button", name="上移旧版第 2 份 累计.ANKIREF").click()
+        self.assertEqual(status.inner_text(), "")
+        self.assertTrue(recover.is_enabled())
+        self.assertEqual(sent, [])
+
     def test_history_recovery_checks_first_package_and_uses_the_reordered_files_on_mobile(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

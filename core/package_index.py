@@ -245,6 +245,13 @@ class PackageIndex(NoteIndex):
 
 def recover_reference(paths, *, from_empty=False):
     """从用户确认已入库的历史包按顺序恢复对照。绝不打开包内数据库或读取个人库。"""
+    paths = list(paths)
+    references = [i for i, path in enumerate(paths, 1) if Path(path).suffix.lower() == ".ankiref"]
+    if len(references) > 1:
+        raise ValueError("多份累计对照不能直接合并。请保留一份覆盖已导入历史的 .ankiref，"
+                         "后续仅按导入顺序追加尚未计入的 APKG。")
+    if references and references[0] != 1:
+        raise ValueError(f"第 {references[0]} 份是累计对照，只能放在首位。请核对顺序，后续仅追加已导入的 APKG。")
     rows, timestamps, owners, concepts = {}, {}, {}, {}
     conflicts = set()
     versions = {}
