@@ -906,6 +906,28 @@ class WebExportTests(unittest.TestCase):
                     old = package.read_bytes()
                     initial = current
 
+    def test_old_prefilled_choice_matches_only_complete_original_and_can_be_exported_alone(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex
+
+        old = AnkiExporter()
+        old.add_cards([AnkiCard("质数？[B]\nA. 4\nB. 5", "B. 5", "qa", [], ""),
+                       AnkiCard("城市？[B]\nA. 西湖\nB. 巴黎", "B. 巴黎\n解析：旧注", "qa", [], "")])
+        source = self.root / "旧.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(source))
+        text = "质数？[B] A. 4 B. 5 答案：B\n城市？[B] A. 西湖 B. 巴黎 答案：B"
+        for options in ({}, {"export_indices": "[0]", "edits": "{}"}):
+            data = {"text": text, "previous_pdf": (io.BytesIO(source.read_bytes()), source.name), **options}
+            result = self.client.post("/upload", data=data).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["matched_changes"], stats["previous_matches"], stats["choices_masked"]), (1, 1, 1))
+            self.assertNotIn("source_conflicts", stats)
+            self.assertTrue(result["preview"][0]["previous_changed"])
+            self.assertNotIn("[B]", str(result["preview"]))
+            index = PackageIndex(self.root / "output" / result["files"]["apkg"])
+            self.assertEqual(index.guids & PackageIndex(source).guids, {old.deck.notes[0].guid})
+
     def test_legacy_warning_counts_exported_notes_and_session_versions_stay_out_of_excluded_rows(self):
         from core.package_index import INDEX_FILE, PackageIndex
 

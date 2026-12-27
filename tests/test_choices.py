@@ -220,6 +220,28 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([c.back for c in cards], ["B. 5", "C. 7\nA. 3", "B. 木星", "B. 2", "A. 甲"])
         self.assertEqual(cards[0].original_sides, (original, "B. 5"))
 
+    def test_scan_brackets_and_preprinted_labels_are_checked_before_hiding_them(self):
+        for mark in ("【B】", "[ B ]", "［Ｂ］", "〔 B 〕", "〖 B 〗", "(B 〗", "【答案：B】", "【答案】B"):
+            with self.subTest(mark=mark):
+                stem = "下列属于质数的是" + mark
+                text = stem + "\nA. 4 B. 5 C. 6\n答案：B\n" + stem + " A. 4 B. 5 C. 6 答案：A"
+                cards, stats = generate_batch([], TYPES, text=text)
+                self.assertEqual([c.note_key for c in cards], [("下列属于质数的是（ ）\nA. 4\nB. 5\nC. 6", "B. 5")])
+                self.assertIn("不一致", stats["files"][0]["issues"][0])
+                self.assertNotIn(mark, str(stats["files"][0]["issues"]))
+                cards, stats = generate_batch([], TYPES, text=stem + " A. 4 B. 5\tB", paste_format="tsv")
+                self.assertEqual(cards[0].note_key, ("下列属于质数的是（ ）\nA. 4\nB. 5", "B"))
+
+    def test_lost_options_never_become_definitions_or_swallow_other_questions(self):
+        text = ("1. 下列属于质数的是 〖 B 〗\n答案： B\n问：保留？答：正确\n"
+                "问：求 data[B]？\nA. 1\nB. 2\n答案：A\n"
+                "Which sentence contains [be]?\nA. Be good\nB. Good day\n答案：A")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertEqual([c.front.splitlines()[0] for c in cards],
+                         ["保留？", "求 data[B]？", "Which sentence contains [be]?"])
+        self.assertEqual(stats["paste_issue_lines"], [1])
+        self.assertIn("补齐选项", stats["files"][0]["issues"][0])
+
     def test_prefilled_choices_do_not_override_conflicting_or_missing_keys(self):
         for key in ("答案：B", "答案：B. 5", "答案：A、B", ""):
             text = f"下列属于质数的是（A）\nA. 4\nB. 5\n{key}\n问：后题？答：保留"

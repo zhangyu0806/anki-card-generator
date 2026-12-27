@@ -31,6 +31,7 @@ class AnkiCard:
     source_index: int = 0
     anki_identity: Optional[Tuple[int, str]] = None  # 编辑或排除前确定的模型 ID 和 GUID
     identity_section: str = ""  # 兼容旧版按整页分章的导入标识
+    prefilled_sides: Optional[Tuple[str, str]] = None  # 仅记录明确核对过答案的旧选择题
 
     @property
     def display_source(self):
@@ -433,7 +434,8 @@ class AnkiCardGenerator:
                 return []
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
             old = split_qa(lines[0]) or split_qa("\n".join(lines[:2])) or choice.original_sides
-            return [AnkiCard(*choice.sides, "qa", original_sides=old, **metadata)]
+            return [AnkiCard(*choice.sides, "qa", original_sides=old,
+                             prefilled_sides=choice.original_sides, **metadata)]
         body, extra = split_explanation(text)
         cards = self._generate_body(body, lines[:-1] if extra else lines, context, metadata, card_types)
         if extra and len(cards) == 1 and not CLOZE_START.search(extra):

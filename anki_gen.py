@@ -207,17 +207,18 @@ def _read_page_texts(entries, drafts, files, *, previous=False):
             raise BatchReadError(f"读取{label}第 {index} 份材料时原 PDF 发生变更，请核对原文件和补录稿后重试。")
 
 
-def _select_changes(cards, files, matched, updates, limit, cloze_changes):
+def _select_changes(cards, files, matched, updates, limit, cloze_changes, choice_changes):
     """整批去重并分配标识后再筛选。旧题不占用本次增量上限。"""
     revised = updates.revised if updates else {}
     selected = []
     corrections = 0
     moved = 0
+    masked = 0
     for item in files:
         item["unchanged"] = 0
     for i, card in enumerate(cards):
         item = files[card.source_index]
-        if i in matched and i not in revised and i not in cloze_changes:
+        if i in matched and i not in revised and i not in cloze_changes and i not in choice_changes:
             item["unchanged"] += 1
         elif limit and len(selected) >= limit:
             item["limited_notes"] += 1
@@ -225,9 +226,12 @@ def _select_changes(cards, files, matched, updates, limit, cloze_changes):
             selected.append(card)
             corrections += i in revised
             moved += i in cloze_changes
+            masked += i in choice_changes
             continue
         item["notes_generated"] -= 1
     print(f"   增量收录 {len(selected)} 条，其中修订答案 {corrections} 条")
+    if masked:
+        print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
     if moved:
         print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
     return selected
@@ -274,6 +278,7 @@ def main():
         updates = AnswerUpdates() if args.update_answers else None
         matched = None
         cloze_changes = set()
+        choice_changes = set()
         previous_index = None
         with _read_page_texts(args.page_text, args.page_draft, paths) as page_texts:
             cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
@@ -294,7 +299,7 @@ def main():
                     raise BatchReadError(warning)
                 print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates,
-                                        cloze_changes=cloze_changes)
+                                        cloze_changes=cloze_changes, choice_changes=choice_changes)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
         if matched is not None:
@@ -310,12 +315,16 @@ def main():
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
             if args.changes_only:
-                cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes)
-            elif cloze_changes & matched:
-                print(f"   其中 {len(cloze_changes & matched)} 条填空已整理问答编号或将答案、解析移至背面")
+                cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes, choice_changes)
+            else:
+                if cloze_changes & matched:
+                    print(f"   其中 {len(cloze_changes & matched)} 条填空已整理问答编号或将答案、解析移至背面")
+                if choice_changes & matched:
+                    print(f"   其中 {len(choice_changes & matched)} 条选择题已隐藏题干预填答案")
             missing = unversioned_matches(cards, previous_index)
             if missing:
-                print(f"   ⚠️ 本次有 {missing} 条旧笔记缺少逐题版本，重导可能覆盖 Anki 内的手工修改。请先备份，或用 --changes-only 缩小范围。")
+                advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"
+                print(f"   ⚠️ 本次有 {missing} 条旧笔记缺少逐题版本，重导可能覆盖 Anki 内的手工修改。{advice}")
             conflicts = source_conflicts(cards, previous_index)
             if conflicts:
                 print("   ⚠️ 原材料的标识曾用于不同内容。请核对上次的改题和排除项，必要时在网页读取编辑草稿。")

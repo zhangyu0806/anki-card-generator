@@ -133,6 +133,7 @@ def _read_columns(front, back, *, was_text=False, literal=False):
             raise ValueError((checked and checked.issue) or "请核对题干括号中的选项与右列答案。")
         note = _plain_note(checked.sides[0], back if literal else answer, choice=choice)
         note.original_sides = front, back
+        note.prefilled_sides = front, back
         return note
     if choice and choice.key is not None and not choice.sides:
         raise ValueError(choice.issue or "左列的选择题答案无效，请核对选项和答标。")
@@ -178,6 +179,8 @@ def _read_columns(front, back, *, was_text=False, literal=False):
         note.original_sides = previous.original_sides or previous.note_key
     elif choice and choice.original_sides:
         note.original_sides = choice.original_sides[0], answer
+    if choice and choice.original_sides:
+        note.prefilled_sides = choice.original_sides[0], answer
     return note
 
 

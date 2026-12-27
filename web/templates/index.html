@@ -1967,7 +1967,9 @@
             if (data.stats.unversioned_matches) summary.textContent += versionWarning(data.stats);
             const moved = data.stats.cloze_labels_moved || 0;
             if (moved) summary.textContent += moved + ' 条填空已整理问答编号或将答案、解析移至背面。';
-            const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved;
+            const masked = data.stats.choices_masked || 0;
+            if (masked) summary.textContent += masked + ' 条选择题已隐藏题干预填答案。';
+            const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked;
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {

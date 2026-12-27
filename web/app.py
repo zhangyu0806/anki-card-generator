@@ -415,6 +415,7 @@ def upload(editing, checking=False, progress=None):
     previous_index = None
     matched = None
     cloze_changes = set()
+    choice_changes = set()
     try:
         # 纯粘贴的检查、编辑和导出不需要把材料落盘。
         temporary = nullcontext()
@@ -442,7 +443,7 @@ def upload(editing, checking=False, progress=None):
                 if progress:
                     progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
-                                            cloze_changes=cloze_changes)
+                                            cloze_changes=cloze_changes, choice_changes=choice_changes)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -500,6 +501,7 @@ def upload(editing, checking=False, progress=None):
     originals = cards
     changed = set(updates.revised) if updates else set()
     changed.update(cloze_changes.intersection(indices))
+    changed.update(choice_changes.intersection(indices))
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
@@ -541,6 +543,10 @@ def upload(editing, checking=False, progress=None):
         if cloze_changes:
             stats['cloze_labels_moved'] = sum(
                 i in cloze_changes and i in changed and card.note_key == originals[i].note_key
+                for i, card in zip(indices, cards))
+        if choice_changes:
+            stats['choices_masked'] = sum(
+                i in choice_changes and i in changed and card.note_key == originals[i].note_key
                 for i, card in zip(indices, cards))
         if package:
             stats['previous_package'] = True

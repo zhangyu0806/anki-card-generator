@@ -610,7 +610,7 @@ def _cloze_label_match(card, index):
     return candidates.pop() if len(candidates) == 1 else None
 
 
-def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None):
+def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
@@ -629,14 +629,16 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
             card.anki_identity = model, guid
             matched.add(i)
             claimed.add(guid)
-        elif old := _cloze_label_match(card, index):
+        elif old := _cloze_label_match(card, index) or index.prefilled_choice(card):
             candidates[old] = None if old in candidates else i
     for guid, i in candidates.items():
         if i is not None and guid not in claimed:
-            cards[i].anki_identity = CLOZE_MODEL_ID, guid
+            cloze = cards[i].card_type == "cloze"
+            cards[i].anki_identity = (CLOZE_MODEL_ID if cloze else basic), guid
             matched.add(i)
-            if cloze_changes is not None:
-                cloze_changes.add(i)
+            changes = cloze_changes if cloze else choice_changes
+            if changes is not None:
+                changes.add(i)
     _assign_unmatched(cards, matched, bidirectional, index.guids)
     return matched
 

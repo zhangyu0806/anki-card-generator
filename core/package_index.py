@@ -144,6 +144,14 @@ class NoteIndex:
     def find_note(self, kind, sides):
         return self.by_note.get(_note_key(kind, fingerprint(sides)))
 
+    def prefilled_choice(self, card):
+        """只接受保留了预填选项的完整旧题面和答案。不能从旧标识或题干猜测。"""
+        if card.card_type == "qa" and card.prefilled_sides:
+            guid = self.find_note("qa", card.prefilled_sides)
+            if guid not in self.concept_guids:
+                return guid
+        return None
+
     def protect_concepts(self, prompts):
         # 完整匹配仍可用，只有依赖题面推断的答案修订需要暂停。
         for prompt in prompts:

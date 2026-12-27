@@ -92,7 +92,8 @@ def source_conflicts(cards, previous, *, indices=None, originals=None):
         model, guid = card.anki_identity
         if guid in previous.guids:
             # 跳过完整匹配、旧填空格式迁移和用户已主动编辑的内容。
-            if card.card_type != "qa" or card.note_key != original.note_key or previous.exact(card):
+            if (card.card_type != "qa" or card.note_key != original.note_key or previous.exact(card)
+                    or previous.prefilled_choice(card) == guid):
                 continue
         if genanki.guid_for(*_identity_fields(original, model)) in previous.guids:
             conflicts[i] = "overwrite" if guid in previous.guids else "duplicate"

@@ -55,6 +55,30 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(note["back"], "🪐𠀀 圆形")
         self.assertIn(source.name, note["source"])
 
+    def test_hiding_prefilled_answers_updates_exact_old_choice_only_once(self):
+        from core import AnkiCard, AnkiExporter
+
+        old = AnkiExporter(bidirectional=True)
+        old.add_cards([AnkiCard("下列正确的是【B】\nA. 4\nB. 5", "B. 5", "qa", [], ""),
+                       AnkiCard("Which? [A] A. X B. Y", "A", "qa", [], ""),
+                       AnkiCard("保留？", "普通答案", "qa", [], "")])
+        package = self.root / "旧版.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(package))
+        text = self.root / "题.txt"
+        text.write_text("下列正确的是【B】 A. 4 B. 5 答案：B\n问：保留？答：普通答案", encoding="utf8")
+        table = self.root / "题.tsv"
+        table.write_text("Which? [A] A. X B. Y\tA", encoding="utf8")
+        args = [text, table, "--bidirectional", "--changes-only", "--previous-file"]
+        notes = self.export_notes("change", *args, package)
+        self.assertEqual(list(notes), ["下列正确的是（ ）<br>A. 4<br>B. 5", "Which? （ ）<br>A. X<br>B. Y"])
+        self.assertEqual([row[0] for row in notes.values()], [n.guid for n in old.deck.notes[:2]])
+        [ref] = self.output.glob("*.ankiref")
+        self.output = self.root / "unchanged"
+        status, log = self.run_cli(*args, ref)
+        self.assertEqual(status, 0, log)
+        self.assertFalse(self.output.exists())
+
     def test_changes_only_moves_old_inline_cloze_extra_once_without_changing_guid(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze

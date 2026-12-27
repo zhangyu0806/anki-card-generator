@@ -26,8 +26,11 @@ EXPLANATION = re.compile(bracketed_label("解析") + r"|(?:解析|解释|Explana
 _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
 # 只检查题干末尾紧接首个选项或换行的括号，避开 f(A) 一类表达式。
 _PICK = r"[A-HＡ-Ｈ](?:[ \t,，、]*[A-HＡ-Ｈ]){0,7}"
-_FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(][ \t]*(" + _PICK
-                     + r")[ \t]*[)）](?=\s*[。.?？:：]?\s*(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]))", re.I)
+# OCR 会把【B】识别成「〖 B 〗」甚至「(B 〗」。只用另列的明确答案核对，不能凭括号推断。
+_PICK_END = r"(?=\s*[。.?？:：]{0,2}\s*(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]))"
+_FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(【\[［〔〖][ \t]*(?:" + ANSWER_KEYWORD + r"[ \t]*[:：·][ \t]*)?("
+                     + _PICK + r")[ \t]*[)）】\]］〕〗]" + _PICK_END, re.I)
+_LABELED_PICK = re.compile(BRACKETED_ANSWER + r"[ \t]*(" + _PICK + r")" + _PICK_END, re.I)
 _WRAPPED_KEY = re.compile(r"[（(]\s*(" + _PICK + r")\s*[)）][。.]?", re.I)
 _LABELED_VALUE = re.compile(r"([A-HＡ-Ｈ])(?:[.．、:：)）]\s*(.+)|\s+(.+)|（(.+)）|\((.+)\))", re.I)
 
@@ -124,7 +127,11 @@ def choice_block(lines, start=0):
     title = first[prefix.end():] if prefix else first
     heading = _HEADING.match(title)
     orphan = _OPTION.match(first)
-    filled = _FILLED.search(first)
+    filled = _FILLED.search(first) or _LABELED_PICK.search(first)
+    # 保留题干引用的英文单词，如 Which sentence contains [be]?。
+    if (filled and filled[0][0] in "[【［〔〖" and re.fullmatch(r"[a-h]{2,}", filled[1])
+            and "答案" not in filled[0] and re.search(r"[A-Za-z]{2,}", first[:filled.start()])):
+        filled = None
     if filled and _OPTION.search(first[:filled.start()]):
         filled = None  # 选项文字里的括号不属于题干。
     if not (prefix or heading or _NUMBERED.match(title) or _STEM.search(title) or orphan or filled):
@@ -138,7 +145,7 @@ def choice_block(lines, start=0):
     visible = outside_cloze(block)
     if filled:
         # 题干里独立的「（B）」也形似选项。只为定位遮住字母，保留原始偏移。
-        left, right = filled.span(1)
+        left, right = filled.span()
         visible = visible[:left] + " " * (right - left) + visible[right:]
     # 人名出现在问题中时，缩写的首字母不是选项。
     stop = re.search(r"[?？]", visible[:len(first)])
@@ -149,6 +156,12 @@ def choice_block(lines, start=0):
         offset = stop.end()
         first_option = _OPTION.search(visible, offset)
     if not first_option:
+        if filled and _STEM.search(first) and end < len(lines):
+            following = lines[end].strip()
+            marker = _ANSWER.match(following)
+            if marker and re.fullmatch(_PICK + r"[。.]?", following[marker.end():].strip(), re.I):
+                return ChoiceBlock(end + 1, block + "\n" + following, key="", filled=True,
+                                   issue="题干有预填字母但未读到选项，请对照原页补齐选项。")
         return None
     key = _ANSWER.search(visible, first_option.end())
     if not key and end < len(lines) and _ANSWER.match(lines[end].strip()):
@@ -204,6 +217,6 @@ def choice_block(lines, start=0):
         back += "\n" + answer[explanation.start():]
     if filled:
         result.original_sides = "\n".join([stem, *choices.values()]), back
-        stem = _FILLED.sub("（ ）", stem, count=1)
+        stem = filled.re.sub("（ ）", stem, count=1)
     result.sides = "\n".join([stem, *choices.values()]), back
     return result
