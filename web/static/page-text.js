@@ -6,6 +6,8 @@ function createPageTexts(onChange, options) {
     const serialized = new WeakMap();
     const backed = new WeakMap();
     const unfinished = new WeakMap();
+    // 只挂在同一份 PDF 已应用的正文副本上。导出、制卡、恢复材料都不会读取候选文字。
+    const comparisons = new WeakMap();
     const openers = new WeakMap();
     const byId = id => document.getElementById(id);
     const dialog = byId('pageTextDialog');
@@ -338,12 +340,12 @@ function createPageTexts(onChange, options) {
     }
 
     // 仅对照明确列出的已填页。中止后用相同设置只补未完成的页，不覆盖其他稿件的待选差异。
-    function comparisonPages() {
-        if (!language.value || !active?.pages || active.pages.length < 2) return [];
+    function comparisonPages(pages = active?.pages, settings = recognitionSettings()) {
+        if (!language.value || !pages || pages.length < 2) return [];
         const pass = active.comparison;
-        const same = pass?.settings === recognitionSettings();
+        const same = pass?.settings === settings;
         if (active.differences.size && !same) return [];
-        return active.pages.filter(([n]) => {
+        return pages.filter(([n]) => {
             if (!pending.has(n) || active.invalid.has(n) || active.differences.has(n)) return false;
             const prior = same && pass.done.get(n);
             return !prior || prior.text !== pending.get(n) || prior.angle !== (active.rotations.get(n) || 0);
@@ -623,6 +625,8 @@ function createPageTexts(onChange, options) {
             resetUndo();
             const settings = recognitionSettings();
             if (active.comparison?.settings !== settings) active.comparison = {settings, done: new Map()};
+            active.comparison.pages = active.pages;
+            active.comparison.spec = active.listedRange || pageSpec(active.pages.map(([n]) => n));
         } else {
             // 手动列表沿用原范围。从整批报告开始时，只记下这次实际要求处理的页。
             const requested = new Set(numbers);
@@ -1277,14 +1281,48 @@ function createPageTexts(onChange, options) {
         warning.showModal();
     }
 
+    function rememberComparison(file) {
+        const current = saved.get(file);
+        if (!current) return;
+        const pass = active.comparison;
+        if (!pass) return comparisons.delete(current);
+        const remaining = comparisonPages(pass.pages, pass.settings).length;
+        const differences = new Map([...active.differences].filter(([n]) => current.has(n)));
+        if (!remaining && !differences.size) return comparisons.delete(current);
+        const done = new Map([...pass.done].filter(([n, row]) => row.text === current.get(n)));
+        comparisons.set(current, {pass: {...pass, done}, differences, remaining,
+            rotations: active.rotations, options: JSON.stringify(options())});
+    }
+
+    function resumeComparison(last) {
+        // 采用新稿会更新该页的比较基准。另开副本，放弃本轮修改时不影响上次应用的进度。
+        const done = new Map([...last.pass.done].map(([n, entry]) => [n, {...entry}]));
+        active.comparison = {...last.pass, done};
+        const same = last.options === JSON.stringify(options());
+        for (const [n, entry] of last.differences) {
+            active.differences.set(n, same ? entry : {...entry, check: undefined});
+        }
+        for (const [n, angle] of last.rotations) active.rotations.set(n, angle);
+        const [lang, edge, layout, join] = last.pass.settings.split('|');
+        language.value = lang;
+        size.value = edge;
+        columns.value = layout;
+        joinLines.checked = join === 'true';
+    }
+
     function updateLabel(button, file) {
         const count = saved.get(file)?.size;
         button.textContent = count ? '已补录 ' + count + ' 页' : '按页补录';
         const absent = gaps(saved.get(file)).length;
         if (absent) button.textContent += ' · 分份缺 ' + absent + ' 页';
         const retry = unfinished.get(file);
-        if (retry) {
-            const hint = '上批待补 ' + retry.count + ' 页';
+        const review = comparisons.get(saved.get(file));
+        const hints = [];
+        if (retry) hints.push('上批待补 ' + retry.count + ' 页');
+        if (review?.differences.size) hints.push('待选稿 ' + review.differences.size + ' 页');
+        if (review?.remaining) hints.push('待对照 ' + review.remaining + ' 页');
+        if (hints.length) {
+            const hint = hints.join(' · ');
             button.textContent += ' · ' + hint;
             button.setAttribute('aria-description', hint);
         } else button.removeAttribute('aria-description');
@@ -1530,17 +1568,25 @@ function createPageTexts(onChange, options) {
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
             joinLines.checked = false;
+            const review = comparisons.get(saved.get(file));
+            if (review) resumeComparison(review);
             renderDifferences();
             if (resume) {
                 showRun(resume);
                 status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
                     + (status.textContent || '请核对识别设置后继续。');
+            } else if (review && !pages.length) {
+                reviewPages.open = true;
+                range.value = review.pass.spec;
+                resetRange.hidden = false;
+                showTargets(review.pass.pages, review.pass.spec);
             } else {
                 reviewPages.open = false;
                 range.value = '';
                 resetRange.hidden = true;
                 showTargets(pages);
             }
+            if (review) status.textContent += '已恢复上次识别对照。待选稿只在当前网页保留，不参与制卡或备份。';
             dialog.showModal();
             page.select();
         };
@@ -1613,6 +1659,7 @@ function createPageTexts(onChange, options) {
         const modified = changed();
         if (modified) saved.set(file, pending);
         rememberRun(file);
+        rememberComparison(file);
         updateLabel(open, file);
         close();
         if (modified) onChange(previous);
@@ -1622,7 +1669,14 @@ function createPageTexts(onChange, options) {
     dialog.oncancel = event => {
         event.preventDefault();
         if (controller) return stop.click();
-        if (!candidate.hidden) return byId('keepPageText').click();
+        if (!candidate.hidden && !candidateInfo?.fromList) return byId('keepPageText').click();
+        if (active.differences.size) {
+            resetOcr();
+            status.textContent = '还有 ' + active.differences.size + ' 页差异。'
+                + (active.comparison ? '应用补录可留到下次打开核对。' : '请先核对。') + '点击「放弃」可取消本次修改。';
+            differences.focus();
+            return;
+        }
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
