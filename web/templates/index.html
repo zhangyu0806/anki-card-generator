@@ -589,6 +589,11 @@
             #pageTextDialog .editor-actions { gap: 6px; }
             #pageTextDialog .editor-actions .editor-button { padding: 10px 8px; min-width: 44px; }
         }
+        @media (max-height: 375px) {
+            /* 键盘或横屏压缩视口时，长错误提示也要给编辑区留出操作空间。 */
+            .editor[open] { overflow-y: auto; overscroll-behavior-y: contain; }
+            .editor-body, #reviewText { min-height: 6rem; overscroll-behavior-y: auto; }
+        }
         
         .preview-card-type {
             display: inline-block;

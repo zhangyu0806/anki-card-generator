@@ -2463,6 +2463,36 @@ class BrowserTests(unittest.TestCase):
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([record["back"] for record in records], ["新答案", "本次修订", "甲", "甲\n旧卷补充"])
 
+    def test_short_touch_screen_can_fix_a_duplicate_and_save_after_rotation(self):
+        with self.page.context.browser.new_context(
+            has_touch=True, is_mobile=True, viewport={"width": 360, "height": 640}
+        ) as context:
+            page = context.new_page()
+            page.set_default_timeout(6000)
+            loc = page.locator
+            with open_local_app(page):
+                loc("#pasteSummary").tap()
+                loc("#sourceText").fill("问：甲？答：一\n问：乙？答：二")
+                loc("#generateBtn").tap()
+                loc("#openEditor").tap()
+                loc("#noteFront").fill("乙？")
+                loc("#noteBack").fill("二")
+                loc("#saveNotes").tap()
+                loc("#duplicateNote").wait_for()
+                for width, height in [(320, 320), (568, 225)]:
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertGreaterEqual(loc("#editorBody").evaluate("e => e.clientHeight"), 90)
+                    self.assertIn(loc("#editor").evaluate("e => getComputedStyle(e).overflowY"),
+                                  ("auto", "scroll"))
+                for target in ("2", "1"):
+                    loc("#duplicateNote").tap()
+                    self.assertEqual(loc("#noteIndex").input_value(), target)
+                loc("#noteFront").tap()
+                loc("#noteFront").fill("更正题？")
+                loc("#saveNotes").tap()
+                loc("#editor").wait_for(state="hidden")
+                self.assertEqual(loc(".preview-card-front").all_text_contents(), ["更正题？", "乙？"])
+
     def test_short_screen_keeps_navigation_and_save_visible_while_scrolling(self):
         page = self.page
         with page.expect_file_chooser() as chooser:
