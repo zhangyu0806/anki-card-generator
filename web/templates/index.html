@@ -1037,13 +1037,13 @@
                 </div>
                 <div id="pageTextFields">
                     <div class="editor-row">
+                        <select id="ocrColumns" class="editor-button" aria-label="载入原文和识别的版式">
+                            <option value="1">整页</option>
+                            <option value="2">等宽双栏 · 先左后右</option>
+                        </select>
                         <button class="editor-button" type="button" id="loadPageText">载入原页文字</button>
                         <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
                         <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
-                        <select id="ocrColumns" class="editor-button" aria-label="识别版式" aria-describedby="ocrSizeHint" hidden>
-                            <option value="1">整页识别</option>
-                            <option value="2">等宽双栏 · 先左后右</option>
-                        </select>
                         <select id="ocrSize" class="editor-button" aria-label="识别图片最长边上限" aria-describedby="ocrSizeHint" hidden>
                             {% for edge in ocr_limits %}
                             <option value="{{ edge }}">{{ '默认' if loop.first else '缩图' }} · 最长边 {{ edge }} 像素</option>

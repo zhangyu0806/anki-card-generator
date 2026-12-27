@@ -58,6 +58,8 @@ FOOTER = b"BT /F 12 Tf 310 8 Td (Page 2) Tj ET"
 LOGO = b"q 40 0 0 40 0 0 cm /Im Do Q "
 BROKEN = b"BT /F 12 Tf 20 200 Td (ERROR) Tj ET"
 INCOMPLETE = b" BT /F 16 Tf 20 455 Td (Q: Largest planet?) Tj ET"
+TWO_COLUMNS = (b"BT /F 13 Tf 25 600 Td (Q: Capital of Italy?) Tj 0 -30 Td (A: Rome) Tj ET\n"
+               b"BT /F 13 Tf 325 600 Td (Q: Capital of Japan?) Tj 0 -30 Td (A: Tokyo) Tj ET\n")
 
 
 def fail_marked_pages():
@@ -491,6 +493,35 @@ class MixedPDFTests(unittest.TestCase):
             engine.assert_not_called()
         with patch.object(Page, "extract_text", return_value="题" * 100001):
             self.assertEqual(read(2).status_code, 422)
+
+    def test_native_columns_can_keep_separate_margins_without_running_ocr(self):
+        header = b"BT /F 13 Tf 275 760 Td (Geography) Tj ET\n"
+        pages = [header + TWO_COLUMNS + FOOTER, TWO_COLUMNS + header.replace(b"760", b"405"), QA, SCAN,
+                 TWO_COLUMNS.replace(b"325 600", b"325 590")]
+        pdf = synthetic_pdf(pages)
+
+        def read(number, columns="2"):
+            with self.client.post("/pdf/page-text", data={"file": (io.BytesIO(pdf), "练习.pdf"),
+                                  "page": str(number), "card_types": "qa", "columns": columns}) as response:
+                response.request.input_stream.close()
+                return response.status_code, response.get_json()
+
+        with patch("web.app.ocr.recognize_page") as engine:
+            expected = "Q: Capital of Italy?\nA: Rome\nQ: Capital of Japan?\nA: Tokyo"
+            for n, text in [(1, "Geography\n" + expected + "\nPage 2"), (5, expected)]:
+                status, data = read(n)
+                self.assertEqual(status, 200)
+                self.assertEqual(data["text"], text)
+                self.assertEqual(data["check"]["notes"], 2)
+            for n, reason in [(2, "中线有文字"), (3, "一栏没有"), (4, "没有可提取")]:
+                status, data = read(n)
+                self.assertEqual(status, 422)
+                self.assertIn(reason, data["error"])
+                self.assertNotIn("Rome", str(data))
+            self.assertEqual(read(1, "3")[0], 400)
+            engine.assert_not_called()
+        self.assertFalse(any((self.root / "uploads").glob("*")))
+        self.assertFalse(any((self.root / "output").glob("*")))
 
     def test_ocr_is_request_only_and_cleans_up_on_success_and_failure(self):
         def recognize(path, page, language, rotation, *, max_edge, columns):

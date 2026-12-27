@@ -77,13 +77,50 @@ class PageTextError(ValueError):
     """读取单页供人工校对，错误说明不包含原文或系统路径。"""
 
 
-def read_page_text(path, number):
+def _column_text(page):
+    """只按用户指定的等宽双栏取文，保留独立的页眉和页脚。"""
+    x0, top, x1, bottom = page.bbox
+    middle, gap = (x0 + x1) / 2, (x1 - x0) * 0.005
+    height = bottom - top
+    chars = sorted(page.chars, key=lambda c: c["top"])
+    if not chars:
+        return ""
+    # 只在整行都结束后的空白分隔页眉页脚，避免同一行不同字号被拆开。
+    start, end, last = top, bottom, top
+    for char in chars:
+        if char["top"] - last >= height * 0.03:
+            if top < last <= top + height * 0.07:
+                start = char["top"]
+            elif char["top"] >= bottom - height * 0.1:
+                end = char["top"]
+                break
+        last = max(last, char["bottom"])
+    header, left, right, footer = [], [], [], []
+    for char in chars:
+        if char["top"] < start:
+            header.append(char)
+        elif char["top"] >= end:
+            footer.append(char)
+        elif char["x1"] <= middle - gap:
+            left.append(char)
+        elif char["x0"] >= middle + gap:
+            right.append(char)
+        elif char["text"].strip():
+            raise PageTextError("正文中线有文字，请改用整页载入或手动补录。")
+    parts = [pdfplumber.utils.extract_text(group).strip() for group in (header, left, right, footer)]
+    if not parts[1] or not parts[2]:
+        raise PageTextError("有一栏没有可提取的文字，请核对原图后识别或手动补录。")
+    return "\n".join(part for part in parts if part)
+
+
+def read_page_text(path, number, *, columns=1):
     """只提取指定页的原文字层，不依赖之前页的章节或补录文字。"""
     try:
         with pdfplumber.open(path, pages=[number]) as pdf:
             if not pdf.pages:
                 raise PageTextError(f"文件没有第 {number} 页，请检查原页码。")
-            text = material_text(pdf.pages[0].extract_text() or "")
+            page = pdf.pages[0]
+            text = material_text(_column_text(page) if columns == 2 else page.extract_text() or "")
     except PageTextError:
         raise
     except (PdfminerException, OSError, ValueError) as exc:

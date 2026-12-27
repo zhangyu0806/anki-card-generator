@@ -399,6 +399,35 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(page.locator("#inputIssues").is_hidden())
             self.assertNotIn("人工修订", page.locator("#result").inner_text())
 
+    def test_read_native_columns_from_error_without_loading_ocr_or_overwriting_a_draft(self):
+        from test_pdf_recovery import TWO_COLUMNS, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "双栏.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([TWO_COLUMNS])})
+        with patch("web.app.ocr.languages") as languages, patch("web.app.ocr.recognize_page") as engine:
+            loc("#checkBtn").click()
+            loc("#error .pdf-issue-link").click()
+            loc("#loadPageText").click()
+            loc("#pageCheckSummary").filter(has_text="0 条笔记").wait_for()
+            field = loc("#pageTextValue")
+            original = field.input_value()
+            self.assertIn("Italy? Q: Capital of Japan?", original)
+            loc("#ocrColumns").select_option("2")
+            loc("#loadPageText").click()
+            loc("#candidateCheck").filter(has_text="2 条笔记").wait_for()
+            self.assertEqual(field.input_value(), original)
+            loc("#useOcr").click()
+            loc("#applyPageText").click()
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+            self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?", "Capital of Japan?"])
+            self.assertNotIn("Tokyo", loc("#result").inner_text())
+            languages.assert_not_called()
+            engine.assert_not_called()
+
     def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
@@ -769,7 +798,8 @@ class BrowserTests(unittest.TestCase):
         loc("#fileInput").set_input_files([pdf, pdf])
         loc("#fileList .page-text-open").first.click()
         self.assertTrue(loc("#ocrSize").is_hidden())
-        self.assertTrue(loc("#ocrColumns").is_hidden())
+        self.assertTrue(loc("#ocrColumns").is_visible())
+        self.assertEqual(loc("#ocrColumns").input_value(), "1")
         loc("#pageTextValue").fill("人工核对稿")
         with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
                 patch("web.app.ocr.recognize_page", return_value="问：已有？答：是\n新题{{c1::春}}与{{c2::秋}}") as engine:

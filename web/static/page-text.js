@@ -173,7 +173,7 @@ function createPageTexts(onChange, options) {
         move.disabled = moveTo.disabled = busy || !candidate.hidden;
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
-        columns.hidden = size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
+        size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
         columns.disabled = size.disabled = language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
@@ -278,10 +278,10 @@ function createPageTexts(onChange, options) {
         const body = new FormData();
         body.append('file', active.file);
         body.append('page', String(page.valueAsNumber));
+        body.append('columns', columns.value);
         if (!fromLayer) {
             body.append('language', language.value);
             body.append('max_edge', size.value);
-            body.append('columns', columns.value);
             body.append('rotation', rotation.value);
         }
         addOptions(body);

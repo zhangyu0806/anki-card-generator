@@ -138,8 +138,8 @@ def pdf_page(mode):
     columns = _ocr_setting("columns", ocr.COLUMNS)
     if mode == 'ocr' and limit is None:
         return jsonify(error='请选择有效的识别尺寸。'), 400
-    if mode == 'ocr' and columns is None:
-        return jsonify(error='请选择整页或双栏识别。'), 400
+    if mode in ('text', 'ocr') and columns is None:
+        return jsonify(error='请选择整页或双栏版式。'), 400
     try:
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
@@ -151,7 +151,7 @@ def pdf_page(mode):
                 response = Response(ocr.page_preview(path, int(number), int(rotation)), mimetype='image/png')
             else:
                 if mode == 'text':
-                    text = read_page_text(path, int(number))
+                    text = read_page_text(path, int(number), columns=columns)
                     if len(text) > TEXT_LIMIT:
                         raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
                 else:
