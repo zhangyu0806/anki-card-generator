@@ -968,6 +968,7 @@ class BrowserTests(unittest.TestCase):
             loc("#readOcr").click()
             loc("#useOcr").wait_for()
             self.assertIn("New", loc("#ocrPreview").input_value())
+            self.assertTrue(loc("#appendOcr").is_hidden())
             self.assertEqual(loc("#pageTextValue").input_value(), "")
             loc("#keepPageText").click()
             self.assertNotIn("Rome", loc("#pageTextFields").inner_text())
@@ -1669,6 +1670,53 @@ class BrowserTests(unittest.TestCase):
             loc("#pageTextNumber").fill("2")
             self.assertTrue(loc("#ocrCandidate").is_hidden())
             self.assertEqual(detail.text_content(), "")
+
+    def test_append_only_the_selected_ocr_text_and_undo_without_stale_counts(self):
+        from test_pdf_recovery import SCAN, QA, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        pdf = synthetic_pdf([SCAN + QA])
+        loc("#fileInput").set_input_files({"name": "混排.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc(".page-text-open").click()
+        field, preview = loc("#pageTextValue"), loc("#ocrPreview")
+        summary, append = loc("#pageCheckSummary"), loc("#appendOcr")
+        part = "问：生僻字？\n答：𠀀"
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value="私密" + part + "略去"):
+            loc("#loadPageText").click()
+            summary.filter(has_text="1 条笔记").wait_for()
+            before = field.input_value()
+            loc("#loadOcr").click()
+            loc("#readOcr").click()
+            append.click()
+            self.assertIn("选中", loc("#pageTextStatus").inner_text())
+            self.assertEqual(field.input_value(), before)
+            for attempt in range(2):
+                if attempt:
+                    loc("#readOcr").click()
+                preview.wait_for()
+                preview.evaluate("el => el.setSelectionRange(2, el.value.length - 2)")
+                append.click()
+                self.assertEqual(field.input_value(), before + "\n" + part)
+                self.assertTrue(summary.is_hidden())
+                self.assertEqual(preview.input_value(), "")
+                self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+                if not attempt:
+                    loc("#undoAnswerMark").click()
+                    self.assertEqual(field.input_value(), before)
+                    self.assertIn("1 条笔记", summary.inner_text())
+            loc("#checkPageText").click()
+            summary.filter(has_text="2 条笔记").wait_for()
+            loc("#loadPageText").click()
+            loc("#useOcr").wait_for()
+            self.assertTrue(append.is_hidden())
+            loc("#keepPageText").click()
+            loc("#applyPageText").click()
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+            self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?", "生僻字？"])
+            self.assertNotIn("𠀀", loc("#result").inner_text())
 
     def test_join_ocr_fragments_is_opt_in_and_applies_only_to_the_current_recognition(self):
         from test_pdf_recovery import SCAN, synthetic_pdf

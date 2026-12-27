@@ -26,7 +26,7 @@ function createPageTexts(onChange, options) {
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
     const batchLayer = byId('batchPageText');
-    const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
+    const candidate = byId('ocrCandidate'), preview = byId('ocrPreview'), append = byId('appendOcr');
     const lineComparison = createPageComparison(byId('candidateLines'), byId('candidateDifference'));
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
@@ -361,18 +361,20 @@ function createPageTexts(onChange, options) {
         text.focus();
     }
 
-    function showCandidate(value, source, report, fromDraft = false) {
+    function showCandidate(value, source, report, {fromDraft = false, fromOcr = false}) {
         preview.value = value;
         if (text.value.trim()) lineComparison.show(text.value, preview.value);
         else lineComparison.reset();
         candidateInfo = {source, report, fromDraft};
+        append.hidden = !fromOcr || !text.value.trim();
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
         byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
             needsReview(report) && '有待核对的内容'].filter(Boolean).join(' · ');
         byId('useOcr').textContent = '用' + source + '替换';
         candidate.hidden = false;
-        status.textContent = '请选择保留原文或用' + source + '替换本页文字。';
+        status.textContent = append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'
+            : '可在识别稿中选中漏题补到页末，也可保留原文或整页替换。';
         updateActions();
         byId('keepPageText').focus();
     }
@@ -399,7 +401,7 @@ function createPageTexts(onChange, options) {
                 language.value = data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
                 status.textContent = '请选择与原文相符的识别语言。';
             } else if (text.value.trim() || (!fromLayer && active.mixed.has(page.valueAsNumber))) {
-                showCandidate(data.text, source, data.check);
+                showCandidate(data.text, source, data.check, {fromOcr: !fromLayer});
             } else {
                 useText(data.text, {source, report: data.check});
             }
@@ -444,20 +446,36 @@ function createPageTexts(onChange, options) {
         status.textContent = '已保留本页原文。';
         text.focus();
     };
-    byId('useOcr').onclick = () => {
+    byId('useOcr').onclick = append.onclick = event => {
+        const adding = event.currentTarget === append;
         const n = page.valueAsNumber;
         const before = pending.get(n), report = active.checks.get(n);
-        const replacement = preview.value;
+        let replacement = preview.value;
+        if (adding) {
+            const part = preview.value.slice(preview.selectionStart, preview.selectionEnd);
+            if (!transcriptLength(part)) {
+                status.textContent = '请在识别稿中选中要补入的完整题目和答案。';
+                preview.focus();
+                return;
+            }
+            replacement = before + (before.endsWith('\n') || part.startsWith('\n') ? '' : '\n') + part;
+            if (transcriptLength(replacement) > 100000) {
+                status.textContent = '补入后本页超过 10 万字符，已保留原文。请缩小选区。';
+                return;
+            }
+        }
         const comparison = candidateInfo.fromDraft && active.differences.get(n);
         const wasBacked = backed.get(active.file)?.get(n) === before;
         if (candidateInfo.fromDraft) {
             if (!active.progressDraft) backed.get(active.file).set(n, replacement);
             finishComparison();
         }
-        useText(replacement, candidateInfo);
+        // 两份单页试算都不能代表合并结果。追加后让用户按实际题型重新检查。
+        useText(replacement, adding ? {source: '选中内容'} : candidateInfo);
+        if (adding) status.textContent = '已补到页末。请核对位置和答案，再点「检查本页」。';
         // 程序写入 textarea 不会保留浏览器的撤销记录。只保留本页最近一次替换。
         if (!before || before === replacement) return;
-        offerUndo('撤销第 ' + n + ' 页整页替换', () => {
+        offerUndo('撤销第 ' + n + (adding ? ' 页追加' : ' 页整页替换'), () => {
             if (n !== page.valueAsNumber || pending.get(n) !== replacement) return resetUndo();
             resetUndo();
             pending.set(n, before);
@@ -471,7 +489,7 @@ function createPageTexts(onChange, options) {
             if (wasBacked) backed.get(active.file).set(n, before);
             renderList();
             updateActions();
-            status.textContent = '已恢复第 ' + n + ' 页替换前的补录。';
+            status.textContent = '已恢复第 ' + n + (adding ? ' 页追加前的补录。' : ' 页替换前的补录。');
             text.focus();
         });
     };
@@ -644,7 +662,7 @@ function createPageTexts(onChange, options) {
         differences.value = '';
         page.value = String(n);
         showPage();
-        showCandidate(active.differences.get(n), active.progressDraft ? '识别进度' : '补录稿', null, true);
+        showCandidate(active.differences.get(n), active.progressDraft ? '识别进度' : '补录稿', null, {fromDraft: true});
     };
 
     // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
