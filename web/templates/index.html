@@ -1328,7 +1328,7 @@
         let stoppedBatch = null;
         const stopStatus = document.getElementById('stopStatus');
         const lastPackage = createLastPackage(file => selectFiles([file], true),
-            () => !previousInput.disabled && !references.length && !pendingUpload);
+            () => !previousInput.disabled && !pendingUpload);
         const recovery = createReferenceRecovery(file => selectFiles([file], true));
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
@@ -1451,9 +1451,9 @@
                 hint.textContent = cumulative
                     ? '请先确认历次对应卡包都已成功导入。累计对照只含已导出笔记的标识和摘要，无法读取个人库或旧答案。'
                     : '请使用自己保存的完整卡包。索引不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。';
-                document.getElementById('previousLabel').textContent = files.length
+                lastPackage.setPrevious(files, files.length
                     ? (packageSelected ? recovery.label() : '重导时对照 ' + files.length + ' 份旧版材料')
-                    : '换页或重排后重导 · 对照旧版材料（可选）';
+                    : '换页或重排后重导 · 对照旧版材料（可选）');
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
                 previousRanges.setFiles(files);
@@ -1878,7 +1878,7 @@
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             const originals = editor.materials();
-            lastPackage.remember(data, originals.bidirectional);
+            lastPackage.remember(data, originals);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
             describeIssues(issues, data, originals.files, originals.previous, sameMaterials, samePrevious);

@@ -1711,6 +1711,57 @@ class BrowserTests(unittest.TestCase):
             page.locator("#previousLabel").click()
             self.assertTrue(page.locator("#useLastPackage").is_hidden())
 
+    def test_explicitly_advance_the_same_reference_without_resetting_answer_updates(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        text = "问：保留？答：旧内容\n问：新增？答：隐藏答案\n问：下次？答：稍后处理"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(text)
+        loc("#cardLimit").fill("1")
+        loc("#generateBtn").click()
+        ref = loc("#batchReference a")
+        ref.filter(has_text="1 条").wait_for()
+        first = ref.get_attribute("download")
+        loc("#previousLabel").click()
+        use = loc("#useLastPackage")
+        use.click()
+        loc("#previousNames").filter(has_text=first).wait_for()
+        loc("#updateAnswers").check()
+        loc("#cardLimit").fill("2")
+        loc("#generateBtn").click()
+        ref.filter(has_text="2 条").wait_for()
+        second = ref.get_attribute("download")
+        self.assertNotEqual(first, second)
+        self.assertIn(first, loc("#previousNames").inner_text())
+        self.assertIn("已导入整批", use.inner_text())
+        self.assertIn("筛选包", loc("#lastPackageInfo").inner_text())
+        use.click()
+        loc("#previousNames").filter(has_text=second).wait_for()
+        self.assertTrue(use.is_hidden())
+        self.assertTrue(loc("#updateAnswers").is_checked())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(text.replace("隐藏答案", "修正答案"))
+        loc("#cardLimit").fill("")
+        loc("#generateBtn").click()
+        ref.filter(has_text="3 条").wait_for()
+        self.assertIn("修订答案 1 条", loc("#previousSummary").inner_text())
+        self.assertNotIn("修正答案", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        delayed = []
+        page.route("**/*.ankiref", lambda route: delayed.append(route))
+        with page.expect_request("**/*.ankiref"):
+            use.click()
+        loc("#clearPrevious").click()
+        delayed.pop().fulfill(body=b"late")
+        self.assertFalse(loc("#updateAnswers").is_checked())
+        self.assertTrue(loc("#packageHint").is_hidden())
+        self.assertTrue(use.is_visible())
+        loc("#previousFiles").set_input_files({"name": second, "mimeType": "application/octet-stream", "buffer": b"other"})
+        self.assertTrue(use.is_hidden())
+        self.assertIn(second, loc("#previousNames").inner_text())
+
     def test_cancelled_or_failed_last_package_does_not_override_manual_reference(self):
         page = self.page
         page.locator("#pasteSummary").click()
