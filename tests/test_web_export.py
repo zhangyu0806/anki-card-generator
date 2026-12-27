@@ -415,6 +415,56 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(selected["stats"]["cloze_labels_moved"], 1)
         self.assertEqual(generate(edits='{"0":null}')["stats"]["matched_changes"], 0)
 
+    def test_dotted_cloze_migration_requires_complete_and_unambiguous_original_fields(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import INDEX_FILE
+
+        def embedded(line):
+            return line, reveal_cloze(line)
+
+        def ids(blob):
+            with ZipFile(io.BytesIO(blob)) as archive:
+                return [row[0] for row in json.loads(archive.read(INDEX_FILE))["notes"]]
+
+        lines = ["Q1. 化学式{{c1::水}} A1. H2O", "Q2. 化学式{{c1::盐}} A2: NaCl",
+                 "Q3. 化学式{{c1::金}}？\nA3. Au", "Q4. 化学式{{c1::铁}} A4. Fe",
+                 "Q5. 化学式{{c1::银}} A5. Ag", "Q6. 化学式{{c1::铜}} A6. Cu"]
+        previous = [embedded(lines[0]), ("Q2. 化学式{{c1::盐}}", "NaCl"),
+                    embedded(lines[2].splitlines()[0]), (lines[3], "另有说明"),
+                    embedded(lines[4]), ("Q5. 化学式{{c1::银}}", "Ag"),
+                    ("Q6. 化学式{{c1::铜}}", "旧值")]
+        exporter = AnkiExporter()
+        exporter.add_cards([AnkiCard(front, back, "cloze", [], "") for front, back in previous])
+        path = self.root / "old.apkg"
+        exporter.export(str(path))
+        original = ids(path.read_bytes())
+
+        def generate(text, prior, name="旧包.apkg"):
+            data = {"text": text, "paste_format": "text", "update_answers": "true",
+                    "previous_pdf": (io.BytesIO(prior), name)}
+            response = self.client.post("/upload", data=data)
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()
+
+        text = "\n".join(lines)
+        current = generate(text, path.read_bytes())
+        stats = current["stats"]
+        self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cloze_labels_moved"]),
+                         (2, 2, 2))
+        self.assertNotIn("H2O", str(current["preview"]))
+        complete = self.download(current, "apkg")
+        migrated = ids(complete)
+        self.assertEqual(migrated[:2], original[:2])
+        self.assertTrue(set(migrated[2:]).isdisjoint(original))
+        self.assertEqual(current["reference"]["count"], 11)
+        with self.client.get(current["reference"]["url"]) as response:
+            self.assertEqual(response.status_code, 200)
+            next_round = generate(text.replace(". ", ": "), response.get_data(), "累计.ankiref")
+        self.assertEqual(next_round["stats"]["previous_matches"], 6)
+        self.assertEqual(next_round["stats"]["matched_changes"], 0)
+        self.assertEqual(ids(self.download(next_round, "apkg")), migrated)
+
     def test_selection_reference_continues_only_importable_edits_without_disclosing_other_notes(self):
         from core.package_index import INDEX_FILE, fingerprint
 

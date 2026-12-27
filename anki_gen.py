@@ -22,7 +22,7 @@ Options:
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
-    --changes-only       只导出未匹配旧版、修订答案或移走题面补充的笔记，再应用数量上限
+    --changes-only       只导出未匹配旧版、修订答案或整理了填空题面的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
     --check              只检查材料和预计数量，不导出文件
     --help               显示帮助
@@ -124,7 +124,7 @@ def parse_args():
     )
     parser.add_argument(
         "--changes-only", action="store_true",
-        help="配合 --previous-file，只导出未匹配旧版、修订答案或移走题面补充的笔记，再应用 --limit"
+        help="配合 --previous-file，只导出未匹配旧版、修订答案或整理了填空题面的笔记，再应用 --limit"
     )
     parser.add_argument(
         "--previous-pages", default="", metavar="PAGES",
@@ -209,7 +209,7 @@ def _select_changes(cards, files, matched, updates, limit, cloze_changes):
         item["notes_generated"] -= 1
     print(f"   增量收录 {len(selected)} 条，其中修订答案 {corrections} 条")
     if moved:
-        print(f"   其中 {moved} 条填空将题面上的答案或解析移至背面")
+        print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
     return selected
 
 
@@ -290,7 +290,7 @@ def main():
             if args.changes_only:
                 cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes)
             elif cloze_changes & matched:
-                print(f"   其中 {len(cloze_changes & matched)} 条填空将题面上的答案或解析移至背面")
+                print(f"   其中 {len(cloze_changes & matched)} 条填空已整理问答编号或将答案、解析移至背面")
             conflicts = source_conflicts(cards, previous_index)
             if conflicts:
                 print("   ⚠️ 原材料的标识曾用于不同内容。请核对上次的改题和排除项，必要时在网页读取编辑草稿。")

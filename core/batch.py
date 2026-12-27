@@ -16,7 +16,7 @@ from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
-from .qa import split_qa
+from .qa import INDEXED_QUESTION, indexed_pair, split_qa
 
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
@@ -568,14 +568,26 @@ def _cloze_label_match(card, index):
     if card.card_type != "cloze" or not card.original_sides:
         return None
     front, back = card.original_sides
-    guid = index.find_note("cloze", card.original_sides)
-    if not guid or back != reveal_cloze(front):
+    if cloze_numbers(front) != cloze_numbers(card.front):
         return None
-    pair = split_qa(front)
-    if (pair and pair[0] == card.front and cloze_back(*pair) == card.back
-            and cloze_numbers(front) == cloze_numbers(card.front)):
-        return guid
-    return None
+    try:
+        normalized = indexed_pair(front)
+    except ValueError:
+        return None
+    candidates = set()
+    if back == reveal_cloze(front):
+        pair = split_qa(normalized)
+        if ((pair and pair[0] == card.front and cloze_back(*pair) == card.back)
+                or (normalized != front and normalized == card.front and reveal_cloze(normalized) == card.back)):
+            candidates.add(index.find_note("cloze", card.original_sides))
+
+    # 部分旧包已把补充移到背面，只保留了题面开头的编号。要同时核对完整旧题面和背面。
+    if prefix := INDEXED_QUESTION.match(front):
+        labeled = prefix[0] + card.front
+        if front.startswith(labeled):
+            candidates.add(index.find_note("cloze", (labeled, card.back)))
+    candidates.discard(None)
+    return candidates.pop() if len(candidates) == 1 else None
 
 
 def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None):

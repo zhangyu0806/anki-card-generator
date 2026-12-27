@@ -22,16 +22,22 @@ _QUESTION_NUMBER = re.compile(
 )
 _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
-INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
+# 允许点号紧接文字或挖空（outside_cloze 会用 } 遮住整段），保留 Q4.5 等普通表达式。
+_INDEX_SEPARATOR = r"(?:[:：]|[.．](?=[ \ta-z\u3400-\u9fff]|__|\{\{|\}\}))"
+INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*"
+                              + _INDEX_SEPARATOR + r"[ \t]*", re.I)
 _SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
 _ANSWER_ONE = re.compile(r"^A([1Il|])\s*[:：]\s*\S", re.I)
-_INDEXED_ANSWER = re.compile(
+_ANSWER_PREFIX = (
     r"(?P<wrapped>(?:(?P<wide>【)|(?P<square>(?<![a-z0-9_])\[)|(?P<book>〖)|(?P<shell>〔))[ \t]*)?"
     r"(?:(?<![a-z0-9_])A(?:ns(?:wers?)?)?|(?<![回解作问抢简应对])(?:答|(?:参考|正确|标准)?答案))"
     r"[ \t]*(?P<number>[0-9０-９]{1,4})[ \t]*"
-    r"(?(wide)】)(?(square)\])(?(book)〗)(?(shell)〕)(?(wrapped)[ \t]*[:：]?|[:：])[ \t]*", re.I)
+    r"(?(wide)】)(?(square)\])(?(book)〗)(?(shell)〕)")
+_INDEXED_ANSWER = re.compile(_ANSWER_PREFIX + r"(?(wrapped)[ \t]*[:：]?|[:：])[ \t]*", re.I)
+# 只在编号问答里扩展答标，普通填空后面的 A4. 仍可能表示纸张大小。
+_PAIRED_ANSWER = re.compile(_ANSWER_PREFIX + r"(?(wrapped)[ \t]*[:：]?|" + _INDEX_SEPARATOR + r")[ \t]*", re.I)
 _CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
@@ -289,15 +295,25 @@ def label_question(text, next_answer=False):
 
 
 def _indexed_key(visible, start):
-    stop = re.search(r"[?？]", visible[start:])
-    if stop and (key := _INDEXED_ANSWER.search(visible, start + stop.end())):
-        return key
+    stop = re.search(r"[?？]\s*", visible[start:])
+    if stop:
+        after = start + stop.end()
+        # 点号答标优先紧接问号，避免误把题干中的纸张型号 A4. 当成答案。
+        if key := _PAIRED_ANSWER.match(visible, after) or _INDEXED_ANSWER.search(visible, after):
+            return key
     blank = visible.find("}")
-    for key in _INDEXED_ANSWER.finditer(visible, start):
+    dotted = None
+    for key in _PAIRED_ANSWER.finditer(visible, start):
         # 跳过题干中的单元格范围，例如 A1:B2。
         if _CELL_RANGE.match(visible, key.start()) and (blank < 0 or blank > key.start()):
             continue
-        return key
+        if not key[0].rstrip().endswith((".", "．")):
+            return key
+        # 名词题和填空可能没有问号，先找更明确的冒号或括号答标。
+        if not dotted and (not stop or (blank >= 0 and key.start() >= after)) and key.start() > blank:
+            dotted = key
+    if dotted and not _QUESTION_ANSWER.search(visible):
+        return dotted
 
 
 def indexed_pair(text):
@@ -324,7 +340,7 @@ def indexed_columns(front, back):
     prefix = INDEXED_QUESTION.match(front)
     if not prefix:
         return front, back
-    key = _INDEXED_ANSWER.match(back)
+    key = _PAIRED_ANSWER.match(back)
     if not key:
         return indexed_pair(front), back
     if int(prefix[1]) != int(key["number"]):
@@ -334,16 +350,30 @@ def indexed_columns(front, back):
     return front[prefix.end():].strip(), back[key.end():].strip()
 
 
+def _question_boundaries(visible, following):
+    """答案中也会出现季度 Q4.，只在后续有同号答标或完整问答时拆题。"""
+    markers = list(INDEXED_QUESTION.finditer(visible))
+    for i, marker in enumerate(markers):
+        if marker.start() and marker[0].rstrip().endswith((".", "．")):
+            last = i + 1 == len(markers)
+            rest = visible[marker.end():None if last else markers[i + 1].start()]
+            key = _indexed_key(rest, 0) or (last and _PAIRED_ANSWER.match(following))
+            if not (key and int(key["number"]) == int(marker[1])) and not (
+                    re.search(r"[?？]", rest) and (key or _QUESTION_ANSWER.search(rest))):
+                continue
+        yield marker
+
+
 def _mixed_index_start(line, following):
     """只在已完成的练习之后拆出有明确答标的新题，保留答案内的标签示例。"""
     if not (marker := INDEXED_QUESTION.search(line)) or not marker.start():
         return 0
     visible = outside_cloze(line)
-    marker = INDEXED_QUESTION.search(visible)
+    marker = next(_question_boundaries(visible, following), None)
     if not marker or not marker.start():
         return 0
     first, rest = line[:marker.start()].strip(), visible[marker.end():]
-    if not (_indexed_key(rest, 0) or _QUESTION_ANSWER.search(rest) or _INDEXED_ANSWER.match(following)):
+    if not (_indexed_key(rest, 0) or _QUESTION_ANSWER.search(rest) or _PAIRED_ANSWER.match(following)):
         return 0
     if re.search(r"(?:例如|比如|示例|举例|examples?(?: include)?|e\.g\.)\s*[:：]?$", first, re.I):
         return 0
@@ -358,9 +388,10 @@ def _indexed_parts(rows):
     rows = list(rows)
     for number, raw in enumerate(rows, 1):
         line = raw.strip()
+        following = rows[number].strip() if number < len(rows) else ""
         previous = ""
         if not _INDEXED_ANSWER.match(line):
-            cut = _mixed_index_start(line, rows[number].strip() if number < len(rows) else "")
+            cut = _mixed_index_start(line, following)
             if cut:
                 first = line[:cut].strip()
                 # 旧版整行若被当成填空，旧标识应给含标记的那一条。
@@ -371,17 +402,17 @@ def _indexed_parts(rows):
                 previous = line if later else ""
                 line = line[cut:]
         start = 0
-        if INDEXED_QUESTION.match(line) or _INDEXED_ANSWER.match(line):
+        if INDEXED_QUESTION.match(line) or _PAIRED_ANSWER.match(line):
             visible = outside_cloze(line)
-            key = _INDEXED_ANSWER.search(visible)
-            for marker in INDEXED_QUESTION.finditer(visible):
+            key = _PAIRED_ANSWER.search(visible)
+            for marker in _question_boundaries(visible, following):
                 if not key:
                     break
                 if marker.start() >= key.end():
                     yield line[start:marker.start()].strip(), number, previous
                     previous = ""
                     start = marker.start()
-                    key = _INDEXED_ANSWER.search(visible, marker.end())
+                    key = _PAIRED_ANSWER.search(visible, marker.end())
         yield line[start:], number, previous
 
 
@@ -402,7 +433,8 @@ def _indexed_rows(rows, report):
     while i < len(parts):
         part, number, prior = parts[i]
         i += 1
-        if not INDEXED_QUESTION.match(part):
+        prefix = INDEXED_QUESTION.match(part)
+        if not prefix:
             yield part, prior, number
             continue
         visible = outside_cloze(part)
@@ -412,7 +444,7 @@ def _indexed_rows(rows, report):
             end = i
             while end < len(parts) and option_line(parts[end][0]):
                 end += 1
-            if (end < len(parts) and _INDEXED_ANSWER.match(parts[end][0])
+            if (end < len(parts) and _PAIRED_ANSWER.match(parts[end][0])
                     and (end > i or not _QUESTION_ANSWER.search(visible))):
                 part += "\n" + "\n".join(row[0] for row in parts[i:end + 1])
                 i = end + 1
@@ -434,6 +466,11 @@ def _indexed_rows(rows, report):
                     yield following, "", number
                     break
         else:
+            # 旧版可能把「Q4. 电阻是多少？ A4: …」误当作定义。不能让这条错误定义
+            # 仅在单选问答卡时决定新题标识，也不能让变更问标标点导致重复导入。
+            if (prefix[0].rstrip().endswith((".", "．")) and original == part
+                    and not CLOZE_START.search(part) and not choice_block(part.splitlines())):
+                original = ""
             yield normalized, prior or (original if normalized != part else ""), number
 
 
@@ -774,6 +811,12 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             continue
         next_answer = i < len(lines) and ANSWER.match(lines[i])
         warning = None
+        if not pair and not next_answer and not CLOZE_START.search(line):
+            tail = re.search(r"[?？]\s*(?=\S)", line)
+            if tail and (INDEXED_QUESTION.match(line) or _PAIRED_ANSWER.match(line, tail.end())):
+                if report:
+                    report(number, "编号问答缺少可配对的标记，请核对问答编号和标点。")
+                continue
         if report and not pair and not next_answer:
             if _SUSPECT_INLINE.search(line) and not CLOZE_START.search(line):
                 warning = "同一行问号后的答标可能识别有误，请对照原页核对冒号。"

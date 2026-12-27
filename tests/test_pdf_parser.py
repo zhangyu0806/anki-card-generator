@@ -254,6 +254,62 @@ class ParserTests(unittest.TestCase):
         direct = generator.generate_from_text(text, ["qa", "cloze"])
         self.assertEqual([c.note_key for c in direct], expected)
 
+    def test_numbered_questions_with_dots_are_not_study_definitions_or_extra_clozes(self):
+        from core.batch import TYPE_NAMES, generate_batch
+
+        guids = set()
+        for text in ("Q4: 电阻是多少？ A4: 470 Ω", "Q4. 电阻是多少？ A4 ： 470 Ω",
+                     "Q４．电阻是多少？\nA４． 470 Ω", "问题4．电阻是多少？答案4：470 Ω",
+                     "Q4. 电阻是多少？ A4. 470 Ω", "Q4. 电阻是多少？\nA4: 470 Ω"):
+            for types in (["qa"], list(TYPE_NAMES)):
+                with self.subTest(text=text, types=types):
+                    [card], stats = generate_batch([], types, text=text, paste_format="text")
+                    self.assertEqual((card.card_type, *card.note_key), ("qa", "电阻是多少？", "470 Ω"))
+                    self.assertFalse(stats["files"][0]["issues"])
+                    exporter = AnkiExporter()
+                    exporter.add_cards([card])
+                    guids.add(exporter.deck.notes[0].guid)
+        self.assertEqual(len(guids), 1)
+
+    def test_dotted_answers_after_short_prompts_and_clozes_stay_on_the_back(self):
+        from core.batch import TYPE_NAMES, generate_batch
+
+        text = ("Q1. 疑问 A1. 测试 Q2. 内容 A2. 结果\nQ3. 水的化学式是{{c1::水}} A3. H2O\n"
+                "问题４．金属？{{c1::铁}}\n答案４．Fe\nQ5. 计算 A1:B2 A5. 四格\n"
+                "Q6．{{c1::盐}}的化学式 A6. NaCl")
+        cards, stats = generate_batch([], list(TYPE_NAMES), text=text, paste_format="text")
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([card.note_key for card in cards], [
+            ("疑问", "测试"), ("内容", "结果"), ("水的化学式是{{c1::水}}", "H2O"),
+            ("金属？{{c1::铁}}", "Fe"), ("计算 A1:B2", "四格"), ("{{c1::盐}}的化学式", "NaCl"),
+        ])
+
+    def test_dotted_question_boundaries_preserve_examples_and_reject_uncertain_keys(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：月份？答：三月 Q4. 电阻是多少？ A4: 470 Ω Q5. 水？ A5. H2O\n"
+                            "Q6. 查找 A1:B2？\nA6. 四格\n"
+                            "问：示例？答：例如 Q4. 标签？ A4: 保留\n"
+                            "Q7. 电阻是多少？ A8: 保密\nQ9. 电阻是多少？ 470 Ω\n"
+                            "Q4.5 电阻是多少？ A4: 隐藏\nQ10. 选择？ A. 甲 B. 乙\n答案：A"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([card.back for card in cards],
+                         ["三月", "470 Ω", "H2O", "四格", "例如 Q4. 标签？ A4: 保留", "A. 甲"])
+        self.assertEqual(cards[3].front, "查找 A1:B2？")
+        self.assertEqual([issue["line"] for issue in parser.issues], [5, 6, 7])
+        self.assertIn("编号不一致", parser.issues[0]["message"])
+        self.assertNotIn("保密", str(parser.issues))
+
+    def test_quarters_paper_sizes_and_decimal_identifiers_remain_plain_text(self):
+        parser = PDFParser("")
+        parser.parse_pages(["Q1: When? A1: In Q4. The total grew. Q2. What size? Use A4. Why? A2: It fits.\n"
+                            "问：纸张？答：A4. 推荐 Q4. 采购\nQ4.5 是一个评分值而非编号"])
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points], ["qa"])
+        self.assertFalse(parser.issues)
+        self.assertEqual([c.note_key for c in cards], [
+            ("When?", "In Q4. The total grew."), ("What size? Use A4. Why?", "It fits."),
+            ("纸张？", "A4. 推荐 Q4. 采购"), ("什么是Q4.5？", "Q4.5 是一个评分值而非编号"),
+        ])
+
     def test_mismatched_numbered_questions_report_the_original_line_and_do_not_cross_pages(self):
         parser = PDFParser("")
         parser.parse_pages(["Q1: Capital?\nA2: Rome\n问题3：甲？答4：错\n问5：正确？答5：是\nQ6: Next?",
