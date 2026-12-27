@@ -21,6 +21,7 @@ class OCRError(ValueError):
 
 # PDFium 在同一进程内不能并发调用。渲染结束后即释放锁，识别在独立进程运行。
 _render_lock = Lock()
+ROTATIONS = (0, 90, 180, 270)
 _LANGUAGE = re.compile(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*")
 _CHINESE = r"\u3400-\u9fff\uf900-\ufaff，。！？：；、（）【】《》“”‘’…"
 _BETWEEN_CHINESE = re.compile(rf"(?<=[{_CHINESE}]) +(?=[{_CHINESE}])")
@@ -81,11 +82,13 @@ def _save_regions(image, target):
 
 
 @contextmanager
-def _page_image(path, number, max_edge):
+def _page_image(path, number, max_edge, rotation):
     import pypdfium2 as pdfium
 
     if type(number) is not int or not 1 <= number <= 999999999:
         raise OCRError("请输入从 1 开始的 PDF 页码，最多 9 位。")
+    if type(rotation) is not int or rotation not in ROTATIONS:
+        raise OCRError("顺时针旋转角度只能是 0、90、180 或 270 度。")
     try:
         with _render_lock, closing(pdfium.PdfDocument(path)) as doc:
             if number > len(doc):
@@ -95,7 +98,7 @@ def _page_image(path, number, max_edge):
                 if not all(math.isfinite(n) and n > 0 for n in (width, height)):
                     raise OCRError("页面尺寸无效，请检查原文件。")
                 scale = min(3, max_edge / max(width, height))
-                with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
+                with closing(page.render(scale=scale, rotation=rotation)) as bitmap, bitmap.to_pil() as image:
                     yield image
     except OCRError:
         raise
@@ -103,24 +106,24 @@ def _page_image(path, number, max_edge):
         raise OCRError("无法读取此页图像，请检查文件、页码或密码保护。") from exc
 
 
-def page_preview(path, number):
+def page_preview(path, number, rotation=0):
     """保留整页排版供人工比对。预览不启动识别进程，不写入导出目录。"""
-    with _page_image(path, number, 2000) as image, BytesIO() as output:
+    with _page_image(path, number, 2000, rotation) as image, BytesIO() as output:
         image.save(output, format="PNG")
         return output.getvalue()
 
 
-def _render(path, number, target):
-    with _page_image(path, number, 3000) as image:
+def _render(path, number, target, rotation):
+    with _page_image(path, number, 3000, rotation) as image:
         return _save_regions(image, target)
 
 
-def recognize_page(path, number, language):
+def recognize_page(path, number, language, rotation=0):
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise OCRError("请选择有效的识别语言。")
     with TemporaryDirectory() as folder:
         image = Path(folder) / "page.png"
-        images = _render(path, number, image)
+        images = _render(path, number, image, rotation)
         raw = "\n".join(_windows("-Language", language, "-ImagePath", item).strip() for item in images)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
     if not text:
@@ -131,7 +134,7 @@ def recognize_page(path, number, language):
     return text
 
 
-def recognize_pages(path, spec, language, *, completed=()):
+def recognize_pages(path, spec, language, *, completed=(), rotation=0):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     import pypdfium2 as pdfium
 
@@ -152,7 +155,7 @@ def recognize_pages(path, spec, language, *, completed=()):
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
     for number in numbers:
         try:
-            text = recognize_page(path, number, language)
+            text = recognize_page(path, number, language, rotation)
         except OCRError as exc:
             yield {"page": number, "error": str(exc)}
         else:
@@ -181,7 +184,7 @@ def _batch(args):
     failed = []
     stopped = False
     try:
-        for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed):
+        for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed, rotation=args.rotate or 0):
             if "error" in item:
                 failed.append(item["page"])
                 print(f"第 {item['page']} 页，{item['error']}", flush=True)
@@ -213,10 +216,12 @@ def main():
     parser.add_argument("--resume-from", type=Path, help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
+    parser.add_argument("--rotate", type=int, choices=ROTATIONS, help="识别前将选中页顺时针旋转指定度数，不修改原 PDF")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.languages:
-        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output, args.resume_from)):
+        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output,
+                                               args.resume_from, args.rotate)):
             parser.error("--languages 请单独使用。")
     elif args.resume_from and args.pages is None:
         parser.error("--resume-from 只能与 --pages 一起使用。")
@@ -232,7 +237,7 @@ def main():
             raise FileExistsError
         if args.pages is not None:
             return _batch(args)
-        text = recognize_page(args.pdf, args.page, args.language)
+        text = recognize_page(args.pdf, args.page, args.language, args.rotate or 0)
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(text + "\n")
     except FileExistsError:

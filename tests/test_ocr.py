@@ -41,6 +41,42 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertFalse(rendered[0].parent.exists())
 
+    def test_clockwise_rotation_is_identical_in_preview_and_ocr_without_editing_the_pdf(self):
+        with Image.new("RGB", (240, 160), "white") as page:
+            page.paste("black", (0, 0, 40, 40))
+            page.save(self.path, resolution=72)
+        original = self.path.read_bytes()
+        for angle, size, mark in [(0, (720, 480), (60, 60)), (90, (480, 720), (420, 60)),
+                                  (180, (720, 480), (660, 420)), (270, (480, 720), (60, 660))]:
+            with Image.open(io.BytesIO(ocr.page_preview(self.path, 1, angle))) as preview:
+                self.assertEqual(preview.size, size)
+                self.assertLess(max(preview.getpixel(mark)), 10)
+                expected = preview.tobytes()
+
+            def engine(*args):
+                with Image.open(args[-1]) as image:
+                    self.assertEqual(image.size, size)
+                    self.assertEqual(image.tobytes(), expected)
+                return "Q: Text? A: Yes"
+
+            with patch.object(ocr, "_windows", engine):
+                self.assertEqual(ocr.recognize_page(self.path, 1, "en-US", angle), "Q: Text? A: Yes")
+        self.assertEqual(self.path.read_bytes(), original)
+        for angle in (-90, 45, 360, True, "90"):
+            with self.assertRaisesRegex(ocr.OCRError, "旋转角度"):
+                ocr.page_preview(self.path, 1, angle)
+
+    def test_cli_rotates_only_the_missing_pages_when_resuming(self):
+        old, new = self.root / "原稿.json", self.root / "合并.json"
+        write_draft(self.path, old, [{"page": 1, "text": "原稿"}])
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--resume-from", str(old), "--rotate", "270",
+                "--language", "en-US", "-o", str(new)]
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", return_value="Q: Test? A: Yes") as engine:
+            self.assertEqual(ocr.main(), 0)
+            engine.assert_called_once_with(self.path, 2, "en-US", 270)
+        self.assertEqual(read_draft(self.path, new)[0]["text"], "原稿")
+
     def test_bad_page_or_unreadable_pdf_never_calls_recognizer(self):
         bad = self.root / "秘密文件.pdf"
         bad.write_bytes(b"not a PDF")
@@ -133,7 +169,7 @@ class OCRTests(unittest.TestCase):
         with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "languages", return_value=["en-US"]), \
                 patch.object(ocr, "recognize_page", return_value="Q: New? A: Private") as engine:
             self.assertEqual(ocr.main(), 0)
-            engine.assert_called_once_with(self.path, 1, "en-US")
+            engine.assert_called_once_with(self.path, 1, "en-US", 0)
         self.assertEqual(read_draft(self.path, new), [{"page": 1, "text": "Q: New? A: Private"}, reviewed])
         self.assertEqual(old.read_bytes(), saved)
         self.assertNotIn("保密", log.getvalue())
