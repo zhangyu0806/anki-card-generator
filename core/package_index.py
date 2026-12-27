@@ -11,9 +11,10 @@ INDEX_FILE = "anki-card-generator.index.json"
 FORMAT = "anki-card-generator/index-v1"
 PARTIAL_FORMAT = "anki-card-generator/partial-v1"
 REFERENCE_FORMAT = "anki-card-generator/reference-v1"
-SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "pages": "选页", "rows": "表格分批", "subset": "未覆盖全部旧笔记的"}
+SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "pages": "选页", "rows": "表格分批",
+          "lines": "问答分批", "subset": "未覆盖全部旧笔记的"}
 # 旧包没有记录是否用过旧版对照。不能从题数、文件名或范围推测是首次制卡。
-_INITIAL_SCOPES = {"limited", "selection", "pages", "rows"}
+_INITIAL_SCOPES = {"limited", "selection", "pages", "rows", "lines"}
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 

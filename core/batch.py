@@ -15,7 +15,7 @@ from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import (TableReadError, header_delimiter, joint_table_batches, open_text_input,
-                           parse_pasted_table, table_batches)
+                           parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
@@ -65,7 +65,7 @@ def _read_text(path, name, max_chars, *, measure=False):
 def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, paste_index, companions):
     """仅超限且无法拆 PDF 时尝试拆表。按材料位置区分同名文件。"""
     if parts:
-        raise BatchReadError(f"{error}请先将已分批的表格切回原表，再检查材料并重新分批。")
+        raise BatchReadError(f"{error}请先切回原表或原文，再检查材料并重新分批。")
     if budget <= 0:
         return
     for i, pages in supplied.items():
@@ -94,6 +94,10 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
                 sample = sample.rpartition("\n")[0]  # 截断的半行不能当表头。
             if delimiter := DELIMITERS.get(suffix) or header_delimiter(sample):
                 tables[i] = delimiter
+            elif lengths[i] > budget:
+                first = next((s for s in StringIO(sample) if s.strip()), "")
+                if question_line(first):
+                    tables[i] = None
     if not tables:
         return
     total = sum(lengths.values())
@@ -118,13 +122,17 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             issue = issue or f"「{name}」{exc}"
             continue
         if plan["groups"]:
+            kind = "完整记录"
+            if tables[i] is None:
+                plan["questions"] = True
+                kind = "完整问答行"
             message = ("选中页补录、文本文件与粘贴内容合计最多 10 万个字符。"
-                       f"第 {i + 1} 份「{name}」可按完整记录分批，每批最多 {available} 个字符。")
+                       f"第 {i + 1} 份「{name}」可按{kind}分批，每批最多 {available} 个字符。")
             if len(sources) > 1:
                 message += "其他材料会保留在每批中。"
             raise BatchReadError(message, table_plan=dict(plan, file=i + 1))
     # 其他表可能占满容量，或留下的空间不足以容纳大表的一条完整记录。
-    files = [i for i in tables if i != paste_index]
+    files = [i for i in tables if i != paste_index and tables[i] is not None]
     available = budget - total + sum(lengths[i] for i in files)
     if available > 0 and len(files) >= 2 and (
             all(total - lengths[i] >= budget for i in files) or any(lengths[i] > available for i in files)):
@@ -461,7 +469,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         for part in parts.values():
             prompts = part.get("multiple_answers")
             if prompts is None:
-                raise BatchReadError("未能完整核对跨批同题多答。请重新检查原表分批，或关闭答案修订后重试。")
+                raise BatchReadError("未能完整核对跨批同题多答。请重新检查原文件分批，或关闭答案修订后重试。")
             answer_updates.multiple_answers.update(prompts)
     ranges = _pdf_ranges(sources, page_range.strip())
     supplied = _page_texts(sources, page_texts)
@@ -524,9 +532,14 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
                     if part and suffix == ".txt" and not part.get("inactive"):
-                        delimiter = header_delimiter(content)
-                        if not part["header"] or not delimiter:
-                            raise BatchReadError("分批 TXT 缺少可识别的两列表头，请重新检查原表。")
+                        if part["header"]:
+                            delimiter = header_delimiter(content)
+                            if not delimiter:
+                                raise BatchReadError("分批 TXT 缺少可识别的两列表头，请重新检查原表。")
+                        else:
+                            rows = (line for line in StringIO(content) if line.strip())
+                            if not content.strip() or not all(map(question_line, rows)):
+                                raise BatchReadError("分批 TXT 中有不完整的问答，请重新检查原文。")
                     table = parse_pasted_table(content, delimiter=delimiter,
                                                headerless=bool(part and not part["header"]))
             except TableReadError as exc:
@@ -604,7 +617,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["other_batch"] = True
         elif part:
             first = part["line"]
-            row["table_lines"] = [first, first + lines - 1 - int(part["header"])]
+            key = "table_lines" if table else "qa_lines"
+            row[key] = [first, first + lines - 1 - int(part["header"])]
         if summary.get("replaced_pages"):
             row["replaced_pages"] = summary["replaced_pages"]
         if index == paste_index and source_issues:
@@ -687,7 +701,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         actual = fingerprint(sorted(companion_keys)) if len(sources) > len(parts) else None
         active = [part for part in parts.values() if not part.get("inactive")]
         if len(active) != 1 or active[0].get("companion_key") != actual:
-            raise BatchReadError("分批后其他材料已变化。请切回原表重新检查分批，或关闭答案修订。")
+            raise BatchReadError("分批后其他材料已变化。请切回原表或原文重新检查分批，或关闭答案修订。")
     if report:
         stats["issue_report"] = "\n".join(report)
     limit_batch(cards, stats, limit)
@@ -754,6 +768,8 @@ def export_scope(stats, *, changes_only=False, selection=False):
     rows = stats["files"]
     if any(row.get("table_lines") for row in rows):
         scope.append("rows")
+    if any(row.get("qa_lines") for row in rows):
+        scope.append("lines")
     if any(row["limited_notes"] for row in rows):
         scope.append("limited")
     if any("selected_pages" in row and row["selected_pages"] < row["total_pages"] for row in rows):

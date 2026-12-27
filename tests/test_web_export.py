@@ -502,6 +502,36 @@ class WebExportTests(unittest.TestCase):
             self.assertIn("文本容量", result["error"])
             self.assertNotIn("table_plan", result)
 
+    def test_split_single_line_txt_keeps_question_boundaries_and_original_line_numbers(self):
+        from core.package_index import fingerprint
+
+        def run(raw, **options):
+            return self.upload(file=(io.BytesIO(raw), "笔记.txt"), **options).get_json()
+
+        raw = ("\ufeff\r\nQ: bank A: finance\r\n问：城市？答：" + "乙" * 52000 + "\r\n\r\n"
+               + "Q: page? A: " + "z" * 51000 + "\nQ: bank A: river").encode()
+        reply = run(raw, endpoint="/check")
+        plan = reply["table_plan"]
+        self.assertTrue(plan["questions"])
+        self.assertEqual([(g["line"], g["through"]) for g in plan["groups"]], [(2, 3), (5, 6)])
+        self.assertNotIn("finance", str(reply))
+        for group in plan["groups"]:
+            self.assertEqual(group["multiple_answers"], [fingerprint("bank")])
+            body = raw[group["start"]:group["end"]]
+            parts = json.dumps([dict(file=1, header=False, line=group["line"],
+                                     multiple_answers=group["multiple_answers"])])
+            data = run(body, table_parts=parts)
+            self.assertEqual(data["package_scope"], ["lines"])
+            self.assertEqual(data["stats"]["files"][0]["qa_lines"], [group["line"], group["through"]])
+            self.assertEqual(data["stats"]["notes_generated"], 2)
+            self.assertIn("不完整", run(body + b"\nextra", table_parts=parts)["error"])
+
+        for tail in ("续行", "问：未完？", "Q: q A: a Q: next?", "Q: q A: a. Q: x A: y",
+                     "Q: ___ A: 1", "Q: test? A: {{c1::word}}", "问：选择？ A. 一 B. 二 答：A"):
+            bad = run(raw + b"\n" + tail.encode(), endpoint="/check")
+            self.assertNotIn("table_plan", bad)
+            self.assertIn("第 7 行", bad["error"])
+
     def test_joint_table_plan_if_one_record_does_not_fit_beside_smaller_table(self):
         smaller = b"Term,Definition\none," + b"x" * 99000 + b"\nbank,river"
         large = b"bank\tfinance\nfirst\t" + b"z" * 2000 + b"\nsecond\t" + b"y" * 99000

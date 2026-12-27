@@ -7,7 +7,7 @@ from io import StringIO, TextIOWrapper
 from itertools import chain
 
 from .card_generator import AnkiCard, AnkiCardGenerator
-from .choices import choice_block, tabbed_options
+from .choices import EXPLANATION, QUESTION_LABEL, choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .package_index import fingerprint
 from .pdf_parser import CHAPTER
@@ -280,6 +280,22 @@ def _columns(line, delimiter):
     return tuple(field.strip().strip('"').lower() for field in line.split(delimiter))
 
 
+_ALSO_QUESTION = re.compile(QUESTION_LABEL, re.I)
+
+
+def question_line(text):
+    """只按完整的单行问答分批。制卡仍交给正文流程，不能将正文中的逗号当作表格分隔符。"""
+    line = text.strip()
+    start = QUESTION.match(line)
+    if (not start or _ALSO_QUESTION.search(line, start.end()) or "\t" in text
+            or len(text.splitlines()) != 1 or CLOZE_START.search(line) or BLANK.search(line)
+            or EXPLANATION.search(line)):
+        return
+    pair = split_qa(line)
+    if pair and not ANSWER.search(pair[1]) and not choice_block([line]):
+        return pair
+
+
 def header_delimiter(text):
     """只凭明确的两列表头拆分 TXT，正文中的对齐空白不能决定整份文件的格式。"""
     first = _first_line(material_text(text).lstrip("\ufeff"), None)
@@ -323,6 +339,10 @@ def _track_answers(questions, row, literal, group):
         front, back = card.note_key
     elif not back:
         return
+    _track_pair(questions, front, back, group)
+
+
+def _track_pair(questions, front, back, group):
     prompt, answer = fingerprint(front), fingerprint(back)
     if prompt not in questions:
         questions[prompt] = (answer, [group])
@@ -336,7 +356,8 @@ def _track_answers(questions, row, literal, group):
 
 def _append_table(path, delimiter, limit, progress, groups, questions, records, *, joint):
     """追加完整记录的字节范围。每份材料独立读取表头、行号和偏移，批号和题面核对跨表延续。"""
-    end = chars = 0
+    # delimiter 为 None 时原文件是逐行问答。两种格式都按物理行累计字节位置。
+    end = chars = line_num = 0
     first, first_line = True, 1
     header = group = None
     header_chars = base = 0
@@ -345,10 +366,11 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
     literal = False
 
     def lines(stream):
-        nonlocal end, chars, first_text
+        nonlocal end, chars, first_text, line_num
         for n, raw in enumerate(iter(lambda: stream.readline(limit + 2), ""), 1):
             if progress and n % 500 == 1:
                 progress(stage="table", item=n)
+            line_num = n
             end += len(raw.encode("utf-8"))
             if n == 1:
                 raw = raw.removeprefix("\ufeff")
@@ -365,25 +387,32 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
 
     try:
         with open_text_input(path, encoding="utf-8", newline="") as stream:
-            reader = csv.reader(lines(stream), delimiter=delimiter, strict=True)
+            raw_lines = lines(stream)
+            reader = csv.reader(raw_lines, delimiter=delimiter, strict=True) if delimiter else raw_lines
             while True:
-                start, before, first_line = end, chars, reader.line_num + 1
+                start, before, first_line = end, chars, line_num + 1
                 row = next(reader, None)
                 if row is None:
                     break
+                if delimiter is None:
+                    if not row.strip():
+                        continue
+                    row = question_line(row)
+                    if not row:
+                        raise ValueError(f"第 {line_num} 行不是独立的单行问答，请按完整题目手动分批。")
                 if _empty_row(row):
                     first_text = ""
                     continue
                 if first:
                     first = False
-                    columns = _columns(first_text, delimiter) if first_line == reader.line_num else ()
+                    columns = _columns(first_text, delimiter) if delimiter and first_line == line_num else ()
                     if columns in HEADERS:
                         literal = columns in _LITERAL_HEADERS
                         header = (start, end)
                         header_chars = chars - before
                         titles = [s.strip() for s in row]
                         continue
-                if header and first_line == reader.line_num and [s.strip() for s in row] == titles:
+                if header and first_line == line_num and [s.strip() for s in row] == titles:
                     continue
                 if joint and len(row) != 2:
                     raise ValueError(f"第 {first_line} 行不是两列，请修正后再分批。")
@@ -396,10 +425,13 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
                         raise ValueError("表格分批超过 2000 批，请减少其他材料或分开处理。")
                     group = {"start": start, "line": first_line}
                     groups.append(group)
-                group.update(end=end, through=reader.line_num, chars=chars - base + header_chars)
+                group.update(end=end, through=line_num, chars=chars - base + header_chars)
                 records += 1
                 if records <= _MAX_REVIEW_ROWS:
-                    _track_answers(questions, row, literal, len(groups) - 1)
+                    if delimiter is None:
+                        _track_pair(questions, *row, len(groups) - 1)
+                    else:
+                        _track_answers(questions, row, literal, len(groups) - 1)
                 elif questions is not None:
                     questions = None
     except csv.Error as error:

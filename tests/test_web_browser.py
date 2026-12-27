@@ -714,6 +714,32 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["package_scope"], ["rows"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_single_line_txt_batches_keep_later_meanings_out_of_an_earlier_answer_update(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        raw = b"Q: bank A: finance\nQ: first? A: " + b"x" * 52000 + b"\nQ: second? A: " + b"y" * 52000 + b"\nQ: bank A: river"
+        loc("#fileInput").set_input_files({"name": "词义.txt", "mimeType": "text/plain", "buffer": raw})
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "上次.tsv", "mimeType": "text/plain", "buffer": b"bank\tfinance"})
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        picker = loc("#tableBatches select")
+        picker.select_option("1")
+        self.assertIn("按问答行分批", loc("#tableBatches").inner_text())
+        with page.expect_response("**/upload") as selected:
+            loc("#generateBtn").click()
+        result = selected.value.json()
+        self.assertEqual(result["package_scope"], ["lines"])
+        stats = result["stats"]
+        self.assertEqual((stats["answers_ambiguous"], stats["answers_revised"]), (1, 0))
+        self.assertNotIn(b"Q: first?", selected.value.request.post_data_buffer)
+        loc("#batchSummary").click()
+        self.assertIn("原文第 3–4 行", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        picker.select_option("0")
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="原文第 1–2 行").wait_for()
+
     def test_split_txt_backup_restores_all_lines_from_active_or_inactive_table(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

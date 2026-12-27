@@ -292,10 +292,11 @@ function createTableBatches(container, selectFiles, changed) {
             const label = document.createElement('label');
             label.className = 'option-label';
             const prefix = plan.joint ? '共 ' + plan.members.size + ' 份表格' : file === pasted ? '粘贴表格' : '第 ' + (i + 1) + ' 份';
-            label.textContent = prefix + ' · 按表格记录分批';
+            const origin = plan.questions ? '原文' : '原表';
+            label.textContent = prefix + (plan.questions ? ' · 按问答行分批' : ' · 按表格记录分批');
             const select = document.createElement('select');
             select.className = 'option-input';
-            select.add(new Option('原表 · 请选择一批', '-1'));
+            select.add(new Option(origin + ' · 请选择一批', '-1'));
             groups.forEach(({source, line, through}, n) => {
                 const which = plan.joint ? '第 ' + source + ' 份 · ' : '';
                 select.add(new Option((n + 1) + '/' + groups.length + ' 批 · ' + which + line + '–' + through + ' 行', String(n)));
@@ -333,11 +334,11 @@ function createTableBatches(container, selectFiles, changed) {
             if (index >= 0) {
                 const {line, through, chars, multiple_answers: conflicts} = groups[index];
                 const detail = document.createElement('small');
-                const which = plan.joint ? '本批表格取自第 ' + (i + 1) + ' 份「' + file.name + '」' : '已选原表';
+                const which = plan.joint ? '本批表格取自第 ' + (i + 1) + ' 份「' + file.name + '」' : '已选' + origin;
                 detail.textContent = which + '第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
-                if (conflicts === null) detail.textContent += '原表太大，未完整核对跨批同题多答。请关闭答案修订。';
+                if (conflicts === null) detail.textContent += origin + '太大，未完整核对跨批同题多答。请关闭答案修订。';
                 else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
-                    + ' 个题面在原表跨批出现多个答案，不会按题面自动合并。';
+                    + ' 个题面跨批出现多个答案，不会按题面自动合并。';
                 if (plan.companion_answers?.length) detail.textContent += '原表与其他材料有 '
                     + plan.companion_answers.length + ' 个题面存在不同答案，不会按题面自动合并。';
                 container.append(detail);
@@ -346,9 +347,11 @@ function createTableBatches(container, selectFiles, changed) {
         container.hidden = !container.childElementCount;
         if (!container.hidden) {
             const hint = document.createElement('small');
-            hint.textContent = '保留表头和完整记录。分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
+            const plain = files.some(file => plans.get(file)?.questions);
+            hint.textContent = (plain ? '每行保留完整问答。' : '保留表头和完整记录。')
+                + '分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
-                + '变更其他材料后，请切回原表重新检查。';
+                + '变更其他材料后，请切回' + (plain ? '原文' : '原表') + '重新检查。';
             if (files.some(file => plans.get(file)?.joint && current(plans.get(file), files))) {
                 hint.textContent += '请按顺序逐表取题，其他附件和粘贴内容每批都参与。增删或重排文件会切回保留的原表。';
             }

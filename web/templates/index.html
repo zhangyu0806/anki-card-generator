@@ -1964,6 +1964,7 @@
             checkResult.hidden = false;
             for (const row of stats.files) {
                 if (row.table_lines) note(row.name + ' · 原表第 ' + row.table_lines.join('–') + ' 行。');
+                if (row.qa_lines) note(row.name + ' · 原文第 ' + row.qa_lines.join('–') + ' 行。');
             }
             const current = () => !checkResult.hidden;
             describeIssues(checkResult, data, source.getAll('file'), source.getAll('previous_pdf'), current, current);
@@ -2064,7 +2065,7 @@
             const groups = batch.filter(row => row.subdeck).length;
             const replaced = batch.reduce((sum, row) => sum + (row.replaced_pages?.length || 0), 0);
             document.getElementById('batchStats').hidden = !groups && batch.length < 2 && !duplicates
-                && !batch[0].limited_notes && !batch[0].excluded_notes && !replaced && !batch[0].table_lines;
+                && !batch[0].limited_notes && !batch[0].excluded_notes && !replaced && !batch[0].table_lines && !batch[0].qa_lines;
             const groupCount = groups ? ' · ' + groups + ' 个子牌组' : '';
             const pageCount = replaced ? ' · 已补录 ' + replaced + ' 页' : '';
             document.getElementById('batchSummary').textContent = `${batch.length} 份材料${groupCount}${pageCount} · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
@@ -2077,6 +2078,7 @@
                 let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.page_range) text += ' · 页码 ' + (row.page_range === '*' ? '全部' : row.page_range);
                 if (row.table_lines) text += ' · 原表第 ' + row.table_lines.join('–') + ' 行';
+                if (row.qa_lines) text += ' · 原文第 ' + row.qa_lines.join('–') + ' 行';
                 if (row.replaced_pages) text += ' · 补录第 ' + row.replaced_pages.join('、') + ' 页';
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
