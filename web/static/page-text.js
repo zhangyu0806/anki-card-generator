@@ -146,6 +146,11 @@ function createPageTexts(onChange, options) {
 
     const damagedPrompt = /^(\s*)(问题?)\s*[·.．，,]\s*(?=[^\s0-9０-９?？:：.,．，])/;
 
+    function shortChineseAnswer(value) {
+        return /^[\u3400-\u9fff]{1,16}$/.test(value)
+            && !/^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(value);
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -174,15 +179,14 @@ function createPageTexts(onChange, options) {
             const end = question.search(/[?？]/) + 1;
             const tail = question.slice(end);
             if (!end || question.includes('___') || /[?？]/.test(tail)) return;
-            const missing = /^\s*([·:：]\s+)/.exec(tail)?.[1] || '';
+            const missing = /^\s*([·:：]\s*)/.exec(tail)?.[1] || '';
             if (/[：:]/.test(tail) && !missing) return;
             const damaged = damagedMark(tail, n, offset + end);
             if (damaged) return damaged;
             // OCR 有时把整段答标漏掉。只允许定位后确认简短中文，不推断数字、选项和续行。
             const answer = tail.trimStart().slice(missing.length).trimEnd();
             if (!prompt.test(question) || !question.slice(0, end - 1).replace(prompt, '').trim()
-                || !/^[\u3400-\u9fff]{1,16}$/.test(answer)
-                || /^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(answer)) return;
+                || !shortChineseAnswer(answer)) return;
             const after = rows.slice(n).find(row => row.trim());
             if (after && !prompt.test(after) && !damagedPrompt.test(after)) return;
             return {number: n, start: offset + end + tail.indexOf(answer) - missing.length, before: missing, after: '答：',
@@ -194,10 +198,13 @@ function createPageTexts(onChange, options) {
 
         // 识别可能只剩「· H20」「： 北京」。必须紧跟显式问句，且不处在选项或项目列表中。
         if (!prompt.test(question) || question.includes('___') || /[?？]|\{\{/.test(following)) return;
-        const missing = /^(\s*)(?:[·:：]|答\s*['’])\s+(?![A-H](?:[\s.．、:：)）]|$))(?=[A-Za-z\u3400-\u9fff])/.exec(following);
-        if (!missing) return;
+        const missing = /^(\s*)(?:[·:：]|答\s*['’])\s+(?![A-H](?:[\s.．、:：)）]|$))(?=[A-Za-z\u3400-\u9fff])/.exec(following)
+            || /^(\s*)[·:：](?=\S)/.exec(following);
+        if (!missing || question.match(/[?？]/g)?.length !== 1) return;
+        // 中文识别会把残留冒号与文字连写，例如「：北京」。仅对短中文答案提供逐行确认。
+        if (!/\s$/.test(missing[0]) && !shortChineseAnswer(following.slice(missing[0].length).trimEnd())) return;
         const after = rows.slice(n + 1).find(row => row.trim());
-        if (after && !prompt.test(after)) return;
+        if (after && !prompt.test(after) && !damagedPrompt.test(after)) return;
         return {number: n + 1, start: next + missing[1].length, before: missing[0].slice(missing[1].length),
             after: '答：', label: '答标', missing: true};
     }

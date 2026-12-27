@@ -1649,6 +1649,47 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(fix.is_hidden(), tail)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_unspaced_chinese_answer_prefix_and_keep_indentation_and_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, fix, undo = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        summary = loc("#pageCheckSummary")
+        raw = "问：📖首都在哪里？\n  ：北京\n问：一周几天？\n·七天\n问 · 地名？答：京都"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertIn("1 条笔记", summary.inner_text())  # 末题已有完整答标，仅需核对问标
+        self.assertEqual(field.input_value(), raw)
+        for i, marker in enumerate(("：北京", "·七天"), 1):
+            self.assertIn(f"确认是答案后，将第 {i * 2} 行", fix.inner_text())
+            self.assertNotIn(marker[1:], fix.inner_text())
+            fix.click()
+            summary.filter(has_text=f"{i + 1} 条笔记").wait_for()
+            self.assertIn("1 行需核对字符", summary.inner_text())
+            raw = raw.replace(marker, "答：" + marker[1:])
+            self.assertEqual(field.input_value(), raw)
+        undo.click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答：七天", "·七天"))
+        field.fill("问：📖地名？：北京")
+        loc("#checkPageText").click()
+        loc("#gotoPageLine").click()
+        self.assertNotIn("北京", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), "问：📖地名？答：北京")
+        for tail in ("·5厘米", "：A.甲", ":Paris", "：答案", "：说明", "：甲\n：乙", "·甲\n普通文字", "::原文"):
+            field.fill("问：内容？\n" + tail)
+            loc("#checkPageText").click()
+            loc("#pageCheckLine").wait_for()
+            self.assertTrue(fix.is_hidden(), tail)
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_missing_ocr_answer_prefix_is_optional_and_excludes_numbers_and_lists(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
