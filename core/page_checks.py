@@ -28,6 +28,9 @@ _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
 _INTERRUPTED = re.compile(r"[A-Za-z0-9][\u3400-\u9fff|°][A-Za-z0-9]")
+# 限定词边界和长度，避开路径、邮箱、版本后缀和成串的数字。
+_DIGIT_IN_WORD = re.compile(r"(?<![\w./@#=-])(?![vV][01])[01]?[A-Za-z]{1,24}[01][A-Za-z]{1,24}(?![\w/@-]|\.[A-Za-z])")
+_CODE_CONTEXT = re.compile(r"\b(?:ids?|codes?|username|password|serial|model|token|version)\b|代码|用户名|密码", re.I)
 
 
 # 校对稿已做 NFKC，问号、冒号和数字都是半角。没有数字时不提供一键修正。
@@ -158,6 +161,15 @@ def _mixed_identifier(row, previous, marker) -> bool:
             and len(re.findall(r"[\u3400-\u9fff]", value)) <= 2)
 
 
+def _word_with_digit(row, context):
+    # 英文小字可能把字母读成 0 或 1。短缩写和编号不据此判断，提示中不回显原词。
+    if "0" not in row and "1" not in row:
+        return False
+    if _IDENTIFIER.search(context) or _CODE_CONTEXT.search(context) or _FORMULA.search(context):
+        return False
+    return any(sum(c.islower() for c in m[0]) >= 4 for m in _DIGIT_IN_WORD.finditer(row))
+
+
 def ocr_language_warning(text, language):
     """中文引擎可能读出像英文的错词，即使问答数量正确。只在识别后提醒核对。"""
     if not language or language.split("-")[0].lower() != "zh":
@@ -196,6 +208,8 @@ def symbol_checks(text):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
         if issue := _measurement_issue(row, previous, marker):
             checks.setdefault(issue, []).append(number)
+        if (marker or "?" in row) and _word_with_digit(row, context):
+            checks.setdefault("英文单词中间出现 0 或 1，请对照原页核对字母和空格。", []).append(number)
         if _mixed_identifier(row, previous, marker):
             checks.setdefault("编号中的字母或数字之间出现汉字、竖线或度数符号，请对照原页核对。", []).append(number)
         previous = row

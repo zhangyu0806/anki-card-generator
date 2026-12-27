@@ -1316,6 +1316,25 @@ class MixedPDFTests(unittest.TestCase):
                 "问：比例？答：1,250 %\n问：编号？答：X123 0\n问：首日？答：大年初一 12 点\n一 3 章")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": text}).get_json())
 
+    def test_check_digits_inside_english_words_without_rewriting_them_or_reporting_codes(self):
+        text = ("Q: Capital 0fFin1and? A: Helsinki\nQ: Capital of Finland?\nA: He1sinki\n"
+                "Q1: Country? A1: Fin１and Q2: City? A2: L0ndon")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (4, 4, {}))
+        self.assertEqual(list(report["symbols"].values()), [[1, 3, 4]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        result = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(result["stats"]["notes_generated"], 4)
+        self.assertIn("英文单词", result["issue_report"])
+        self.assertIn("0fFin1and", result["preview"][0]["front"])
+        for word in ("0fFin1and", "He1sinki", "Fin１and", "L0ndon"):
+            self.assertNotIn(word, str(report) + result["issue_report"])
+        other = ("Q: Product ID?\nA: He1sinki\n问：序列号？答：he1sinki\nQ: Name? A: HELS1NKI\n"
+                 "Q: Source? A: https://demo.test/0fFin1and\nQ: Email? A: abc1def@example.test\n"
+                 "Q: Model? A: ab1cde\nQ: Tag? A: v1beta\nQ: Source? A: demo.Ab1cdef.test\n"
+                 "问：单位？答：H2O\nQ: Short? A: B1b\nQ: Tool? A: abc10def\nQ: Pack? A: file_ab1cde")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": other}).get_json())
+
     def test_mixed_identifier_checks_only_short_explicit_code_answers(self):
         text = ("问：编号是多少？答：P10 丨 50 创\n问：合同编号？答：XT-12 一 405\n"
                 "问：产品代码？答：B ℃ 12A05\n问：序列号？\n答：SOOI 凵 50\n"

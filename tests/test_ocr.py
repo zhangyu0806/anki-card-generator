@@ -58,6 +58,13 @@ class OCRTests(unittest.TestCase):
                 self.assertNotIn("BerIin", log.getvalue())
                 self.assertNotIn("Helsinki", log.getvalue())
 
+    def test_review_digit_in_word_names_the_source_line_without_printing_the_answer(self):
+        with redirect_stdout(io.StringIO()) as log:
+            ocr._report_issues(8, "Q: Capital of Italy? A: Rome\nQ: Capital of Finland?\nA: He1sinki", "en-US")
+        self.assertIn("第 8 页第 3 行", log.getvalue())
+        self.assertIn("英文单词", log.getvalue())
+        self.assertNotIn("He1sinki", log.getvalue())
+
     def test_review_reports_symbol_positions_even_when_every_question_has_an_answer(self):
         with redirect_stdout(io.StringIO()) as log:
             ocr._report_issues(7, "问：化学式？\n答：H20\n问：小数？答：2 ． 54")
