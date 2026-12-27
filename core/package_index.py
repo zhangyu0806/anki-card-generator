@@ -11,7 +11,7 @@ INDEX_FILE = "anki-card-generator.index.json"
 FORMAT = "anki-card-generator/index-v1"
 PARTIAL_FORMAT = "anki-card-generator/partial-v1"
 REFERENCE_FORMAT = "anki-card-generator/reference-v1"
-SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "pages": "选页", "subset": "未覆盖全部旧笔记的"}
+SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "pages": "选页", "rows": "表格分批", "subset": "未覆盖全部旧笔记的"}
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 

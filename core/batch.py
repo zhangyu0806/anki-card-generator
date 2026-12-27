@@ -13,7 +13,7 @@ from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
-from .pasted_table import TableReadError, parse_pasted_table
+from .pasted_table import TableReadError, parse_pasted_table, table_batches
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
@@ -28,19 +28,21 @@ TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
 
-    def __init__(self, message, *, paste_table_line=None, page_retry=None, pdf_issues=None, page_batches=None):
+    def __init__(self, message, *, paste_table_line=None, page_retry=None, pdf_issues=None, page_batches=None,
+                 table_plan=None):
         super().__init__(message)
         self.paste_table_line = paste_table_line
         self.page_retry = page_retry
         self.pdf_issues = pdf_issues
         self.page_batches = page_batches
+        self.table_plan = table_plan
 
 
 class PDFReadError(BatchReadError):
     """当前或旧版 PDF 解析失败。"""
 
 
-def _read_text(path, name, max_chars):
+def _read_text(path, name, max_chars, *, plan_table=False, progress=None):
     try:
         with Path(path).open(encoding="utf-8-sig") as stream:
             content = stream.read(max_chars + 1 if max_chars is not None else -1)
@@ -49,7 +51,18 @@ def _read_text(path, name, max_chars):
     if "\x00" in content:
         raise BatchReadError(f"「{name}」不是有效的 UTF-8 文本，请检查文件格式。")
     if max_chars is not None and len(content) > max_chars:
-        raise BatchReadError(f"「{name}」超出文本容量。选中页补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
+        message = f"「{name}」超出文本容量。选中页补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。"
+        delimiter = DELIMITERS.get(Path(name).suffix.lower())
+        if plan_table and delimiter:
+            try:
+                plan = table_batches(path, delimiter, max_chars, progress)
+            except (UnicodeDecodeError, OSError) as exc:
+                raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
+            except ValueError as exc:
+                raise BatchReadError(f"「{name}」{exc}") from exc
+            if plan["groups"]:
+                raise BatchReadError(message + "可按完整表格记录分批，无需手动拆文件。", table_plan=plan)
+        raise BatchReadError(message)
     return content
 
 
@@ -208,6 +221,24 @@ def _failed_pdfs(sources, ranges, failures, review):
     return PDFReadError("\n".join(messages), page_retry=retry, pdf_issues=issues)
 
 
+def _table_parts(sources, table_parts):
+    """仅记录已上传的表格分批的原始行号和表头状态。"""
+    invalid = "表格分批信息无效，请重新选择原表。"
+    parts = {}
+    if not isinstance(table_parts, (tuple, list)):
+        raise BatchReadError(invalid)
+    for part in table_parts:
+        if not isinstance(part, dict):
+            raise BatchReadError(invalid)
+        number, start, header = part.get("file"), part.get("line"), part.get("header")
+        if (type(number) is not int or not 1 <= number <= len(sources) or number - 1 in parts
+                or Path(sources[number - 1][1]).suffix.lower() not in DELIMITERS
+                or type(header) is not bool or type(start) is not int or not 1 + int(header) <= start <= 999999999):
+            raise BatchReadError(invalid)
+        parts[number - 1] = part
+    return parts
+
+
 def _page_texts(sources, entries):
     """文件号、页码都从 1 开始。不同材料可同名，不能按文件名合并。"""
     if entries is None:
@@ -326,11 +357,13 @@ def _card_inputs(items, progress, stage="cards"):
 
 
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
-                   answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None):
+                   answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None,
+                   table_parts=(), plan_table=False):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if paste_format not in ("auto", "text", "csv", "tsv"):
         raise BatchReadError("粘贴格式请选择自动识别、正文、CSV 或 TSV。")
+    parts = _table_parts(sources, table_parts)
     ranges = _pdf_ranges(sources, page_range.strip())
     supplied = _page_texts(sources, page_texts)
     if text:
@@ -359,19 +392,22 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if failures and not is_pdf:
             continue
         table, lines, content = None, 0, ""
+        part = parts.get(index)
         if not is_pdf:
             if suffix not in INPUT_SUFFIXES:
                 raise BatchReadError(f"「{name}」格式不支持，请选择 PDF、TXT、CSV 或 TSV。")
             if index in attachments:
                 content = attachments[index]
             else:
-                content = text if path is None else _read_text(path, name, remaining)
+                content = text if path is None else _read_text(
+                    path, name, remaining, plan_table=plan_table and len(sources) == 1 and not part, progress=progress)
                 if remaining is not None and path is not None:
                     remaining -= len(content)
             try:
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
-                    table = parse_pasted_table(content, delimiter=delimiter)
+                    table = parse_pasted_table(content, delimiter=delimiter,
+                                               headerless=bool(part and not part["header"]))
             except TableReadError as exc:
                 raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if path is None else None) from exc
             # csv.reader 只在 CR/LF 处换行。普通正文使用 splitlines，也识别换页符等分隔符。
@@ -381,6 +417,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 name = "粘贴表格"
         if table:
             notes, source_issues = table
+            if part:
+                for issue in source_issues:
+                    issue["line"] += part["line"] - 1 - int(part["header"])
             summary = {"total_pages": 0, "sections": 0, "key_points": len({c.note_key for c in notes})}
             generated = ((card, None) for card in _card_inputs(notes, progress) if card.card_type in card_types)
         else:
@@ -434,6 +473,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
+        if part:
+            first = part["line"]
+            row["table_lines"] = [first, first + lines - 1 - int(part["header"])]
         if summary.get("replaced_pages"):
             row["replaced_pages"] = summary["replaced_pages"]
         if path is None and source_issues:
@@ -574,6 +616,8 @@ def export_scope(stats, *, changes_only=False, selection=False):
     if selection:
         scope.append("selection")
     rows = stats["files"]
+    if any(row.get("table_lines") for row in rows):
+        scope.append("rows")
     if any(row["limited_notes"] for row in rows):
         scope.append("limited")
     if any("selected_pages" in row and row["selected_pages"] < row["total_pages"] for row in rows):

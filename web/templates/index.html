@@ -117,7 +117,8 @@
         #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
         .page-options { margin-top: 14px; }
         .page-options input { max-width: 100%; }
-        #pageBatch { width: 100%; min-width: 0; }
+        #pageBatch, #tableBatches select { width: 100%; min-width: 0; }
+        #tableBatches { margin-bottom: 12px; }
         .page-options .range-toggle:not([hidden]) { display: block; margin: 6px 0 10px; }
         .range-groups { max-height: 245px; overflow: auto; }
         .range-groups label { display: block; margin-top: 8px; overflow-wrap: anywhere; line-height: 1.5; }
@@ -732,6 +733,7 @@
                 </div>
                 <p id="fileOrderHint" hidden>可调整文件顺序。去重和数量上限都按此顺序处理，粘贴文本排在最后。</p>
                 <div id="fileList"></div>
+                <div class="page-options" id="tableBatches" hidden></div>
                 <button type="button" class="editor-button" id="addFilesButton">继续添加文件</button>
                 <input type="file" id="addFiles" accept=".pdf,.txt,.csv,.tsv" multiple hidden>
                 <div class="page-options" id="pdfPageOptions" hidden>
@@ -1409,6 +1411,7 @@
         );
         
         let selectedFiles = [];
+        const tableBatches = createTableBatches(document.getElementById('tableBatches'), selectFiles);
         let pendingUpload = null;
         let pendingCheck = null;
         let stoppedBatch = null;
@@ -1546,6 +1549,7 @@
                 updateOptions();
             } else {
                 selectedFiles = files;
+                tableBatches.render(files);
                 ranges.setFiles(files);
                 materialsChanged();
                 fileInfo.classList.toggle('show', !!files.length);
@@ -1779,6 +1783,7 @@
             // 准备表单数据
             const formData = new FormData();
             selectedFiles.forEach(file => formData.append('file', file));
+            tableBatches.append(formData, selectedFiles);
             previous.forEach(file => formData.append('previous_pdf', file));
             if (text) {
                 formData.append('text', text);
@@ -1844,6 +1849,7 @@
                 }
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
                 if (err.locations?.page_batches) offerPageBatches(err.locations.page_batches, formData);
+                if (err.locations?.table_plan) tableBatches.offer(err.locations.table_plan, formData, selectedFiles, error);
                 const offerRepair = pageTexts.issueLinks(error);
                 for (const item of err.locations?.pdf_issues || []) {
                     const key = item.previous ? 'previous_pdf' : 'file';
@@ -1932,6 +1938,9 @@
                     + stats.cloze_warnings.slice(0, 5).join('、') + (stats.cloze_warnings.length > 5 ? ' 等条目。' : ' 条。'), true);
             }
             checkResult.hidden = false;
+            for (const row of stats.files) {
+                if (row.table_lines) note(row.name + ' · 原表第 ' + row.table_lines.join('–') + ' 行。');
+            }
             const current = () => !checkResult.hidden;
             describeIssues(checkResult, data, source.getAll('file'), source.getAll('previous_pdf'), current, current);
         }
@@ -2031,7 +2040,7 @@
             const groups = batch.filter(row => row.subdeck).length;
             const replaced = batch.reduce((sum, row) => sum + (row.replaced_pages?.length || 0), 0);
             document.getElementById('batchStats').hidden = !groups && batch.length < 2 && !duplicates
-                && !batch[0].limited_notes && !batch[0].excluded_notes && !replaced;
+                && !batch[0].limited_notes && !batch[0].excluded_notes && !replaced && !batch[0].table_lines;
             const groupCount = groups ? ' · ' + groups + ' 个子牌组' : '';
             const pageCount = replaced ? ' · 已补录 ' + replaced + ' 页' : '';
             document.getElementById('batchSummary').textContent = `${batch.length} 份材料${groupCount}${pageCount} · 跳过 ${duplicates} 条重复笔记 · 查看明细`;
@@ -2043,6 +2052,7 @@
                     : row.is_pdf ? `${row.total_pages} 页` : `${row.text_lines} 行`;
                 let text = `${i + 1}. ${row.name} · ${size} · 导出 ${row.notes_generated} 条`;
                 if (row.page_range) text += ' · 页码 ' + (row.page_range === '*' ? '全部' : row.page_range);
+                if (row.table_lines) text += ' · 原表第 ' + row.table_lines.join('–') + ' 行';
                 if (row.replaced_pages) text += ' · 补录第 ' + row.replaced_pages.join('、') + ' 页';
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;

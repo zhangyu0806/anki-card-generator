@@ -418,6 +418,65 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_large_table_slices_keep_complete_records_and_only_export_selected_notes(self):
+        from core.package_index import PackageIndex
+
+        rows = ['Term,Definition\r\n', *[f'地方{n},"{n}, ""place""\n{"字" * 2200}🙂"\r\n' for n in range(102)]]
+        raw = ("\ufeff" + "".join(rows)).encode()
+        name = "词表.csv"
+        reply = self.upload(endpoint="/check", file=(io.BytesIO(raw), name))
+        self.assertEqual(reply.status_code, 422)
+        self.assertNotIn("place", str(reply.get_json()))
+        plan = reply.get_json()["table_plan"]
+        self.assertEqual(len(plan["groups"]), 3)
+        header = raw[slice(*plan["header"])]
+        self.assertEqual(header.decode("utf-8-sig"), rows[0])
+        joined, history, prior = [], set(), {}
+        for group in plan["groups"]:
+            body = raw[group["start"]:group["end"]]
+            joined.append(body)
+            payload = header + body
+            self.assertEqual(len(payload.decode("utf-8-sig").replace("\r\n", "\n")), group["chars"])
+            self.assertLessEqual(group["chars"], 100000)
+            parts = json.dumps([dict(file=1, header=True, line=group["line"])])
+            data = self.upload(file=(io.BytesIO(payload), name), table_parts=parts, **prior).get_json()
+            self.assertEqual(data["stats"]["files"][0]["table_lines"], [group["line"], group["through"]])
+            self.assertEqual(data["package_scope"], ["rows"])
+            package = self.root / "output" / data["files"]["apkg"]
+            selected = PackageIndex(package)
+            self.assertEqual(len(selected.guids), (group["through"] + 1 - group["line"]) // 2)
+            self.assertTrue(history.isdisjoint(selected.guids))
+            history.update(selected.guids)
+            with self.client.get(data["reference"]["url"]) as response:
+                reference = response.get_data()
+            self.assertEqual({row[0] for row in json.loads(reference)["notes"]}, history)
+            prior = {"previous_pdf": (io.BytesIO(reference), "累计.ankiref")}
+        self.assertEqual(len(history), 102)
+        self.assertEqual(header + b"".join(joined), raw)
+        blocked = self.upload(file=(io.BytesIO(payload), name), previous_pdf=(io.BytesIO(package.read_bytes()), "部分.apkg"))
+        self.assertEqual(blocked.status_code, 422)
+        self.assertIn("表格分批", blocked.get_json()["error"])
+
+    def test_headerless_table_keeps_header_like_data_and_original_multiline_error_positions(self):
+        raw = ("planet\t" + "x" * 99990 + "\nFront\tBack\nthin\t\"乙\n丙\"\n三列\t无效\tX\n").encode()
+        info = self.upload(file=(io.BytesIO(raw), "表.tsv")).get_json()["table_plan"]
+        self.assertIsNone(info["header"])
+        group = info["groups"][1]
+        part = raw[group["start"]:group["end"]]
+        meta = dict(file=1, line=group["line"], header=False)
+        result = self.upload(file=(io.BytesIO(part), "表.tsv"), table_parts=json.dumps([meta])).get_json()
+        self.assertEqual([row["front"] for row in result["preview"]], ["Front", "thin"])
+        self.assertIn("第 5 行", result["stats"]["files"][0]["issues"][0])
+        for invalid in ([meta, meta], [dict(meta, header="false")], [dict(meta, file=2)], [dict(meta, line=-1)]):
+            response = self.upload(file=(io.BytesIO(part), "表.tsv"), table_parts=json.dumps(invalid))
+            self.assertEqual(response.status_code, 422)
+        for tail, error in [(b'"unfinished', "第 6 行"), (b"\xff", "UTF-8"), (b"\0", "无效字符"),
+                            (b'q\t"' + b'x\n' * 50001 + b'"', "单条记录")]:
+            response = self.upload(file=(io.BytesIO(raw + tail), "表.tsv"))
+            self.assertEqual(response.status_code, 422)
+            self.assertIn(error, response.get_json()["error"])
+            self.assertNotIn("table_plan", response.get_json())
+
     def test_metadata_only_warnings_follow_exact_visible_notes_and_do_not_count_answer_revisions(self):
         raw = "问：标签？答：<隐私> & [sound:hi]\n问：改答？答：第一版\n代号{{c1::内部}}和{{c2::保密}}\n"
 

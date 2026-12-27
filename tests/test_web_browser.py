@@ -508,6 +508,42 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "2")
             self.assertEqual(requests.count("upload"), 1)
 
+    def test_large_table_review_reuses_only_the_selected_records_and_restores_the_edited_batch(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc = page.locator
+        path = self.root / "讲义.csv"
+        first = 'planet,"private\n' + "x" * 53000 + '"\r\n'
+        second = 'river,"water\n' + "y" * 53000 + '"\r\n'
+        path.write_bytes(("Term,Definition\r\n" + first + second).encode())
+        loc("#fileInput").set_input_files(path)
+        loc("#checkBtn").click()
+        loc("#error button").filter(has_text="2 批记录").click()
+        batch = loc("#tableBatches select")
+        self.assertEqual(batch.input_value(), "-1")
+        batch.select_option("0")
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="原表第 2–3 行").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("reviewed")
+        loc("#saveNotes").click()
+        loc("#batchReference").filter(has_text="表格分批").wait_for()
+        batch.select_option("1")
+        with page.expect_request("**/check") as check:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"private", check.value.post_data_buffer)
+        loc("#checkResult").filter(has_text="原表第 4–5 行").wait_for()
+        loc("#restoreMaterials").click()
+        self.assertEqual(batch.input_value(), "0")
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "reviewed")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#fileInput").set_input_files({"name": path.name, "mimeType": "text/csv", "buffer": b"new,entry"})
+        self.assertTrue(loc("#tableBatches").is_hidden())
+
     def test_oversized_transcripts_offer_page_batches_until_material_or_manual_range_changes(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

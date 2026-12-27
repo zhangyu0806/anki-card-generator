@@ -213,3 +213,87 @@ function attachBatchPaste(field, undo, format, hint) {
         };
     };
 }
+
+// 按原文件对象保存建议，同名表格或另选文件不会串批。每批也是独立 File，
+// 沿用原名生成来源和标识，编辑器按实际选中的文件判断是否能复用草稿。
+function createTableBatches(container, selectFiles) {
+    const plans = new WeakMap();
+
+    function render(files) {
+        container.replaceChildren();
+        files.forEach((file, i) => {
+            const plan = plans.get(file);
+            if (!plan) return;
+            const {source, header, groups, index} = plan;
+            const label = document.createElement('label');
+            label.className = 'option-label';
+            label.textContent = '第 ' + (i + 1) + ' 份 · 按表格记录分批';
+            const select = document.createElement('select');
+            select.className = 'option-input';
+            select.add(new Option('原表 · 请选择一批', '-1'));
+            groups.forEach(({line, through}, n) => {
+                select.add(new Option((n + 1) + '/' + groups.length + ' 批 · ' + line + '–' + through + ' 行', String(n)));
+            });
+            select.value = String(index);
+            const position = container.querySelectorAll('select').length;
+            select.onchange = () => {
+                const next = Number(select.value);
+                select.value = String(index);
+                const input = files.slice();
+                if (next < 0) input[i] = source;
+                else {
+                    const group = groups[next];
+                    if (!group.file) {
+                        const parts = header ? [source.slice(...header)] : [];
+                        parts.push(source.slice(group.start, group.end));
+                        group.file = new File(parts, source.name, {type: source.type, lastModified: source.lastModified});
+                        plans.set(group.file, {source, header, groups, index: next});
+                    }
+                    input[i] = group.file;
+                }
+                selectFiles(input);
+                container.querySelectorAll('select')[position]?.focus();
+            };
+            label.append(select);
+            container.append(label);
+            if (index >= 0) {
+                const {line, through, chars} = groups[index];
+                const detail = document.createElement('small');
+                detail.textContent = '已选原表第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
+                container.append(detail);
+            }
+        });
+        container.hidden = !container.childElementCount;
+        if (!container.hidden) {
+            const hint = document.createElement('small');
+            hint.textContent = '保留表头和完整记录。不同批有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
+                + '确认导入成功再用这份对照继续。';
+            container.append(hint);
+        }
+    }
+
+    return {
+        render,
+        offer(plan, request, files, error) {
+            if (files.length !== 1 || files[0] !== request.get('file')) return;
+            plans.set(files[0], {...plan, source: files[0], index: -1});
+            render(files);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'editor-button';
+            button.textContent = '查看建议的 ' + plan.groups.length + ' 批记录';
+            button.onclick = () => container.querySelector('select')?.focus();
+            error.append(document.createElement('br'), button);
+        },
+        append(body, files) {
+            const parts = [];
+            files.forEach((file, i) => {
+                const plan = plans.get(file);
+                if (plan && plan.index >= 0) {
+                    parts.push({file: i + 1, line: plan.groups[plan.index].line, header: !!plan.header});
+                }
+            });
+            if (parts.length) body.set('table_parts', JSON.stringify(parts));
+        }
+    };
+}

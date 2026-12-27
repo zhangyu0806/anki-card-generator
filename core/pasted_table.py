@@ -8,7 +8,7 @@ from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .pdf_parser import CHAPTER
-from .plain_text import field_text, material_text
+from .plain_text import field_text, material_text, normalize_newlines
 from .qa import (ANSWER, QUESTION, blank_sides, indexed_columns, is_exercise, numbered_cloze_key, numbered_rows,
                  single_cloze_prompt, split_qa)
 
@@ -246,7 +246,71 @@ def _old_choice_sides(row, raw, question_first, was_text):
         return old.original_sides or old.note_key
 
 
-def parse_pasted_table(text, *, delimiter=None):
+def _columns(line, delimiter):
+    return tuple(field.strip().strip('"').lower() for field in line.split(delimiter))
+
+
+def table_batches(path, delimiter, limit, progress=None):
+    """按完整 CSV 记录划分原文件字节范围。只返回位置，浏览器从原文件取出选定的一批。"""
+    end = chars = 0
+    first, first_line = True, 1
+    header = group = None
+    header_chars = base = 0
+    titles = None
+    first_text = ""
+    groups = []
+
+    def lines(stream):
+        nonlocal end, chars, first_text
+        for n, raw in enumerate(iter(lambda: stream.readline(limit + 2), ""), 1):
+            if progress and n % 500 == 1:
+                progress(stage="table", item=n)
+            end += len(raw.encode("utf-8"))
+            if n == 1:
+                raw = raw.removeprefix("\ufeff")
+            line = normalize_newlines(raw)
+            chars += len(line)
+            if "\x00" in line:
+                raise ValueError(f"第 {n} 行含有无效字符，请检查文件格式。")
+            if chars - before > limit:
+                raise ValueError(f"第 {first_line} 行开始的单条记录超过 {limit} 个字符，请先缩短这一条。")
+            line = material_text(line)
+            if first and not first_text and line.strip():
+                first_text = line.rstrip("\n")
+            yield line
+
+    try:
+        with open(path, encoding="utf-8", newline="") as stream:
+            reader = csv.reader(lines(stream), delimiter=delimiter, strict=True)
+            while True:
+                start, before, first_line = end, chars, reader.line_num + 1
+                row = next(reader, None)
+                if row is None:
+                    break
+                if not row or (len(row) == 1 and not row[0].strip()):
+                    continue
+                if first:
+                    first = False
+                    if first_line == reader.line_num and _columns(first_text, delimiter) in HEADERS:
+                        header = (start, end)
+                        header_chars = chars - before
+                        titles = [s.strip() for s in row]
+                        continue
+                if header and first_line == reader.line_num and [s.strip() for s in row] == titles:
+                    continue
+                if chars - before + header_chars > limit:
+                    raise ValueError(f"第 {first_line} 行开始的记录连同表头超过 {limit} 个字符，请先缩短这一条。")
+                if not group or chars - base + header_chars > limit:
+                    base = before
+                    group = {"start": start, "line": first_line}
+                    groups.append(group)
+                group.update(end=end, through=reader.line_num, chars=chars - base + header_chars)
+    except csv.Error as error:
+        raise TableReadError(first_line) from error
+    return {"header": header, "groups": groups}
+
+
+def parse_pasted_table(text, *, delimiter=None, headerless=False):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = material_text(text).lstrip("\ufeff")
     first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
@@ -262,7 +326,8 @@ def parse_pasted_table(text, *, delimiter=None):
         question_first = bool(offset or QUESTION.match(first.strip()))
     if detect:
         delimiter = "\t" if quoted or question_first or "\t" in first else ","
-    columns = tuple(field.strip().strip('"').lower() for field in first.split(delimiter))
+    # 无表头文件分批后，新一批的第一条也可能恰好是 Front / Back。
+    columns = () if headerless else _columns(first, delimiter)
     header = columns in HEADERS
     # 只跳过与实际表头一致的整行。无表头词表中的 Front / Back 仍可以是普通数据。
     table_header = tuple(s.strip().strip('"') for s in physical[offset - 1].split("\t")) if offset else None

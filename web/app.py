@@ -388,6 +388,10 @@ def upload(editing, checking=False, progress=None):
     if references and output_format not in {'apkg', 'all'}:
         return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
     try:
+        table_parts = json.loads(request.form.get('table_parts', '[]'))
+    except (ValueError, RecursionError):
+        return jsonify(error='表格分批信息无效，请重新选择原表。'), 400
+    try:
         page_texts = json.loads(request.form.get('page_texts', '[]'))
         previous_page_texts = json.loads(request.form.get('previous_page_texts', '[]'))
     except (ValueError, RecursionError):
@@ -435,7 +439,8 @@ def upload(editing, checking=False, progress=None):
                                           paste_format=request.form.get('paste_format', 'auto'),
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates, page_range=request.form.get('pages', ''),
-                                          page_texts=page_texts, check_pages=checking, progress=progress)
+                                          page_texts=page_texts, check_pages=checking, progress=progress,
+                                          table_parts=table_parts, plan_table=True)
             if cards and references and (not editing or update_answers):
                 if progress:
                     progress(stage='compare', previous=True)
@@ -459,6 +464,8 @@ def upload(editing, checking=False, progress=None):
         details = {}
         if error.page_retry:
             details["page_retry"] = error.page_retry
+        if error.table_plan:
+            details["table_plan"] = error.table_plan
         if error.page_batches:
             details["page_batches"] = error.page_batches
         if error.pdf_issues:
