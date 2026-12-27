@@ -142,6 +142,16 @@ def _missing_glyphs(page, text):
         re.fullmatch(r"\(cid:\d+\)", char["text"]) for char in page.chars))
 
 
+def _margin_text_only(page):
+    """即使页眉、版权信息很长，也不能据此认定扫描正文已有文字层。"""
+    if not page.objects.get("image") or not page.chars:
+        return False
+    _, top, _, bottom = page.bbox
+    margin = (bottom - top) / 10
+    return not any(top + margin <= (char["top"] + char["bottom"]) / 2 <= bottom - margin
+                   and char["text"].strip() for char in page.chars)
+
+
 def _non_heading(line, lines, index):
     """编号习题、页脚和目录条目不能成为后续所有笔记的标签。"""
     return (
@@ -228,7 +238,7 @@ class PDFParser:
                             no_text[kind].append(number)
                         elif _missing_glyphs(page, text):
                             damaged.append(number)
-                        elif len(compact) < 80 and _large_image(page):
+                        elif (len(compact) < 80 or _margin_text_only(page)) and _large_image(page):
                             # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
                             sparse.append(number)
                 except (PdfminerException, OSError, ValueError):

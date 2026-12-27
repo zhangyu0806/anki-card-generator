@@ -104,6 +104,23 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(selected["preview"][0]["source"], "第6页")
         self.assertNotIn("第 2", selected["issue_report"])
 
+    def test_long_headers_and_footers_do_not_hide_scans_or_replace_usable_questions(self):
+        header = b"BT /F 8 Tf 20 735 Td (" + b"Reference " * 10 + b") Tj ET\n"
+        footer = header.replace(b"735", b"35")
+        body = header.replace(b"735", b"400")
+        question = QA.replace(b"500", b"770")
+        pages = [SCAN + header, SCAN + footer, SCAN + body, LOGO + header, SCAN + header + question,
+                 SCAN + header + QA, SCAN + footer + header]
+        data = self.upload(pages).get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["page_issues"], {"sparse": [1, 2, 5, 7]})
+        self.assertEqual(data["preview"][0]["source"], "第5页")
+        self.assertIn("页眉页脚", data["issue_report"])
+        self.assertNotIn("Rome", str(data))
+        selected = self.upload(pages, pages="2-6", page_texts=json.dumps([
+            {"file": 1, "page": 2, "text": "问：已校对？答：是"}])).get_json()
+        self.assertEqual(selected["stats"]["files"][0]["page_issues"], {"sparse": [5]})
+
     def test_tiled_images_union_counts_only_visible_area_even_at_the_half_page_boundary(self):
         def tile(x, y, w, h):
             return b"q %d 0 0 %d %d %d cm /Im Do Q\n" % (w, h, x, y)

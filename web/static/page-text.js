@@ -512,7 +512,7 @@ function createPageTexts(onChange, options) {
 
     function offer(container, group, file, issues, valid) {
         if (!file || !issues || !openers.has(file)) return;
-        const labels = {failed: '提取失败', images: '图片页', sparse: '文字少', damaged: '疑似乱码',
+        const labels = {failed: '提取失败', images: '图片页', sparse: '核对正文', damaged: '疑似乱码',
             other: '无文字', questions: '题目待校对', unmatched: '未匹配题型'};
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
             (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
