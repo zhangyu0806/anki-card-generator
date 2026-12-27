@@ -36,6 +36,12 @@ _NOTATION = re.compile(r"科学[记计]数(?:法|氵去)|scientificnotation", re
 _FLAT_POWER = re.compile(
     r"[+−-]?\d(?:\.\d+)?[×x*]10(?P<tail>[+−一-]?\d{0,3})"
     r"(?P<unit>[kcmμn]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)?[。.]*", re.I)
+# 只核对直接询问物理量的短问答。保留常用写法 m2、m^2 和 m²，不能从裸数字反推单位。
+_UNIT_POWERS = (
+    (r"(?:面积|体积|容积)", r"\b(?:area|volume)", r"[kcdmμun]?(?:m|ms|rn[23]?)"),
+    (r"(?<!线)(?<!线性)密度", r"(?<!linear )\bdensity", r"[kmμ]?g/[kcdmμun]?m"),
+    (r"加速度", r"\bacceleration", r"[kcm]?m/s"),
+)
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
@@ -137,6 +143,25 @@ def _label_checks(rows, checks):
                 pass  # 错号已由制卡流程单独报告。
 
 
+def _missing_unit_power(question, answer):
+    # 识别时上标可能消失，m³ 也可能变为 ms、m² 变为 rn2。
+    if len(answer) > 64:
+        return False
+    match = re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?([a-zμ/]+[23]?)[。.]*", "".join(answer.split()), re.I)
+    if not match:
+        return False
+    for zh, en, unit in _UNIT_POWERS:
+        if not re.fullmatch(unit, match[1], re.I):
+            continue
+        prompt = " ".join(question.split())
+        if re.search(zh + r"(?:约?[是为]?(?:多少|多大))?\?$", prompt.replace(" ", "")):
+            return True
+        if re.fullmatch(r"(?:Q(?:uestion)?: *)?(?:what is |find |calculate )?(?:(?:the|its) )?(?:[a-z'-]+ )?"
+                        + en + r"(?: of(?: [a-z'-]+){1,4})? *\?", prompt, re.I):
+            return True
+    return False
+
+
 def _measurement_issue(row, previous, marker):
     if marker:
         answer = row[marker.end():]
@@ -163,12 +188,12 @@ def _measurement_issue(row, previous, marker):
             return "请核对科学记数法中 10 的上标和负号，留意指数被读成普通数字或遗漏。"
     # 仅看带单位的短数值。保留正常的三位分组，不把算式、列表或型号当成读数。
     value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
-    if not value:
-        return
-    if value["sign"] in {"·", "∙", "⋅"}:
+    if value and value["sign"] in {"·", "∙", "⋅"}:
         return "数值前有点号，请对照原页核对正负号和小数点。"
-    if _SPLIT_DIGITS.search(value["number"]):
+    if value and _SPLIT_DIGITS.search(value["number"]):
         return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
+    if _missing_unit_power(question, answer):
+        return "单位中的上标可能漏读或识别有误，请对照原页核对单位和指数。"
 
 
 def _mixed_identifier(row, previous, marker) -> bool:

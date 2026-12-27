@@ -1395,6 +1395,30 @@ class MixedPDFTests(unittest.TestCase):
                  "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_missing_unit_exponents_are_flagged_only_for_the_matching_quantity(self):
+        text = ("问：正方形面积是多少？答：16 cm\n问：房间面积？答：30 m\nQ1. 水的密度？\nA1. 1 g/cm\n"
+                "Q2: 物体的密度？ A2: 950 kg/m\n问：加速度约为多少？答：4 m/s\n问：体积？答：\n0 · 3 m\n"
+                "Q: Volume of the tank? A: 12 ms\nQ: Total area? A: 30 rn2\nQ: Area of the square?\nA: 16 cm")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (9, 9, {}))
+        self.assertEqual([ns for reason, ns in report["symbols"].items() if "单位中的上标" in reason],
+                         [[1, 2, 4, 5, 6, 8, 9, 10, 12]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        self.assertEqual(data["stats"]["files"][0]["page_issues"]["symbols"], [1])
+        self.assertIn("单位中的上标", data["issue_report"])
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for i, answer in [(0, "16 cm"), (3, "950 kg/m"), (6, "12 ms"), (7, "30 rn2")]:
+            self.assertEqual(records[i]["back"], answer)
+            self.assertNotIn(answer, str(report) + data["issue_report"])
+
+        clean = ("问：正方形面积是多少？答：16 cm²\n问：房间面积？答：30 m2\n问：体积？答：8 cm^3\n"
+                 "问：水的密度？答：1 g/cm³\n问：物体加速度？答：3 m/s²\nQ: Volume of the tank? A: 12 m³\n"
+                 "Q: Total area? A: 30 km2\n问：题目编号？答：12 ms\n问：线密度？答：2 g/m\n问：线性密度？答：3 g/m\n"
+                 "Q: Linear density? A: 1 g/m\nQ: What is the width of the area? A: 16 cm\n"
+                 "问：面积？答：90\n问：体积为 40 m³，长是多少？答：10 m\nQ3: 面积？\nA4: 1 cm")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_flattened_exponents_warn_only_in_context_without_rewriting_the_answer(self):
         text = ("问：用科学记数法表示一千？答：1 × 1 03\n问：二万的科学计数氵去？答：2 × 104\n"
                 "问：一微米等于多少米？答：1 × 1 0 一 6 m\n问：一公顷等于多少平方米？答：1 × 104 m2\n"
