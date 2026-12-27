@@ -20,6 +20,7 @@ function createPageTexts(onChange, options) {
     const columns = byId('ocrColumns');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
+    const batchLayer = byId('batchPageText');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
@@ -160,9 +161,13 @@ function createPageTexts(onChange, options) {
         }
     };
 
-    function remaining() {
-        return active ? active.pages.filter(([n, , kind]) => !['questions', 'unmatched', 'out_of_range'].includes(kind) && !pending.has(n))
-            .map(([n]) => n) : [];
+    function remaining(fromLayer = false) {
+        if (!active) return [];
+        return active.pages.filter(([n, , kind]) => {
+            if (pending.has(n) || kind === 'out_of_range') return false;
+            // 不让扫描页上的页码或页眉抢先占用本该识别的位置。
+            return kind === 'manual' || ['questions', 'unmatched'].includes(kind) === fromLayer;
+        }).map(([n]) => n);
     }
 
     function updateActions() {
@@ -182,6 +187,10 @@ function createPageTexts(onChange, options) {
         batch.disabled = read.disabled || range.value.trim() !== (active?.listedRange || '');
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
+        const nativeCount = remaining(true).length;
+        batchLayer.hidden = byId('batchPageHint').hidden = !nativeCount || active.pages.length < 2;
+        batchLayer.disabled = layer.disabled || batch.disabled;
+        batchLayer.textContent = '批量载入原文 ' + nativeCount + ' 页';
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         differences.disabled = busy || !candidate.hidden;
         fixMark.disabled = undoMark.disabled = busy || !candidate.hidden;
@@ -328,16 +337,20 @@ function createPageTexts(onChange, options) {
         }
     }
 
-    batch.onclick = async () => {
-        const numbers = remaining();
+    batch.onclick = batchLayer.onclick = async event => {
+        const fromLayer = event.currentTarget === batchLayer;
+        const action = fromLayer ? '载入' : '识别';
+        const numbers = remaining(fromLayer);
         if (!numbers.length || controller) return;
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
-        body.append('rotations', JSON.stringify(Object.fromEntries(numbers.filter(n => active.rotations.has(n))
-            .map(n => [n, active.rotations.get(n)]))));
-        body.append('language', language.value);
-        body.append('max_edge', size.value);
+        if (!fromLayer) {
+            body.append('rotations', JSON.stringify(Object.fromEntries(numbers.filter(n => active.rotations.has(n))
+                .map(n => [n, active.rotations.get(n)]))));
+            body.append('language', language.value);
+            body.append('max_edge', size.value);
+        }
         body.append('columns', columns.value);
         addOptions(body);
         const current = new AbortController();
@@ -346,13 +359,14 @@ function createPageTexts(onChange, options) {
         let count = 0;
         let flagged = 0;
         const failed = [];
-        status.textContent = '正在本机识别 ' + numbers.length + ' 页…';
+        status.textContent = '正在本机' + action + ' ' + numbers.length + ' 页…';
         try {
-            const response = await fetch('/ocr/pages', {method: 'POST', body, signal: current.signal});
+            const url = fromLayer ? '/pdf/page-texts' : '/ocr/pages';
+            const response = await fetch(url, {method: 'POST', body, signal: current.signal});
             for await (const row of readPages(response)) {
                 if (controller !== current) return;
                 if (row.done && count === numbers.length) {
-                    const retry = failed.length ? '未识别第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
+                    const retry = failed.length ? '未' + action + '第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
                     const review = flagged ? '，其中 ' + flagged + ' 页待校对' : '';
                     status.textContent = '已填入 ' + (count - failed.length) + ' 页' + review + '，请逐页核对。' + retry;
                     return;
@@ -374,13 +388,13 @@ function createPageTexts(onChange, options) {
                     if (page.valueAsNumber === row.page) text.value = row.text;
                 }
                 renderList();
-                status.textContent = '已处理 ' + (++count) + ' / ' + numbers.length + ' 页，未识别 ' + failed.length + ' 页。';
+                status.textContent = '已处理 ' + (++count) + ' / ' + numbers.length + ' 页，未' + action + ' ' + failed.length + ' 页。';
             }
             throw new Error();
         } catch {
             if (controller === current) {
                 current.abort();
-                status.textContent = '识别中断，已保留成功的页，可再次识别剩余页。';
+                status.textContent = action + '中断，已保留成功的页，可再次' + action + '剩余页。';
             }
         } finally {
             if (controller === current) {

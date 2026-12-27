@@ -623,6 +623,36 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(list((self.root / "uploads").iterdir()))
         self.assertFalse((self.root / "output").exists())
 
+    def test_batch_native_text_bounds_partial_failure_and_disconnect_cleanup(self):
+        pdf = synthetic_pdf([QA, BROKEN, SCAN + FOOTER, SCAN, QA])
+
+        def read(spec):
+            return self.client.post("/pdf/page-texts", data={
+                "file": (io.BytesIO(pdf), "教材.pdf"), "pages": spec, "card_types": "qa"}, buffered=False)
+
+        with patch("web.app.ocr.recognize_pages") as engine, fail_marked_pages():
+            with read("1-5") as response:
+                self.assertTrue(response.cache_control.no_store)
+                self.assertEqual(json.loads(next(iter(response.response)))["page"], 1)
+                self.assertTrue(list((self.root / "uploads").iterdir()))
+            self.assertFalse(list((self.root / "uploads").iterdir()))
+            with read("5,1-4,3") as response:
+                first, broken, footer, scan, last, end = map(json.loads, response.data.splitlines())
+                self.assertEqual((first["page"], first["check"]["notes"], last["page"]), (1, 1, 5))
+                self.assertEqual(first["text"], last["text"])
+                self.assertIn("无法读取", broken["error"])
+                self.assertNotIn("内部错误", str(broken))
+                self.assertIn("大图页", footer["error"])
+                self.assertNotIn("text", footer)
+                self.assertIn("没有可提取", scan["error"])
+                self.assertEqual(end, {"done": True})
+            with patch.object(Page, "extract_text") as extract, read("1-6") as response:
+                self.assertIn("页码", json.loads(response.data)["error"])
+                extract.assert_not_called()
+            engine.assert_not_called()
+        self.assertFalse(list((self.root / "uploads").iterdir()))
+        self.assertFalse((self.root / "output").exists())
+
     def test_manual_review_ranges_validate_real_page_count_before_loading_ocr(self):
         with patch("web.app.ocr._windows") as engine, patch("web.app.ocr._page_image") as image:
             for spec in ("４，２—３,2", "", "0", "4-3", "1-999999999", "1|2"):

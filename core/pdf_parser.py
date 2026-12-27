@@ -113,21 +113,51 @@ def _column_text(page):
     return "\n".join(part for part in parts if part)
 
 
-def read_page_text(path, number, *, columns=1):
-    """只提取指定页的原文字层，不依赖之前页的章节或补录文字。"""
+def _page_text(page, columns, *, batch=False):
     try:
-        with pdfplumber.open(path, pages=[number]) as pdf:
-            if not pdf.pages:
-                raise PageTextError(f"文件没有第 {number} 页，请检查原页码。")
-            page = pdf.pages[0]
-            text = material_text(_column_text(page) if columns == 2 else page.extract_text() or "")
+        text = material_text(_column_text(page) if columns == 2 else page.extract_text() or "")
+        sparse = batch and text.strip() and _sparse_image_text(page, "".join(text.split()))
     except PageTextError:
         raise
     except (PdfminerException, OSError, ValueError) as exc:
         raise PageTextError("无法读取本页文字层，请核对原图后识别或手动补录。") from exc
     if not text.strip():
         raise PageTextError("本页没有可提取的文字，请核对原图后识别或手动补录。")
+    if sparse:
+        raise PageTextError("大图页文字较少或仅在页眉页脚。请单页核对原文或使用文字识别。")
     return text
+
+
+def read_page_text(path, number, *, columns=1):
+    """只提取指定页的原文字层，不依赖之前页的章节或补录文字。"""
+    try:
+        with pdfplumber.open(path, pages=[number]) as pdf:
+            if not pdf.pages:
+                raise PageTextError(f"文件没有第 {number} 页，请检查原页码。")
+            return _page_text(pdf.pages[0], columns)
+    except PageTextError:
+        raise
+    except (PdfminerException, OSError, ValueError) as exc:
+        raise PageTextError("无法读取本页文字层，请核对原图后识别或手动补录。") from exc
+
+
+def read_page_texts(path, spec, *, columns=1):
+    """同一文件只打开一次。先验证完整范围，单页问题不阻止后续校对。"""
+    try:
+        with pdfplumber.open(path) as pdf:
+            for number in sorted(page_numbers(spec, len(pdf.pages))):
+                page = pdf.pages[number - 1]
+                try:
+                    row = {"page": number, "text": _page_text(page, columns, batch=True)}
+                except PageTextError as exc:
+                    row = {"page": number, "error": str(exc)}
+                finally:
+                    page.close()
+                yield row
+    except PageRangeError as exc:
+        raise PageTextError(str(exc)) from exc
+    except (PdfminerException, OSError, ValueError) as exc:
+        raise PageTextError("无法读取 PDF，请检查文件或密码保护。") from exc
 
 
 def _image_area(rectangles):
@@ -195,6 +225,10 @@ def _margin_text_only(page):
     margin = (bottom - top) / 10
     return not any(top + margin <= (char["top"] + char["bottom"]) / 2 <= bottom - margin
                    and char["text"].strip() for char in page.chars)
+
+
+def _sparse_image_text(page, compact):
+    return (len(compact) < 80 or _margin_text_only(page)) and _large_image(page)
 
 
 def _non_heading(line, lines, index):
@@ -284,7 +318,7 @@ class PDFParser:
                             no_text[kind].append(number)
                         elif _missing_glyphs(page, text):
                             damaged.append(number)
-                        elif (len(compact) < 80 or _margin_text_only(page)) and _large_image(page):
+                        elif _sparse_image_text(page, compact):
                             # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
                             sparse.append(number)
                 except (PdfminerException, OSError, ValueError):

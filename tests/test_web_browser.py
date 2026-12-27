@@ -428,6 +428,41 @@ class BrowserTests(unittest.TestCase):
             languages.assert_not_called()
             engine.assert_not_called()
 
+    def test_batch_native_columns_leave_mixed_scans_and_manual_pages_for_separate_review(self):
+        from test_pdf_recovery import TWO_COLUMNS, SCAN, FOOTER, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        loc = page.locator
+        second = TWO_COLUMNS.replace(b"Italy", b"China").replace(b"Rome", b"Beijing")
+        pdf = synthetic_pdf([TWO_COLUMNS, SCAN + FOOTER, second, TWO_COLUMNS])
+        loc("#fileInput").set_input_files({"name": "混合.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        with patch("web.app.ocr.languages", return_value=["en-US"]) as languages, \
+                patch("web.app.ocr.recognize_page", return_value="Q: New? A: Yes") as engine:
+            loc("#checkBtn").click()
+            loc("#error .pdf-issue-link").click()
+            loc("#pageTextTargets").select_option("4")
+            loc("#pageTextValue").fill("问：手动？答：已有")
+            loc("#ocrColumns").select_option("2")
+            loc("#batchPageText").filter(has_text="2 页").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            self.assertTrue(loc("#batchPageText").is_hidden())
+            self.assertEqual(loc("#pageTextValue").input_value(), "问：手动？答：已有")
+            languages.assert_not_called()
+            engine.assert_not_called()
+            loc("#pageTextTargets").select_option("2")
+            self.assertEqual(loc("#pageTextValue").input_value(), "")
+            loc("#ocrColumns").select_option("1")
+            loc("#loadOcr").click()
+            loc("#batchOcr").filter(has_text="1 页").click()
+            loc("#pageTextStatus").filter(has_text="已填入 1 页").wait_for()
+            self.assertEqual([c.args[1] for c in engine.call_args_list], [2])
+            loc("#applyPageText").click()
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+            self.assertEqual(loc("#statNotes").inner_text(), "5")
+            self.assertNotIn("已有", loc("#result").inner_text())
+
     def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

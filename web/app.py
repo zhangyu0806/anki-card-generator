@@ -11,6 +11,7 @@ import os
 import sys
 import uuid
 from collections import Counter
+from contextlib import closing
 from datetime import datetime
 from tempfile import TemporaryDirectory
 
@@ -29,7 +30,7 @@ from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remov
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
 from core.pasted_table import HEADERS
-from core.pdf_parser import PageTextError, read_page_text
+from core.pdf_parser import PageTextError, read_page_text, read_page_texts
 from web.study import study_side
 
 app = Flask(__name__)
@@ -166,15 +167,18 @@ def pdf_page(mode):
     return response
 
 
-@app.post('/ocr/pages')
-def ocr_pages():
+@app.post('/pdf/page-texts', defaults={'from_layer': True})
+@app.post('/ocr/pages', defaults={'from_layer': False})
+def ocr_pages(from_layer):
     """整批只上传一次。逐页交付校对稿，客户端中途离开也会关闭临时目录。"""
     files = request.files.getlist('file')
     if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
         return jsonify(error='请选择一份 PDF 进行识别。'), 400
     pages = request.form.get('pages', '').strip()
     language = request.form.get('language')
-    if not pages or not language:
+    if not pages and from_layer:
+        return jsonify(error='请指定要载入的原页码。'), 400
+    if not from_layer and (not pages or not language):
         return jsonify(error='请指定要识别的页码和语言。'), 400
     limit = _ocr_setting("max_edge", ocr.EDGE_LIMITS)
     columns = _ocr_setting("columns", ocr.COLUMNS)
@@ -192,19 +196,29 @@ def ocr_pages():
     except (ValueError, RecursionError):
         return jsonify(error='请检查各页旋转角度和页码。'), 400
 
+    def read_source(path):
+        if from_layer:
+            yield from read_page_texts(path, pages, columns=columns)
+        else:
+            yield from ocr.recognize_pages(path, pages, language, page_rotations=angles, max_edge=limit,
+                                           columns=columns)
+
     @stream_with_context
     def results():
         try:
             os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
             with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
                 [(path, _)] = save_materials(files, folder)
-                for item in ocr.recognize_pages(path, pages, language, page_rotations=angles, max_edge=limit,
-                                                columns=columns):
-                    if "text" in item and "card_types" in request.form:
-                        item = dict(item, check=_page_check(item["text"]))
-                    yield json.dumps(item, ensure_ascii=False) + '\n'
+                # 客户端中断时，先释放可能仍打开的 PDF，再清理上传目录。
+                with closing(read_source(path)) as rows:
+                    for item in rows:
+                        if "text" in item and len(item["text"]) > TEXT_LIMIT:
+                            item = dict(page=item["page"], error="本页文字超过 10 万字符，请按需手动补录。")
+                        elif "text" in item and "card_types" in request.form:
+                            item = dict(item, check=_page_check(item["text"]))
+                        yield json.dumps(item, ensure_ascii=False) + '\n'
             yield '{"done":true}\n'
-        except ocr.OCRError as exc:
+        except (ocr.OCRError, PageTextError) as exc:
             yield json.dumps({"error": str(exc)}, ensure_ascii=False) + '\n'
         except OSError:
             yield json.dumps({"error": "无法处理临时文件，请检查可用空间或手动补录。"}) + '\n'
