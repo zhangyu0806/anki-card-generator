@@ -55,6 +55,17 @@ _READING = re.compile(
     r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[mμ]?L|k?Hz|"
     r"毫?升|[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
+# 扫描件中的 μ/µ 可能变成 P、p、g 或一小串字母。按题目的物理量核对，不能据此改写量级。
+_MICRO_LENGTH = re.compile(r"长度|高度|宽度|深度|距离|多长|多高|多宽|多深|"
+                           r"\b(?:length|height|width|depth|distance|how (?:long|far|wide|high|deep))\b", re.I)
+_MICRO_ELECTRIC = {
+    "A": re.compile(r"电流|\bcurrent\b", re.I),
+    "V": re.compile(r"电压|\bvoltage\b", re.I),
+    "W": re.compile(r"功率|\bpower\b", re.I),
+}
+_PREFIX_REVIEW = re.compile(
+    r"[+±−-]?\d+(?:[.,·]\d+)?(?:(?P<length>[pu]rn|gm|pm)|"
+    r"(?P<electric>(?:[PgWHB]|[PVLY]I|1(?:-|\.\.)[IL])[AVW]|[py]v))[。.]*")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
@@ -246,6 +257,12 @@ def _unit_issue(question, answer):
         if (re.search(r"功率|\bpower\b", question, re.I)
                 and re.fullmatch(r"[+±−-]?\d+(?:[.,]\d+)?[mM]w[。.]*", compact)):
             return "功率单位大小写可能有误，请对照原页核对 mW（毫瓦）或 MW（兆瓦）。"
+        if suspect := _PREFIX_REVIEW.fullmatch(compact):
+            if suspect["length"] and _MICRO_LENGTH.search(question) and not re.search(
+                    r"时[长间刻]|\b(?:duration|time|hours?)\b", question, re.I):
+                return "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
+            if (unit := suspect["electric"]) and _MICRO_ELECTRIC[unit[-1].upper()].search(question):
+                return "请对照原页核对电学单位，留意微符号 μ 及前缀大小写对量级的影响。"
         reading = _READING.fullmatch(compact)
         if reading and re.search(r"[IO巧]|\dS\d", reading["number"]):
             # 全是字母时要求数值和米、克类单位之间有间隔，避免把公式 IV 或缩写 Ig 当作读数。

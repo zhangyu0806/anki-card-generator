@@ -1629,6 +1629,46 @@ class MixedPDFTests(unittest.TestCase):
                  "问：频率？答：150 kHz\n问：英文缩写？答：150 mw\nQ: Power? A: IV")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_scan_micro_prefix_review_requires_matching_quantity_and_preserves_readings(self):
+        text = ("Q: Length reading? A: 13 prn\n问：宽度是多少？答：15 pm\n问：距离 ___ gm。答：18\n"
+                "问：额定电流？答：15 PA\nQ: What voltage?\nA: 13 pv\nQ: Power reading? A: 15 1-LW\n"
+                "电流{{c2::18 PIA}}\nQ: Output voltage {{c1::17}} g V")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (8, 8))
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "微米" in hint], [[1, 2, 3]])
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "微符号" in hint], [[4, 6, 7, 8, 9]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for value in ("13 prn", "15 pm", "15 PA", "13 pv", "15 1-LW", "18 PIA"):
+            self.assertIn(value, str(records))
+            self.assertNotIn(value, str(report) + data["issue_report"])
+        clean = ("Q: Length? A: 13 μm\n问：长度？答：15 µm\n问：电流？答：15 μA\nQ: Power? A: 15 pW\n"
+                 "Q: Current voltage? A: 13 pV\n问：电流？答：15 pA\nQ: Pressure? A: 15 Pa\n"
+                 "问：电流表型号？答：15 PA\nQ: Current time? A: 3 pm\nQ: Power model? A: 15 PW\n"
+                 "Q: Length of time? A: 2 pm\n问：缩写？答：15 pm\n问：功率？答：15 MW")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_corrected_micro_units_clear_revision_alerts_for_qa_and_cloze(self):
+        old = "Q: Length reading? A: 12 μm\n电流{{c2::12 μA}}"
+        text = "Q: Length reading? A: 13 prn\n电流{{c2::15 PA}}"
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "v1.apkg"),
+                               update_answers="true", update_cloze_answers="true",
+                               page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options).get_json()
+
+        result = export()
+        self.assertEqual((result["stats"]["answers_revised"], result["stats"]["review_revisions"]), (2, 2))
+        self.assertNotIn("13 prn", str(result))
+        self.assertNotIn("15 PA", str(result))
+        fixed = export(edits=json.dumps({"0": {"front": "Length reading?", "back": "13 μm"},
+                                          "1": {"front": "电流{{c2::15 μA}}", "back": ""}}))
+        self.assertEqual(fixed["stats"]["answers_revised"], 2)
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_missing_unit_exponents_are_flagged_only_for_the_matching_quantity(self):
         text = ("问：正方形面积是多少？答：16 cm\n问：房间面积？答：30 m\nQ1. 水的密度？\nA1. 1 g/cm\n"
                 "Q2: 物体的密度？ A2: 950 kg/m\n问：加速度约为多少？答：4 m/s\n问：体积？答：\n0 · 3 m\n"
