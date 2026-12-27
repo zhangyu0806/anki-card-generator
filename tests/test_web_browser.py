@@ -1280,6 +1280,45 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), raw.replace("答 · 华", "答：华"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_unmarked_inline_answer_requires_location_and_confirmation_before_insertion(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "识别.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix, locate = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#gotoPageLine")
+        summary, line = loc("#pageCheckSummary"), loc("#pageCheckLine")
+        original = "问：首题？答：原答\n问：哪种水果？苹果\n问题：𠀀地名？  北京"
+        field.fill(original)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("定位原文", loc("#pageCheckMessage").inner_text())
+        locate.click()
+        self.assertIn("确认第 2 行", fix.inner_text())
+        self.assertNotIn("苹果", fix.inner_text())
+        line.select_option("3")
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        self.assertIn("确认第 3 行", fix.inner_text())
+        self.assertEqual(field.input_value(), original)
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("  北京", "  答：北京"))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original)
+        self.assertTrue(fix.is_hidden())
+        for tail in ("5秒", "A. 苹果", "答", "答案错误", "苹果？香蕉", "苹果\n下一行文字"):
+            field.fill("问：哪种水果？" + tail)
+            loc("#checkPageText").click()
+            locate.click()
+            self.assertTrue(fix.is_hidden(), tail)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_missing_ocr_answer_prefix_is_optional_and_excludes_numbers_and_lists(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

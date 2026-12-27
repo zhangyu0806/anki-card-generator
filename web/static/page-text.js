@@ -32,6 +32,7 @@ function createPageTexts(onChange, options) {
     const checkPending = byId('checkPendingPages');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     const fixMark = byId('fixAnswerMark'), undo = byId('undoAnswerMark');
+    let unmarkedAnswer;
     let active, pending, controller, candidateInfo;
     const rotation = byId('pageRotation');
     const original = createPageImage(dialog, page, () => active.file, rotation);
@@ -63,6 +64,7 @@ function createPageTexts(onChange, options) {
 
     function renderCheck() {
         const report = active.checks.get(page.valueAsNumber);
+        unmarkedAnswer = null;
         fixMark.hidden = true;
         result.hidden = !report;
         if (!report) return;
@@ -88,7 +90,13 @@ function createPageTexts(onChange, options) {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
             const mark = issues.has(Number(line.value)) && answerMark();
-            fixMark.hidden = !mark;
+            unmarkedAnswer = mark?.insert ? mark : null;
+            fixMark.hidden = !mark || !!unmarkedAnswer;
+            if (unmarkedAnswer) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」核对问号后的文字。如果是答案，可补上「答：」。';
+                fixMark.textContent = '确认第 ' + mark.number + ' 行问号后是答案，补「答：」';
+                return;
+            }
             if (mark) fixMark.textContent = (mark.missing ? '确认是答案后，将第 ' : '第 ') + mark.number + ' 行「' + mark.before.trim()
                 + '」改为「' + mark.after + '」';
         };
@@ -109,11 +117,22 @@ function createPageTexts(onChange, options) {
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const prompt = /^\s*问题?\s*[:：]/;
         if (!/[?？]\s*$/.test(question)) {
             const end = question.search(/[?？]/) + 1;
             const tail = question.slice(end);
             if (!end || question.includes('___') || /[?？:：]/.test(tail)) return;
-            return damagedMark(tail, n, offset + end);
+            const damaged = damagedMark(tail, n, offset + end);
+            if (damaged) return damaged;
+            // OCR 有时把整段答标漏掉。只允许定位后确认简短中文，不推断数字、选项和续行。
+            const answer = tail.trim();
+            if (!prompt.test(question) || !question.slice(0, end - 1).replace(prompt, '').trim()
+                || !/^[\u3400-\u9fff]{1,16}$/.test(answer)
+                || /^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(answer)) return;
+            const after = rows.slice(n).find(row => row.trim());
+            if (after && !prompt.test(after)) return;
+            return {number: n, start: offset + end + tail.indexOf(answer), before: '', after: '答：',
+                label: '答标', insert: true};
         }
         const next = offset + question.length + 1;
         const q = /^(\s*)(Q[1Il|])\s*[:：]\s*\S/i.exec(question);
@@ -128,7 +147,6 @@ function createPageTexts(onChange, options) {
         if (match) return match;
 
         // 识别可能只剩「· H20」「： 北京」。必须紧跟显式问句，且不处在选项或项目列表中。
-        const prompt = /^\s*问题?\s*[:：]/;
         if (!prompt.test(question) || question.includes('___') || /[?？]|\{\{/.test(following)) return;
         const missing = /^(\s*)(?:[·:：]|答\s*['’])\s+(?![A-H](?:[\s.．、:：)）]|$))(?=[A-Za-z\u3400-\u9fff])/.exec(following);
         if (!missing) return;
@@ -161,6 +179,7 @@ function createPageTexts(onChange, options) {
         text.focus();
         text.setSelectionRange(start, start + rows[i].length);
         scrollToPasteLine(text, start);
+        if (unmarkedAnswer?.number === i + 1) fixMark.hidden = false;
     };
 
     function uncheckedPages() {
