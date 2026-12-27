@@ -1,6 +1,7 @@
 """不依赖本机语言包的 OCR 渲染、结果处理和失败恢复回归。"""
 
 import io
+import json
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 import subprocess
@@ -329,6 +330,7 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             self.assertEqual(ocr.main(), 1)
         self.assertEqual([call.args[1] for call in engine.call_args_list], [1, 2])
         self.assertIn("可单独重试的页码 1", log.getvalue())
+        self.assertEqual(json.loads(target.read_bytes())["review_pages"], [1, 2])
         self.assertNotIn("Private", log.getvalue())
         self.assertEqual(read_draft(self.path, target), [{"page": 2, "text": "Private"}])
         self.assertFalse(target.with_suffix(".ocr-progress").exists())
@@ -347,6 +349,7 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             with progress.open("ab") as stream:
                 stream.write(b'{"page":2,"text":"\xe4')
             saved = progress.read_bytes()
+            self.assertEqual(json.loads(saved.splitlines()[0])["review_ranges"], [[1, 2]])
             with self.assertRaises(SystemExit):
                 ocr.main()  # 不复用或清空已有的恢复文件
             argv[-1:] = [str(final), "--resume-from", str(progress)]
@@ -357,6 +360,28 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
         self.assertEqual(progress.read_bytes(), saved)
         self.assertFalse(final.with_suffix(".ocr-progress").exists())
         self.assertEqual(read_draft(self.path, final), [{"page": 1, "text": "Private"}, {"page": 2, "text": "Next"}])
+        self.assertNotIn("review_pages", json.loads(final.read_bytes()))
+
+    def test_review_metadata_never_displaces_text_at_size_limits(self):
+        from core.page_draft import pdf_digest, read_progress, save_progress
+
+        row = {"page": 1, "text": "人工页"}
+        normal, edge = self.root / "正常.json", self.root / "边界.json"
+        write_draft(self.path, normal, [row])
+        size = normal.stat().st_size
+        with patch("core.page_draft.MAX_BYTES", size), redirect_stdout(io.StringIO()):
+            write_draft(self.path, edge, iter([row]), split=True, review_pages=[1, 2])
+            self.assertEqual(read_draft(self.path, edge), [row])
+            self.assertNotIn("review_pages", json.loads(edge.read_bytes()))
+        digest = pdf_digest(self.path)
+        many = [[p, p] for p in range(1, 1000, 2)]
+        with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            with save_progress(normal, digest, {}, self.path, self.path.stat(), review_ranges=many) as record:
+                record(row)
+                raise KeyboardInterrupt
+        progress = normal.with_suffix(".ocr-progress")
+        self.assertNotIn("review_ranges", json.loads(progress.read_bytes().splitlines()[0]))
+        self.assertEqual(read_progress(progress, digest), [row])
 
     def test_progress_recovers_redone_pages_and_keeps_other_manual_pages_after_save_failure(self):
         old = self.root / "手工.json"
@@ -505,8 +530,13 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             engine.assert_not_called()
             argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(target)]
             with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                with patch.object(ocr, "selected_pages", side_effect=KeyboardInterrupt):
+                    self.assertEqual(ocr.main(), 130)
+                    self.assertFalse(target.exists())
+                    engine.assert_not_called()
                 self.assertEqual(ocr.main(), 130)
             self.assertEqual(read_draft(self.path, target), [{"page": 1, "text": "First"}])
+            self.assertEqual(json.loads(target.read_bytes())["review_pages"], [1, 2])
 
     def test_resume_preserves_reviewed_pages_without_recognizing_or_overwriting_them(self):
         old, new = self.root / "人工校对.json", self.root / "续录.json"

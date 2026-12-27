@@ -45,7 +45,7 @@ def _groups(pages, base, split):
     yield group
 
 
-def write_draft(pdf, path, pages, *, expected_digest=None, split=False):
+def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=()):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
     if not pages:
         raise ValueError("没有可保存的补录页。")
@@ -53,7 +53,18 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False):
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("识别期间原 PDF 发生变更，未写入补录稿。请核对原文件后重试。")
     data = {"format": FORMAT, "pdf_sha256": digest, "pages": []}
-    groups = list(_groups(pages, len(_encode(data)), split))
+    if review_pages:
+        pages = list(pages)  # 可能需要按不附页码的字节数重新分份
+        data["review_pages"] = review_pages
+    try:
+        groups = list(_groups(pages, len(_encode(data)), split))
+    except ValueError:
+        if not review_pages:
+            raise
+        # 极限大小的单页应优先保存正文。
+        del data["review_pages"]
+        groups = list(_groups(pages, len(_encode(data)), split))
+        print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
     path = Path(path)
     paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
                       for i in range(2, len(groups) + 1)]
@@ -106,7 +117,7 @@ def _checked_pages(rows, invalid):
 
 
 @contextmanager
-def save_progress(output, digest, completed, pdf, original):
+def save_progress(output, digest, completed, pdf, original, *, review_ranges=()):
     """收到新增页才新建恢复文件。追加完整行，避免每页重写数 MB 的已识别文字。"""
     path = output.with_suffix(".ocr-progress")
     if path.exists() or path.is_symlink():
@@ -126,6 +137,11 @@ def save_progress(output, digest, completed, pdf, original):
             identity = os.fstat(stream.fileno())
             print(f"正在保存识别进度到 {path}。如意外退出，可用 --resume-from 续录。", flush=True)
             header = {"format": PROGRESS_FORMAT, "pdf_sha256": digest, "prior": len(completed)}
+            if review_ranges:
+                header["review_ranges"] = review_ranges
+                if len(_encode(header)) + 1 > 1024:  # 兼容旧版首行长度限制
+                    del header["review_ranges"]
+                    print("选页范围过于零散，进度文件未附核对列表，请记下原页码。")
             stream.write(_encode(header) + b"\n")
             for prior in completed.values():
                 stream.write(_encode(prior) + b"\n")

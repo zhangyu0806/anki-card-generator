@@ -34,15 +34,19 @@ class PageTextRangeError(PageRangeError):
         super().__init__(f"补录的第 {_page_spec(self.pages)} 页超过文件总页数 {total}。")
 
 
-def _page_spec(numbers):
-    """按原文件的顺序将页码合并成可直接重试的范围。"""
+def page_ranges(numbers):
+    """把已排序的页码压缩为若干闭区间。"""
     ranges = []
     for number in numbers:
         if ranges and ranges[-1][1] + 1 == number:
             ranges[-1][1] = number
         else:
             ranges.append([number, number])
-    return ",".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
+    return ranges
+
+
+def _page_spec(numbers):
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in page_ranges(numbers))
 
 
 def page_text_batches(selected, sizes, budget):

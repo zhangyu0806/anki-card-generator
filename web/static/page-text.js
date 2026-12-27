@@ -546,7 +546,7 @@ function createPageTexts(onChange, options) {
     async function readProgress(file, digest, current) {
         const decoder = new TextDecoder('utf-8', {fatal: true});
         const additions = new Map(), changed = new Set();
-        let prior, tail = new Uint8Array();
+        let prior, reviewRanges, tail = new Uint8Array();
         const block = 512 * 1024;
         for (let offset = 0; offset < file.size; offset += block) {
             const bytes = new Uint8Array(await file.slice(offset, offset + block).arrayBuffer());
@@ -563,6 +563,7 @@ function createPageTexts(onChange, options) {
                         !Number.isSafeInteger(row.prior) || row.prior < 0) throw new Error();
                     if (row.pdf_sha256 !== digest) return {error: '识别进度与当前 PDF 不匹配，请选择原文件。'};
                     prior = row.prior;
+                    reviewRanges = row.review_ranges;
                     continue;
                 }
                 // 一次重识别可替换原稿中的同一页，原稿或新增页内部不能有重复。
@@ -576,7 +577,7 @@ function createPageTexts(onChange, options) {
             if (tail.length > (prior === undefined ? 1024 : maxDraft)) throw new Error();
         }
         if (!changed.size) return {error: '进度中没有完整的新增页，请使用原稿。'};
-        return {additions, incomplete: !!tail.length};
+        return {additions, reviewRanges, incomplete: !!tail.length};
     }
 
     function renderDifferences() {
@@ -709,6 +710,20 @@ function createPageTexts(onChange, options) {
         status.textContent = '补录稿超过 8 MB，已按原页码分为 ' + groups.length + ' 份，请逐份下载。';
     }
 
+    // 进度文件首行最多 1 KB。先核对原文件的真实页数，再展开其中的闭区间。
+    function progressReview(ranges, total) {
+        if (!Array.isArray(ranges)) return null;
+        const pages = [];
+        for (const pair of ranges) {
+            if (!Array.isArray(pair) || pair.length !== 2) return null;
+            const [start, end] = pair;
+            if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+                start <= (pages.at(-1) ?? 0) || end < start || end > total) return null;
+            for (let n = start; n <= end; n++) pages.push(n);
+        }
+        return pages;
+    }
+
     // 页码清单无效或各份不一致时仍可救回正文，但不能据此改变待校对的范围。
     function sharedReview(previous, numbers = []) {
         if (previous === null || !Array.isArray(numbers)) return null;
@@ -750,7 +765,7 @@ function createPageTexts(onChange, options) {
             if (!files.length) return downloadDraft(digest);
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
-            let review;
+            let review, reviewRanges;
             const decoder = new TextDecoder('utf-8', {fatal: true});
             for (const [i, file] of files.entries()) {
                 if (file === progress) {
@@ -762,6 +777,7 @@ function createPageTexts(onChange, options) {
                         return;
                     }
                     additions = result.additions;
+                    reviewRanges = result.reviewRanges;
                     progressHint = (result.incomplete ? '已忽略末尾未写完的一页。' : '') +
                         '请核对缺页和重做页，下载补录稿保存进度。';
                     continue;
@@ -818,16 +834,17 @@ function createPageTexts(onChange, options) {
             }
             backed.set(active.file, known);
             renderDifferences();
-            let resume;
+            if (reviewRanges !== undefined) review = progressReview(reviewRanges, bounds.total);
+            let resume, reviewHint = '';
             if (review === null || review?.at(-1) > bounds.total) {
-                progressHint = '上批核对页码无效或各份不一致，请手动指定核对页码。';
+                reviewHint = '上批核对页码无效或各份不一致，请手动指定核对页码。';
             } else if (review?.length && !fresh) {
-                progressHint = '已保留当前核对范围，未切换到稿内的上批列表。';
+                reviewHint = '已保留当前核对范围，未切换到稿内的上批列表。';
             } else if (review?.length && !outside.length) {
                 const missing = review.filter(n => !pending.has(n));
                 if (missing.length) {
                     resume = {pages: review.map(n => [n, '上批核对', 'manual']), spec: pageSpec(review)};
-                    progressHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。请确认各份已读齐，再核对识别设置。';
+                    reviewHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。请确认各份已读齐，再核对识别设置。';
                 }
             }
             if (resume) showRun(resume);
@@ -839,7 +856,7 @@ function createPageTexts(onChange, options) {
                 ? '其中 ' + active.differences.size + ' 页不同，可在上方「对照补录稿」逐页选择。' : '';
             const total = files.length > 1 ? '共 ' + files.length + ' 份，' : '';
             status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare +
-                (progressHint || '请核对后应用。');
+                (reviewHint + progressHint || '请核对后应用。');
         } catch {
             if (controller !== current) return;
             status.textContent = progress ? '无法读取识别进度，请检查文件格式与 UTF-8 编码。本次未合并。' : files.length

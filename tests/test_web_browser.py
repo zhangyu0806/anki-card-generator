@@ -1691,6 +1691,48 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("已补录 4 页", loc("#fileList").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_cli_progress_restores_only_missing_pages_after_checking_pdf_bounds(self):
+        from core.page_draft import pdf_digest, save_progress
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf, target = self.root / "校对.pdf", self.root / "中断.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 6))
+        prior = {1: dict(page=1, text="人工页")}
+        with self.assertRaises(KeyboardInterrupt):
+            with save_progress(target, pdf_digest(pdf), prior, pdf, pdf.stat(),
+                               review_ranges=[[1, 3], [6, 6]]) as save:
+                save(dict(page=2, text="识别完成"))
+                raise KeyboardInterrupt
+        progress = target.with_suffix(".ocr-progress")
+        with progress.open("ab") as f:
+            f.write(b'{"page":3')
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-4")
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(progress)
+        status = loc("#pageTextStatus")
+        status.filter(has_text="还有 2 页待补").wait_for()
+        self.assertIn("已忽略末尾未写完", status.inner_text())
+        self.assertEqual(loc("#reviewRange").input_value(), "1-3,6")
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        with self.page.expect_download() as backup:
+            loc("#exportPageText").click()
+        data = json.loads(backup.value.path().read_bytes())
+        self.assertEqual(data["review_pages"], [1, 2, 3, 6])
+        self.assertEqual(data["pages"], [prior[1], dict(page=2, text="识别完成")])
+        self.assertEqual(loc("#pageRange").input_value(), "1-4")
+
+        self.page.reload()
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        bad = self.root / "越界.ocr-progress"
+        bad.write_bytes(progress.read_bytes().replace(b"[6,6]", b"[6,999999999]"))
+        loc("#pageTextFile").set_input_files(bad)
+        status.filter(has_text="核对页码无效").wait_for()
+        self.assertIn("已读取 2 页", status.inner_text())
+        self.assertEqual(loc("#reviewRange").input_value(), "")
+
     def test_interrupted_cli_progress_can_be_compared_and_backed_up_without_ocr(self):
         from core.page_draft import pdf_digest, read_draft, save_progress
         from test_pdf_recovery import SCAN, synthetic_pdf

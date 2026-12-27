@@ -17,7 +17,7 @@ from threading import Lock
 from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import pdf_digest, read_draft, read_progress, save_progress, write_draft
-from .pdf_parser import PageRangeError, page_numbers
+from .pdf_parser import PageRangeError, page_numbers, page_ranges
 
 
 class OCRError(ValueError):
@@ -268,7 +268,14 @@ def selected_pages(path, spec):
 def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, rotation=0,
                     page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
-    total, numbers = selected_pages(path, spec)
+    yield from _recognize_selection(path, selected_pages(path, spec), language, completed=completed,
+                                    redo_selected=redo_selected, rotation=rotation, page_rotations=page_rotations,
+                                    max_edge=max_edge, columns=columns)
+
+
+def _recognize_selection(path, selection, language, *, completed=(), redo_selected=False, rotation=0,
+                         page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1):
+    total, numbers = selection
     if completed and max(completed) > total:
         raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
     if completed and not redo_selected:
@@ -325,11 +332,17 @@ def _batch(args):
             if number in completed:
                 raise ValueError(f"多份补录稿都包含第 {number} 页，请核对后只保留一份。")
             completed[number] = row
-    with save_progress(args.output, digest, completed, args.pdf, original) as record:
-        return _recognize_batch(args, digest, completed, recovered, record)
+    try:
+        selection = selected_pages(args.pdf, args.pages)
+    except KeyboardInterrupt:
+        print("已停止核对页码，尚未开始识别。请继续使用原文件。")
+        return 130
+    with save_progress(args.output, digest, completed, args.pdf, original,
+                       review_ranges=page_ranges(selection[1])) as record:
+        return _recognize_batch(args, digest, completed, recovered, record, selection)
 
 
-def _recognize_batch(args, digest, completed, recovered, record):
+def _recognize_batch(args, digest, completed, recovered, record, selection):
     if args.redo_selected:
         print("重新识别所选页，失败或未处理的页沿用原稿。仅写入新文件，请核对原有手工修改。")
     elif completed:
@@ -338,10 +351,10 @@ def _recognize_batch(args, digest, completed, recovered, record):
     updated = {}
     stopped = False
     try:
-        for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed,
-                                    redo_selected=args.redo_selected,
-                                    rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0],
-                                    columns=args.columns or 1):
+        for item in _recognize_selection(args.pdf, selection, args.language, completed=completed,
+                                         redo_selected=args.redo_selected,
+                                         rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0],
+                                         columns=args.columns or 1):
             number = item["page"]
             if "error" in item:
                 failed.append(number)
@@ -360,7 +373,10 @@ def _recognize_batch(args, digest, completed, recovered, record):
         replaced = sorted(completed.keys() & updated.keys())
         completed.update(updated)
         rows = [completed[n] for n in sorted(completed)]
-        paths = write_draft(args.pdf, args.output, rows, expected_digest=digest, split=True)
+        # 旧稿中的页仍保留手工文字，重做失败不能把它们列为待补的空白页。
+        _, selected = selection
+        review = selected if any(n not in completed for n in selected) else ()
+        paths = write_draft(args.pdf, args.output, rows, expected_digest=digest, split=True, review_pages=review)
         if replaced:
             print("新稿中已更新第 " + "、".join(map(str, replaced)) + " 页。")
         if len(paths) == 1:
