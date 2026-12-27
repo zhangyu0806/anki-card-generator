@@ -13,7 +13,7 @@ from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
-from .pasted_table import TableReadError, parse_pasted_table, table_batches
+from .pasted_table import TableReadError, open_text_input, parse_pasted_table, table_batches
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
@@ -48,7 +48,7 @@ class _TextLimitError(BatchReadError):
 
 def _read_text(path, name, max_chars, *, measure=False):
     try:
-        with Path(path).open(encoding="utf-8-sig") as stream:
+        with open_text_input(path) as stream:
             content = stream.read(max_chars + 1 if max_chars is not None else -1)
     except (UnicodeDecodeError, OSError) as exc:
         raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
@@ -59,7 +59,7 @@ def _read_text(path, name, max_chars, *, measure=False):
     return content
 
 
-def _suggest_table(sources, parts, ranges, supplied, budget, progress, error):
+def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, paste_index):
     """仅超限且无法拆 PDF 时尝试拆一份原表。按材料位置区分同名文件。"""
     if parts:
         raise BatchReadError(f"{error}请先将已分批的表格切回原表，再检查材料并重新分批。")
@@ -100,7 +100,7 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error):
         except (UnicodeDecodeError, OSError) as exc:
             raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
         except TableReadError as exc:
-            raise BatchReadError(f"「{name}」{exc}") from exc
+            raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if i == paste_index else None) from exc
         except ValueError as exc:
             issue = issue or f"「{name}」{exc}"
             continue
@@ -407,16 +407,22 @@ def _card_inputs(items, progress, stage="cards"):
 
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
                    answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None,
-                   table_parts=(), plan_table=False):
+                   table_parts=(), plan_table=False, pasted_table=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if paste_format not in ("auto", "text", "csv", "tsv"):
         raise BatchReadError("粘贴格式请选择自动识别、正文、CSV 或 TSV。")
+    if pasted_table is not None:
+        if text or paste_format not in {"csv", "tsv"}:
+            raise BatchReadError("粘贴表格请选择 CSV 或 TSV，不可同时提交其他粘贴文本。")
+        sources.append((pasted_table, "粘贴表格." + paste_format))
     parts = _table_parts(sources, table_parts)
     ranges = _pdf_ranges(sources, page_range.strip())
     supplied = _page_texts(sources, page_texts)
     if text:
         sources.append((None, "粘贴文本"))
+    # 超长粘贴表格按最后一份文件传输，保留普通粘贴的来源、行号和纠错入口。
+    paste_index = len(sources) - 1 if text or pasted_table is not None else None
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     if remaining is not None and remaining < 0:
         raise BatchReadError("粘贴内容最多 10 万个字符，请分批生成。")
@@ -432,7 +438,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
         except BatchReadError as error:
             if can_split and (isinstance(error, _TextLimitError) or error.page_batches == []):
-                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, error)
+                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, error, paste_index)
             raise
     generator = AnkiCardGenerator()
     cards, seen = [], {}
@@ -463,11 +469,11 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                     table = parse_pasted_table(content, delimiter=delimiter,
                                                headerless=bool(part and not part["header"]))
             except TableReadError as exc:
-                raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if path is None else None) from exc
+                raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if index == paste_index else None) from exc
             # csv.reader 只在 CR/LF 处换行。普通正文使用 splitlines，也识别换页符等分隔符。
             lines = sum(1 for _ in StringIO(content, newline=None)) if table else len(content.splitlines())
             stats["text_lines"] += lines
-            if path is None and table:
+            if index == paste_index and table:
                 name = "粘贴表格"
         if table:
             notes, source_issues = table
@@ -511,7 +517,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                                 Path(n).suffix.lower() == ".pdf" for _, n in sources) == 1:
                             batches = exc.batches
                             if can_split and not batches:
-                                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, exc)
+                                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text),
+                                               progress, exc, paste_index)
                         raise BatchReadError(f"「{name}」{exc}", page_batches=batches) from exc
                     failures[index] = (str(exc), None, None)
                     continue
@@ -534,7 +541,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["table_lines"] = [first, first + lines - 1 - int(part["header"])]
         if summary.get("replaced_pages"):
             row["replaced_pages"] = summary["replaced_pages"]
-        if path is None and source_issues:
+        if index == paste_index and source_issues:
             # 同一行拆出的多道题可能分别报错。完整报告按原因归组，避免逐行重复长提示。
             located = source_issues if full_issues else source_issues[:5]
             stats["paste_issue_lines"] = list(dict.fromkeys(issue["line"] for issue in located))

@@ -362,7 +362,10 @@ def upload(editing, checking=False, progress=None):
     text = normalize_newlines(request.form.get('text', '')).rstrip(' \n')
     if not text.strip():
         text = ''
-    if not uploads and not text:
+    pasted = request.files.getlist('paste_table')
+    if pasted and (text or len(pasted) != 1 or request.form.get('paste_format') not in {'csv', 'tsv'}):
+        return jsonify(error='粘贴表格请选择 CSV 或 TSV，不可同时提交其他粘贴文本。'), 400
+    if not uploads and not text and not pasted:
         return jsonify(error='请选择文件或粘贴文本。'), 400
     if len(text) > TEXT_LIMIT:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
@@ -440,7 +443,8 @@ def upload(editing, checking=False, progress=None):
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates, page_range=request.form.get('pages', ''),
                                           page_texts=page_texts, check_pages=checking, progress=progress,
-                                          table_parts=table_parts, plan_table=True)
+                                          table_parts=table_parts, plan_table=True,
+                                          pasted_table=pasted[0].stream if pasted else None)
             if cards and references and (not editing or update_answers):
                 if progress:
                     progress(stage='compare', previous=True)

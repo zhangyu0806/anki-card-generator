@@ -84,15 +84,15 @@ function createNoteEditor(showResult, readyToEdit) {
     function materials() {
         return {files: source.getAll('file'), previous: source.getAll('previous_pdf'),
             bidirectional: source.get('bidirectional') === 'true',
-            text: source.get('text') || '', pages: source.get('pages') || '',
+            text: source.get('text') || '', pasteTable: source.get('paste_table'), pages: source.get('pages') || '',
             pageTexts: source.get('page_texts') || '[]', pasteFormat: source.get('paste_format') || 'auto'};
     }
 
-    function matchesMaterials(files, text, pages, pasteFormat, pageTexts) {
+    function matchesMaterials(files, text, pages, pasteFormat, pageTexts, pasteTable) {
         if (!source) return false;
         const previous = materials();
         // 只信任原文件对象及其顺序，文件名相同也可能是另一份 PDF。
-        return previous.text === text && (!text || previous.pasteFormat === pasteFormat)
+        return previous.pasteTable === pasteTable && previous.text === text && (!text || previous.pasteFormat === pasteFormat)
             && previous.pages === pages && previous.pageTexts === pageTexts && previous.files.length === files.length
             && previous.files.every((file, i) => file === files[i]);
     }
@@ -176,7 +176,7 @@ function createNoteEditor(showResult, readyToEdit) {
     function prepare(body) {
         // 是否沿用预览范围只取决于本批笔记，不依赖用户是否打开过编辑器。
         if (!matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '',
-                              body.get('paste_format'), body.get('page_texts') || '[]')
+                              body.get('paste_format'), body.get('page_texts') || '[]', body.get('paste_table'))
             || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
         if (saved || sessionVersions.size) appendEdits(body, saved);
         return true;
@@ -392,7 +392,7 @@ function createNoteEditor(showResult, readyToEdit) {
         // 打开或成功读取草稿时固定范围，核对中重新勾选不会改变上下条的位置。
         const body = activeSource();
         const files = body.getAll('file');
-        const multiple = files.length + Number(body.has('text')) > 1;
+        const multiple = files.length + Number(body.has('text') || body.has('paste_table')) > 1;
         const initial = originals();
         const scopes = new Map();
         if (restored) scopes.set('restored', {label: '本次恢复', items: restored});

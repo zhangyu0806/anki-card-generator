@@ -216,18 +216,23 @@ function attachBatchPaste(field, undo, format, hint) {
 
 // 按原文件对象保存建议，同名表格或另选文件不会串批。每批也是独立 File，
 // 沿用原名生成来源和标识，编辑器按实际选中的文件判断是否能复用草稿。
-function createTableBatches(container, selectFiles) {
+function createTableBatches(container, selectFiles, changed) {
     const plans = new WeakMap();
+    // 只缓存本页的原表。批次切换不替换文本框，仍按原行号定位，下载原文也保留全表。
+    const texts = new WeakMap();
+    let pasted = null;
+    const inputs = files => pasted ? [...files, pasted] : files;
 
     function render(files) {
         container.replaceChildren();
-        files.forEach((file, i) => {
+        inputs(files).forEach((file, i) => {
             const plan = plans.get(file);
             if (!plan) return;
             const {source, header, groups, index} = plan;
             const label = document.createElement('label');
             label.className = 'option-label';
-            label.textContent = '第 ' + (i + 1) + ' 份 · 按表格记录分批';
+            const prefix = file === pasted ? '粘贴表格' : '第 ' + (i + 1) + ' 份';
+            label.textContent = prefix + ' · 按表格记录分批';
             const select = document.createElement('select');
             select.className = 'option-input';
             select.add(new Option('原表 · 请选择一批', '-1'));
@@ -252,7 +257,11 @@ function createTableBatches(container, selectFiles) {
                     }
                     input[i] = group.file;
                 }
-                selectFiles(input);
+                if (file === pasted) {
+                    pasted = input[i];
+                    render(files);
+                    changed();
+                } else selectFiles(input);
                 container.querySelectorAll('select')[position]?.focus();
             };
             label.append(select);
@@ -270,15 +279,32 @@ function createTableBatches(container, selectFiles) {
             hint.textContent = '保留表头和完整记录。不同批有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
                 + '变更其他材料后，请切回原表重新检查。';
+            if (pasted && plans.has(pasted)) {
+                hint.textContent += '文本框保留整表。修改原文会清除分批，离开网页前请先下载粘贴原文。';
+            }
             container.append(hint);
         }
     }
 
     return {
         render,
+        currentPaste: () => pasted,
+        partialPaste: () => plans.get(pasted)?.index >= 0,
+        original: file => texts.get(plans.get(file)?.source ?? file),
+        preparePaste(text, format) {
+            if (pasted) return;
+            pasted = new File([text], '粘贴表格.' + format, {type: 'text/plain'});
+            texts.set(pasted, text);
+        },
+        resetPaste(files, file = null) {
+            if (pasted === file) return;
+            pasted = file;
+            render(files);
+        },
         offer(plan, request, files, error) {
             const sent = request.getAll('file');
-            const source = files[plan.file - 1];
+            if (pasted !== request.get('paste_table')) return;
+            const source = inputs(files)[plan.file - 1];
             if (!source || sent.length !== files.length || sent.some((file, i) => file !== files[i])) return;
             plans.set(source, {...plan, source, index: -1});
             render(files);
@@ -291,7 +317,8 @@ function createTableBatches(container, selectFiles) {
         },
         append(body, files) {
             const parts = [];
-            files.forEach((file, i) => {
+            if (pasted) body.set('paste_table', pasted);
+            inputs(files).forEach((file, i) => {
                 const plan = plans.get(file);
                 if (plan && plan.index >= 0) {
                     parts.push({file: i + 1, line: plan.groups[plan.index].line, header: !!plan.header});

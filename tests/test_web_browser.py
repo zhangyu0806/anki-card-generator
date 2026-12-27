@@ -508,6 +508,51 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "2")
             self.assertEqual(requests.count("upload"), 1)
 
+    def test_paste_batch_keeps_the_original_text_but_submits_only_the_selected_rows(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        text = ('Term,Definition\nplanet,"secret\n' + "x" * 56000 + '"\nriver,"water\n' + "y" * 55000
+                + '"\nbad,,row\n')
+        field.fill(text)
+        loc("#checkBtn").click()
+        loc("#error").filter(has_text="CSV").wait_for()
+        loc("#pasteFormat").select_option("csv")
+        loc("#checkBtn").click()
+        loc("#error button").filter(has_text="2 批记录").click()
+        sel = loc("#tableBatches select")
+        sel.select_option("1")
+        with page.expect_request("**/check") as event:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"secret", event.value.post_data_buffer)
+        loc("#checkResult .paste-locations button").first.click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"), "bad,,row")
+        self.assertFalse(self.can_leave())
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "river")
+        loc("#noteBack").fill("corrected")
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        self.assertEqual(saved.value.json()["package_scope"], ["rows"])
+        loc("#editor").wait_for(state="hidden")
+        sel.select_option("0")
+        loc("#restoreMaterials").click()
+        self.assertEqual(sel.input_value(), "1")
+        self.assertEqual(field.input_value(), text)
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "corrected")
+        loc("#cancelEdit").click()
+        loc("#pasteSummary").click()
+        with page.expect_download() as saved:
+            loc("#pasteBackup button").click()
+        self.assertEqual(saved.value.path().read_bytes(), text.encode())
+        field.fill("word,meaning")
+        self.assertTrue(loc("#tableBatches").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_table_suggestion_tracks_the_file_after_reordering_and_keeps_pasted_questions(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

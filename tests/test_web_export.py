@@ -418,6 +418,33 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_pasted_table_batches_keep_source_and_original_lines_without_an_upload_folder(self):
+        self.uploads.write_bytes(b"occupied")
+        raw = ("Term\tDefinition\nplanet\t" + "x" * 63000 + '\nriver\t"water\n' + "y" * 43000
+               + '"\ninvalid\t\n').encode()
+
+        def send(data, **options):
+            return self.client.post("/check", data={"paste_table": (io.BytesIO(data), "paste.tsv"),
+                                                     "paste_format": "tsv", "all_issues": "1", **options})
+
+        reply = send(raw)
+        self.assertEqual(reply.status_code, 422)
+        self.assertNotIn("water", str(reply.get_json()))
+        plan = reply.get_json()["table_plan"]
+        second = plan["groups"][1]
+        part = raw[slice(*plan["header"])] + raw[second["start"]:second["end"]]
+        meta = json.dumps([dict(file=1, line=second["line"], header=True)])
+        stats = send(part, table_parts=meta).get_json()["stats"]
+        self.assertEqual(stats["files"][0]["name"], "粘贴表格")
+        self.assertEqual(stats["files"][0]["table_lines"], [3, 5])
+        self.assertEqual(stats["paste_issue_lines"], [5])
+        self.assertTrue(stats["paste_is_table"])
+        self.assertEqual(send(raw + b'"open\n').get_json()["paste_issue_lines"], [6])
+        for invalid in [{"text": "word\tmeaning"}, {"paste_format": "auto"}, {"paste_format": "text"}]:
+            self.assertEqual(send(part, **invalid).status_code, 400)
+        self.assertEqual(self.uploads.read_bytes(), b"occupied")
+        self.assertFalse((self.root / "output").exists())
+
     def test_table_progress_identifies_the_table_even_if_another_file_was_measured_last(self):
         from core.batch import BatchReadError, generate_batch
 

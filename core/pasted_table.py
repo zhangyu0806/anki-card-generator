@@ -2,7 +2,8 @@
 
 import csv
 import re
-from io import StringIO
+from contextlib import contextmanager
+from io import StringIO, TextIOWrapper
 from itertools import chain
 
 from .card_generator import AnkiCard, AnkiCardGenerator
@@ -275,6 +276,21 @@ def _columns(line, delimiter):
     return tuple(field.strip().strip('"').lower() for field in line.split(delimiter))
 
 
+@contextmanager
+def open_text_input(path, *, encoding="utf-8-sig", newline=None):
+    """大段粘贴直接复用请求流，测量和分批都从头读取，无需另存一份上传文件。"""
+    if not hasattr(path, "read"):
+        with open(path, encoding=encoding, newline=newline) as stream:
+            yield stream
+        return
+    path.seek(0)
+    stream = TextIOWrapper(path, encoding=encoding, newline=newline)
+    try:
+        yield stream
+    finally:
+        stream.detach()  # 请求流由网页请求统一关闭。
+
+
 def table_batches(path, delimiter, limit, progress=None):
     """按完整 CSV 记录划分原文件字节范围。只返回位置，浏览器从原文件取出选定的一批。"""
     end = chars = 0
@@ -305,7 +321,7 @@ def table_batches(path, delimiter, limit, progress=None):
             yield line
 
     try:
-        with open(path, encoding="utf-8", newline="") as stream:
+        with open_text_input(path, encoding="utf-8", newline="") as stream:
             reader = csv.reader(lines(stream), delimiter=delimiter, strict=True)
             while True:
                 start, before, first_line = end, chars, reader.line_num + 1
