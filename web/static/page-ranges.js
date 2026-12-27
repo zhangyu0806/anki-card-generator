@@ -1,3 +1,48 @@
+// 只缩小提交给本机的副本，编辑器和恢复材料仍保留全部补录。页码合法性由服务器核对。
+function selectedTranscripts(body) {
+    function intervals(spec) {
+        if (!spec || spec.trim() === '*') return null;
+        const spans = [];
+        for (const part of spec.split(/[,，]/)) {
+            const ascii = part.replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10));
+            const match = /^(\d{1,9})(?:\s*[-–—－]\s*(\d{1,9}))?$/.exec(ascii.trim());
+            if (!match) return null;
+            spans.push([Number(match[1]), Number(match[2] || match[1])]);
+        }
+        return spans;
+    }
+
+    let copy;
+    for (const [prefix, key] of [['', 'file'], ['previous_', 'previous_pdf']]) {
+        const pages = body.get(prefix + 'pages');
+        const field = prefix + 'page_texts';
+        const text = body.get(field);
+        if (!pages || !text || text === '[]') continue;
+        const groups = pages.split(/[|｜]/).map(intervals);
+        let pdf = 0;
+        const files = body.getAll(key).map(file =>
+            /\.pdf$/i.test(file.name) ? groups[groups.length === 1 ? 0 : pdf++] : null);
+        const rows = JSON.parse(text);
+        let changed = false;
+        for (const row of rows) {
+            const spans = files[row.file - 1];
+            if (spans && !spans.some(([a, b]) => a <= row.page && row.page <= b)) {
+                delete row.text;
+                row.omitted = true;
+                changed = true;
+            }
+        }
+        if (changed) {
+            if (!copy) {
+                copy = new FormData();
+                for (const [name, value] of body) copy.append(name, value);
+            }
+            copy.set(field, JSON.stringify(rows));
+        }
+    }
+    return copy || body;
+}
+
 // 页码跟随原文件对象，不能按文件名或列表下标保存。同名教材也可以分别选页。
 function createPageRanges(inputId, toggleId, onChange) {
     const input = document.getElementById(inputId);

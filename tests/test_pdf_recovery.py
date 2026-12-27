@@ -398,6 +398,25 @@ class MixedPDFTests(unittest.TestCase):
         invalid = self.upload([SCAN, SCAN], pages="1", page_texts=json.dumps([value(1), value(3)]))
         self.assertIn("超过文件总页数", invalid.get_json()["error"])
 
+    def test_omitted_transcripts_still_validate_page_bounds_selection_and_conflicts(self):
+        def submit(rows, pages="1"):
+            return self.upload([QA, SCAN], pages=pages, page_texts=json.dumps(rows))
+
+        second = {"file": 1, "page": 2, "omitted": True}
+        accepted = submit([second])
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.get_json()["stats"]["files"][0]["page_issues"]["unselected"], [2])
+        for rows, pages, reason in (([second], "2", "缺少补录文字"),
+                                    ([second], "", "缺少补录文字"),
+                                    ([dict(second, page=3)], "1", "超过文件总页数"),
+                                    ([dict(second, text="秘密")], "1", "补录"),
+                                    ([dict(second, omitted=1)], "1", "补录"),
+                                    ([second, dict(file=1, page=2, text="秘密")], "1", "重复")):
+            response = submit(rows, pages)
+            self.assertEqual(response.status_code, 422)
+            self.assertIn(reason, response.get_json()["error"])
+            self.assertNotIn("秘密", str(response.get_json()))
+
     def test_misnumbered_transcripts_link_all_affected_files_and_reference_pages(self):
         for previous in (False, True):
             with self.subTest(previous=previous):

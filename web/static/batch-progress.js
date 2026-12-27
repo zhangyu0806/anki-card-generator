@@ -14,6 +14,7 @@ function batchStatus({stage, previous, file, files, page, through}) {
 }
 
 async function fetchBatch(path, options, onProgress, onStopped) {
+    if (options.body instanceof FormData) options = {...options, body: selectedTranscripts(options.body)};
     const {signal} = options;
     if (!signal || !globalThis.crypto?.getRandomValues) return fetch(path, options);
     const bytes = crypto.getRandomValues(new Uint8Array(16));

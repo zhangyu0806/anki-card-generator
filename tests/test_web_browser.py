@@ -200,6 +200,48 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_unselected_transcript_words_stay_local_until_selected_in_current_and_previous_pdfs(self):
+        page = self.page
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        text = self.root / "附录.txt"
+        text.write_text("问：独立？答：附件", encoding="utf8")
+        loc("#fileInput").set_input_files([pdf, text, pdf])
+        loc("#pageRange").fill("１｜2")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+        loc("#previousPages").fill("２—２，２")
+        for i, button in enumerate([loc("#fileList .page-text-open").first,
+                                    loc("#fileList .page-text-open").last,
+                                    loc("#previousNames .page-text-open")]):
+            button.click()
+            for n in (1, 2):
+                loc("#pageTextNumber").fill(str(n))
+                loc("#pageTextValue").fill(f"问：原题{i}{n}？答：private{i}{n}")
+            loc("#applyPageText").click()
+
+        for selector, url in [("#checkBtn", "/check"), ("#generateBtn", "/upload"), ("#openEditor", "/editor")]:
+            with page.expect_response("**" + url) as pending:
+                loc(selector).click()
+            self.assertTrue(pending.value.ok)
+            body = pending.value.request.post_data_buffer
+            for key in (b"private11", b"private02", b"private21"):
+                self.assertNotIn(key, body)
+            for key in (b"private01", b"private12", b"private22"):
+                self.assertIn(key, body)
+        loc("#editor").wait_for()
+        page.keyboard.press("Escape")
+        loc("#pageRange").fill("2|1")
+        loc("#previousPages").fill("1")
+        with page.expect_response("**/check") as pending:
+            loc("#checkBtn").click()
+        self.assertTrue(pending.value.ok)
+        body = pending.value.request.post_data_buffer
+        for key in (b"private11", b"private02", b"private21"):
+            self.assertIn(key, body)
+        for key in (b"private01", b"private12", b"private22"):
+            self.assertNotIn(key, body)
+
     def test_reviewed_page_text_follows_same_named_files_and_survives_material_restore(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

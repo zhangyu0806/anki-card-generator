@@ -317,6 +317,8 @@ class PDFParser:
             # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
             used = 0
             for number in replaced:
+                if supplied[number] is None:
+                    raise PageRangeError(f"第 {number} 页已选中但缺少补录文字，请核对页码后重新提交。")
                 if max_page_text_chars is not None and used + len(supplied[number]) > max_page_text_chars:
                     raise PageRangeError(
                         f"第 {number} 页补录有 {len(supplied[number])} 个字符，当前还可用 {max_page_text_chars - used} 个。"
