@@ -16,6 +16,7 @@ _HEADING = re.compile(r"^(?:(?:单|多)(?:项?选择|选)|选择)题?\s*[:：]")
 _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
 _STEM = re.compile(r"[？?]|[（(]\s*[)）]|下列|以下|下述|哪[一几]?项|请(?:选择|选出)")
 _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")
+_DAMAGED_OPTION = re.compile(r"(?<!\S)([A-HＡ-Ｈb-h])(?:[ \t]*·|[ \t]+[.．]|(?<=[b-h])[.．])(?=[ \t]*\S)")
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     r"(?:【(?:参考|正确|标准)?答案】|\[(?:参考|正确|标准)?答案\])\s*[:：]?"
@@ -59,6 +60,45 @@ def _answer_letters(key, labels, values):
 
 def option_line(line):
     return bool(_OPTION.match(line.strip()))
+
+
+def _label(match):
+    return (match[1] or match[2]).upper().translate(_ASCII)
+
+
+def _misplaced_option(lines, end, question, options, labels, key):
+    """只将紧接的下一编号视作线索，不用不确定的分隔符拆分答案。"""
+    if (not labels or len(labels) >= 8 or "".join(labels) != "ABCDEFGH"[:len(labels)]
+            or (len(labels) == 1 and options[0][0] in ("A:", "A："))):
+        return end, ""
+    expected = "ABCDEFGH"[len(labels)]
+    last = options[-1]
+    # 仅针对观察到的中文或数字选项，避免把 Born c. 1860 等正文当成分隔符。
+    value = question[last.end():].strip()
+    if re.match(r"[\d\u3400-\u9fff]", value):
+        for marker in _DAMAGED_OPTION.finditer(value):
+            if marker.start() and _label(marker) == expected:
+                return end, "下一选项可能混入上一项，请对照原页检查大写字母和分隔符（如「C. 内容」）。"
+    if end >= len(lines):
+        return end, ""
+    # 扫描页偶尔会把最后一个选项排到答案之后，或在选项行之间夹入一行碎字。
+    if key:
+        index = end
+        issue = "答标后面还有连续编号的选项，请对照原页调整顺序，把答案放到所有选项之后。"
+    elif end + 1 < len(lines) and re.fullmatch(r"\S{1,2}[ ·．:：]*", lines[end]):
+        issue = "选项之间可能混入了其他文字，请核对选项顺序和答标。"
+        index = end + 1
+    else:
+        return end, ""
+    following = lines[index].strip()
+    marker = _OPTION.match(following)
+    if not marker or _label(marker) != expected or _INITIALS.match(following):
+        return end, ""
+    # 残缺块里的干扰项也不能单独变成定义卡。
+    end = index + 1
+    while end < len(lines) and option_line(lines[end]):
+        end += 1
+    return end, issue
 
 
 def tabbed_options(row, previous):
@@ -128,16 +168,19 @@ def choice_block(lines, start=0):
         name = _INITIALS.match(question, match.end())
         if name:
             name_end = name.end()
-    if len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
+    labels = [_label(match) for match in options]
+    end, issue = _misplaced_option(lines, end, question, options, labels, key)
+    if issue:
+        block = "\n".join(lines[start:end])
+    elif len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
         return None
     if key and end < len(lines) and EXPLANATION.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
         end += 1
-    result = ChoiceBlock(end, block, key="" if key else None, filled=bool(filled))
-    if len(options) < 2 or not key or CLOZE_START.search(block):
+    result = ChoiceBlock(end, block, key="" if key else None, filled=bool(filled), issue=issue)
+    if issue or len(options) < 2 or not key or CLOZE_START.search(block):
         return result
     stem = QUESTION.sub("", block[:options[0].start()]).strip()
-    labels = [(match[1] or match[2]).translate(_ASCII) for match in options]
     if not stem or "".join(labels) != "ABCDEFGH"[:len(options)]:
         return result
     stops = [match.start() for match in options[1:]] + [len(question)]

@@ -102,6 +102,36 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([point.text for point in parser.get_key_points()], ["Q: City?\nA: Rome."])
         self.assertEqual([issue["page"] for issue in parser.issues], [1, 2])
 
+    def test_damaged_ocr_separators_never_append_a_distractor_to_the_answer(self):
+        for damaged in ("C · 31", "c. 31", "Ｃ ． 31"):
+            with self.subTest(marker=damaged):
+                text = "哪个是偶数？\nA. 13 B. 20 " + damaged + "\n答案：B\n解析：可被二整除。\n问：保留？答：正常"
+                cards, stats = generate_batch([], TYPES, text=text)
+                self.assertEqual([card.note_key for card in cards], [("保留？", "正常")])
+                self.assertEqual(stats["paste_issue_lines"], [1])
+                self.assertIn("分隔符", stats["files"][0]["issues"][0])
+                fixed, stats = generate_batch([], TYPES, text=text.replace(damaged, "C. 31"))
+                self.assertFalse(stats["files"][0]["issues"])
+                self.assertEqual(fixed[0].back, "B. 20\n解析：可被二整除。")
+
+    def test_ocr_lines_out_of_order_report_stems_and_do_not_generate_stray_definitions(self):
+        source = ("1 · 以下哪个是行星？\nA. 地球 B · 月球 c. 太阳\n答案 A\n"
+                  "2 · 哪个是偶数？\nA. 1 3\n安\nB. 20 C. 31\nB\n"
+                  "3 ． 选水果？\nA. 地球 B. 苹果\n答案： B\nC. 太阳是太阳系里唯一的恒星。\n"
+                  "问：保留？答：独立")
+        cards, stats = generate_batch([], TYPES, text=source)
+        self.assertEqual(stats["paste_issue_lines"], [1, 4, 9])
+        self.assertEqual([card.note_key for card in cards], [("保留？", "独立")])
+        self.assertNotIn("太阳", str(stats["files"][0]["issues"]))
+
+    def test_ordinary_english_values_and_names_are_not_ocr_separators(self):
+        source = ("Q: When?\nA. 1800 B. Born c. 1860\nAnswer: B\n"
+                  "Q: Which?\nA. Water B. Vitamin C · D\nAnswer: B\nC. S. Lewis\n"
+                  "Q: Another?\nA: 5 B · 3")
+        cards, stats = generate_batch([], TYPES, text=source)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([card.back for card in cards], ["B. Born c. 1860", "B. Vitamin C · D", "5 B · 3"])
+
     def test_unnumbered_stems_and_parentheses_keep_distractors_out_of_definitions(self):
         options = "\nA. 地球是太阳系最大的行星。\nB. 木星是太阳系最大的行星。\n答案：B"
         for stem in ["下列说法正确的是（ ）", "太阳系最大的行星是( )", "请选择正确选项", "以下说法中，正确的一项是："]:
