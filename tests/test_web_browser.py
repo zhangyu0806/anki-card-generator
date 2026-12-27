@@ -2005,6 +2005,56 @@ class BrowserTests(unittest.TestCase):
         summary.filter(has_text="1 行待核对").wait_for()
         self.assertEqual(field.input_value(), raw.replace("A1: April", "Al: April"))
 
+    def test_ocr_retry_reviews_new_issues_before_replacing_text_and_flags_lost_notes(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        original = "问：缺答？"
+        new = "问：<img src=x>长度？答：一干米\u2028问：耗时？答：20亳秒\f问：漏答？"
+        fixed = "问：长度？答：一千米\n问：耗时？答：20毫秒\n问：漏答？答：补全"
+        field, details = loc("#pageTextValue"), loc("#candidateDifference")
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", side_effect=[original, new, new, new]):
+            loc("#loadOcr").click()
+            loc("#readOcr").click()
+            loc("#pageTextStatus").filter(has_text="识别尺寸").wait_for()
+            loc("#ocrSize").select_option("1600")
+            loc("#readOcr").click()
+            stats = loc("#candidateCheck")
+            stats.filter(has_text="2 条笔记").wait_for()
+            self.assertIn("1 行待核对", stats.inner_text())
+            self.assertIn("2 行需核对字符", stats.inner_text())
+            self.assertNotIn("亳秒", stats.inner_text())
+            select = loc("#candidateLines")
+            self.assertEqual(select.locator("optgroup option").first.get_attribute("value"), "issue-3")
+            select.select_option("issue-1")
+            self.assertIn("<img src=x>", details.inner_text())
+            self.assertEqual(details.locator("img").count(), 0)
+            select.select_option("issue-2")
+            self.assertIn("「毫」", details.inner_text())
+            self.assertEqual(details.locator("div").inner_text(), "问：耗时？答：20亳秒")
+            select.select_option("0")
+            self.assertEqual(details.locator("img").count(), 0)
+            self.assertEqual(field.input_value(), original)
+            self.assertEqual(loc("#ocrPreview").input_value(), new)
+            self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+            loc("#keepPageText").click()
+            self.assertEqual(select.locator("option").count(), 0)
+            field.fill(fixed)
+            loc("#checkPageText").click()
+            loc("#pageCheckSummary").filter(has_text="3 条笔记").wait_for()
+            loc("#readOcr").click()
+            stats.filter(has_text="比本页少 1 条笔记").wait_for()
+            loc("#keepPageText").click()
+            field.fill("问：手录？答：保留")
+            loc("#readOcr").click()
+            stats.filter(has_text="2 条笔记").wait_for()
+            self.assertNotIn("比本页少", stats.inner_text())
+            loc("#keepPageText").click()
+            self.assertEqual(field.input_value(), "问：手录？答：保留")
+
     def test_line_comparison_uses_both_ranges_without_changing_or_executing_page_text(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 510})

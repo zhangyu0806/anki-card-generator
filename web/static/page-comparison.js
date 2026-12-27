@@ -56,17 +56,39 @@ function createPageComparison(select, output) {
         return '第 ' + (start + 1) + (end > start + 1 ? '–' + end : '') + ' 行';
     }
 
-    function show(before, after) {
+    function show(before, after, checks) {
         reset();
-        if (before === after) return;
-        const old = before.split('\n'), next = after.split('\n');
-        const ranges = changes(old, next);
-        select.replaceChildren(new Option('按行查看差异（' + ranges.length + ' 处）', ''),
-            ...ranges.map(([a, b, c, d], n) => new Option('本页' + label(a, b) + ' · 新稿' + label(c, d), n)));
+        const problems = checks?.numbers || [];
+        const old = before.split(plainLineBreak), next = after.split(plainLineBreak);
+        const ranges = before.trim() && before !== after ? changes(old, next) : [];
+        if (!ranges.length && !problems.length) return;
+        const titles = [];
+        if (ranges.length) titles.push('差异（' + ranges.length + ' 处）');
+        if (problems.length) titles.push('新稿问题（' + problems.length + ' 行）');
+        select.replaceChildren(new Option('按行查看' + titles.join('和'), ''));
+        if (problems.length) {
+            const group = document.createElement('optgroup');
+            group.label = problems.length > 200 ? '新稿校对 · 先列 200 行' : '新稿校对';
+            for (const n of problems.slice(0, 200)) {
+                const type = checks.issues.has(n) ? '待核对' : '需核对字符';
+                group.append(new Option('新稿第 ' + n + ' 行 · ' + type, 'issue-' + n));
+            }
+            select.append(group);
+        }
+        ranges.forEach(([a, b, c, d], n) => select.add(new Option('本页' + label(a, b) + ' · 新稿' + label(c, d), n)));
         select.hidden = false;
         select.onchange = () => {
             output.replaceChildren();
             if (!select.value) return;
+            if (select.value.startsWith('issue-')) {
+                const n = Number(select.value.slice(6));
+                const heading = document.createElement('small');
+                heading.textContent = '新稿第 ' + n + ' 行 · ' + checks.messages.get(n).join(' ');
+                const line = document.createElement('div');
+                line.textContent = next[n - 1];
+                output.append(heading, line);
+                return;
+            }
             const [a, b, c, d] = ranges[Number(select.value)];
             // 按码点找共同前后缀，避免把生僻字拆成两个损坏字符。
             const x = [...old.slice(a, b).join('\n')], y = [...next.slice(c, d).join('\n')];

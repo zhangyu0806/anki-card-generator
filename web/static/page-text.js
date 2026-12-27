@@ -69,12 +69,7 @@ function createPageTexts(onChange, options) {
         return report?.notes === undefined ? '' : report.notes + ' 条笔记 · ' + report.cards + ' 张 Anki 卡片';
     }
 
-    function renderCheck() {
-        const report = active.checks.get(page.valueAsNumber);
-        unmarkedAnswer = null;
-        fixMark.hidden = true;
-        result.hidden = !report;
-        if (!report) return;
+    function checkLines(report) {
         const messages = new Map();
         const issues = new Set(), symbols = new Set();
         for (const [group, rows] of [[report.issues, issues], [report.symbols || {}, symbols]]) {
@@ -85,13 +80,23 @@ function createPageTexts(onChange, options) {
                 }
             }
         }
+        // 先定位会漏题的格式问题，再核对不影响题量的字符。
+        const numbers = [...messages.keys()].sort((a, b) => Number(issues.has(b)) - Number(issues.has(a)) || a - b);
+        return {messages, issues, symbols, numbers};
+    }
+
+    function renderCheck() {
+        const report = active.checks.get(page.valueAsNumber);
+        unmarkedAnswer = null;
+        fixMark.hidden = true;
+        result.hidden = !report;
+        if (!report) return;
+        const {messages, issues, symbols, numbers} = checkLines(report);
         result.classList.toggle('needs-review', !!needsReview(report));
         const count = report.notes === undefined ? '' : '本页 ' + countText(report);
         byId('pageCheckSummary').textContent = count + (issues.size ? ' · ' + issues.size + ' 行待核对' : '')
             + (symbols.size ? ' · ' + symbols.size + ' 行需核对字符' : '');
-        // 先定位会漏题的格式问题，再核对不影响题量的字符。
-        line.replaceChildren(...[...messages.keys()].sort((a, b) => Number(issues.has(b)) - Number(issues.has(a)) || a - b)
-            .map(n => new Option('第 ' + n + ' 行', String(n))));
+        line.replaceChildren(...numbers.map(n => new Option('第 ' + n + ' 行', String(n))));
         line.hidden = locate.hidden = !messages.size;
         line.onchange = () => {
             const reasons = messages.get(Number(line.value)) || [];
@@ -440,15 +445,21 @@ function createPageTexts(onChange, options) {
 
     function showCandidate(value, source, report, {fromList = false, fromOcr = false, resume}) {
         preview.value = value;
-        if (text.value.trim()) lineComparison.show(text.value, preview.value);
-        else lineComparison.reset();
+        const current = active.checks.get(page.valueAsNumber);
+        const checks = report && checkLines(report);
+        lineComparison.show(text.value, preview.value, checks);
         candidateInfo = {source, report, fromList, tracked: resume?.tracked};
         byId('useOcr').hidden = !!resume;
         append.hidden = !fromOcr || !text.value.trim();
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
+        const fewer = current?.notes > report?.notes ? '比本页少 ' + (current.notes - report.notes) + ' 条笔记'
+            : current?.cards > report?.cards ? '比本页少 ' + (current.cards - report.cards) + ' 张卡片' : '';
         byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
-            needsReview(report) && '有待核对的内容', report?.warnings?.join(' ')].filter(Boolean).join(' · ');
+            fewer && fewer + '，请核对是否漏题',
+            checks?.issues.size && checks.issues.size + ' 行待核对',
+            checks?.symbols.size && checks.symbols.size + ' 行需核对字符',
+            report?.warnings?.join(' ')].filter(Boolean).join(' · ');
         byId('useOcr').textContent = '用' + source + '替换';
         candidate.hidden = false;
         status.textContent = append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'
@@ -488,6 +499,9 @@ function createPageTexts(onChange, options) {
                 showCandidate(data.text, source, data.check, {fromOcr: !fromLayer});
             } else {
                 useText(data.text, {source, report: data.check});
+                if (!fromLayer && data.check?.notes === 0) {
+                    status.textContent = '本页试算 0 条笔记。请核对题型和标点，也可换个识别尺寸再点「识别此页」，保留原文对照新稿。';
+                }
             }
         } catch {
             if (controller === current) status.textContent = '无法读取' + source + '，请重试或手动补录。';
