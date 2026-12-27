@@ -9,20 +9,20 @@ function transcriptLength(text) {
     return chars;
 }
 
+function pageIntervals(spec) {
+    if (!spec || spec.trim() === '*') return null;
+    const spans = [];
+    for (const part of spec.split(/[,，]/)) {
+        const ascii = part.replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10));
+        const match = /^(\d{1,9})(?:\s*[-–—－]\s*(\d{1,9}))?$/.exec(ascii.trim());
+        if (!match) return null;
+        spans.push([Number(match[1]), Number(match[2] || match[1])]);
+    }
+    return spans;
+}
+
 // 只缩小提交给本机的副本，编辑器和恢复材料仍保留全部补录。页码合法性由服务器核对。
 function selectedTranscripts(body) {
-    function intervals(spec) {
-        if (!spec || spec.trim() === '*') return null;
-        const spans = [];
-        for (const part of spec.split(/[,，]/)) {
-            const ascii = part.replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10));
-            const match = /^(\d{1,9})(?:\s*[-–—－]\s*(\d{1,9}))?$/.exec(ascii.trim());
-            if (!match) return null;
-            spans.push([Number(match[1]), Number(match[2] || match[1])]);
-        }
-        return spans;
-    }
-
     // 超限稿只请求拆分建议，无法计数的正文交给服务端逐页检查。
     function measure(rows) {
         const sizes = [];
@@ -51,7 +51,7 @@ function selectedTranscripts(body) {
         const sources = body.getAll(key);
         const large = text.length > 100000;
         if (!pages && !large && !text.includes('"backup_id":')) continue;
-        const groups = (pages || '').split(/[|｜]/).map(intervals);
+        const groups = (pages || '').split(/[|｜]/).map(pageIntervals);
         let pdf = 0;
         const files = sources.map(file =>
             /\.pdf$/i.test(file.name) ? groups[groups.length === 1 ? 0 : pdf++] : null);
@@ -168,5 +168,16 @@ function createPageRanges(inputId, toggleId, onChange) {
         render();
         onChange();
     };
-    return {setFiles, value};
+
+    function firstPage(file) {
+        const index = entries.findIndex(entry => entry.file === file);
+        const groups = value().split(/[|｜]/);
+        if (index < 0 || (groups.length !== 1 && groups.length !== entries.length)) return;
+        const spans = pageIntervals(groups[groups.length === 1 ? 0 : index]);
+        if (!spans || spans.some(([a, b]) => a < 1 || a > b)) return;
+        // 制卡按原页序，不能按输入顺序或把长范围展开成页码列表。
+        return spans.reduce((first, [start]) => Math.min(first, start), Infinity);
+    }
+
+    return {setFiles, value, firstPage};
 }

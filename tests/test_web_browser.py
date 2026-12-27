@@ -815,6 +815,38 @@ class BrowserTests(unittest.TestCase):
         loc("#fileInput").set_input_files({"name": path.name, "mimeType": "text/csv", "buffer": b"new,entry"})
         self.assertTrue(loc("#tableBatches").is_hidden())
 
+    def test_direct_page_repair_opens_the_first_selected_page_of_each_current_or_previous_pdf(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        pdf = {"name": "同名.pdf", "mimeType": "application/pdf", "buffer": synthetic_pdf([SCAN] * 5)}
+        txt = {"name": "正文.txt", "mimeType": "text/plain", "buffer": b"Q: term A: meaning"}
+        loc("#fileInput").set_input_files([pdf, txt, pdf])
+        loc("#pageRange").fill("５｜４，２－３")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+        loc("#previousPages").fill("3-4")
+        buttons = loc("#fileList .page-text-open")
+        for button, n in [(buttons.first, 5), (buttons.last, 2), (loc("#previousNames .page-text-open"), 3)]:
+            button.click()
+            self.assertEqual(loc("#pageTextNumber").input_value(), str(n))
+            self.assertTrue(loc("#pageTextTargets").is_hidden())
+            loc("#pageTextValue").fill(f"问：哪一页？答：第{n}页")
+            loc("#applyPageText").click()
+        loc("#pageRange").fill("4")
+        buttons.last.click()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "4")
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        loc("#pageTextList").select_option("2")
+        self.assertIn("第2页", loc("#pageTextValue").input_value())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#cancelPageText").click()
+        loc("#pageRange").fill("*|4")
+        buttons.first.click()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "5")
+        self.assertIn("第5页", loc("#pageTextValue").input_value())
+
     def test_oversized_transcripts_offer_page_batches_until_material_or_manual_range_changes(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

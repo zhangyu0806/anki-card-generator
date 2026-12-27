@@ -1,5 +1,5 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
-function createPageTexts(onChange, options) {
+function createPageTexts(onChange, options, firstPage) {
     const saved = new WeakMap();
     // 跟随每一版补录副本，避免同名 PDF、取消编辑或恢复上次材料时串用缺页清单。
     const missingParts = new WeakMap();
@@ -1443,7 +1443,7 @@ function createPageTexts(onChange, options) {
         targets.replaceChildren(new Option('待核对 ' + pages.length + ' 页', ''),
             ...pages.map(([n, reason]) => new Option('第 ' + n + ' 页 · ' + reason, String(n))));
         const first = spec && pages.find(([n]) => !pending.has(n));
-        page.value = String(first?.[0] || pages[0]?.[0] || entries(pending)[0]?.[0] || 1);
+        page.value = String(first?.[0] || pages[0]?.[0] || active.firstPage || entries(pending)[0]?.[0] || 1);
         showPage();
     }
 
@@ -1612,6 +1612,7 @@ function createPageTexts(onChange, options) {
             const last = unfinished.get(file);
             const resume = pages.length ? null : last?.run;
             active = {file, open, previous, originalPages: pages, rest, run: last?.run,
+                firstPage: firstPage(file, previous),
                 errors: new Map(last?.errors), checks: new Map(),
                 mixed: new Set(pages.filter(([, , kind]) => kind === 'mixed').map(([n]) => n)),
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))

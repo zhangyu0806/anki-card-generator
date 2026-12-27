@@ -1405,7 +1405,8 @@
                 error.classList.remove('show');
                 updateAction();
             } else materialsChanged();
-        }, () => ({card_types: cardTypes().join(','), bidirectional: String(bidirectional.checked)}));
+        }, () => ({card_types: cardTypes().join(','), bidirectional: String(bidirectional.checked)}),
+            (file, previous) => (previous ? previousRanges : ranges).firstPage(file));
         const selectedPages = ranges.value;
         const cardTypes = () => Array.from(
             document.querySelectorAll('.checkbox-group input:checked'), input => input.value
