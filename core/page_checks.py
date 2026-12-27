@@ -3,7 +3,8 @@
 import re
 from unicodedata import normalize
 
-from .qa import ANSWER, symbol_rows
+from .cloze import BLANK, CLOZE_START
+from .qa import ANSWER, INDEXED_QUESTION, indexed_pair, split_qa, symbol_rows
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -18,6 +19,56 @@ _OHM = re.compile(r"\d\s+[0Oo][。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
 _INTERRUPTED = re.compile(r"[A-Za-z0-9][\u3400-\u9fff|°][A-Za-z0-9]")
+
+
+# 校对稿已做 NFKC，问号、冒号和数字都是半角。没有数字时不提供一键修正。
+_LETTER_PAIR = re.compile(r"^Q[Il|]\s*:\s*[^\s?][^?]*\?\s*A[Il|]\s*:\s*\S", re.I)
+
+
+def _pair_end(rows, i, number):
+    if i >= len(rows):
+        return None
+    prefix = INDEXED_QUESTION.match(rows[i])
+    if not prefix or int(prefix[1]) != number:
+        return None
+    for end in (i + 1, i + 2):
+        if end > len(rows):
+            break
+        text = "\n".join(rows[i:end])
+        try:
+            pair = indexed_pair(text)
+        except ValueError:
+            break
+        if pair != text and split_qa(pair):
+            return end
+        if not rows[i].endswith("?"):
+            break
+    return None
+
+
+def _number_checks(rows, checks):
+    for i, row in enumerate(rows):
+        if not row or row[0] not in "Qq问" or CLOZE_START.search(row) or BLANK.search(row):
+            continue
+        following = rows[i + 1] if i + 1 < len(rows) else None
+        # QI 和 AI 单独出现不能证明是第一题。紧接两道完整的编号题时才建议核对。
+        end = None
+        if _LETTER_PAIR.match(row):
+            end = i + 1
+        elif following and row.endswith("?") and _LETTER_PAIR.match(row + " " + following):
+            end = i + 2
+        second = _pair_end(rows, end, 2) if end else None
+        if second and _pair_end(rows, second, 3):
+            checks.setdefault("后面是第 2、3 题。首题的两个 1 可能都被读成字母或竖线，请核对原页。", []).append(i + 1)
+
+        # 到页尾或下一题时仍无答标，可能是整行遗漏，也可能是答案在下一页。
+        if (row.endswith("?") and INDEXED_QUESTION.match(row)
+                and (following is None or INDEXED_QUESTION.match(following))):
+            try:
+                if indexed_pair(row) == row:
+                    checks.setdefault("编号问句后未见答标，请核对原页是否漏行或答案在下一页。", []).append(i + 1)
+            except ValueError:
+                pass  # 错号已由制卡流程单独报告。
 
 
 def _mixed_identifier(row, previous, marker) -> bool:
@@ -35,7 +86,9 @@ def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
     previous = ""
-    for row, number in symbol_rows(normalize("NFKC", raw) for raw in text.splitlines()):
+    rows = [normalize("NFKC", raw).strip() for raw in text.rstrip().splitlines()]
+    _number_checks(rows, checks)
+    for row, number in symbol_rows(rows):
         compact = "".join(row.split())
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。
         marker = ANSWER.search(row)

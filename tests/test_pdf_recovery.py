@@ -864,6 +864,26 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_adjacent_numbered_questions_reveal_silent_ocr_omissions_without_guessing_content(self):
+        for first in ("QI ：地球的卫星？\nAI: 月球", "Ql: 地球的卫星？ A|: 月球"):
+            text = first + "\nQ2: 中国首都？\nA2: 北京\nQ3: 法国首都？ A3: 巴黎\nQ4 ：昆虫的足有几对？\n\n"
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual((report["notes"], report["issues"]), (2, {}))
+            last = len(text.strip().splitlines())
+            self.assertEqual(sorted(report["symbols"].values()), [[1], [last]])
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            data = self.upload([SCAN], page_texts=pages).get_json()
+            self.assertEqual(data["stats"]["files"][0]["page_issues"]["symbols"], [1])
+            self.assertIn("竖线", data["issue_report"])
+            self.assertIn("漏行", data["issue_report"])
+            self.assertFalse(any(x in str(report) + data["issue_report"] for x in ("月球", "北京", "巴黎", "昆虫")))
+        isolated = ("QI: First? AI: Unknown\nQ2: Second? A2: Two\n\nQ3: Third? A3: Three\n"
+                    "Q4. {{c1::A}}是什么？\nQ5: 问句？ A5: What?\nQ6: 选择？\nA. 甲\nB. 乙\n答案：B")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": isolated}).get_json())
+        missing = "问题１：第一题？\n问题２：第二题？答案２：乙"
+        report = self.client.post("/pdf/check-text", data={"text": missing}).get_json()
+        self.assertEqual(list(report["symbols"].values()), [[1]])
+
     def test_lost_question_letters_are_skipped_and_reported_without_joining_answers(self):
         text = ("01 ：低温是多少？\nAI: 一 18 ℃\n０２：水的化学式？\nA2: H20\n"
                 "03: 电阻是多少？ A3: 470 0\n04: {{c1::盐}}？ A4. NaCl\n"
