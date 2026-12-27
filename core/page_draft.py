@@ -3,8 +3,10 @@
 import hashlib
 import json
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from .output_files import write_new_files
 from .plain_text import has_surrogate, material_text
@@ -68,11 +70,17 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
     if len(groups) > 1:
         # 核对列表可能包含未完成的页。只有实际保存过的文字才需要防止漏读后回退到 PDF 原文。
         data["backup_pages"] = sorted(row["page"] for row in pages)
+        data["backup_id"] = uuid4().hex
         try:
             groups = list(_groups(pages, len(_encode(data)), split))
         except ValueError:
-            del data["backup_pages"]
-            print("单页已接近 8 MB，无法记录整组补录页码。请核对所有分份均已保存及读取。")
+            del data["backup_id"]
+            try:
+                groups = list(_groups(pages, len(_encode(data)), split))
+                print("单页已接近 8 MB，未记录备份批次，请手动核对分份版本。")
+            except ValueError:
+                del data["backup_pages"]
+                print("单页已接近 8 MB，无法记录整组补录页码。请核对所有分份均已保存及读取。")
     path = Path(path)
     paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
                       for i in range(2, len(groups) + 1)]
@@ -80,7 +88,7 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
     return paths
 
 
-def read_draft(pdf, path, *, digest=None, expected_pages=None):
+def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
     """校验补录稿后才可继续识别或制卡。与单页 TXT 间的冲突另在生成前检查。"""
     try:
         with Path(path).open("rb") as stream:
@@ -105,6 +113,10 @@ def read_draft(pdf, path, *, digest=None, expected_pages=None):
     if data.get("pdf_sha256") != digest:
         raise ValueError("补录稿与当前 PDF 不匹配，请核对材料序号和原文件。")
     pages = _checked_pages(data["pages"], invalid)
+    version = data.get("backup_id")
+    if "backup_id" in data and ("backup_pages" not in data or not isinstance(version, str)
+                                or not re.fullmatch("[0-9a-f]{32}", version)):
+        raise ValueError(invalid)
     if "backup_pages" in data:
         numbers = data["backup_pages"]
         if (not isinstance(numbers, list) or
@@ -114,6 +126,16 @@ def read_draft(pdf, path, *, digest=None, expected_pages=None):
         expected = set(numbers)
         if any(row["page"] not in expected for row in pages):
             raise ValueError(invalid)
+        if backup_ids is not None:
+            # 比对整组覆盖范围，避免新旧分份实际写入的页码恰好互补。不同范围可独立备份。
+            for n in numbers:
+                if n in backup_ids and backup_ids[n] != version:
+                    if not version or not backup_ids[n]:
+                        raise ValueError("同一范围的分份稿不能混用有批次号和无批次号的版本。请核对原稿后重新选择。")
+                    raise ValueError("分份补录稿来自不同备份批次，请选用同一批次的分份。")
+            backup_ids.update(dict.fromkeys(numbers, version))
+            if not version:
+                print("这份分份补录稿缺少备份批次，请手动核对版本。")
         if expected_pages is not None:
             expected_pages.update(expected)
     return pages

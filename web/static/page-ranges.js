@@ -50,7 +50,7 @@ function selectedTranscripts(body) {
         if (!text || text === '[]') continue;
         const sources = body.getAll(key);
         const large = text.length > 100000;
-        if (!pages && !large) continue;
+        if (!pages && !large && !text.includes('"backup_id":')) continue;
         const groups = (pages || '').split(/[|｜]/).map(intervals);
         let pdf = 0;
         const files = sources.map(file =>
@@ -58,6 +58,11 @@ function selectedTranscripts(body) {
         const rows = JSON.parse(text);
         let changed = false;
         for (const row of rows) {
+            // 补录批次号只供本地恢复和比对，不随页码发往制卡接口。
+            if (row.backup_id !== undefined) {
+                delete row.backup_id;
+                changed = true;
+            }
             const spans = files[row.file - 1];
             if (spans && !spans.some(([a, b]) => a <= row.page && row.page <= b)) {
                 delete row.text;

@@ -1161,6 +1161,49 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn("没有需要导出", log)
             self.assertFalse(folder.exists())
 
+    def test_cli_checks_backup_versions_per_document_for_current_and_previous_materials(self):
+        from core.page_draft import FORMAT, pdf_digest
+
+        pdf = self.root / "材料.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, QA, QA, QA]))
+        output = self.root / "结果"
+
+        def part(page, version, pages=(1, 2)):
+            draft = self.root / f"{page}-{version}.json"
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_id=version * 32,
+                        backup_pages=pages, pages=[dict(page=page, text=f"问：第{page}题？答：私密{version}")])
+            draft.write_text(json.dumps(data), encoding="utf8")
+            return str(draft)
+
+        def run(*opts):
+            cmd = ["anki_gen.py", str(pdf), "--output-dir", str(output), *opts]
+            with patch.object(sys, "argv", cmd), redirect_stdout(io.StringIO()) as log:
+                return main(), log.getvalue()
+
+        first, second = part(1, "a"), part(2, "b")
+        for prefix, flag in (([], "--page-draft"), (["--previous-file", str(pdf)], "--previous-page-draft")):
+            code, log = run(*prefix, flag, "1", first, flag, "1", second)
+            self.assertEqual(code, 1)
+            self.assertIn("不同备份批次", log)
+            self.assertNotIn("私密", log)
+            self.assertFalse(output.exists())
+        old = self.root / "旧分份.json"
+        legacy = json.loads(Path(second).read_bytes())
+        del legacy["backup_id"]
+        old.write_text(json.dumps(legacy), encoding="utf8")
+        for a, b in ((first, str(old)), (str(old), first)):
+            code, log = run("--page-draft", "1", a, "--page-draft", "1", b)
+            self.assertEqual(code, 1)
+            self.assertIn("不能混用", log)
+            self.assertFalse(output.exists())
+        # 同一材料可分章节保存，当前和旧版也要允许同时读取各自的版本。
+        code, log = run("--page-draft", "1", first, "--page-draft", "1", part(2, "a"),
+                        "--page-draft", "1", part(3, "c", (3, 4)), "--page-draft", "1", part(4, "c", (3, 4)),
+                        "--previous-file", str(pdf), "--previous-page-draft", "1", second,
+                        "--previous-page-draft", "1", part(1, "b"))
+        self.assertEqual(code, 0, log)
+        self.assertEqual(len(list(output.glob("*.apkg"))), 1)
+
     def test_cli_invalid_page_drafts_stop_before_writing(self):
         pdf = self.root / "扫描页.pdf"
         pdf.write_bytes(synthetic_pdf([QA]))

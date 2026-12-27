@@ -1876,6 +1876,64 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(accepted.value.status, 200)
         self.assertEqual(accepted.value.json()["stats"]["files"][0]["replaced_pages"], [2])
 
+    def test_mixed_backup_versions_never_replace_manual_work_or_fill_gaps_silently(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        pdf = self.root / "校对.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, QA, QA]))
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1")
+        loc(".page-text-open").click()
+        status, field = loc("#pageTextStatus"), loc("#pageTextValue")
+
+        def part(n, version):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_pages=[1, 2],
+                        backup_id=version, pages=[dict(page=n, text=f"问：第{n}题？答：私密{version}")])
+            return {"name": f"{n}.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()}
+
+        loc("#pageTextNumber").fill("3")
+        field.fill("手动修改")
+        upload = loc("#pageTextFile")
+        upload.set_input_files([part(2, "a" * 32), part(1, "b" * 32)])
+        status.filter(has_text="不同备份批次").wait_for()
+        self.assertNotIn("私密", status.inner_text())
+        self.assertEqual(field.input_value(), "手动修改")
+        upload.set_input_files(part(1, "不合法"))
+        status.filter(has_text="本次未合并").wait_for()
+        self.assertEqual(field.input_value(), "手动修改")
+        upload.set_input_files(part(1, "a" * 32))
+        status.filter(has_text="分份稿还缺第 2 页").wait_for()
+        loc("#applyPageText").click()
+        with page.expect_response("**/upload") as response:
+            loc("#generateBtn").click()
+        self.assertEqual(response.value.status, 200)
+        self.assertNotIn(b"backup_id", response.value.request.post_data_buffer)
+        loc(".page-text-open").click()
+        legacy = part(2, "b" * 32)
+        data = json.loads(legacy["buffer"])
+        del data["backup_id"]
+        legacy["buffer"] = json.dumps(data).encode()
+        upload.set_input_files(legacy)
+        status.filter(has_text="不能混用").wait_for()
+        upload.set_input_files(part(2, "b" * 32))
+        status.filter(has_text="不同备份批次").wait_for()
+        self.assertIn("分份稿还缺第 2 页", loc("#pageBackupHint").inner_text())
+        with page.expect_download() as copy:
+            loc("#exportPageText").click()
+        data = json.loads(copy.value.path().read_bytes())
+        self.assertEqual(data["backup_id"], "a" * 32)
+        self.assertEqual([row["page"] for row in data["pages"]], [1, 3])
+        upload.set_input_files(part(2, "a" * 32))
+        status.filter(has_text="已读取 1 页").wait_for()
+        self.assertNotIn("分份稿还缺", loc("#pageBackupHint").inner_text())
+        self.assertEqual(field.input_value(), "问：第2题？答：私密" + "a" * 32)
+        loc("#pageTextNumber").fill("3")
+        self.assertEqual(field.input_value(), "手动修改")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
@@ -1903,7 +1961,7 @@ class BrowserTests(unittest.TestCase):
         buttons = loc("#pageDraftParts button")
         self.assertEqual(buttons.count(), 2)
         self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
-        all_rows = []
+        all_rows, backup_ids = [], set()
         for i in range(2):
             with page.expect_download() as download:
                 buttons.nth(i).click()
@@ -1911,8 +1969,11 @@ class BrowserTests(unittest.TestCase):
             path = download.value.path()
             self.assertLessEqual(path.stat().st_size, MAX_BYTES)
             self.assertEqual(json.loads(path.read_bytes())["backup_pages"], list(range(1, 33)))
+            backup_ids.add(json.loads(path.read_bytes())["backup_id"])
             all_rows.extend(read_draft(pdf, path))
             self.assertEqual(self.can_leave(), i == 1)
+        self.assertEqual(len(backup_ids), 1)
+        self.assertRegex(backup_ids.pop(), r"^[0-9a-f]{32}$")
         self.assertEqual([row["page"] for row in all_rows], list(range(1, 33)))
         for row in all_rows:
             self.assertEqual(row["text"], '第"{}"页\n'.format(row["page"]) + "字" * 90000)

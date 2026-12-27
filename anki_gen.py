@@ -161,12 +161,14 @@ def parse_args():
 def _read_page_texts(entries, drafts, files):
     rows = []
     expected = {}
+    backup_ids = {}
     for number, path in drafts:
         if (not number.isdecimal() or len(number) > 9 or not 1 <= int(number) <= len(files)
                 or files[int(number) - 1].suffix.lower() != ".pdf"):
             raise BatchReadError("补录稿的材料序号必须对应一份 PDF，从 1 开始计数。")
         try:
-            pages = read_draft(files[int(number) - 1], path, expected_pages=expected.setdefault(int(number), set()))
+            pages = read_draft(files[int(number) - 1], path, expected_pages=expected.setdefault(int(number), set()),
+                               backup_ids=backup_ids.setdefault(int(number), {}))
         except ValueError as exc:
             raise BatchReadError(f"第 {number} 份材料「{Path(path).name}」{exc}") from exc
         rows.extend({"file": int(number), **row} for row in pages)

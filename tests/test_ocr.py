@@ -453,6 +453,39 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             self.assertFalse(new.exists())
         self.assertNotIn("私密", log.getvalue())
 
+    def test_split_backups_cannot_resume_other_revisions_of_the_same_pages(self):
+        def split(name):
+            rows = [dict(page=i, text=f"私密{name}" * 100) for i in (1, 2)]
+            return write_draft(self.path, self.root / (name + ".json"), rows, split=True)
+
+        with patch("core.page_draft.MAX_BYTES", 1200):
+            first, second = split("甲")
+            newer, later = split("乙")
+        versions = [json.loads(p.read_bytes())["backup_id"] for p in (first, second, newer, later)]
+        self.assertRegex(versions[0], r"^[0-9a-f]{32}$")
+        self.assertEqual(versions[0], versions[1])
+        self.assertEqual(versions[2], versions[3])
+        self.assertNotEqual(versions[0], versions[2])
+        target = self.root / "恢复.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(target),
+                "--resume-from", str(later), "--resume-from", str(first)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), redirect_stderr(log), \
+                patch.object(ocr, "recognize_page") as engine:
+            with self.assertRaises(SystemExit):
+                ocr.main()
+            self.assertIn("不同备份批次", log.getvalue())
+            self.assertNotIn("私密", log.getvalue())
+            engine.assert_not_called()
+            self.assertFalse(target.exists())
+            self.assertFalse(target.with_suffix(".ocr-progress").exists())
+        data = json.loads(first.read_bytes())
+        for malformed in (dict(data, backup_id=None), dict(data, backup_id=32),
+                          dict(data, backup_id="a" * 31), {k: v for k, v in data.items() if k != "backup_pages"}):
+            target.write_text(json.dumps(malformed), encoding="utf8")
+            with self.assertRaises(ValueError):
+                read_draft(self.path, target)
+
     def test_draft_split_checks_all_output_names_before_writing_and_never_replaces_a_part(self):
         output = self.root / "多页.json"
         second = self.root / "多页-part2-of-2.json"

@@ -321,13 +321,14 @@ def _batch(args):
         raise OCRError("无法核对 PDF，请检查原文件。") from exc
     completed = {}
     expected = set()
+    backup_ids = {}
     recovered = False
     for path in args.resume_from or ():
         if path.suffix.lower() == ".ocr-progress":
             pages = read_progress(path, digest)
             recovered = True
         else:
-            pages = read_draft(args.pdf, path, digest=digest, expected_pages=expected)
+            pages = read_draft(args.pdf, path, digest=digest, expected_pages=expected, backup_ids=backup_ids)
         for row in pages:
             number = row["page"]
             if number in completed:
