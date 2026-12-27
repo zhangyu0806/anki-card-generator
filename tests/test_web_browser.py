@@ -201,6 +201,9 @@ class BrowserTests(unittest.TestCase):
             page.locator("#applyPageText").click()
             self.assertIn("重置编辑", page.locator("#generateBtn").inner_text())
             page.locator("#restoreMaterials").click()
+            self.assertIn("有 1 页补录", page.locator("#pageLossImpact").inner_text())
+            page.locator("#discardPageTexts").click()
+            page.locator("#pageLoss").wait_for(state="hidden")
             openers.last.click()
             self.assertEqual(text.input_value(), "问：原题？答：保密答案")
             page.locator("#cancelPageText").click()
@@ -211,6 +214,47 @@ class BrowserTests(unittest.TestCase):
             records = json.loads(download.value.path().read_text("utf8"))
             self.assertEqual([r["back"] for r in records], ["另一个答案", "校正答案", "次序春和秋"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_protect_applied_transcripts_before_replacing_or_removing_same_named_files(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 500})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files([pdf, pdf])
+        loc("#pageRange").fill("1|2")
+        for i in range(2):
+            loc("#fileList .page-text-open").nth(i).click()
+            loc("#pageTextNumber").fill(str(i + 1))
+            loc("#pageTextValue").fill(f"问：第{i}题？答：仅手稿{i}")
+            loc("#applyPageText").click()
+        loc("#fileList .file-remove").last.click()
+        self.assertIn("第 2 份", loc("#pageLossImpact").inner_text())
+        self.assertNotIn("仅手稿", loc("#pageLoss").inner_text())
+        self.assertTrue(loc("#pageLoss [value=cancel]").evaluate("b => b === document.activeElement"))
+        page.keyboard.press("Escape")
+        loc("#pageLoss").wait_for(state="hidden")
+        self.assertEqual(loc("#fileList .page-text-open").all_inner_texts(), ["已补录 1 页"] * 2)
+        loc("#fileInput").set_input_files(pdf)
+        self.assertIn("2 份 PDF 中有 2 页", loc("#pageLossImpact").inner_text())
+        loc("#reviewAtRisk").click()
+        for i in range(2):
+            loc("#pageTextSource").filter(has_text=f"第 {i + 1} 份").wait_for()
+            self.assertIn(f"仅手稿{i}", loc("#pageTextValue").input_value())
+            with page.expect_download() as event:
+                loc("#exportPageText").click()
+            rows = json.loads(event.value.path().read_text("utf8"))["pages"]
+            self.assertEqual(rows, [{"page": i + 1, "text": f"问：第{i}题？答：仅手稿{i}"}])
+            loc("#nextPageText" if i == 0 else "#applyPageText").click()
+        self.assertEqual(loc("#pageRange").input_value(), "1|2")
+        loc("#addFiles").set_input_files(pdf)
+        self.assertEqual(loc("#fileList .page-text-open").count(), 3)
+        loc("#fileList .file-remove").last.click()
+        self.assertTrue(loc("#pageLoss").is_hidden())
+        loc("#fileRemove").click()
+        loc("#discardPageTexts").click()
+        loc("#fileInfo").wait_for(state="hidden")
+        loc("#fileInput").set_input_files(pdf)
+        self.assertEqual(loc("#fileList .page-text-open").inner_text(), "按页补录")
 
     def test_partial_previous_pdf_opens_old_missing_page_and_rechecks_after_repair(self):
         page = self.page

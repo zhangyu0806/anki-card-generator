@@ -453,13 +453,51 @@ function createPageTexts(onChange, options) {
             ([page, text]) => ({file: i + 1, page, text}))));
     }
 
-    function restore(files, data) {
-        for (const file of files) saved.delete(file);
+    function decode(files, data) {
+        const snapshot = new Map();
         for (const row of JSON.parse(data)) {
             const file = files[row.file - 1];
-            if (!saved.has(file)) saved.set(file, new Map());
-            saved.get(file).set(row.page, row.text);
+            if (!snapshot.has(file)) snapshot.set(file, new Map());
+            snapshot.get(file).set(row.page, row.text);
         }
+        return snapshot;
+    }
+
+    function restore(files, data) {
+        for (const file of files) saved.delete(file);
+        for (const [file, pages] of decode(files, data)) saved.set(file, pages);
+    }
+
+    function beforeChange(current, next, data, apply) {
+        // 文件换序和追加不会丢失补录。恢复上次材料时还要逐页比较同一份 PDF 的旧稿。
+        const replacement = data === undefined ? null : decode(next, data);
+        const retained = new Set(next);
+        const affected = [];
+        let count = 0;
+        for (const file of current) {
+            const pages = saved.get(file);
+            if (!pages?.size || (!replacement && retained.has(file))) continue;
+            const after = replacement?.get(file);
+            const lost = entries(pages).filter(([n, value]) => after?.get(n) !== value).map(([n]) => n);
+            if (lost.length) {
+                count += lost.length;
+                affected.push({...openers.get(file), pages: lost.map(n => [n, '待备份', 'manual'])});
+            }
+        }
+        if (!affected.length) return apply();
+        const warning = byId('pageLoss');
+        const first = affected[0];
+        byId('pageLossImpact').textContent = affected.length + ' 份 PDF 中有 ' + count + ' 页补录会被移除或替换。'
+            + '请先核对' + first.label + ' 的第 ' + first.pages[0][0] + ' 页。';
+        byId('discardPageTexts').textContent = replacement ? '仍恢复上次材料'
+            : next.every(file => current.includes(file)) ? '仍然移除' : '仍更换材料';
+        warning.returnValue = '';
+        warning.onclose = () => {
+            warning.onclose = null;
+            if (warning.returnValue === 'discard') apply();
+            if (warning.returnValue === 'review') first.start(first.pages, affected.slice(1));
+        };
+        warning.showModal();
     }
 
     function updateLabel(button, file) {
@@ -690,5 +728,5 @@ function createPageTexts(onChange, options) {
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
-    return {button, value, restore, issueLinks};
+    return {button, value, restore, beforeChange, issueLinks};
 }
