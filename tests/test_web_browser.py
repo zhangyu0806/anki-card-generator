@@ -4014,6 +4014,80 @@ class BrowserTests(unittest.TestCase):
         page.locator("#openEditor").click()
         self.assertEqual(page.locator("#noteBack").input_value(), "修订答案")
 
+    def test_skipped_exclusions_after_reorder_require_review_before_export(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        draft = self.root / "排除.json"
+        old = "问：公开题？答：公开\n问：同题？答：旧内容"
+        updated = "问：同题？答：改动甲\n问：公开题？答：公开\n问：同题？答：改动乙"
+
+        def enter(text):
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(text)
+            loc("#outputFormat").select_option("flashcards")
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+
+        def download():
+            with page.expect_download() as event:
+                loc("#downloadButtons a").click()
+            return [n["back"] for n in json.loads(event.value.path().read_bytes())]
+
+        enter(old)
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        loc("#draftTools summary").click()
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        event.value.save_as(draft)
+        loc("#previousNote").click()
+        loc("#noteBack").fill("已修订")
+        loc("#saveNotes").click()
+        self.assertEqual(download(), ["已修订"])
+        before = set((self.root / "output").iterdir())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(updated)
+        loc("#matchEdits").click()
+        loc("#draftStatus").filter(has_text="已恢复 1 条修改。跳过 1 条").wait_for()
+        self.assertIn("需核对旧排除项", loc("#draftStatus").inner_text())
+        loc("#saveNotes").click()
+        loc("#exclusionReview").wait_for()
+        self.assertIn("仍勾选 2 条", loc("#exclusionImpact").inner_text())
+        self.assertNotIn("改动甲", loc("#exclusionReview").inner_text())
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        loc('#exclusionReview [value="review"]').click()
+        loc('#materialScope option[value="review-exclusions"]:checked').wait_for(state="attached")
+        self.assertEqual(loc("#materialScope").input_value(), "review-exclusions")
+        self.assertEqual(loc("#noteIndex").input_value(), "1")
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteIndex").input_value(), "3")
+        loc("#excludeMatches").click()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(download(), ["已修订"])
+
+        # 草稿里只有排除项，没有其他修改可恢复。先退出提示，再明确确认保留其中一条。
+        page.reload()
+        enter(updated)
+        loc("#draftTools summary").click()
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(draft)
+        loc("#draftStatus").filter(has_text="需核对旧排除项").wait_for()
+        self.assertEqual(loc("#noteIndex").input_value(), "1")
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#exclusionReview").wait_for()
+        self.assertIn("仍勾选 1 条", loc("#exclusionImpact").inner_text())
+        page.keyboard.press("Escape")
+        loc("#exclusionReview").wait_for(state="hidden")
+        self.assertTrue(loc("#editor").is_visible())
+        loc("#saveNotes").click()
+        loc('#exclusionReview [value="include"]').click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(download(), ["公开", "改动乙"])
+
     def test_optional_draft_matching_skips_changed_answers_and_current_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()
