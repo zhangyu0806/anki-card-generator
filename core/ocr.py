@@ -162,12 +162,13 @@ def selected_pages(path, spec):
         raise OCRError(str(exc)) from exc
 
 
-def recognize_pages(path, spec, language, *, completed=(), rotation=0, page_rotations=None, max_edge=EDGE_LIMITS[0]):
+def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, rotation=0,
+                    page_rotations=None, max_edge=EDGE_LIMITS[0]):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     total, numbers = selected_pages(path, spec)
     if completed and max(completed) > total:
         raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
-    if completed:
+    if completed and not redo_selected:
         numbers = [n for n in numbers if n not in completed]
     angles = page_rotations or {}
     if angles.keys() - set(numbers):
@@ -201,27 +202,38 @@ def _batch(args):
     except OSError as exc:
         raise OCRError("无法核对 PDF，请检查原文件。") from exc
     rows = read_draft(args.pdf, args.resume_from, digest=digest) if args.resume_from else []
-    completed = {row["page"] for row in rows}
-    if completed:
+    completed = {row["page"]: row for row in rows}
+    if args.redo_selected:
+        print("重新识别所选页，失败或未处理的页沿用原稿。仅写入新文件，请核对原有手工修改。")
+    elif completed:
         print(f"保留原稿 {len(completed)} 页，只识别所选范围内尚未补录的页。")
     failed = []
+    updated = {}
     stopped = False
     try:
         for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed,
+                                    redo_selected=args.redo_selected,
                                     rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0]):
+            number = item["page"]
             if "error" in item:
-                failed.append(item["page"])
-                print(f"第 {item['page']} 页，{item['error']}", flush=True)
+                failed.append(number)
+                kept = " 已保留该页原稿。" if number in completed else ""
+                print(f"第 {number} 页，{item['error']}{kept}", flush=True)
             else:
-                rows.append(item)
-                print(f"已识别第 {item['page']} 页", flush=True)
-                _report_issues(item["page"], item["text"])
+                if completed.get(number) != item:
+                    updated[number] = item
+                print(f"已识别第 {number} 页", flush=True)
+                _report_issues(number, item["text"])
     except KeyboardInterrupt:
         stopped = True
         print("已停止识别。")
-    if len(rows) > len(completed):
-        rows.sort(key=lambda row: row["page"])
+    if updated:
+        replaced = sorted(completed.keys() & updated.keys())
+        completed.update(updated)
+        rows = [completed[n] for n in sorted(completed)]
         write_draft(args.pdf, args.output, rows, expected_digest=digest)
+        if replaced:
+            print("新稿中已更新第 " + "、".join(map(str, replaced)) + " 页。")
         print(f"已保存 {len(rows)} 页补录稿到 {args.output}，请在网页读取或核对后用 --page-draft 制卡。")
     elif completed:
         print("没有新增识别结果，未写入新稿。请继续使用原补录稿。")
@@ -238,12 +250,15 @@ def main():
     parser.add_argument("page", nargs="?", type=int, help="原页码，从 1 开始")
     parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
     parser.add_argument("--resume-from", type=Path, help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页")
+    parser.add_argument("--redo-selected", action="store_true", help="续录时也重新识别选中范围内已有文字的页，只生成新稿")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
     parser.add_argument("--rotate", type=int, choices=ROTATIONS, help="识别前将选中页顺时针旋转指定度数，不修改原 PDF")
     parser.add_argument("--max-edge", type=int, choices=EDGE_LIMITS, help="识别用图片的最长边上限（像素），默认 3000")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
+    if args.redo_selected and not args.resume_from:
+        parser.error("--redo-selected 需要同时指定 --pages 和 --resume-from。")
     if args.languages:
         if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output,
                                                args.resume_from, args.rotate, args.max_edge)):

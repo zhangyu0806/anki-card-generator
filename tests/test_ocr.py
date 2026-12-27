@@ -235,6 +235,45 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(Path(argv[-1]).exists())
         self.assertIn("没有新增", log.getvalue())
 
+    def test_redo_selected_replaces_only_successful_pages_and_never_changes_original_draft(self):
+        old = self.root / "原稿.json"
+        original = [{"page": 1, "text": "已校正一"}, {"page": 2, "text": "已校正二"}]
+        write_draft(self.path, old, original)
+        saved = old.read_bytes()
+        argv = ["core.ocr", str(self.path), "--pages", "1-2,1", "--resume-from", str(old), "--redo-selected",
+                "--language", "en-US", "--max-edge", "900", "-o"]
+        for status, failure in [(1, ocr.OCRError("无文字")), (130, KeyboardInterrupt)]:
+            new = self.root / f"合并{status}.json"
+            log = io.StringIO()
+            with patch.object(sys, "argv", [*argv, str(new)]), redirect_stdout(log), \
+                    patch.object(ocr, "languages", return_value=["en-US"]), \
+                    patch.object(ocr, "recognize_page", side_effect=["Q: Question? A: Private", failure]) as engine:
+                self.assertEqual(ocr.main(), status)
+                self.assertEqual([call.args[1] for call in engine.call_args_list], [1, 2])
+                self.assertEqual([call.kwargs["max_edge"] for call in engine.call_args_list], [900, 900])
+            self.assertNotIn("Private", log.getvalue())
+            self.assertIn("更新第 1 页", log.getvalue())
+            self.assertEqual(old.read_bytes(), saved)
+            self.assertEqual(read_draft(self.path, new), [{"page": 1, "text": "Q: Question? A: Private"}, original[1]])
+        same = self.root / "未改动.json"
+        with patch.object(sys, "argv", [*argv, str(same)]), redirect_stdout(io.StringIO()), \
+                patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=["已校正一", "已校正二"]):
+            self.assertEqual(ocr.main(), 0)
+        self.assertFalse(same.exists())
+
+    def test_redo_requires_valid_original_and_explicit_selection_before_recognizing(self):
+        old, new = self.root / "越界.json", self.root / "新.json"
+        write_draft(self.path, old, [{"page": 3, "text": "超出范围"}])
+        for extra in ([], ["--resume-from", str(old)], ["--pages", "1"],
+                      ["--resume-from", str(old), "--pages", "1"]):
+            argv = ["core.ocr", str(self.path), "--redo-selected", *extra, "--language", "en-US", "-o", str(new)]
+            with patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), \
+                    patch.object(ocr, "_windows") as engine, self.assertRaises(SystemExit):
+                ocr.main()
+            engine.assert_not_called()
+            self.assertFalse(new.exists())
+
     def test_resume_validates_draft_and_source_before_ocr_and_keeps_original_on_failures(self):
         old, new = self.root / "原稿.json", self.root / "合并.json"
         argv = ["core.ocr", str(self.path), "--pages", "1", "--resume-from", str(old),
