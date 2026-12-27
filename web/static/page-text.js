@@ -12,10 +12,15 @@ function createPageTexts(onChange) {
     const submit = byId('applyPageText');
     const language = byId('ocrLanguage');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
+    const batch = byId('batchOcr');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
     let active, pending, controller;
+
+    function remaining() {
+        return active ? active.pages.map(([n]) => n).filter(n => !pending.has(n)) : [];
+    }
 
     function updateActions() {
         const busy = !!controller;
@@ -25,6 +30,11 @@ function createPageTexts(onChange) {
         language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
+        const count = remaining().length;
+        batch.hidden = read.hidden || !count || active.pages.length < 2;
+        batch.disabled = read.disabled;
+        batch.textContent = '批量识别 ' + count + ' 页';
+        byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
@@ -91,7 +101,7 @@ function createPageTexts(onChange) {
     };
     stop.onclick = () => {
         resetOcr();
-        status.textContent = '已停止等待，本页文字未变。';
+        status.textContent = '已停止等待，已保留 ' + pending.size + ' 页补录。';
     };
     byId('keepPageText').onclick = () => {
         resetOcr();
@@ -99,6 +109,82 @@ function createPageTexts(onChange) {
         text.focus();
     };
     byId('useOcr').onclick = () => useText(preview.value);
+
+    // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
+    async function* readPages(response) {
+        if (!response.ok) {
+            yield await response.json();
+            return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        try {
+            while (true) {
+                const {value, done} = await reader.read();
+                buffer += decoder.decode(value, {stream: !done});
+                const rows = buffer.split('\n');
+                buffer = rows.pop();
+                for (const row of rows) if (row) yield JSON.parse(row);
+                if (done) break;
+            }
+        } finally {
+            reader.releaseLock();
+        }
+    }
+
+    batch.onclick = async () => {
+        const numbers = remaining();
+        if (!numbers.length || controller) return;
+        const body = new FormData();
+        body.append('file', active.file);
+        body.append('pages', numbers.join(','));
+        body.append('language', language.value);
+        const current = new AbortController();
+        controller = current;
+        updateActions();
+        let count = 0;
+        const failed = [];
+        status.textContent = '正在本机识别 ' + numbers.length + ' 页…';
+        try {
+            const response = await fetch('/ocr/pages', {method: 'POST', body, signal: current.signal});
+            for await (const row of readPages(response)) {
+                if (controller !== current) return;
+                if (row.done && count === numbers.length) {
+                    const retry = failed.length ? '未识别第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
+                    status.textContent = '已填入 ' + (count - failed.length) + ' 页，请逐页核对。' + retry;
+                    return;
+                }
+                if (row.error && !row.page) {
+                    status.textContent = row.error;
+                    return;
+                }
+                if (row.page !== numbers[count] || !row.page) throw new Error();
+                if (row.error) {
+                    active.errors.set(row.page, row.error);
+                    failed.push(row.page);
+                } else {
+                    if (typeof row.text !== 'string' || !row.text.trim()) throw new Error();
+                    active.errors.delete(row.page);
+                    pending.set(row.page, row.text);
+                    if (page.valueAsNumber === row.page) text.value = row.text;
+                }
+                renderList();
+                status.textContent = '已处理 ' + (++count) + ' / ' + numbers.length + ' 页，未识别 ' + failed.length + ' 页。';
+            }
+            throw new Error();
+        } catch {
+            if (controller === current) {
+                current.abort();
+                status.textContent = '识别中断，已保留成功的页，可再次识别剩余页。';
+            }
+        } finally {
+            if (controller === current) {
+                controller = null;
+                updateActions();
+            }
+        }
+    };
 
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
@@ -156,7 +242,10 @@ function createPageTexts(onChange) {
             }
             // 全部验证后再合并，保留窗口里刚输入、尚未应用的手工稿。
             for (const n of pending.keys()) additions.delete(n);
-            for (const [n, value] of additions) pending.set(n, value);
+            for (const [n, value] of additions) {
+                pending.set(n, value);
+                active.errors.delete(n);
+            }
             if (additions.size) page.value = String(additions.keys().next().value);
             showPage();
             status.textContent = `已读取 ${additions.size} 页，跳过已有补录 ${data.pages.length - additions.size} 页。请核对后应用。`;
@@ -209,6 +298,10 @@ function createPageTexts(onChange) {
         list.replaceChildren(new Option('已补录 ' + pending.size + ' 页', ''), ...options);
         list.disabled = !pending.size;
         list.value = pending.has(index) ? String(index) : '';
+        active.pages.forEach(([n, reason], i) => {
+            const state = pending.has(n) ? '已填' : active.errors.has(n) ? '待重试' : reason;
+            targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state;
+        });
     }
 
     function showPage() {
@@ -217,7 +310,7 @@ function createPageTexts(onChange) {
         const valid = page.validity.valid;
         text.disabled = submit.disabled = !valid;
         text.value = valid ? pending.get(number) || '' : '';
-        status.textContent = valid ? '' : '请输入 1 到 9 位的正整数页码。';
+        status.textContent = valid ? active.errors.get(number) || '' : '请输入 1 到 9 位的正整数页码。';
         targets.value = String(number);
         if (targets.selectedIndex < 0) targets.selectedIndex = 0;
         renderList();
@@ -251,7 +344,7 @@ function createPageTexts(onChange) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = []) => {
-            active = {file, open, previous};
+            active = {file, open, previous, pages, errors: new Map()};
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
             targets.hidden = !pages.length;
@@ -279,10 +372,12 @@ function createPageTexts(onChange) {
         resetOcr();
         const number = page.valueAsNumber;
         if (!page.validity.valid) return;
+        active.errors.delete(number);
         if (text.value.trim()) pending.set(number, text.value);
         else pending.delete(number);
         status.textContent = '';
         renderList();
+        updateActions();
     };
     function changed() {
         const current = saved.get(active.file) || new Map();

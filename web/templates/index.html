@@ -931,8 +931,10 @@
                 <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
                 <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
                 <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
+                <button class="editor-button" type="button" id="batchOcr" hidden></button>
                 <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
             </div>
+            <small id="batchOcrHint" hidden>批量识别只处理待核对列表中尚未补录的页。已填入的页可逐一校对，应用时将替换对应页的全部文字。</small>
             <div id="ocrCandidate" hidden>
                 <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
                 <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>

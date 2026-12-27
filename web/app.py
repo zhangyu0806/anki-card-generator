@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import datetime
 from tempfile import TemporaryDirectory
 
-from flask import Flask, jsonify, render_template, request, send_from_directory, url_for
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory, stream_with_context, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
 
 # 添加父目录到路径
@@ -115,6 +115,36 @@ def ocr_page():
     except OSError:
         return jsonify(error='无法处理本页临时文件，请检查可用空间或手动补录。'), 422
     response = jsonify(text=text)
+    response.cache_control.no_store = True
+    return response
+
+
+@app.post('/ocr/pages')
+def ocr_pages():
+    """整批只上传一次。逐页交付校对稿，客户端中途离开也会关闭临时目录。"""
+    files = request.files.getlist('file')
+    if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
+        return jsonify(error='请选择一份 PDF 进行识别。'), 400
+    pages = request.form.get('pages', '').strip()
+    language = request.form.get('language')
+    if not pages or not language:
+        return jsonify(error='请指定要识别的页码和语言。'), 400
+
+    @stream_with_context
+    def results():
+        try:
+            os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+            with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
+                [(path, _)] = save_materials(files, folder)
+                for item in ocr.recognize_pages(path, pages, language):
+                    yield json.dumps(item, ensure_ascii=False) + '\n'
+            yield '{"done":true}\n'
+        except ocr.OCRError as exc:
+            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + '\n'
+        except OSError:
+            yield json.dumps({"error": "无法处理临时文件，请检查可用空间或手动补录。"}) + '\n'
+
+    response = Response(results(), mimetype='application/x-ndjson')
     response.cache_control.no_store = True
     return response
 

@@ -265,6 +265,35 @@ class MixedPDFTests(unittest.TestCase):
             engine.assert_not_called()
             self.assertFalse(list(self.root.iterdir()))
 
+    def test_batch_ocr_stream_releases_the_upload_on_disconnect_and_includes_failed_pages(self):
+        def read():
+            return self.client.post("/ocr/pages", data={
+                "file": (io.BytesIO(synthetic_pdf([SCAN, SCAN])), "样本.pdf"),
+                "pages": "1,2", "language": "zh-Hans-CN"}, buffered=False)
+
+        rows = [{"page": 1, "text": "问：城市？\n答：北京"}, {"page": 2, "error": "本页未识别出文字"}]
+        with patch("web.app.ocr.recognize_pages", return_value=rows):
+            with read() as result:
+                self.assertTrue(result.cache_control.no_store)
+                self.assertEqual(json.loads(next(iter(result.response))), rows[0])
+                self.assertTrue(list((self.root / "uploads").iterdir()))
+            self.assertFalse(list((self.root / "uploads").iterdir()))
+            with read() as result:
+                self.assertEqual([json.loads(row) for row in result.data.splitlines()], [*rows, {"done": True}])
+        self.assertFalse(list((self.root / "uploads").iterdir()))
+        self.assertFalse((self.root / "output").exists())
+
+    def test_batch_ocr_rejects_out_of_bounds_range_before_reading_a_page(self):
+        with patch("web.app.ocr.recognize_page") as engine:
+            with self.client.post("/ocr/pages", data={
+                "file": (io.BytesIO(synthetic_pdf([SCAN])), "样本.pdf"),
+                "pages": "1,3", "language": "en-US"}) as response:
+                data = json.loads(response.data)
+            self.assertIn("页码", data["error"])
+            self.assertNotIn("done", data)
+            engine.assert_not_called()
+        self.assertFalse(list((self.root / "uploads").iterdir()))
+
     def test_cli_page_drafts_match_file_content_and_support_old_answer_updates(self):
         pdf = self.root / "讲义.pdf"
         pdf.write_bytes(synthetic_pdf([SCAN, SCAN]))

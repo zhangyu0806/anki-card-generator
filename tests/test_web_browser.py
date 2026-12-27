@@ -325,6 +325,64 @@ class BrowserTests(unittest.TestCase):
             page.locator("#generateBtn").click()
             page.locator("#previousSummary").filter(has_text="匹配 1 条").wait_for()
 
+    def test_batch_ocr_preserves_page_results_on_cancel_and_retries_only_missing_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#pageRange").fill("1-4")
+        page.locator("#bidirectional").check()
+        resume = threading.Event()
+        requested = []
+
+        def recognize(path, spec, language):
+            requested.append((spec, language))
+            if len(requested) == 1:
+                yield {"page": 1, "text": "问：第一题？\n答：校订"}
+                resume.wait(8)
+                yield {"page": 3, "text": "旧的识别稿"}
+            else:
+                yield {"page": 3, "error": "本页没有文字"}
+                yield {"page": 4, "text": "第四题{{c1::秋}}与{{c3::冬}}"}
+
+        with patch("pdfplumber.page.Page.extract_text", return_value=""), \
+                patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_pages", recognize):
+            page.locator("#generateBtn").click()
+            page.locator("#error .pdf-issue-link").click()
+            field = page.locator("#pageTextValue")
+            jump = page.locator("#pageTextTargets")
+            status = page.locator("#pageTextStatus")
+            jump.select_option("2")
+            field.fill("问：手录？答：保留")
+            jump.select_option("1")
+            page.locator("#loadOcr").click()
+            run = page.locator("#batchOcr")
+            try:
+                run.click()
+                status.filter(has_text="已处理 1 / 3").wait_for()
+                self.assertTrue(page.locator("#applyPageText").is_disabled())
+                page.locator("#stopOcr").click()
+            finally:
+                resume.set()
+            self.assertEqual(field.input_value(), "问：第一题？\n答：校订")
+            self.assertIn("2 页", run.inner_text())
+            run.click()
+            status.filter(has_text="未识别第 3 页").wait_for()
+            self.assertEqual(requested, [("1,3,4", "zh-Hans-CN"), ("3,4", "zh-Hans-CN")])
+            jump.select_option("2")
+            self.assertEqual(field.input_value(), "问：手录？答：保留")
+            jump.select_option("3")
+            self.assertEqual(field.input_value(), "")
+            self.assertIn("本页没有文字", status.inner_text())
+            field.fill("问：第三题？答：手工补录")
+            self.assertTrue(run.is_hidden())
+            page.locator("#applyPageText").click()
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertEqual(page.locator("#statCards").inner_text(), "8")
+            self.assertNotIn("旧的识别稿", page.locator("#preview").inner_text())
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
