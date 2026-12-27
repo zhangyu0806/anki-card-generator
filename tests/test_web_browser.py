@@ -1543,6 +1543,48 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(loc("#ocrCandidate").is_hidden())
             self.assertEqual(detail.text_content(), "")
 
+    def test_join_ocr_fragments_is_opt_in_and_applies_only_to_the_current_recognition(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 530})
+        pdf = self.root / "碎行.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        join = loc("#ocrJoinLines")
+        self.assertTrue(join.is_hidden())
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value="问：面积？答：9 m2") as read, \
+                patch("web.app.ocr.recognize_pages", return_value=[
+                    dict(page=n, text=f"问：第{n}题？答：列内") for n in (2, 3)]) as batch:
+            loc("#loadOcr").click()
+            join.wait_for()
+            self.assertFalse(join.is_checked())
+            loc("#ocrColumns").select_option("2")
+            join.check()
+            loc("#pageTextValue").fill("人工订正")
+            loc("#readOcr").click()
+            loc("#useOcr").wait_for()
+            self.assertTrue(join.is_disabled())
+            self.assertEqual(loc("#pageTextValue").input_value(), "人工订正")
+            loc("#useOcr").click()
+            loc("#reviewPages summary").click()
+            loc("#reviewRange").fill("1-3")
+            loc("#setReviewRange").click()
+            loc("#batchOcr").filter(has_text="2 页").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            for engine in (read, batch):
+                self.assertEqual(engine.call_count, 1)
+                self.assertTrue(engine.call_args.kwargs["join_lines"])
+                self.assertEqual(engine.call_args.kwargs["columns"], 2)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#applyPageText").click()
+        loc(".page-text-open").click()
+        self.assertFalse(join.is_checked())
+        loc("#pageTextNumber").fill("3")
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：第3题？答：列内")
+
     def test_resized_ocr_can_be_compared_before_replacing_and_resets_at_next_file(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

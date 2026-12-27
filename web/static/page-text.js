@@ -21,6 +21,7 @@ function createPageTexts(onChange, options) {
     const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
     const size = byId('ocrSize');
+    const joinLines = byId('ocrJoinLines');
     const columns = byId('ocrColumns');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
@@ -285,7 +286,8 @@ function createPageTexts(onChange, options) {
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
         size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
-        columns.disabled = size.disabled = language.disabled = busy || !candidate.hidden;
+        joinLines.parentElement.hidden = language.hidden;
+        joinLines.disabled = columns.disabled = size.disabled = language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
         const count = remaining().length;
@@ -395,6 +397,12 @@ function createPageTexts(onChange, options) {
     }
 
     load.onclick = () => requestPage();
+    function addRecognitionOptions(body) {
+        body.append('language', language.value);
+        body.append('max_edge', size.value);
+        if (joinLines.checked) body.append('join_lines', '1');
+    }
+
     layer.onclick = read.onclick = event => {
         if (!page.reportValidity()) return;
         const fromLayer = event.currentTarget === layer;
@@ -403,8 +411,7 @@ function createPageTexts(onChange, options) {
         body.append('page', String(page.valueAsNumber));
         body.append('columns', columns.value);
         if (!fromLayer) {
-            body.append('language', language.value);
-            body.append('max_edge', size.value);
+            addRecognitionOptions(body);
             body.append('rotation', rotation.value);
         }
         addOptions(body);
@@ -490,8 +497,7 @@ function createPageTexts(onChange, options) {
         if (!fromLayer) {
             body.append('rotations', JSON.stringify(Object.fromEntries(numbers.filter(n => active.rotations.has(n))
                 .map(n => [n, active.rotations.get(n)]))));
-            body.append('language', language.value);
-            body.append('max_edge', size.value);
+            addRecognitionOptions(body);
         }
         body.append('columns', columns.value);
         addOptions(body);
@@ -1321,6 +1327,7 @@ function createPageTexts(onChange, options) {
             missingParts.set(pending, openVersions(saved.get(file)));
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
+            joinLines.checked = false;
             renderDifferences();
             if (resume) {
                 showRun(resume);

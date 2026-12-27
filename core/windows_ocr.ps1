@@ -1,5 +1,5 @@
 # Read only locally rendered images. Paths are data, never commands.
-param([string]$Language, [string]$ImagePath, [switch]$Batch)
+param([string]$Language, [string]$ImagePath, [switch]$Batch, [switch]$LineBounds)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -37,7 +37,23 @@ function Read-Image([string]$Path) {
         $bitmap = Read-Operation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
         try {
             $result = Read-Operation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-            foreach ($line in $result.Lines) { $line.Text }
+            foreach ($line in $result.Lines) {
+                if (!$LineBounds) {
+                    $line.Text
+                    continue
+                }
+                # Keep the engine's text. Bounds are used only to place fragments on the same row.
+                $left = $top = [int]::MaxValue
+                $right = $bottom = 0
+                foreach ($word in $line.Words) {
+                    $box = $word.BoundingRect
+                    if ($box.X -lt $left) { $left = [int]$box.X }
+                    if ($box.Y -lt $top) { $top = [int]$box.Y }
+                    if ($box.Right -gt $right) { $right = [int]$box.Right }
+                    if ($box.Bottom -gt $bottom) { $bottom = [int]$box.Bottom }
+                }
+                "$left,$top,$right,$bottom`t$($line.Text)"
+            }
         } finally { $bitmap.Dispose() }
     } finally { $stream.Dispose() }
 }

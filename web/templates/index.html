@@ -1103,12 +1103,13 @@
                             <option value="{{ edge }}">{{ '默认' if loop.first else '缩图' }} · 最长边 {{ edge }} 像素</option>
                             {% endfor %}
                         </select>
+                        <label hidden><input type="checkbox" id="ocrJoinLines" aria-describedby="ocrSizeHint"> 按行合并识别片段</label>
                         <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
                         <button class="editor-button" type="button" id="batchOcr" hidden></button>
                         <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
                     </div>
                     <small id="batchPageHint" hidden>只载入待校对、未匹配题型或手动指定的原页文字。跳过已有补录，不启动 OCR。</small>
-                    <small id="ocrSizeHint" hidden>双栏要求正文中线留白。标点不准可缩图重试，注意核对小字。版式和尺寸也用于批量识别，请先试一页。</small>
+                    <small id="ocrSizeHint" hidden>双栏要求正文中线留白。标点不准可缩图重试。同一行被拆散时可按行合并，请核对有无串题。批量识别沿用这些设置，建议先试一页。</small>
                     <small id="batchOcrHint" hidden>批量识别只处理列表中尚未补录的缺字页或手动指定页。请对照原图校对后再应用。</small>
                     <div id="ocrCandidate" hidden>
                         <label for="ocrPreview">新识别稿，尚未替换本页文字</label>

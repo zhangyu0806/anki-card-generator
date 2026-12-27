@@ -152,6 +152,48 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
                 ocr.main()
             engine.assert_not_called()
 
+    def test_join_lines_orders_adjacent_fragments_inside_each_region_only(self):
+        raw = ("111,54,180,72\t一 8 = 一 3\r\n10,52,107,74\t问 ： 差 值 ？ 答 ： 5\r\n"
+               "110,11,166,29\t9 m2\r\n10,10,100,30\t问 ： 面 积 ？ 答 ：\r\n")
+        with patch.object(ocr, "_windows", return_value=raw) as engine:
+            text = ocr.recognize_page(self.path, 2, "zh-Hans-CN", join_lines=True)
+            self.assertEqual(text, "问：面积？答： 9 m2\n问：差值？答： 5 一 8 = 一 3")
+            self.assertIn("-LineBounds", engine.call_args.args)
+        # 同高却相距过远、文字框重叠、字号悬殊的内容都不能拼到同一行。
+        for coords in ("300,0,360,30", "36,0,80,30", "98,10,168,20"):
+            lines = "0,0,90,30\tQ: Test?\n" + coords + "\tA: Yes"
+            self.assertEqual(ocr._join_fragments(lines), "Q: Test?\n\nA: Yes")
+        with patch.object(ocr, "_render", return_value=[self.path] * 2), \
+                patch.object(ocr, "_windows", side_effect=["0,10,80,35\tQ: Left?", "0,10,80,35\tA: Right"]):
+            text = ocr.recognize_page(self.path, 2, "en-US", columns=2, join_lines=True)
+            self.assertEqual(text, "Q: Left?\n\nA: Right")
+            from core.batch import check_page_text
+            self.assertEqual(check_page_text(text, ["qa"])["notes"], 0)
+        for damaged in ("0,10,80,35 Private", "80,10,80,35\tPrivate"):
+            with self.assertRaises(ocr.OCRError) as error:
+                ocr._join_fragments(damaged)
+            self.assertNotIn("Private", str(error.exception))
+
+    def test_join_lines_cli_batch_requests_bounds_without_writing_them_to_drafts(self):
+        target = self.root / "按行.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US",
+                "--join-lines", "-o", str(target)]
+        program = r"""
+import base64, sys
+assert sys.argv[1:] == ["-Language", "en-US", "-Batch", "-LineBounds"]
+for n, _ in enumerate(sys.stdin, 1):
+    text = f"90,0,140,20\tA: Secret\n0,0,80,20\tQ: Row {n}?"
+    print(base64.b64encode(text.encode()).decode())
+"""
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as log, \
+                patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "_windows_command", return_value=[sys.executable, "-I", "-u", "-c", program]), \
+                patch.object(subprocess, "CREATE_NO_WINDOW", getattr(subprocess, "CREATE_NO_WINDOW", 0), create=True):
+            self.assertEqual(ocr.main(), 0)
+        self.assertNotIn("Secret", log.getvalue())
+        self.assertEqual(read_draft(self.path, target),
+                         [dict(page=n, text=f"Q: Row {n}? A: Secret") for n in (1, 2)])
+
     def test_two_columns_preserve_header_and_footer_and_reject_crossing_text(self):
         with Image.new("RGB", (301, 1000), "white") as image:
             for x, y, value in [(150, 20, 32), (75, 200, 64), (220, 240, 96), (150, 950, 128)]:

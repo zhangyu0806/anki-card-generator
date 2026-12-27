@@ -109,6 +109,13 @@ def _ocr_setting(name, choices):
     return int(value) if value in map(str, choices) else None
 
 
+def _recognition_options(limit, columns):
+    options = dict(max_edge=limit, columns=columns)
+    if request.form.get('join_lines') == '1':
+        options['join_lines'] = True
+    return options
+
+
 def _page_check(text):
     types = request.form.get("card_types", "qa,cloze,concept").split(",")
     if not set(types) <= TYPE_NAMES.keys():
@@ -172,7 +179,7 @@ def pdf_page(mode):
                     text = read_page_text(path, int(number), columns=columns)
                 else:
                     text = ocr.recognize_page(path, int(number), request.form.get('language'), int(rotation),
-                                              max_edge=limit, columns=columns)
+                                              **_recognition_options(limit, columns))
                 normalized = transcript_text(text)
                 if mode == 'text' and len(normalized) > TEXT_LIMIT:
                     raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
@@ -218,8 +225,8 @@ def ocr_pages(from_layer):
         if from_layer:
             yield from read_page_texts(path, pages, columns=columns)
         else:
-            yield from ocr.recognize_pages(path, pages, language, page_rotations=angles, max_edge=limit,
-                                           columns=columns)
+            yield from ocr.recognize_pages(path, pages, language, page_rotations=angles,
+                                           **_recognition_options(limit, columns))
 
     @stream_with_context
     def results():

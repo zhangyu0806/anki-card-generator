@@ -46,8 +46,9 @@ def _windows_command():
 class _WindowsBatch:
     """一个批次只保留一个识别进程。每次只发送一张临时图片的路径。"""
 
-    def __init__(self, language):
+    def __init__(self, language, *, join_lines=False):
         self.language = language
+        self.bounds = ["-LineBounds"] if join_lines else []
         self.process = None
         self.io = ThreadPoolExecutor(max_workers=1)
 
@@ -87,7 +88,7 @@ class _WindowsBatch:
             self._stop()
         if self.process is None:
             self.process = subprocess.Popen(
-                [*_windows_command(), "-Language", self.language, "-Batch"],
+                [*_windows_command(), "-Language", self.language, "-Batch", *self.bounds],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
@@ -222,7 +223,46 @@ def _render(path, number, target, rotation, max_edge, columns):
         return _save_regions(image, target, columns)
 
 
-def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1, _reader=None):
+def _join_fragments(raw):
+    """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
+    boxes = []
+    for row in raw.splitlines():
+        if not row.strip():
+            continue
+        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})\t(.*)", row)
+        if not match:
+            raise OCRError("无法读取文字位置，请关闭按行合并后重试。")
+        left, top, right, bottom = map(int, match.groups()[:4])
+        if left >= right or top >= bottom:
+            raise OCRError("无法确定文字范围，请关闭按行合并后重试。")
+        boxes.append(((top + bottom) / 2, left, right, bottom - top, match[5]))
+
+    bands = []
+    for center, left, right, height, text in sorted(boxes):
+        # 固定本行首片段的中心，避免斜排的几行逐段串联。
+        if not bands or center - bands[-1][0] > 0.3 * min(height, bands[-1][1]):
+            bands.append((center, height, []))
+        bands[-1][2].append((left, right, height, text))
+
+    lines = []
+    for _, _, parts in bands:
+        fragments = []
+        for left, right, height, text in sorted(parts):
+            if fragments:
+                gap = left - last_right
+                larger = max(height, last_height)
+                if larger > 2 * min(height, last_height) or not -0.15 * larger <= gap <= 1.1 * larger:
+                    # 相距太远或明显重叠的内容不当作同一句。留空行，防止跨列匹配问答。
+                    lines.extend((" ".join(fragments), ""))
+                    fragments = []
+            fragments.append(text)
+            last_right, last_height = right, height
+        lines.append(" ".join(fragments))
+    return "\n".join(lines)
+
+
+def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0], columns=1,
+                   join_lines=False, _reader=None):
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise OCRError("请选择有效的识别语言。")
     if type(max_edge) is not int or max_edge not in EDGE_LIMITS:
@@ -233,14 +273,16 @@ def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0
         image = Path(folder) / "page.png"
         images = _render(path, number, image, rotation, max_edge, columns)
         parts = []
-        read = _reader or partial(_windows, "-Language", language, "-ImagePath")
+        bounds = ["-LineBounds"] if join_lines else []
+        read = _reader or partial(_windows, "-Language", language, *bounds, "-ImagePath")
         for item in images:
-            value = read(item).strip()
+            raw = read(item)
+            value = (_join_fragments(raw) if join_lines else raw).strip()
             if not value and item.name in ("left.png", "right.png"):
                 side = "左" if item.name == "left.png" else "右"
                 raise OCRError(f"{side}栏没有识别出文字，请调整尺寸或改用整页识别。")
             parts.append(value)
-        raw = "\n".join(parts)
+        raw = ("\n\n" if join_lines else "\n").join(parts)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
     if not text:
         raise OCRError("这一页未识别出文字，请核对页码、识别语言或手动补录。")
@@ -266,15 +308,15 @@ def selected_pages(path, spec):
 
 
 def recognize_pages(path, spec, language, *, completed=(), redo_selected=False, rotation=0,
-                    page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1):
+                    page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1, join_lines=False):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     yield from _recognize_selection(path, selected_pages(path, spec), language, completed=completed,
                                     redo_selected=redo_selected, rotation=rotation, page_rotations=page_rotations,
-                                    max_edge=max_edge, columns=columns)
+                                    max_edge=max_edge, columns=columns, join_lines=join_lines)
 
 
 def _recognize_selection(path, selection, language, *, completed=(), redo_selected=False, rotation=0,
-                         page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1):
+                         page_rotations=None, max_edge=EDGE_LIMITS[0], columns=1, join_lines=False):
     total, numbers = selection
     if completed and max(completed) > total:
         raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
@@ -289,8 +331,10 @@ def _recognize_selection(path, selection, language, *, completed=(), redo_select
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
     with ExitStack() as scope:
         options = dict(max_edge=max_edge, columns=columns)
+        if join_lines:
+            options["join_lines"] = True
         if len(numbers) > 1:
-            batch = scope.enter_context(closing(_WindowsBatch(language)))
+            batch = scope.enter_context(closing(_WindowsBatch(language, join_lines=join_lines)))
             options["_reader"] = partial(_windows, batch=batch)
         for number in numbers:
             try:
@@ -360,7 +404,7 @@ def _recognize_batch(args, digest, completed, recovered, record, selection):
         for item in _recognize_selection(args.pdf, selection, args.language, completed=completed,
                                          redo_selected=args.redo_selected,
                                          rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0],
-                                         columns=args.columns or 1):
+                                         columns=args.columns or 1, join_lines=args.join_lines):
             number = item["page"]
             if "error" in item:
                 failed.append(number)
@@ -414,13 +458,15 @@ def main():
     parser.add_argument("--rotate", type=int, choices=ROTATIONS, help="识别前将选中页顺时针旋转指定度数，不修改原 PDF")
     parser.add_argument("--max-edge", type=int, choices=EDGE_LIMITS, help="识别用图片的最长边上限（像素），默认 3000")
     parser.add_argument("--columns", type=int, choices=COLUMNS, help="默认整页。设为 2 时按左栏、右栏依次识别等宽双栏正文")
+    parser.add_argument("--join-lines", action="store_true", help="按图片位置合并同一行的识别片段，请先试一页核对")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.redo_selected and not args.resume_from:
         parser.error("--redo-selected 需要同时指定 --pages 和 --resume-from。")
     if args.languages:
-        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output,
-                                               args.resume_from, args.rotate, args.max_edge, args.columns)):
+        if args.join_lines or any(value is not None for value in (
+                args.pdf, args.page, args.pages, args.language, args.output,
+                args.resume_from, args.rotate, args.max_edge, args.columns)):
             parser.error("--languages 请单独使用。")
     elif args.resume_from and args.pages is None:
         parser.error("--resume-from 只能与 --pages 一起使用。")
@@ -439,7 +485,8 @@ def main():
         if args.pages is not None:
             return _batch(args)
         text = recognize_page(args.pdf, args.page, args.language, args.rotate or 0,
-                              max_edge=args.max_edge or EDGE_LIMITS[0], columns=args.columns or 1)
+                              max_edge=args.max_edge or EDGE_LIMITS[0], columns=args.columns or 1,
+                              join_lines=args.join_lines)
         write_new_files([args.output], [(text + "\n").replace("\n", os.linesep).encode("utf-8")])
     except FileExistsError:
         parser.error("输出文件已存在，请另选校对稿文件名。")
