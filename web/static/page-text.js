@@ -210,6 +210,7 @@ function createPageTexts(onChange, options) {
         if (report) {
             active.checks.set(page.valueAsNumber, report);
             renderList();
+            updateActions();
         }
         status.textContent = needsReview(report) ? source + '有待核对的内容，请检查下方提示。'
             : '已填入' + source + '，请核对题号、换行和答案后再应用。';
