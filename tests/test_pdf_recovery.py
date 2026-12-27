@@ -506,6 +506,31 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("page_batches", result.get_json())
         self.assertFalse((self.root / "output").exists())
 
+    def test_split_several_pdfs_reserves_fixed_files_and_never_drops_late_pages(self):
+        pdf = synthetic_pdf([SCAN] * 6)
+
+        def propose(rows):
+            files = [(io.BytesIO(pdf), "同名.pdf"), (io.BytesIO(b"x" * 18000), "附件.txt"),
+                     (io.BytesIO(pdf), "同名.pdf"), (io.BytesIO(pdf), "单页.pdf"),
+                     (io.BytesIO(synthetic_pdf([QA])), "原文.pdf")]
+            response = self.client.post("/check", data={
+                "file": files, "text": "甲" * 2000, "pages": "1,3,5|1-4,6|2|*",
+                "page_texts": json.dumps(rows)})
+            self.assertEqual(response.status_code, 422)
+            return response.get_json()
+
+        rows = [dict(file=1, page=n, chars=35000) for n in (1, 3, 5)]
+        rows.extend(dict(file=3, page=n, chars=17500) for n in (1, 2, 3, 4, 6))
+        rows.extend([dict(file=4, page=2, chars=10000), dict(file=1, page=2, chars=90000)])
+        self.assertEqual(propose(rows)["page_batches"], [
+            dict(joint=True, pages="1|1|2|*", chars=62500),
+            dict(joint=True, pages="3|2-3|2|*", chars=80000),
+            dict(joint=True, pages="5|4,6|2|*", chars=80000)])
+        rows[2]["chars"] += 1
+        blocked = propose(rows)
+        self.assertNotIn("page_batches", blocked)
+        self.assertIn("分别处理", blocked["error"])
+
     def test_multiple_pdfs_reserve_other_ranges_and_attachments_before_splitting_one(self):
         def submit(spec, rows, old=False):
             pdf = synthetic_pdf([SCAN, QA, SCAN, SCAN])

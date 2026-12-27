@@ -66,6 +66,35 @@ def page_text_batches(selected, sizes, budget):
     return batches
 
 
+def joint_page_text_batches(selections, budget):
+    """按选页顺序同步分段，再把相邻的段尽量合到同一批。每份每批至少一页。"""
+    if len(selections) < 2 or budget <= 0:
+        return []
+    steps = min(len(pages) for pages, _ in selections.values())
+    if steps < 2:
+        return []
+
+    def segment(pages, start, end):
+        return pages[start * len(pages) // steps:end * len(pages) // steps]
+
+    def group(start, end, size):
+        return ({i: _page_spec(segment(pages, start, end)) for i, (pages, _) in selections.items()}, size)
+
+    batches, first, used = [], 0, 0
+    for step in range(steps):
+        size = sum(sizes.get(n, 0) for pages, sizes in selections.values()
+                   for n in segment(pages, step, step + 1))
+        if size > budget:
+            # 不能只建议前几批，否则后续页可能漏掉。交给用户手动缩小范围。
+            return []
+        if used + size > budget:
+            batches.append(group(first, step, used))
+            first, used = step, 0
+        used += size
+    batches.append(group(first, steps, used))
+    return batches
+
+
 class PageTextLimitError(PageRangeError):
     def __init__(self, number, used, budget, selected, sizes):
         self.batches = page_text_batches(selected, sizes, budget)

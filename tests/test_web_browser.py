@@ -471,6 +471,45 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_joint_page_batches_send_only_matching_pages_of_each_pdf(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = {"name": "同名.pdf", "mimeType": "application/pdf", "buffer": synthetic_pdf([SCAN] * 5)}
+        txt = {"name": "附件.txt", "mimeType": "text/plain", "buffer": b"Q: Extra? A: yes".ljust(20000)}
+        loc("#fileInput").set_input_files([pdf, txt, pdf])
+        for i, button in enumerate(loc("#fileList .page-text-open").all()):
+            button.click()
+            for n in range(1, 6):
+                loc("#pageTextNumber").fill(str(n))
+                loc("#pageTextValue").fill(f"问：第{i}份第{n}页？答：保密{i}-{n}".ljust(40000, "\u3000"))
+            loc("#applyPageText").click()
+        original = "1-2,4|2,4-5"
+        loc("#pageRange").fill(original)
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        self.assertEqual(result.value.status, 422)
+        self.assertNotIn("保密".encode(), result.value.request.post_data_buffer)
+        loc("#showPageBatches").click()
+        picker = loc("#pageBatch")
+        self.assertIn("各 PDF 页码", picker.inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        for choice in ("1|2", "2|4", "4|5"):
+            picker.select_option(choice)
+            with page.expect_response("**/check") as result:
+                loc("#checkBtn").click()
+            self.assertEqual(result.value.status, 200)
+            self.assertEqual(result.value.json()["stats"]["notes_generated"], 3)
+            body = result.value.request.post_data_buffer
+            self.assertEqual(body.count("保密".encode()), 2)
+            for i, n in enumerate(choice.split("|")):
+                self.assertIn(f"保密{i}-{n}".encode(), body)
+        picker.select_option(original)
+        fields = loc("#pdfPageOptions .range-groups input")
+        self.assertEqual([field.input_value() for field in fields.all()], original.split("|"))
+
     def test_split_one_transcript_across_multiple_pdfs_without_sending_oversized_text(self):
         from test_pdf_recovery import QA, SCAN, synthetic_pdf
 

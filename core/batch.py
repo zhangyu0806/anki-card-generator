@@ -14,7 +14,7 @@ from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_e
 from .page_checks import ocr_language_warning, symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
-                         page_text_batches, page_text_sizes)
+                         joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
 from .qa import INDEXED_QUESTION, indexed_pair, split_qa
 
@@ -300,7 +300,16 @@ def _check_multi_pdf_budget(sources, ranges, supplied, available, progress):
             spec = "|".join(group["pages"] if j == i else ranges.get(j) or "*" for j in pdfs)
             group.update(file=i + 1, range=group["pages"], pages=spec, chars=group["chars"] + fixed)
         raise BatchReadError(message + f"可将第 {i + 1} 份材料分批，其余文件保留原选页。", page_batches=groups)
-    raise BatchReadError(message + "只拆分一份材料仍会超限，请缩小各份选页或分别处理。", page_batches=[])
+    # 单页材料和没有选中补录的 PDF 留在每批，其他材料同时分段，范围顺序只数 PDF。
+    split = {i: selections[i] for i in pdfs if totals[i] and len(selections[i][0]) > 1}
+    fixed = sum(totals[i] for i in pdfs if i not in split)
+    groups = []
+    for parts, size in joint_page_text_batches(split, available - fixed):
+        spec = "|".join(parts.get(i) or ranges.get(i) or "*" for i in pdfs)
+        groups.append({"pages": spec, "chars": size + fixed, "joint": True})
+    if groups:
+        raise BatchReadError(message + f"可同时拆分 {len(split)} 份 PDF，页码按 PDF 顺序用 | 分隔。", page_batches=groups)
+    raise BatchReadError(message + "无法按选页顺序自动分批，请缩小各份选页或分别处理。", page_batches=[])
 
 
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
