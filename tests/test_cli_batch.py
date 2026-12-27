@@ -409,6 +409,38 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(restored["planet"][0], first["planet"][0])
         self.assertFalse(PackageIndex(next(self.output.glob("*.apkg"))).scope)
 
+    def test_unmarked_old_package_requires_an_explicit_full_baseline_before_export(self):
+        path = self.root / "deck.tsv"
+        path.write_text("planet\told answer", encoding="utf8")
+        first = self.export_notes("old", path)
+        [original] = self.output.glob("*.apkg")
+        self.assertFalse(PackageIndex(original).unmarked)
+        old = self.root / "legacy.apkg"
+        with ZipFile(original) as package, ZipFile(old, "w") as legacy:
+            for file in package.namelist():
+                content = package.read(file)
+                if file == INDEX_FILE:
+                    data = json.loads(content)
+                    self.assertEqual(data.pop("scope"), [])
+                    content = json.dumps(data)
+                legacy.writestr(file, content)
+        path.write_text("planet\tnew answer\napple\tfruit", encoding="utf8")
+        self.output = self.root / "blocked"
+        args = [path, "--previous-file", old, "--update-answers", "--changes-only"]
+        status, log = self.run_cli(*args)
+        self.assertEqual(status, 1)
+        self.assertIn("recover_reference.py", log)
+        status, log = self.run_cli(*args, "--check")
+        self.assertEqual(status, 0, log)
+        self.assertIn("--confirm-legacy-full", log)
+        self.assertFalse(self.output.exists())
+        rows = self.export_notes("updated", *args, "--confirm-legacy-full")
+        self.assertEqual(rows["planet"][0], first["planet"][0])
+        [partial] = self.output.glob("*.apkg")
+        status, log = self.run_cli(path, "--previous-file", partial, "--confirm-legacy-full")
+        self.assertEqual(status, 1)
+        self.assertIn("不能单独作为完整对照", log)
+
     def test_future_package_time_only_blocks_exports_that_reuse_its_notes(self):
         path = self.root / "样本.txt"
         path.write_text("问：修改？答：原答", encoding="utf-8")

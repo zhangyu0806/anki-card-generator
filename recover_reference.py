@@ -1,0 +1,33 @@
+"""按实际导入顺序合并历史卡包的索引，供后续增量导出使用。"""
+
+import argparse
+from pathlib import Path
+
+from core.package_index import recover_reference
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="仅使用已成功导入的文件。首份应为完整 APKG 或累计对照，"
+                                     "后续按导入顺序列出每份 APKG。不会打开 Anki 或修复库内已有的重复项。")
+    parser.add_argument("files", type=Path, nargs="+", help="完整旧包或 .ankiref，之后为已导入的增量包")
+    parser.add_argument("-o", "--output", type=Path, required=True, help="新建的 .ankiref 对照文件")
+    args = parser.parse_args(argv)
+    if args.output.suffix.lower() != ".ankiref":
+        parser.error("输出文件名请以 .ankiref 结尾。")
+    try:
+        content, count = recover_reference(args.files)
+        with args.output.open("xb") as stream:
+            stream.write(content)
+    except FileExistsError:
+        parser.error("文件已存在，请另选对照文件名。")
+    except OSError:
+        parser.error("无法保存对照文件，请检查目录权限和剩余空间。")
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"已恢复 {count} 条笔记的对照，保存在 {args.output}。")
+    print("请自己保管，不要导入或分享。下次用 --previous-file 或网页的「添加旧版文件」选择这份文件。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

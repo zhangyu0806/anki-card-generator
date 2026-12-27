@@ -1,0 +1,83 @@
+"""从明确已导入的历史导出恢复摘要。旧格式与新格式均不读取包内数据库。"""
+
+import io
+import json
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+from core.package_index import FORMAT, INDEX_FILE, PARTIAL_FORMAT, PackageIndex, fingerprint, recover_reference
+from recover_reference import main
+
+
+def entry(guid, front, back, kind="qa"):
+    return [guid, kind, fingerprint((front, back)), fingerprint(front) if kind == "qa" else ""]
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.out = self.root / "历史.ankiref"
+        self.planet = entry("first", "planet", "old answer")
+        self.river = entry("second", "river", "unchanged")
+        self.revised = entry("first", "planet", "new answer")
+        self.apple = entry("third", "apple", "fruit")
+        self.first = self.package("full", 100, [self.planet, self.river])
+
+    def package(self, stem, modified, rows, reverse=False, **extra):
+        path = self.root / (stem + ".apkg")
+        data = dict(format=FORMAT, modified=modified, bidirectional=reverse, notes=rows)
+        data.update(extra)
+        with ZipFile(path, "w") as package:
+            package.writestr(INDEX_FILE, json.dumps(data))
+            package.writestr("collection.anki2", b"not a database")
+        return path
+
+    def test_recovery_replaces_only_exported_ids_and_never_overwrites_existing_files(self):
+        second = self.package("amended", 101, [self.revised])
+        third = self.package("delta", 101, [self.apple], format=PARTIAL_FORMAT, scope=["changes"])
+        args = [str(path) for path in (self.first, second, third, "-o", self.out)]
+        log = io.StringIO()
+        with redirect_stdout(log), redirect_stderr(log):
+            self.assertEqual(main(args), 0)
+            self.assertIn("3 条", log.getvalue())
+            before = self.out.read_bytes()
+            with self.assertRaises(SystemExit):
+                main(args)
+            self.assertEqual(self.out.read_bytes(), before)
+        self.assertTrue(PackageIndex(self.first).unmarked)
+        self.assertEqual(PackageIndex(self.out).entries, [self.revised, self.river, self.apple])
+        for word in ("planet", "new answer", "fruit", "river", "full.apkg"):
+            self.assertNotIn(word, log.getvalue() + before.decode())
+        repeated, count = recover_reference([self.out, third])
+        self.assertEqual(count, 3)
+        self.assertEqual(repeated, before)
+
+    def test_reject_ambiguous_histories_without_guessing_which_answer_was_imported(self):
+        changed = self.package("same-time", 100, [self.revised])
+        earlier = self.package("earlier", 99, [self.apple])
+        other = self.package("direction", 101, [self.apple], reverse=True)
+        duplicate = self.package("duplicate", 101, [entry("other", "planet", "old answer")])
+        model = self.package("incompatible", 101, [entry("first", "不同题", "补充", "cloze")])
+        small = self.package("partial", 101, [self.apple], format=PARTIAL_FORMAT, scope=["limited"])
+        for args, message in (([self.first, changed], "同一秒"), ([self.first, earlier], "顺序"),
+                              ([self.first, other], "复习方向"), ([self.first, duplicate], "标识不同"),
+                              ([self.first, model], "类型"), ([small], "部分卡包"), ([], "完整卡包")):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                recover_reference(args)
+
+    def test_concept_history_survives_a_table_copy_and_a_later_cloze_only_package(self):
+        original = self.package("concept", 100, [entry("first", "planet", "old answer", "concept")])
+        table = self.package("copy", 101, [self.planet, entry("other", "planet", "other answer")])
+        cloze = self.package("blanks", 102, [entry("blank", "填空", "", "cloze")], reverse=True)
+        data, count = recover_reference([original, table, cloze])
+        self.assertEqual(count, 3)
+        self.out.write_bytes(data)
+        recovered = PackageIndex(self.out)
+        self.assertFalse(recovered.bidirectional)
+        self.assertEqual(recovered.concept_guids, {"first"})
+        self.assertEqual(recovered.conflicts, {fingerprint("planet")})

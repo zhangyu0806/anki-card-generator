@@ -551,7 +551,26 @@ python anki_gen.py 题库.tsv 讲义.pdf --page-text 2 3 第三页.txt --format 
 累计文件只保存标识、题型、摘要、时间和复习方向等信息，没有题目、答案原文或复习记录。
 请自己保管，不要分享或导入 Anki。工具不会读取个人库，也无法确认导入是否成功。
 旧材料只能推算笔记，无法确定以前打包的范围，用原材料对照生成部分包时不会生成累计文件。
-旧版工具生成的部分卡包没有范围标记，仍可能被读成完整包，请从确认已导入的完整包开始。
+
+#### 用旧版卡包恢复累计对照
+
+旧版工具生成的整包和增量包没有范围标记，无法根据文件大小或题量判断它们是否完整。
+先核对实际导入记录。只用自己保存的原始导出文件，不要选择个人库或从 Anki 客户端重新导出的包。
+
+- 只有一份已确认的完整旧包时，命令行可用 `--previous-file V2.apkg --confirm-legacy-full`。
+  `--check` 可以先试算。该选项不会把标明范围的部分卡包当成整包。
+- 如果已导入完整 V2，之后还导入过增量 V3，请从完整 V2 开始，按实际导入顺序列出后续每份包。
+  例如在项目目录用以下命令。第一份也可用此前保存的 `.ankiref`。
+
+```powershell
+python recover_reference.py V2.apkg V3.apkg -o 历史.ankiref
+python anki_gen.py deck.tsv --previous-file 历史.ankiref --update-answers --changes-only
+```
+
+第一条命令只恢复对照文件，不会创建新卡或改动原包。网页也能通过「添加旧版文件」使用恢复的对照。
+不要加入未导入、仅分享或导入失败的卡包。缺少完整旧包和累计对照时，单个增量包无法补回缺失标识。
+出现导出时间倒序、同秒修订、同题同答但标识不同等冲突时会停止，请核对记录。
+工具不会修改或合并 Anki 库里已经重复的笔记。
 
 #### 选择是否修订已有答案
 
@@ -706,6 +725,7 @@ python anki_gen.py 题库.tsv 讲义.pdf --page-text 2 3 第三页.txt --format 
 |------|------|--------|
 | `--output-dir` | 输出目录 | 当前目录下的 `output/` |
 | `--previous-file` | 已导入的完整 APKG、对应的累计 .ankiref，或按原顺序每份指定一次旧版材料。兼容 `--previous-pdf` | 无 |
+| `--confirm-legacy-full` | 仅用于确认没有范围标记的旧 APKG 确为完整对照 | 关闭 |
 | `--deck-name` | 牌组名称 | 单份使用文件名，多份使用「学习卡片」 |
 | `--types` | 卡片类型 (qa,cloze,concept,all) | all |
 | `--format` | 输出格式 (apkg,quizlet,flashcards,all) | apkg |

@@ -19,6 +19,7 @@ Options:
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照本工具的完整 APKG、累计 .ankiref 或首次导入的材料
+    --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
     --changes-only       只导出未匹配旧版和明确修订答案的笔记，再应用数量上限
@@ -132,9 +133,13 @@ def parse_args():
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
         help="单独指定本工具生成的完整 APKG 或累计 .ankiref，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV"
     )
+    parser.add_argument("--confirm-legacy-full", action="store_true",
+                        help="确认无范围标记的旧 APKG 是完整包。旧增量包请先用 recover_reference.py 恢复对照")
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit 不能为负数")
+    if args.confirm_legacy_full and (len(args.previous_file) != 1 or args.previous_file[0].suffix.lower() != ".apkg"):
+        parser.error("--confirm-legacy-full 仅适用于单独指定一份旧 APKG 对照")
     if args.update_answers and not args.previous_file:
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
     if args.changes_only and not args.previous_file:
@@ -246,6 +251,13 @@ def main():
             previous_index = load_previous_index(previous, card_types, args.bidirectional,
                                                  previous_pages=args.previous_pages, previous_page_texts=old_texts,
                                                  diagnostics=stats, full_issues=args.all_issues, check_pages=args.check)
+            if getattr(previous_index, "unmarked", False) and not args.confirm_legacy_full:
+                warning = (f"旧卡包没有范围标记，含 {len(previous_index.guids)} 条笔记。"
+                           "仅当它是已导入的完整包时加 --confirm-legacy-full。"
+                           "若后来还导入过部分包，请用 recover_reference.py 从完整包恢复累计对照。")
+                if not args.check:
+                    raise BatchReadError(warning)
+                print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)

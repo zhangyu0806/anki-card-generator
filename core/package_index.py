@@ -29,7 +29,8 @@ def index_entry(card, guid):
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=()):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
-    if scope:
+    # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
+    if fmt != REFERENCE_FORMAT:
         index["scope"] = list(scope)
     # 新问答可能在后续批次出现。保留四列记录和旧版冲突标记，另存实际导出的概念题面摘要。
     if concept_prompts:
@@ -158,6 +159,7 @@ class PackageIndex(NoteIndex):
                 or len(set(scope)) != len(scope)):
             raise ValueError(invalid)
         self.scope = tuple(scope)
+        self.unmarked = not self.is_reference and "scope" not in data
         self.entries = data["notes"]
         super().__init__(data["bidirectional"], data["modified"])
         for row in data["notes"]:
@@ -183,3 +185,59 @@ class PackageIndex(NoteIndex):
         self.conflicts = set(conflicts)
         self.protect_concepts(conflicts)
         self.protect_concepts(self.concept_prompts.values())
+
+
+def recover_reference(paths):
+    """从用户确认已入库的历史包按顺序恢复对照。绝不打开包内数据库或读取个人库。"""
+    rows, timestamps, owners, concepts = {}, {}, {}, {}
+    conflicts = set()
+    direction = None
+    latest = 0
+    for number, path in enumerate(paths, 1):
+        suffix = Path(path).suffix.lower()
+        if suffix != ".apkg" and not (number == 1 and suffix == ".ankiref"):
+            raise ValueError("首份请选择完整 APKG 或 .ankiref，后续请按导入顺序选择 APKG。")
+        package = PackageIndex(path)
+        if number == 1 and package.scope:
+            raise ValueError("首份是部分卡包，请从已导入的完整 APKG 或累计 .ankiref 开始。")
+        if package.modified < latest:
+            raise ValueError(f"第 {number} 份比前一份更早，请核对导出时间和导入顺序。")
+        latest = package.modified
+        if any(kind != "cloze" for kind, _ in package.by_note):
+            if direction is not None and direction != package.bidirectional:
+                raise ValueError(f"第 {number} 份的复习方向不同，请分别恢复对照。")
+            direction = package.bidirectional
+
+        # 先释放本批被修订的记录，避免题面互换时把另一条尚未更新的记录误判成重复。
+        for guid in package.guids:
+            if guid in rows:
+                old = rows[guid]
+                del owners[_note_key(old[1], old[2])]
+        for row in package.entries:
+            guid, kind, sides, prompt = row
+            old = rows.get(guid)
+            if old:
+                if (kind == "cloze") != (old[1] == "cloze"):
+                    raise ValueError(f"第 {number} 份的笔记类型与旧标识冲突，请核对原包。")
+                if sides != old[2] and timestamps[guid] >= latest:
+                    raise ValueError(f"第 {number} 份在同一秒改写了同一笔记，无法确定导入结果，请核对原包。")
+                if old[1] == "concept" and kind == "qa":
+                    concepts[guid] = prompt
+                    row = [guid, "concept", sides, ""]
+                elif sides != old[2]:
+                    concepts.pop(guid, None)
+            key = _note_key(kind, sides)
+            if key in owners:
+                raise ValueError(f"第 {number} 份含有相同题目和答案但标识不同的笔记，请先核对重复项。")
+            owners[key] = guid
+            timestamps[guid] = latest
+            rows[guid] = row
+        conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
+        concepts.update(package.concept_prompts)
+    if not rows:
+        raise ValueError("请选择已导入的完整卡包。")
+    if direction is None:
+        direction = package.bidirectional
+    content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
+                            legacy_conflicts=conflicts)
+    return content, len(rows)
