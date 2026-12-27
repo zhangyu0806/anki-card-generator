@@ -37,7 +37,7 @@ function createPageTexts(onChange, options) {
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     const fixMark = byId('fixAnswerMark'), undo = byId('undoAnswerMark');
     let unmarkedAnswer;
-    let active, pending, controller, candidateInfo;
+    let active, pending, controller, candidateInfo, excerpt;
     const rotation = byId('pageRotation');
     const original = createPageImage(dialog, page, () => active.file, rotation);
 
@@ -336,6 +336,10 @@ function createPageTexts(onChange, options) {
         size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
         joinLines.parentElement.hidden = language.hidden;
         joinLines.disabled = columns.disabled = size.disabled = language.disabled = busy || !candidate.hidden;
+        if (excerpt && (excerpt.settings !== recognitionSettings() || excerpt.angle !== rotation.value)) {
+            excerpt = null;
+        }
+        read.textContent = excerpt ? '继续从识别稿补题' : '识别此页';
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
         const count = remaining().length;
@@ -367,7 +371,7 @@ function createPageTexts(onChange, options) {
         controller = null;
         candidate.hidden = true;
         lineComparison.reset();
-        candidateInfo = null;
+        candidateInfo = excerpt = null;
         byId('candidateCheck').textContent = '';
         preview.value = '';
         updateActions();
@@ -380,6 +384,7 @@ function createPageTexts(onChange, options) {
     }
 
     function resetUndo() {
+        excerpt = null;
         undo.hidden = true;
         undo.onclick = null;
     }
@@ -397,11 +402,12 @@ function createPageTexts(onChange, options) {
         text.focus();
     }
 
-    function showCandidate(value, source, report, {fromList = false, fromOcr = false}) {
+    function showCandidate(value, source, report, {fromList = false, fromOcr = false, resume}) {
         preview.value = value;
         if (text.value.trim()) lineComparison.show(text.value, preview.value);
         else lineComparison.reset();
-        candidateInfo = {source, report, fromList};
+        candidateInfo = {source, report, fromList, tracked: resume?.tracked};
+        byId('useOcr').hidden = !!resume;
         append.hidden = !fromOcr || !text.value.trim();
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
@@ -412,7 +418,13 @@ function createPageTexts(onChange, options) {
         status.textContent = append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'
             : '可在识别稿中选中漏题补到页末，也可保留原文或整页替换。';
         updateActions();
-        byId('keepPageText').focus();
+        if (resume) {
+            status.textContent = '请选中下一段要补入的题目和答案。已补入的内容会保留。';
+            preview.setSelectionRange(resume.end, resume.end);
+            preview.focus();
+        } else {
+            byId('keepPageText').focus();
+        }
     }
 
     async function requestPage(body, fromLayer = false) {
@@ -461,6 +473,11 @@ function createPageTexts(onChange, options) {
     layer.onclick = read.onclick = event => {
         if (!page.reportValidity()) return;
         const fromLayer = event.currentTarget === layer;
+        if (!fromLayer && excerpt) {
+            showCandidate(excerpt.value, '识别稿', excerpt.report, {fromOcr: true, resume: excerpt});
+            return;
+        }
+        excerpt = null;
         const body = new FormData();
         body.append('file', active.file);
         body.append('page', String(page.valueAsNumber));
@@ -501,15 +518,28 @@ function createPageTexts(onChange, options) {
             }
         }
         const comparison = candidateInfo.fromList && active.differences.get(n);
+        const tracked = comparison?.ocr ? active.comparison.done.get(n) : candidateInfo.tracked;
+        // 同一页分段补题只留一份临时识别稿。沿用批量稿时，核对它实际使用的设置。
+        const more = adding && (preview.selectionStart > 0 || preview.selectionEnd < preview.value.length)
+            && (!tracked || (active.comparison.settings === recognitionSettings()
+                && tracked.angle === Number(rotation.value)));
+        const next = more && {value: preview.value, report: candidateInfo.report, end: preview.selectionEnd,
+            settings: recognitionSettings(), angle: rotation.value, tracked};
         const wasBacked = backed.get(active.file)?.get(n) === before;
+        if (tracked) tracked.text = replacement;
         if (comparison) {
             if (comparison.saved) backed.get(active.file).set(n, replacement);
-            if (comparison.ocr) active.comparison.done.get(n).text = replacement;
             finishComparison();
         }
         // 两份单页试算都不能代表合并结果。追加后让用户按实际题型重新检查。
         useText(replacement, adding ? {source: '选中内容'} : candidateInfo);
-        if (adding) status.textContent = '已补到页末。请核对位置和答案，再点「检查本页」。';
+        if (next) {
+            excerpt = next;
+            updateActions();
+        }
+        if (adding) status.textContent = next
+            ? '已补到页末。可继续从识别稿补题，完成后请「检查本页」。'
+            : '已补到页末。请核对位置和答案，再点「检查本页」。';
         // 程序写入 textarea 不会保留浏览器的撤销记录。只保留本页最近一次替换。
         if (!before || before === replacement) return;
         offerUndo('撤销第 ' + n + (adding ? ' 页追加' : ' 页整页替换'), () => {
@@ -519,8 +549,8 @@ function createPageTexts(onChange, options) {
             text.value = before;
             if (report === undefined) active.checks.delete(n);
             else active.checks.set(n, report);
+            if (tracked) tracked.text = before;
             if (comparison) {
-                if (comparison.ocr) active.comparison.done.get(n).text = before;
                 active.differences.set(n, comparison);
                 renderDifferences();
             }

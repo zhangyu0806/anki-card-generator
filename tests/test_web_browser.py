@@ -1909,6 +1909,98 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?", "生僻字？"])
             self.assertNotIn("𠀀", loc("#result").inner_text())
 
+    def test_continue_ocr_excerpts_without_resending_pdf_or_saving_unselected_text(self):
+        from core.page_draft import read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = self.root / "多段.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 2))
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field, read = loc("#pageTextValue"), loc("#readOcr")
+        preview, append = loc("#ocrPreview"), loc("#appendOcr")
+        original, first, last = "问：原题？答：保留", "问：第二题？答：𠀀", "问：第三题？答：后段"
+        candidate = "\n".join([first, "私密文字", last])
+        field.fill(original)
+
+        def add(part):
+            preview.wait_for()
+            preview.evaluate("""(el, s) => {
+                const start = el.value.indexOf(s);
+                el.setSelectionRange(start, start + s.length);
+            }""", part)
+            append.click()
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value=candidate) as recognize:
+            loc("#loadOcr").click()
+            read.click()
+            add(first)
+            loc("#checkPageText").click()
+            loc("#pageCheckSummary").filter(has_text="2 条笔记").wait_for()
+            read.filter(has_text="继续").click()
+            self.assertTrue(loc("#useOcr").is_hidden())
+            self.assertTrue(preview.evaluate("el => el.selectionStart === el.selectionEnd"))
+            add(last)
+            self.assertEqual(recognize.call_count, 1)
+            self.assertEqual(field.input_value(), "\n".join([original, first, last]))
+            self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+            with page.expect_download() as saved:
+                loc("#exportPageText").click()
+            self.assertEqual(read_draft(pdf, saved.value.path()), [{"page": 1, "text": field.input_value()}])
+            self.assertNotIn("私密", saved.value.path().read_text(encoding="utf-8"))
+            loc("#undoAnswerMark").click()
+            self.assertEqual(field.input_value(), original + "\n" + first)
+            self.assertEqual(read.inner_text(), "识别此页")
+            read.click()
+            loc("#useOcr").wait_for()
+            add(last)
+            loc("#ocrJoinLines").check()
+            self.assertEqual(read.inner_text(), "识别此页")
+            read.click()
+            add(first)
+            self.assertTrue(recognize.call_args.kwargs["join_lines"])
+            self.assertEqual(recognize.call_count, 3)
+            loc("#pageTextNumber").fill("2")
+            self.assertEqual(read.inner_text(), "识别此页")
+            self.assertEqual(field.input_value(), "")
+            self.assertEqual(preview.input_value(), "")
+
+    def test_continue_batch_excerpts_and_undo_keep_completed_pages_out_of_next_pass(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf = synthetic_pdf([SCAN] * 2)
+        loc("#fileInput").set_input_files({"name": "两页.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc(".page-text-open").click()
+        loc("#pageTextValue").fill("原文")
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-2")
+        loc("#setReviewRange").click()
+        compare = loc("#compareOcr")
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_pages", return_value=[dict(page=1, text="甲\n乙")]), \
+                patch("web.app.ocr.recognize_page") as single:
+            loc("#loadOcr").click()
+            compare.click()
+            loc("#draftDifferences").select_option("1")
+            for offset in (0, 2):
+                if offset:
+                    loc("#readOcr").filter(has_text="继续").click()
+                loc("#ocrPreview").evaluate("(el, n) => el.setSelectionRange(n, n + 1)", offset)
+                loc("#appendOcr").click()
+                self.assertTrue(compare.is_hidden())
+            single.assert_not_called()
+            self.assertEqual(loc("#pageTextValue").input_value(), "原文\n甲\n乙")
+            loc("#undoAnswerMark").click()
+            self.assertEqual(loc("#pageTextValue").input_value(), "原文\n甲")
+            self.assertTrue(loc("#draftDifferences").is_hidden())
+            self.assertTrue(compare.is_hidden())
+            loc("#pageRotation").select_option("90")
+            self.assertIn("1 页", compare.inner_text())
+
     def test_join_ocr_fragments_is_opt_in_and_applies_only_to_the_current_recognition(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
