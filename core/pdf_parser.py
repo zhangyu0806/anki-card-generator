@@ -39,7 +39,8 @@ def _page_spec(numbers):
 class PageExtractionError(ValueError):
     """选中的部分页面无法取文，交由调用方确认是否缩小页码范围。"""
 
-    def __init__(self, failed, selected):
+    def __init__(self, failed, selected, details):
+        self.details = details
         self.retry = _page_spec(n for n in selected if n not in failed)
         self.failed = sorted(failed)
         super().__init__(f"第 {_page_spec(self.failed)} 页提取文字失败。")
@@ -237,13 +238,13 @@ class PDFParser:
                 finally:
                     page.close()
                 pages.append(text)
+            details = dict(pages_without_text=no_text, sparse_image_pages=sparse, damaged_text_pages=damaged,
+                           replaced_pages=replaced, replaced_chars=used,
+                           ignored_page_texts=sorted(set(supplied).difference(replaced)))
             if failed:
-                raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1))
+                raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1), details)
         print(f"   总页数: {total}")
-        return dict(self.parse_pages(pages, selected=selected), total_pages=total,
-                    pages_without_text=no_text, sparse_image_pages=sparse, damaged_text_pages=damaged,
-                    replaced_pages=replaced, replaced_chars=used,
-                    ignored_page_texts=sorted(set(supplied).difference(replaced)))
+        return dict(self.parse_pages(pages, selected=selected), total_pages=total, **details)
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""

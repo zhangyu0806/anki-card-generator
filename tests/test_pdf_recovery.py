@@ -179,6 +179,41 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(data["pdf_issues"][0]["index"], 2)
             self.assertFalse(list((self.root / "uploads").iterdir()))
 
+    def test_multiple_failures_preserve_pdf_group_order_and_original_material_indices(self):
+        for previous in (False, True):
+            docs = [(io.BytesIO(synthetic_pdf([QA, BROKEN, SCAN, QA])), "同名.pdf"),
+                    (io.BytesIO(b"Q: Text? A: Private"), "表.txt"),
+                    (io.BytesIO(synthetic_pdf([BROKEN, QA, BROKEN, QA])), "同名.pdf"),
+                    (io.BytesIO(synthetic_pdf([BROKEN, QA])), "同名.pdf")]
+            prefix = "previous_" if previous else ""
+            fields = {"previous_pdf": docs, "text": "问：新题？答：保密"} if previous else {"file": docs}
+            fields[prefix + "pages"] = "*|1-3|2"
+            with fail_marked_pages():
+                result = self.client.post("/upload", data=fields)
+            data = result.get_json()
+            self.assertEqual(result.status_code, 422)
+            self.assertEqual(data["page_retry"], {"pages": "1,3-4|2|2", "previous": previous})
+            self.assertEqual([item["index"] for item in data["pdf_issues"]], [0, 2])
+            self.assertEqual(data["pdf_issues"][0]["page_issues"], {"failed": [2], "images": [3]})
+            self.assertEqual(data["pdf_issues"][1]["page_issues"], {"failed": [1, 3]})
+            self.assertTrue(all(item.get("previous", False) == previous for item in data["pdf_issues"]))
+            self.assertIn("第 3 份材料", data["error"])
+            self.assertNotIn("Private", str(data))
+            self.assertFalse(any((self.root / "uploads").glob("*")))
+            self.assertFalse(any((self.root / "output").glob("*")))
+
+    def test_no_combined_retry_if_one_pdf_has_no_usable_pages(self):
+        for content in (synthetic_pdf([BROKEN]), b"not a pdf"):
+            docs = [(io.BytesIO(synthetic_pdf([BROKEN, QA])), "甲.pdf"), (io.BytesIO(content), "乙.pdf")]
+            with fail_marked_pages():
+                response = self.client.post("/upload", data={"file": docs})
+            data = response.get_json()
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("甲.pdf", data["error"])
+            self.assertIn("乙.pdf", data["error"])
+            self.assertNotIn("page_retry", data)
+            self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_cli_prints_matching_retry_argument_and_never_exports_incomplete_batch(self):
         pdf, text = self.root / "混合.pdf", self.root / "其他.txt"
         pdf.write_bytes(synthetic_pdf([QA, BROKEN, QA]))

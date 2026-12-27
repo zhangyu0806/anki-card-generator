@@ -165,6 +165,25 @@ def _pdf_ranges(sources, spec):
     return {i: ("" if pages == "*" else pages) for i, pages in zip(positions, groups)}
 
 
+def _failed_pdfs(sources, ranges, failures):
+    """一次报告多份 PDF 的失败位置。只有每份均能保留选页时才提供整批重试建议。"""
+    messages, issues, replacements = [], [], {}
+    for i, (reason, alternative, groups) in failures.items():
+        messages.append(f"第 {i + 1} 份材料「{sources[i][1]}」{reason}")
+        replacements[i] = alternative
+        if groups:
+            issues.append({"index": i, "page_issues": groups})
+    messages.append("本次未导出。")
+    retry = None
+    if all(replacements.values()):
+        # 只有 PDF 占选页组，材料序号和补录页仍按所有文件的原始顺序。
+        pages = "|".join(replacements.get(i, ranges.get(i) or "*")
+                         for i, (_, name) in enumerate(sources) if Path(name).suffix.lower() == ".pdf")
+        retry = {"pages": pages, "previous": False}
+        messages.append(f"如需排除失败页，可将 PDF 页码范围改为 {pages} 后重试。")
+    return PDFReadError("\n".join(messages), page_retry=retry, pdf_issues=issues)
+
+
 def _page_texts(sources, entries):
     """文件号、页码都从 1 开始。不同材料可同名，不能按文件名合并。"""
     if entries is None:
@@ -208,10 +227,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
+    failures = {}
     stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
         suffix = Path(name).suffix.lower() if path is not None else ".txt"
         is_pdf = suffix == ".pdf"
+        if failures and not is_pdf:
+            continue
         table, lines, content = None, 0, ""
         if not is_pdf:
             if suffix not in INPUT_SUFFIXES:
@@ -246,22 +268,24 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                     if remaining is not None:
                         remaining -= summary["replaced_chars"]
                 except PageExtractionError as exc:
-                    message = f"第 {index + 1} 份材料「{name}」{exc}本次未导出。"
-                    retry = None
-                    if exc.retry:
-                        # 保留其余 PDF 的原范围，非 PDF 材料不占分组位置。
-                        groups = [exc.retry if i == index else ranges.get(i) or "*"
-                                  for i, (_, filename) in enumerate(sources) if Path(filename).suffix.lower() == ".pdf"]
-                        retry = {"pages": "|".join(groups), "previous": False}
-                        message += f"如需排除失败页，可将 PDF 页码范围改为 {retry['pages']} 后重试。"
-                    else:
-                        message += "选中页全部无法读取，请更换页码或替换该文件。"
-                    issues = [{"index": index, "page_issues": {"failed": exc.failed}}]
-                    raise PDFReadError(message, page_retry=retry, pdf_issues=issues) from exc
+                    reason = str(exc)
+                    if not exc.retry:
+                        reason += "选中页全部无法读取，请补录、更换页码或替换该文件。"
+                    if remaining is not None:
+                        remaining -= exc.details["replaced_chars"]
+                    reason += "".join(_page_warnings(exc.details))
+                    failures[index] = (reason, exc.retry, {"failed": exc.failed, **_page_issues(exc.details)})
+                    continue
                 except PageRangeError as exc:
-                    raise BatchReadError(f"「{name}」{exc}") from exc
-                except (PdfminerException, OSError) as exc:
-                    raise PDFReadError(f"无法读取第 {index + 1} 份 PDF「{name}」，请检查文件是否损坏或受到密码保护。") from exc
+                    if not failures:
+                        raise BatchReadError(f"「{name}」{exc}") from exc
+                    failures[index] = (str(exc), None, None)
+                    continue
+                except (PdfminerException, OSError):
+                    failures[index] = ("无法读取，请检查 PDF 是否损坏或受到密码保护。", None, None)
+                    continue
+                if failures:
+                    continue
             source_issues = parser.issues
             generated = ((card, point.occurrences) for point in parser.get_key_points()
                          for card in generator.generate_from_keypoints([vars(point)], card_types))
@@ -340,6 +364,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             report.extend(_issue_lines(source_issues, is_pdf))
             report.append("")
         stats["files"].append(row)
+    if failures:
+        raise _failed_pdfs(sources, ranges, failures)
     if report:
         stats["issue_report"] = "\n".join(report)
     limit_batch(cards, stats, limit)
