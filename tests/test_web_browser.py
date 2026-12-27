@@ -7067,6 +7067,80 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statCards").inner_text(), "3")
         self.assertEqual(page.locator("#preview").inner_text().count("［…］"), 4)
 
+    def test_txt_glossary_keeps_other_inputs_and_undo_restores_original_positions(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        posts = []
+        page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+        raw = ('planet：行星\r\nQ: Time? A: 09:30\r\nriver: 河\u2028Question: City? Answer: Rome\n'
+               '问题：国家？参考答案：中国\n"cow": a "farm" animal')
+        source = {"name": "词表.TXT", "mimeType": "text/plain", "buffer": raw.encode("utf-8-sig")}
+        other = dict(source, name="另一份.txt", buffer=b"Q: Color? A: Blue")
+        loc("#fileInput").set_input_files([source, other])
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        field.fill("Q: Season? A: Spring")
+        files = loc("#fileList")
+        split = files.get_by_text("按首个冒号分列", exact=True)
+        undo = files.get_by_text("撤销词表分列", exact=True)
+        split.click()
+        undo.wait_for()
+        self.assertEqual(files.locator(".file-name").all_inner_texts(), ["1. 词表.tsv", "2. 另一份.txt"])
+        self.assertEqual(field.input_value(), "Q: Season? A: Spring")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        undo.click()
+        split.wait_for()
+        self.assertEqual(files.locator(".file-name").first.inner_text(), "1. 词表.TXT")
+        files.get_by_text("下移", exact=True).first.click()
+        split.click()
+        undo.wait_for()
+        self.assertEqual(files.locator(".file-name").last.inner_text(), "2. 词表.tsv")
+        self.assertFalse(posts)
+        loc("#outputFormat").select_option("flashcards")
+        loc("#generateBtn").click()
+        loc("#statNotes").filter(has_text="8").wait_for()
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        rows = json.loads(event.value.path().read_bytes())
+        self.assertEqual([(row["front"], row["back"]) for row in rows], [
+            ("Color?", "Blue"), ("planet", "行星"), ("Time?", "09:30"), ("river", "河"),
+            ("City?", "Rome"), ("国家？", "中国"), ('"cow"', 'a "farm" animal'), ("Season?", "Spring")])
+
+    def test_txt_glossary_validates_all_chunks_before_replacing_a_file(self):
+        page, loc = self.page, self.page.locator
+        files = loc("#fileList")
+        split = files.get_by_text("按首个冒号分列", exact=True)
+        # 把 CR 放在第一个读取块末尾，再让一个汉字跨过第二个块。
+        size = 256 * 1024
+        line = b"term: meaning\r\n"
+        block = (b"term: ".ljust(size // 4 - 2, b"x") + b"\r\n") * 3
+        start = (line * 2 + block + b"one: ").ljust(size - 1, b"x") + b"\r\n"
+        start = (start + block + b"two: ").ljust(2 * size - 1, b"y") + "词\r\n".encode()
+        for tail, message in [(b"missing", "第 11 行"), (b"bad: \xff", "UTF-8"),
+                              (b"too long: " + b"x" * 100000, "第 11 行超过 10 万字符")]:
+            loc("#fileInput").set_input_files({"name": "误读.txt", "mimeType": "text/plain", "buffer": start + tail})
+            split.click()
+            loc("#error").filter(has_text=message).wait_for()
+            self.assertIn("误读.txt", files.inner_text())
+            self.assertNotIn("撤销词表分列", files.inner_text())
+        loc("#fileInput").set_input_files({"name": "原件.txt", "mimeType": "text/plain", "buffer": line * 2000})
+        page.evaluate("""() => {
+            const read = Blob.prototype.arrayBuffer;
+            Blob.prototype.arrayBuffer = async function() {
+                if (this.size > 16384) await new Promise(resolve => window.finishRead = resolve);
+                return read.call(this);
+            };
+        }""")
+        split.click()
+        page.wait_for_function("!!window.finishRead")
+        loc("#fileInput").set_input_files({"name": "替换.txt", "mimeType": "text/plain", "buffer": b"Q: One? A: Two"})
+        page.evaluate("window.finishRead()")
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="预计导出 1 条").wait_for()
+        self.assertIn("替换.txt", files.inner_text())
+        self.assertNotIn("原件", files.inner_text())
+        self.assertTrue(loc("#error").is_hidden())
+
     def test_convert_pasted_glossary_on_request_with_single_line_questions_and_undo(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 568})

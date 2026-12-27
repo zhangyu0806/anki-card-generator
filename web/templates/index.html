@@ -1373,7 +1373,7 @@
         const pasteFormat = document.getElementById('pasteFormat');
         const replaceSourceText = attachBatchPaste(sourceText, document.getElementById('undoPaste'),
             pasteFormat, document.getElementById('pasteUndoHint'));
-        attachGlossary(sourceText, pasteFormat, replaceSourceText);
+        const glossary = attachGlossary(sourceText, pasteFormat, replaceSourceText);
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pasteTracker = trackPaste(sourceText, pasteFormat, document.getElementById('pasteBackup'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
@@ -1624,12 +1624,20 @@
                     }
                 }
                 if (/\.pdf$/i.test(file.name)) actions.appendChild(pageTexts.button(file, i, previous));
-                else if (!previous) pasteTracker.offerRestore(actions, tableBatches.originalFile(file), (value, mode) => {
-                    selectFiles(files.filter((_, index) => i !== index));
-                    replaceSourceText(value, mode, '撤销原文恢复');
-                    pasteArea.open = true;
-                    pasteFormat.focus();
-                }, showError);
+                else if (!previous) {
+                    const source = tableBatches.originalFile(file);
+                    const backup = pasteTracker.offerRestore(actions, source, (value, mode) => {
+                        selectFiles(files.filter((_, index) => i !== index));
+                        replaceSourceText(value, mode, '撤销原文恢复');
+                        pasteArea.open = true;
+                        pasteFormat.focus();
+                    }, showError);
+                    if (!backup) glossary.offerFile(actions, source, value => {
+                        const next = files.slice();
+                        next[i] = value;
+                        selectFiles(next);
+                    }, showError);
+                }
                 actions.appendChild(remove);
                 row.append(name, actions);
                 list.appendChild(row);

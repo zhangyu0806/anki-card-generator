@@ -174,6 +174,7 @@ function trackPaste(field, format, backup) {
                 downloaded = value;
             };
             actions.append(button);
+            return true;
         },
         pending() {
             const value = field.value;
@@ -187,14 +188,16 @@ function attachGlossary(field, format, replaceText) {
     const tools = document.getElementById('glossaryTools');
     const status = tools.querySelector('small');
     const hint = status.textContent;
-    const label = /^(?:问(?:题)?|答(?:案)?|Q(?:uestion)?|A(?:nswer)?)\s*\d*\s*[:：]/i;
-    const extraLabel = /(?:问|答(?:案)?|\b[QA])\s*[:：]/i;
-    function pair(line) {
+    const label = /^(?:问题?|答|(?:参考|正确|标准)?答案|回答|Q(?:uestion)?|A(?:ns(?:wers?)?)?)\s*(?:\d+\s*)?[:：]/i;
+    const extraLabel = /(?:问题?|答案?|回答|\b(?:Q(?:uestion)?|A(?:ns(?:wers?)?)?))\s*(?:\d+\s*)?[:：]/i;
+    function pair(line, file) {
         if (/[\t{}｛｝]|[_＿]{3}/.test(line)) return;
         if (label.test(line)) {
             // 只接受明确的单行问答，防止把「问」当作正面，整道题当作答案。
-            const parts = line.match(/^((?:问|Q)\s*[:：]([^?？]+[?？]))\s*((?:答(?:案)?|A)\s*[:：]\s*(\S.*))$/i);
+            const parts = line.match(/^((?:问题?|Q(?:uestion)?)\s*[:：]([^?？]+[?？]))\s*((?:答|(?:参考|正确|标准)?答案|回答|A(?:ns(?:wers?)?)?)\s*[:：]\s*(\S.*))$/i);
             if (parts && !extraLabel.test(parts[2]) && !extraLabel.test(parts[4])) {
+                // 原 TXT 中已能识别的问答按实际两面写入，保留既有标识。
+                if (file) return {front: parts[2].trim(), back: parts[4], question: true};
                 return {front: parts[1], back: parts[3], question: true};
             }
             return;
@@ -205,39 +208,117 @@ function attachGlossary(field, format, replaceText) {
         if (!/\p{L}/u.test(front) || /[?？]/.test(front) || !back || /^[:：/\\]/.test(back)) return;
         return {front, back};
     }
-    function update() {
-        status.textContent = hint;
-        tools.hidden = true;
-        if (format.value !== 'auto' && format.value !== 'text') return;
-        // 长材料输入时只看开头，点击后才校验全篇。
-        const rows = field.value.slice(0, 4096).split(plainLineBreak, 12).map(row => row.trim());
-        const pairs = rows.map(pair).filter(Boolean);
-        if (pairs.length > 1 && pairs.some(item => !item.question)) tools.hidden = false;
+    function likely(text) {
+        const rows = text.slice(0, 4096).split(plainLineBreak, 12);
+        const pairs = rows.map(row => pair(row.trim())).filter(Boolean);
+        return pairs.length > 1 && pairs.some(item => !item.question);
     }
-    field.addEventListener('input', update);
-    format.addEventListener('change', update);
     const cell = value => value.includes('"') ? '"' + value.replaceAll('"', '""') + '"' : value;
-    tools.querySelector('button').onclick = () => {
-        const rows = field.value.split(plainLineBreak);
+    function tooLong(line) {
+        return line.length > 100000 && (line.length > 200000 || pastedLength(line) > 100000);
+    }
+    function convert(rows, file = false) {
         let start = 0;
         for (const [i, raw] of rows.entries()) {
+            if (file && tooLong(raw)) return {i, tooLong: true};
             const line = raw.trim();
             if (line) {
-                const item = !raw.includes('\t') && pair(line);
-                if (!item) {
-                    status.textContent = '第 ' + (i + 1) + ' 行无法分列，原文未改动。' + hint;
-                    field.focus();
-                    field.setSelectionRange(start, start + raw.length);
-                    scrollToPasteLine(field, start);
-                    return;
-                }
+                const item = !raw.includes('\t') && !raw.includes('\0') && pair(line, file);
+                if (!item) return {i, start};
                 rows[i] = cell(item.front) + '\t' + cell(item.back);
             } else rows[i] = '';
             start += raw.length + 1;
         }
+    }
+
+    function update() {
+        status.textContent = hint;
+        tools.hidden = !['auto', 'text'].includes(format.value) || !likely(field.value);
+    }
+    field.addEventListener('input', update);
+    format.addEventListener('change', update);
+    tools.querySelector('button').onclick = () => {
+        const rows = field.value.split(plainLineBreak);
+        const bad = convert(rows);
+        if (bad) {
+            const {i, start} = bad;
+            status.textContent = '第 ' + (i + 1) + ' 行无法分列，原文未改动。' + hint;
+            field.focus();
+            field.setSelectionRange(start, start + rows[i].length);
+            scrollToPasteLine(field, start);
+            return;
+        }
         replaceText(rows.join('\n'), 'tsv', '撤销词表分列');
         field.focus();
     };
+
+    // 普通附件只探测一次开头。未点击前不改输入，分批后仍能撤销整份词表。
+    const probes = new WeakMap(), originals = new WeakMap();
+    async function probe(file) {
+        try {
+            const bytes = await file.slice(0, 16384).arrayBuffer();
+            const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes, {stream: bytes.byteLength < file.size});
+            return !text.includes('\t') && likely(text.replace(/\r\n?/g, '\n'));
+        } catch { return false; }
+    }
+
+    // 分块解码，保留跨块的 UTF-8 字符、CRLF 和半行。完成整份校验后才替换附件。
+    async function convertFile(file, button) {
+        const decoder = new TextDecoder('utf-8', {fatal: true});
+        const parts = [], size = 256 * 1024;
+        let carry = '', lines = 0;
+        for (let offset = 0; offset < file.size; offset += size) {
+            const bytes = await file.slice(offset, offset + size).arrayBuffer();
+            if (!button.isConnected) return;
+            const more = offset + size < file.size;
+            const text = carry + decoder.decode(bytes, {stream: more});
+            const cr = more && text.endsWith('\r');
+            const rows = (cr ? text.slice(0, -1) : text).replace(/\r\n?/g, '\n').split(plainLineBreak);
+            carry = more ? rows.pop() + (cr ? '\r' : '') : '';
+            const bad = convert(rows, true);
+            if (bad || tooLong(carry)) {
+                const row = lines + (bad?.i ?? rows.length) + 1;
+                const reason = (!bad || bad.tooLong) ? '行超过 10 万字符，请拆开后重试。' : '行无法分列，原文件未改动。' + hint;
+                return {error: '第 ' + row + ' ' + reason};
+            }
+            lines += rows.length;
+            if (rows.length) parts.push(rows.join('\n') + (more ? '\n' : ''));
+        }
+        return {table: new File(parts, file.name.replace(/\.txt$/i, '.tsv'), {type: 'text/tab-separated-values'})};
+    }
+
+    async function offerFile(actions, file, replace, report) {
+        const original = originals.get(file);
+        if (!original) {
+            if (!/\.txt$/i.test(file.name)) return;
+            if (!probes.has(file)) probes.set(file, probe(file));
+            if (!await probes.get(file) || !actions.isConnected) return;
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'editor-button';
+        button.textContent = original ? '撤销词表分列' : '按首个冒号分列';
+        button.title = original ? '恢复整份原始 TXT' : hint;
+        button.onclick = async () => {
+            if (original) return replace(original);
+            button.disabled = true;
+            button.textContent = '分列中…';
+            try {
+                const result = await convertFile(file, button);
+                if (!button.isConnected) return;
+                if (result.error) return report('「' + file.name + '」' + result.error);
+                originals.set(result.table, file);
+                replace(result.table);
+            } catch {
+                if (button.isConnected) report('未能读取「' + file.name + '」，请确认文件可访问且为 UTF-8 文本。');
+            } finally {
+                button.disabled = false;
+                button.textContent = '按首个冒号分列';
+            }
+        };
+        actions.insertBefore(button, actions.querySelector('.file-remove'));
+    }
+    return {offerFile};
 }
 
 // 批量粘贴、清空和恢复材料都会绕过文本框的原生撤销记录。仅在本页保留最近一次替换。
