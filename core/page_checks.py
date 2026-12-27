@@ -20,7 +20,7 @@ _CHINESE_UNIT = r"(?:米(?:每小时|/小时)?|克|瓦时?|伏)"
 _NUMERAL = r"[\d零〇一二三四五六七八九十百千两]"
 _MILLI_UNIT = r"(?:米|升|克|秒|安时?|伏|瓦)"
 # 仅在数字、单位或算术语境核对「干」，避免「若干米」「晒干米饭」「一干二净」。
-_KILO = re.compile(_NUMERAL + r"干(?:[干千]?" + _CHINESE_UNIT + r"|升|毫" + _MILLI_UNIT + r")"
+_KILO = re.compile(r"(?:" + _NUMERAL + r"|___)干(?:[干千]?" + _CHINESE_UNIT + r"|升|毫" + _MILLI_UNIT + r")"
                    + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _KILO_NUMBER = re.compile(
     _NUMERAL + r"干(?:万|亿|分之|[一二三四五六七八九两][百十]|(?:乘以?|除以?|加|减)" + _NUMERAL

@@ -45,14 +45,30 @@ function Read-Image([string]$Path) {
                 # Keep the engine's text. Bounds are used only to place fragments on the same row.
                 $left = $top = [int]::MaxValue
                 $right = $bottom = 0
+                $gap = $count = 0
                 foreach ($word in $line.Words) {
                     $box = $word.BoundingRect
+                    if ($count -and $box.X - $right -gt $gap) {
+                        $start = $right
+                        $stop = [int]$box.X
+                        $gap = $stop - $start
+                        $split = $count
+                    }
+                    $count++
                     if ($box.X -lt $left) { $left = [int]$box.X }
                     if ($box.Y -lt $top) { $top = [int]$box.Y }
                     if ($box.Right -gt $right) { $right = [int]$box.Right }
                     if ($box.Bottom -gt $bottom) { $bottom = [int]$box.Bottom }
                 }
-                "$left,$top,$right,$bottom`t$($line.Text)"
+                $bounds = "$left,$top,$right,$bottom"
+                # Only mark an internal gap if the original text can be split without changing any words.
+                if ($gap -gt 1.1 * ($bottom - $top)) {
+                    $words = $line.Text.Split(' ')
+                    if ($words.Count -eq $count -and ($line.Words.Text -join ' ') -ceq $line.Text) {
+                        $bounds += ",$start,$stop,$split"
+                    }
+                }
+                "$bounds`t$($line.Text)"
             }
         } finally { $bitmap.Dispose() }
     } finally { $stream.Dispose() }

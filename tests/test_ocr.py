@@ -222,6 +222,54 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
                 ocr._join_fragments(damaged)
             self.assertNotIn("Private", str(error.exception))
 
+    def test_join_lines_restores_verified_underline_between_fragments_or_inside_the_engine_line(self):
+        from core.batch import TYPE_NAMES, check_page_text, generate_batch
+
+        target = self.root / "line.png"
+        with Image.new("RGB", (600, 150), "white") as page:
+            page.paste("black", (120, 51, 184, 54))
+            page.paste("black", (120, 110, 184, 113))
+            page.save(target)
+        raw = ("10,10,106,50\tQ: Length\n200,10,250,50\tcm.\n259,10,440,50\tA: 15\n"
+               "10,70,510,110,106,200,4\t问 ： 路 程 干 米 。 答 ： 十 五")
+        with patch.object(ocr, "_render", return_value=[target]), patch.object(ocr, "_windows", return_value=raw):
+            text = ocr.recognize_page(self.path, 1, "zh-Hans-CN", join_lines=True)
+        self.assertEqual(text, "Q: Length ___ cm. A: 15\n问：路程 ___ 干米。答：十五")
+        self.assertNotIn("___", ocr._join_fragments(raw))
+        with self.assertRaisesRegex(ocr.OCRError, "关闭按行合并"):
+            ocr._join_fragments(raw, self.root / "missing.png")
+        cards, _ = generate_batch([], list(TYPE_NAMES), text=text)
+        self.assertEqual([c.card_type for c in cards], ["cloze", "cloze"])
+        self.assertIn("{{c1::15}}", cards[0].front)
+        self.assertIn("{{c1::十五}}", cards[1].front)
+        report = check_page_text(text, list(TYPE_NAMES))
+        self.assertEqual([lines for reason, lines in report["symbols"].items() if "「干」" in reason], [[2]])
+        self.assertNotIn("symbols", check_page_text(text.replace("干米", "千米"), list(TYPE_NAMES)))
+
+    def test_underlines_need_position_and_complete_labels_not_just_a_wide_gap(self):
+        target = self.root / "line.png"
+        separate = "10,10,106,50\tQ: Length\n200,10,440,50\tcm. A: 15"
+        joined = "10,10,440,50,106,200,2\tQ: Length cm. A: 15"
+        for boxes in ([], [(120, 29, 184, 32)], [(120, 51, 143, 54)], [(120, 45, 184, 57)],
+                      [(40, 51, 350, 54)], [(120, 51, 150, 54), (155, 51, 184, 54)], [(120, 14, 184, 17)]):
+            with Image.new("L", (500, 90), 255) as page:
+                for bounds in boxes:
+                    page.paste(0, bounds)
+                page.save(target)
+            self.assertEqual(ocr._join_fragments(separate, target), "Q: Length\n\ncm. A: 15")
+            self.assertEqual(ocr._join_fragments(joined, target), "Q: Length cm. A: 15")
+        with Image.new("L", (500, 90), 255) as page:
+            page.paste(0, (120, 51, 184, 54))
+            page.save(target)
+        for left, right in (("Length", "cm. A: 15"), ("Q: Length", "cm. A:"), ("Q: Length", "cm."),
+                            ("Q: Length", "Q: Another? A: 15"), ("Q: Value? A: 10", "cm. A: 15"),
+                            ("Q: Length", "cm. Q: Another? A: 15"), ("问：长度", "米。问：另一题？答：16"),
+                            ("Q: Length", "cm. A: 15 A: 16"), ("Q: Length", "Q1: Another? A: 15"),
+                            ("Q: Value Q: Length", "cm. A: 15"), ("Q: Already ___", "cm. A: 15")):
+            text = separate.replace("Q: Length", left).replace("cm. A: 15", right)
+            self.assertEqual(ocr._join_fragments(text, target), left + "\n\n" + right)
+        self.assertNotIn("___", ocr._join_fragments(joined.replace("200,2", "200,99"), target))
+
     def test_join_lines_cli_batch_requests_bounds_without_writing_them_to_drafts(self):
         target = self.root / "按行.json"
         argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US",

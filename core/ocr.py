@@ -18,7 +18,9 @@ from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
-from .qa import join_page_regions
+from .choices import QUESTION, QUESTION_LABEL
+from .cloze import BLANK
+from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions
 
 
 class OCRError(ValueError):
@@ -271,19 +273,84 @@ def _render(path, number, target, rotation, max_edge, columns):
         return _save_regions(image, target, columns)
 
 
-def _join_fragments(raw):
+def _printed_blank(get_image, start, stop, center, height, before, after):
+    """只认文字底部两端留白、连续且较细的横线。单凭间距不能推断填空。"""
+    if not 1.1 * height < stop - start <= 8 * height:
+        return False
+    before, after = (_BETWEEN_CHINESE.sub("", part) for part in (before, after))
+    prompt = QUESTION.match(before)
+    if not prompt or ANSWER.search(before) or len(ANSWER.findall(after)) != 1:
+        return False
+    rest = before[prompt.end():] + " ___ " + after
+    if (re.search(QUESTION_LABEL, rest, re.I) or INDEXED_QUESTION.search(rest)
+            or BLANK.search(before + " " + after)):
+        return False
+    try:
+        if not blank_sides(before + " ___ " + after):
+            return False
+    except ValueError:
+        return False
+    image = get_image()
+    if image is None:
+        return False
+    top = max(0, int(center - 0.6 * height))
+    bottom = min(image.height, math.ceil(center + height))
+    if stop > image.width or bottom <= top:
+        return False
+    with image.crop((start, top, stop, bottom)) as strip, strip.convert("L") as grey:
+        with grey.point(lambda pixel: 255 if pixel < 185 else 0) as ink:
+            bounds = ink.getbbox()
+            if bounds is None:
+                return False
+            left, y, right, end = bounds
+            width, depth = right - left, end - y
+            level = top + (end + y) / 2 - center
+            if (left < 1 or right >= strip.width or depth > max(1, 0.15 * height)
+                    or width < max(1.3 * height, 0.55 * strip.width) or not 0.30 * height <= level <= 0.88 * height):
+                return False
+            return all(ink.getprojection()[0][left:right]) and ink.histogram()[255] >= 0.85 * width * depth
+
+
+def _join_fragments(raw, image_path=None):
+    with ExitStack() as stack:
+        image = None
+
+        def get_image():
+            nonlocal image
+            if image_path is not None and image is None:
+                from PIL import Image
+                image = stack.enter_context(Image.open(image_path))
+            return image
+
+        try:
+            return _merge_fragments(raw, get_image)
+        except OSError as exc:
+            raise OCRError("无法读取原图核对填空横线，请关闭按行合并后重试。") from exc
+
+
+def _merge_fragments(raw, get_image):
     """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
     boxes = []
     for row in raw.splitlines():
         if not row.strip():
             continue
-        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})\t(.*)", row)
+        match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})"
+                             r"(?:,(\d{1,5}),(\d{1,5}),(\d{1,5}))?\t(.*)", row)
         if not match:
             raise OCRError("无法读取文字位置，请关闭按行合并后重试。")
         left, top, right, bottom = map(int, match.groups()[:4])
         if left >= right or top >= bottom:
             raise OCRError("无法确定文字范围，请关闭按行合并后重试。")
-        boxes.append(((top + bottom) / 2, left, right, bottom - top, match[5]))
+        center, height, text = (top + bottom) / 2, bottom - top, match[8]
+        # 引擎可能把下划线左右的词合成一行。只核对能与原文逐词对齐的最宽间隔。
+        if match[5]:
+            start, stop, split = map(int, match.groups()[4:7])
+            words = text.split(" ")
+            if left < start < stop < right and 0 < split < len(words):
+                before, after = " ".join(words[:split]), " ".join(words[split:])
+                if _printed_blank(get_image, start, stop, center, height, before, after):
+                    text = before + " ___ " + after
+        boxes.append((center, left, right, height, text))
 
     bands = []
     for center, left, right, height, text in sorted(boxes):
@@ -293,20 +360,25 @@ def _join_fragments(raw):
         bands[-1][2].append((left, right, height, text))
 
     lines = []
-    for _, _, parts in bands:
+    for center, _, parts in bands:
         groups = []
         fragments = []
+        possible = None
         for left, right, height, text in sorted(parts):
             if fragments:
                 gap = left - last_right
                 larger = max(height, last_height)
                 if larger > 2 * min(height, last_height) or not -0.15 * larger <= gap <= 1.1 * larger:
                     # 相距太远或明显重叠的内容不当作同一句。留空行，防止跨列匹配问答。
+                    if min(height, last_height) >= larger * 0.65:
+                        possible = (last_right, left, center, larger)
                     groups.append(" ".join(fragments))
                     fragments = []
             fragments.append(text)
             last_right, last_height = right, height
         groups.append(" ".join(fragments))
+        if len(groups) == 2 and possible and _printed_blank(get_image, *possible, *groups):
+            groups = [" ___ ".join(groups)]
         # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
         if len(groups) > 1 and lines and lines[-1]:
             lines.append("")
@@ -332,7 +404,7 @@ def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0
         read = _reader or partial(_windows, "-Language", language, *bounds, "-ImagePath")
         for item in images:
             raw = read(item)
-            value = (_join_fragments(raw) if join_lines else raw).strip()
+            value = (_join_fragments(raw, item) if join_lines else raw).strip()
             if not value and item.name in ("left.png", "right.png"):
                 side = "左" if item.name == "left.png" else "右"
                 raise OCRError(f"{side}栏没有识别出文字，请调整尺寸或改用整页识别。")
@@ -519,7 +591,7 @@ def main():
     parser.add_argument("--rotate", type=int, choices=ROTATIONS, help="识别前将选中页顺时针旋转指定度数，不修改原 PDF")
     parser.add_argument("--max-edge", type=int, choices=EDGE_LIMITS, help="识别用图片的最长边上限（像素），默认 3000")
     parser.add_argument("--columns", type=int, choices=COLUMNS, help="默认整页。设为 2 时按左栏、右栏依次识别等宽双栏正文")
-    parser.add_argument("--join-lines", action="store_true", help="按图片位置合并同一行的识别片段，请先试一页核对")
+    parser.add_argument("--join-lines", action="store_true", help="按位置合并同一行片段，并尝试补回问答中的印刷下划线，请先试一页核对")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.redo_selected and not args.resume_from:
