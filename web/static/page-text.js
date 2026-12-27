@@ -460,7 +460,7 @@ function createPageTexts(onChange, options) {
         // 手动列表沿用原范围。从整批报告开始时，只记下这次实际要求处理的页。
         const requested = new Set(numbers);
         active.run = active.listedRange ? {pages: active.pages, spec: active.listedRange}
-            : {pages: active.pages.filter(([n]) => requested.has(n)), spec: numbers.join(',')};
+            : {pages: active.pages.filter(([n]) => requested.has(n)), spec: pageSpec(numbers)};
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
@@ -636,8 +636,23 @@ function createPageTexts(onChange, options) {
         draftParts.hidden = true;
     }
 
-    function downloadDraft(digest) {
-        const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest, pages})],
+    function pageSpec(numbers) {
+        const ranges = [];
+        for (let start = 0; start < numbers.length;) {
+            let end = start;
+            while (numbers[end + 1] === numbers[end] + 1) end++;
+            ranges.push(start === end ? numbers[start] : numbers[start] + '-' + numbers[end]);
+            start = end + 1;
+        }
+        return ranges.join(',');
+    }
+
+    function downloadDraft(digest, omitReview = false) {
+        // 只为中断的批次附带核对页码。未完成页不能写成空的补录，旧版和命令行仍只读 pages。
+        const run = active.run;
+        const review = !omitReview && run?.pages.some(([n]) => !pending.has(n))
+            ? run.pages.map(([n]) => n) : undefined;
+        const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest, pages, review_pages: review})],
             {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
         const save = (pages, suffix = '') => {
@@ -650,7 +665,8 @@ function createPageTexts(onChange, options) {
             for (const {page, text} of pages) copy.set(page, text);
             backed.set(active.file, copy);
             showBackupHint();
-            status.textContent = '已请求下载 ' + pages.length + ' 页补录。请确认文件已保存并妥善保管。';
+            const hint = review ? '已附上批核对页码。' : omitReview ? '空间不足以附带上批核对页码，请另行记下。' : '';
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + '请确认文件已保存并妥善保管。';
         };
         // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
         const encoder = new TextEncoder();
@@ -662,6 +678,7 @@ function createPageTexts(onChange, options) {
             const row = {page, text};
             const size = encoder.encode(JSON.stringify(row)).length;
             if (base + size > maxDraft) {
+                if (review) return downloadDraft(digest, true);
                 status.textContent = '第 ' + page + ' 页单独超过 8 MB，请先另存本页文字并缩短后重试。';
                 return;
             }
@@ -690,6 +707,17 @@ function createPageTexts(onChange, options) {
         draftParts.hidden = false;
         draftParts.firstElementChild.focus();
         status.textContent = '补录稿超过 8 MB，已按原页码分为 ' + groups.length + ' 份，请逐份下载。';
+    }
+
+    // 页码清单无效或各份不一致时仍可救回正文，但不能据此改变待校对的范围。
+    function sharedReview(previous, numbers = []) {
+        if (previous === null || !Array.isArray(numbers)) return null;
+        if (previous && previous.length !== numbers.length) return null;
+        for (const [i, n] of numbers.entries()) {
+            if (!Number.isSafeInteger(n) || n > 999999999 || n <= (numbers[i - 1] ?? 0)) return null;
+            if (previous && previous[i] !== n) return null;
+        }
+        return numbers;
     }
 
     async function transfer(files = []) {
@@ -722,6 +750,7 @@ function createPageTexts(onChange, options) {
             if (!files.length) return downloadDraft(digest);
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
+            let review;
             const decoder = new TextDecoder('utf-8', {fatal: true});
             for (const [i, file] of files.entries()) {
                 if (file === progress) {
@@ -749,6 +778,7 @@ function createPageTexts(onChange, options) {
                     status.textContent = part + '补录稿与当前 PDF 不匹配，请选择原文件。本次未合并。';
                     return;
                 }
+                review = sharedReview(review, data.review_pages);
                 for (const row of data.pages) {
                     if (!validPage(row)) throw new Error();
                     if (additions.has(row.page)) {
@@ -766,6 +796,7 @@ function createPageTexts(onChange, options) {
                 return;
             }
             const outside = [];
+            const fresh = !active.pages.length && !pending.size && !range.value.trim();
             active.differences.clear();
             active.progressDraft = !!progress;
             let skipped = 0, restored = 0;
@@ -787,7 +818,20 @@ function createPageTexts(onChange, options) {
             }
             backed.set(active.file, known);
             renderDifferences();
-            showPage();
+            let resume;
+            if (review === null || review?.at(-1) > bounds.total) {
+                progressHint = '上批核对页码无效或各份不一致，请手动指定核对页码。';
+            } else if (review?.length && !fresh) {
+                progressHint = '已保留当前核对范围，未切换到稿内的上批列表。';
+            } else if (review?.length && !outside.length) {
+                const missing = review.filter(n => !pending.has(n));
+                if (missing.length) {
+                    resume = {pages: review.map(n => [n, '上批核对', 'manual']), spec: pageSpec(review)};
+                    progressHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。请确认各份已读齐，再核对识别设置。';
+                }
+            }
+            if (resume) showRun(resume);
+            else showPage();
             outside.sort((a, b) => a - b);
             const warning = outside.length
                 ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
@@ -983,6 +1027,14 @@ function createPageTexts(onChange, options) {
         showPage();
     }
 
+    function showRun(run) {
+        active.run = run;
+        reviewPages.open = true;
+        range.value = run.spec;
+        resetRange.hidden = false;
+        showTargets(run.pages, run.spec);
+    }
+
     move.onclick = async () => {
         if (!moveTo.reportValidity()) return;
         const from = page.valueAsNumber, to = moveTo.valueAsNumber;
@@ -1122,13 +1174,17 @@ function createPageTexts(onChange, options) {
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
-            reviewPages.open = !!resume;
-            range.value = resume?.spec || '';
-            resetRange.hidden = !resume;
             renderDifferences();
-            showTargets(resume?.pages || pages, range.value);
-            if (resume) status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
-                + (status.textContent || '请核对识别设置后继续。');
+            if (resume) {
+                showRun(resume);
+                status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
+                    + (status.textContent || '请核对识别设置后继续。');
+            } else {
+                reviewPages.open = false;
+                range.value = '';
+                resetRange.hidden = true;
+                showTargets(pages);
+            }
             dialog.showModal();
             page.select();
         };

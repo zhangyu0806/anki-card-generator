@@ -2160,6 +2160,78 @@ class BrowserTests(unittest.TestCase):
         loc("#pageTextList").select_option("40")
         self.assertIn("Italy", loc("#pageTextValue").input_value())
 
+    def test_transcript_backup_restores_unfinished_range_after_reload_without_changing_export_pages(self):
+        from core.page_draft import read_draft
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf = self.root / "讲义.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, QA, SCAN, QA, QA, QA]))
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("6,2-4")
+        loc("#setReviewRange").click()
+        loc("#batchPageText").click()
+        loc("#pageTextStatus").filter(has_text="未载入第 3 页").wait_for()
+        draft = self.root / "中断.json"
+        with page.expect_download() as backup:
+            loc("#exportPageText").click()
+        backup.value.save_as(draft)
+        self.assertEqual(json.loads(draft.read_bytes())["review_pages"], [2, 3, 4, 6])
+        self.assertEqual([row["page"] for row in read_draft(pdf, draft)], [2, 4, 6])
+        page.reload()
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-4")
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="还有 1 页待补").wait_for()
+        self.assertEqual(loc("#reviewRange").input_value(), "2-4,6")
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        self.assertIn("批量载入原文 1 页", loc("#batchPageText").inner_text())
+        loc("#pageTextValue").fill("问：手动补题？答：补充")
+        with page.expect_download() as complete:
+            loc("#exportPageText").click()
+        self.assertNotIn("review_pages", json.loads(complete.value.path().read_bytes()))
+        loc("#applyPageText").click()
+        self.assertEqual(loc("#pageRange").input_value(), "1-4")
+        self.assertEqual(loc(".page-text-open").inner_text(), "已补录 4 页")
+
+    def test_only_consistent_in_bounds_backup_ranges_resume_in_a_fresh_window(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf = self.root / "练习.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        loc("#fileInput").set_input_files(pdf)
+
+        def part(n, numbers):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), review_pages=numbers,
+                        pages=[dict(page=n, text=f"问：第{n}题？答：甲")])
+            return dict(name=f"补录{n}.json", mimeType="application/json", buffer=json.dumps(data).encode())
+
+        pages = [1, 2, 3, 4]
+        for other in (pages, [1, 3], [1, 2, 5], [1, 2, 2], ["3"], {"1": 2}):
+            loc(".page-text-open").click()
+            loc("#pageTextFile").set_input_files([part(3, other), part(1, pages)])
+            loc("#pageTextStatus").filter(has_text="已读取 2 页").wait_for()
+            self.assertEqual(loc("#pageTextList option").count(), 3)
+            self.assertEqual(loc("#reviewRange").input_value(), "1-4" if other == pages else "")
+            if other != pages:
+                self.assertIn("页码无效或各份不一致", loc("#pageTextStatus").inner_text())
+            loc("#cancelPageText").click()
+        loc(".page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("3-4")
+        loc("#setReviewRange").click()
+        loc("#pageTextStatus").filter(has_text="已列出").wait_for()
+        loc("#pageTextFile").set_input_files(part(1, pages))
+        loc("#pageTextStatus").filter(has_text="已保留当前核对范围").wait_for()
+        self.assertEqual(loc("#reviewRange").input_value(), "3-4")
+        self.assertEqual(loc("#pageTextTargets option").count(), 3)
+
     def test_applied_unfinished_native_range_follows_the_pdf_and_can_be_cleared_without_losing_pages(self):
         from test_pdf_recovery import QA, SCAN, synthetic_pdf
 
