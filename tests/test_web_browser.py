@@ -452,6 +452,38 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#pageRange").input_value(), "1-3")
             self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_page_lists_keep_unchanged_options_while_typing_and_remap_after_deleting_a_middle_page(self):
+        page = self.page
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-10")
+        loc("#setReviewRange").click()
+        loc("#pageTextStatus").filter(has_text="已列出 10 页").wait_for()
+        for number in (10, 1, 5):
+            loc("#pageTextTargets").select_option(str(number))
+            loc("#pageTextValue").fill(f"问：第{number}页？答：甲")
+        options = loc("#pageTextList option")
+        self.assertEqual(options.all_text_contents(), ["已补录 3 页", "第 1 页", "第 5 页", "第 10 页"])
+        self.assertEqual(loc("#pageTextList").input_value(), "5")
+        changed = loc("#pageTextValue").evaluate("""field => {
+            const lists = document.querySelectorAll('#pageTextList, #pageTextTargets, #pageProblems');
+            const observer = new MutationObserver(() => {});
+            for (const list of lists) observer.observe(list, {subtree: true, childList: true});
+            field.value += '乙';
+            field.dispatchEvent(new Event('input'));
+            return observer.takeRecords().length;
+        }""")
+        self.assertEqual(changed, 0)
+        loc("#pageTextValue").fill("")
+        self.assertEqual(loc("#pageTextList").input_value(), "")
+        self.assertEqual(options.all_text_contents(), ["已补录 2 页", "第 1 页", "第 10 页"])
+        loc("#pageTextList").select_option("10")
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：第10页？答：甲")
+        self.assertEqual(loc("#pageTextTargets").input_value(), "10")
+
     def test_rotating_one_scan_updates_preview_and_ocr_without_turning_other_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

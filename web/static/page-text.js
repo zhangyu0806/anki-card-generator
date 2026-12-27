@@ -517,12 +517,26 @@ function createPageTexts(onChange, options) {
         button.textContent = count ? '已补录 ' + count + ' 页' : '按页补录';
     }
 
+    // 流式识别每返回一页、手工补录每输入一字都会更新。复用页码选项，避免重建整张列表。
+    function setPageOptions(select, rows) {
+        const options = select.options;
+        rows.forEach(([value, label], i) => {
+            const option = options[i];
+            if (!option) select.add(new Option(label, value));
+            else {
+                if (option.value !== value) option.value = value;
+                if (option.textContent !== label) option.textContent = label;
+            }
+        });
+        if (options.length > rows.length) select.length = rows.length;
+    }
+
     function renderList() {
         const index = page.valueAsNumber;
         const length = Array.from(text.value.normalize('NFC')).length;
         byId('checkPageText').textContent = length ? '检查本页（' + length + ' 字符）' : '检查本页';
-        const options = entries(pending).map(([n]) => new Option('第 ' + n + ' 页', String(n)));
-        list.replaceChildren(new Option('已补录 ' + pending.size + ' 页', ''), ...options);
+        const options = entries(pending).map(([n]) => [String(n), '第 ' + n + ' 页']);
+        setPageOptions(list, [['', '已补录 ' + pending.size + ' 页'], ...options]);
         list.disabled = !pending.size;
         list.value = pending.has(index) ? String(index) : '';
         const unresolved = [];
@@ -531,11 +545,14 @@ function createPageTexts(onChange, options) {
             const state = issue || (pending.has(n) ? '已填' : reason);
             const angle = active.rotations.get(n);
             const direction = angle ? ' · ' + rotation.querySelector('[value="' + angle + '"]').textContent : '';
-            targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state + direction;
-            if (issue) unresolved.push(new Option(targets.options[i + 1].textContent, String(n)));
+            const label = '第 ' + n + ' 页 · ' + state + direction;
+            const option = targets.options[i + 1];
+            if (option.textContent !== label) option.textContent = label;
+            if (issue) unresolved.push([String(n), label]);
         });
         problems.hidden = !unresolved.length || active.pages.length < 2;
-        problems.replaceChildren(new Option('待处理 ' + unresolved.length + ' 页', ''), ...unresolved);
+        setPageOptions(problems, [['', '待处理 ' + unresolved.length + ' 页'], ...unresolved]);
+        problems.selectedIndex = 0;
         renderCheck();
     }
 
