@@ -327,17 +327,14 @@ def _track_answers(questions, row, literal, group):
         questions[prompt] = (None, batches)
 
 
-def table_batches(path, delimiter, limit, progress=None, *, companions=None):
-    """按完整记录划分文件字节范围。只返回位置和核对用的摘要，浏览器按批读取原文件。"""
+def _append_table(path, delimiter, limit, progress, groups, questions, records, *, joint):
+    """追加完整记录的字节范围。每份材料独立读取表头、行号和偏移，批号和题面核对跨表延续。"""
     end = chars = 0
     first, first_line = True, 1
     header = group = None
     header_chars = base = 0
     titles = None
     first_text = ""
-    groups = []
-    questions = {}
-    records = 0
     literal = False
 
     def lines(stream):
@@ -381,6 +378,8 @@ def table_batches(path, delimiter, limit, progress=None, *, companions=None):
                         continue
                 if header and first_line == reader.line_num and [s.strip() for s in row] == titles:
                     continue
+                if joint and len(row) != 2:
+                    raise ValueError(f"第 {first_line} 行不是两列，请修正后再分批。")
                 if chars - before + header_chars > limit:
                     raise ValueError(f"第 {first_line} 行开始的记录连同表头超过 {limit} 个字符，请先缩短这一条。")
                 if not group or chars - base + header_chars > limit:
@@ -398,6 +397,43 @@ def table_batches(path, delimiter, limit, progress=None, *, companions=None):
                     questions = None
     except csv.Error as error:
         raise TableReadError(first_line) from error
+    return header, questions, records
+
+
+def table_batches(path, delimiter, limit, progress=None, *, companions=None):
+    """按完整记录划分文件字节范围。只返回位置和核对用的摘要，浏览器按批读取原文件。"""
+    groups = []
+    header, questions, _ = _append_table(path, delimiter, limit, progress, groups, {}, 0, joint=False)
+    plan = {"header": header, "groups": groups}
+    _review_batches(plan, questions, companions)
+    return plan
+
+
+def joint_table_batches(tables, limit, progress, file_count, companions):
+    """按原文件顺序逐表分批。相同题面在不同文件出现时也核对是否有多份答案。"""
+    groups, questions, records = [], {}, 0
+    for number, path, delimiter in tables:
+        if progress:
+            progress(stage="table", file=number, files=file_count, item=1)
+        start = len(groups)
+        try:
+            header, questions, records = _append_table(path, delimiter, limit, progress, groups,
+                                                       questions, records, joint=True)
+        except (UnicodeDecodeError, OSError) as exc:
+            raise ValueError(f"第 {number} 份表格无法读取，请检查文件和 UTF-8 编码。") from exc
+        except ValueError as exc:
+            raise ValueError(f"第 {number} 份表格{exc}") from exc
+        if len(groups) == start:
+            raise ValueError(f"第 {number} 份表格没有可分批的记录。")
+        for group in groups[start:]:
+            group.update(source=number, header=header)
+    plan = {"file": tables[0][0], "joint": True, "groups": groups}
+    _review_batches(plan, questions, companions)
+    return plan
+
+
+def _review_batches(plan, questions, companions):
+    groups = plan["groups"]
     if questions is None:
         for group in groups:
             group["multiple_answers"] = None  # 未查完整。不能把此前没见过的题面当作唯一。
@@ -408,7 +444,6 @@ def table_batches(path, delimiter, limit, progress=None, *, companions=None):
             if answer is None and len(batches) > 1:
                 for batch in batches:
                     groups[batch]["multiple_answers"].append(prompt)
-    plan = {"header": header, "groups": groups}
     if questions is not None and groups and companions:
         # 每批都会带上附件。若附件抢先改了另一批中旧题的答案，后来补入原题也无法找回复习记录。
         notes, conflicts = set(), set()
@@ -422,7 +457,6 @@ def table_batches(path, delimiter, limit, progress=None, *, companions=None):
         plan["companion_key"] = fingerprint(sorted(notes))
         if conflicts:
             plan["companion_answers"] = sorted(conflicts)
-    return plan
 
 
 def parse_pasted_table(text, *, delimiter=None, headerless=False):

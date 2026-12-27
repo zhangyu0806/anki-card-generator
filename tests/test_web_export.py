@@ -481,6 +481,52 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("table_plan", result)
             self.assertIn("其他材料", result["error"])
 
+    def test_joint_table_plan_when_individual_tables_fit_but_no_two_fit_together(self):
+        rows = [f"title{k},".encode() + b'x' * 51000 + b"\nbank," + answer
+                for k, answer in enumerate((b"finance", b"river", b"finance"))]
+        files = [(io.BytesIO(row), "表.csv") for row in rows]
+        plan = self.upload(endpoint="/check", file=files).get_json()["table_plan"]
+        groups = plan["groups"]
+        self.assertEqual([g["source"] for g in groups], [1, 2, 3])
+        for row, group in zip(rows, groups):
+            self.assertEqual((group["start"], group["end"]), (0, len(row)))
+            self.assertEqual(len(group["multiple_answers"]), 1)
+
+    def test_joint_table_plan_counts_across_sources_and_rejects_incomplete_slices(self):
+        from core.package_index import fingerprint
+
+        a = b'Term,Definition\r\nfirst,"private\r\n' + b'a' * 52000 + b'"\r\nother,' + b'b' * 51000 + b'\r\nbank,finance'
+        b = b"entry\t" + b"x" * 54000 + b"\nnext\t" + b"y" * 53000 + b"\nbank\triver\ncity\tRome"
+
+        def request(first=a, second=b, **options):
+            files = [(io.BytesIO(first), "表.csv"), (io.BytesIO(b"Q: city A: Paris"), "附件.txt"),
+                     (io.BytesIO(second), "表.tsv")]
+            return self.upload(endpoint="/check", file=files, **options).get_json()
+
+        plan = request()["table_plan"]
+        self.assertTrue(plan["joint"])
+        self.assertEqual(plan["companion_answers"], [fingerprint("city")])
+        groups = plan["groups"]
+        self.assertEqual([(g["source"], g["line"], g["through"]) for g in groups],
+                         [(1, 2, 3), (1, 4, 5), (3, 1, 1), (3, 2, 4)])
+        self.assertEqual([g["multiple_answers"] for g in groups], [[], [fingerprint("bank")]] * 2)
+        self.assertIsNone(groups[-1]["header"])
+        self.assertNotIn("private", str(plan))
+        self.assertNotIn("finance", str(plan))
+        with patch("core.pasted_table._MAX_REVIEW_ROWS", 5):
+            self.assertTrue(all(g["multiple_answers"] is None for g in request()["table_plan"]["groups"]))
+        for tail, message in [(b'\n"unfinished', "第 5 行"), (b"\nvalue\t" + b"0" * 100000, "单条记录")]:
+            invalid = request(second=b + tail)
+            self.assertIn("第 3 份", invalid["error"])
+            self.assertIn(message, invalid["error"])
+            self.assertNotIn("table_plan", invalid)
+        off = dict(file=1, inactive=True, header=False, line=1, multiple_answers=[])
+        active = dict(file=3, line=1, header=False, multiple_answers=[])
+        for parts in [[off], [off, dict(active, inactive=True)], [dict(off, inactive="false"), active]]:
+            self.assertIn("分批信息无效", request(b"", b"new\tword", table_parts=json.dumps(parts))["error"])
+        self.assertIn("仍含正文", request(b"secret,answer", b"new\tword",
+                                        table_parts=json.dumps([off, active]))["error"])
+
     def test_blank_table_records_do_not_displace_headers_or_hide_missing_cells(self):
         for sep in ("\t", ","):
             with self.subTest(sep=sep):

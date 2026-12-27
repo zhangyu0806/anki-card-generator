@@ -255,6 +255,31 @@ function createTableBatches(container, selectFiles, changed) {
     const plans = new WeakMap();
     // 只缓存本页的原表。批次切换不替换文本框，仍按原行号定位，下载原文也保留全表。
     const texts = new WeakMap();
+    // 多表按材料顺序依次取记录。用空文件保留其余位置，让同名子牌组仍按原顺序编号。
+    const originals = new WeakMap();
+    function jointFiles(plan, index) {
+        if (index < 0) return plan.sources;
+        const group = plan.groups[index];
+        const files = plan.empty.slice();
+        files[group.source - 1] = group.file;
+        return files;
+    }
+
+    function current(plan, files) {
+        if (!plan.joint) return true;
+        const group = jointFiles(plan, plan.index);
+        return group.length === files.length && group.every((file, i) => file === files[i]);
+    }
+
+    function normalizeFiles(files) {
+        if (!files.some(file => originals.has(file))) return files;
+        if (files.some(file => {
+            const plan = plans.get(file);
+            return plan?.joint && current(plan, files);
+        })) return files;
+        // 移除、增添或重排后只还原仍在列表的文件，不把移除的材料带回来。
+        return files.map(file => originals.get(file) || file);
+    }
     let pasted = null;
     const inputs = files => pasted ? [...files, pasted] : files;
 
@@ -262,17 +287,18 @@ function createTableBatches(container, selectFiles, changed) {
         container.replaceChildren();
         inputs(files).forEach((file, i) => {
             const plan = plans.get(file);
-            if (!plan) return;
-            const {source, header, groups, index} = plan;
+            if (!plan || !current(plan, files)) return;
+            const {groups, index} = plan;
             const label = document.createElement('label');
             label.className = 'option-label';
-            const prefix = file === pasted ? '粘贴表格' : '第 ' + (i + 1) + ' 份';
+            const prefix = plan.joint ? '共 ' + plan.members.size + ' 份表格' : file === pasted ? '粘贴表格' : '第 ' + (i + 1) + ' 份';
             label.textContent = prefix + ' · 按表格记录分批';
             const select = document.createElement('select');
             select.className = 'option-input';
             select.add(new Option('原表 · 请选择一批', '-1'));
-            groups.forEach(({line, through}, n) => {
-                select.add(new Option((n + 1) + '/' + groups.length + ' 批 · ' + line + '–' + through + ' 行', String(n)));
+            groups.forEach(({source, line, through}, n) => {
+                const which = plan.joint ? '第 ' + source + ' 份 · ' : '';
+                select.add(new Option((n + 1) + '/' + groups.length + ' 批 · ' + which + line + '–' + through + ' 行', String(n)));
             });
             select.value = String(index);
             select.dataset.file = String(i + 1);
@@ -281,14 +307,17 @@ function createTableBatches(container, selectFiles, changed) {
                 const next = Number(select.value);
                 select.value = String(index);
                 const input = files.slice();
-                if (next < 0) input[i] = source;
+                if (next < 0) input[i] = plan.source;
                 else {
                     const group = groups[next];
                     if (!group.file) {
+                        const source = plan.joint ? plan.sources[group.source - 1] : plan.source;
+                        const header = plan.joint ? group.header : plan.header;
                         const parts = header ? [source.slice(...header)] : [];
                         parts.push(source.slice(group.start, group.end));
                         group.file = new File(parts, source.name, {type: source.type, lastModified: source.lastModified});
                         plans.set(group.file, {...plan, index: next});
+                        if (plan.joint) originals.set(group.file, source);
                     }
                     input[i] = group.file;
                 }
@@ -296,7 +325,7 @@ function createTableBatches(container, selectFiles, changed) {
                     pasted = input[i];
                     render(files);
                     changed();
-                } else selectFiles(input);
+                } else selectFiles(plan.joint ? jointFiles(plan, next) : input);
                 container.querySelectorAll('select')[position]?.focus();
             };
             label.append(select);
@@ -304,7 +333,8 @@ function createTableBatches(container, selectFiles, changed) {
             if (index >= 0) {
                 const {line, through, chars, multiple_answers: conflicts} = groups[index];
                 const detail = document.createElement('small');
-                detail.textContent = '已选原表第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
+                const which = plan.joint ? '本批表格取自第 ' + (i + 1) + ' 份「' + file.name + '」' : '已选原表';
+                detail.textContent = which + '第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
                 if (conflicts === null) detail.textContent += '原表太大，未完整核对跨批同题多答。请关闭答案修订。';
                 else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
                     + ' 个题面在原表跨批出现多个答案，不会按题面自动合并。';
@@ -319,6 +349,9 @@ function createTableBatches(container, selectFiles, changed) {
             hint.textContent = '保留表头和完整记录。分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
                 + '变更其他材料后，请切回原表重新检查。';
+            if (files.some(file => plans.get(file)?.joint && current(plans.get(file), files))) {
+                hint.textContent += '请按顺序逐表取题，其他附件和粘贴内容每批都参与。增删或重排文件会切回保留的原表。';
+            }
             if (pasted && plans.has(pasted)) {
                 hint.textContent += '文本框保留整表。修改原文会清除分批，离开网页前请先下载粘贴原文。';
             }
@@ -327,7 +360,7 @@ function createTableBatches(container, selectFiles, changed) {
     }
 
     return {
-        render,
+        render, normalizeFiles,
         currentPaste: () => pasted,
         partialPaste: () => plans.get(pasted)?.index >= 0,
         original: file => texts.get(plans.get(file)?.source ?? file),
@@ -346,6 +379,17 @@ function createTableBatches(container, selectFiles, changed) {
             if (pasted !== request.get('paste_table')) return;
             const source = inputs(files)[plan.file - 1];
             if (!source || sent.length !== files.length || sent.some((file, i) => file !== files[i])) return;
+            if (plan.joint) {
+                plan.sources = sent;
+                plan.members = new Set(plan.groups.map(group => group.source - 1));
+                plan.empty = sent.map((file, i) => {
+                    if (!plan.members.has(i)) return file;
+                    plans.delete(file);
+                    const blank = new File([], file.name, {type: file.type, lastModified: file.lastModified});
+                    originals.set(blank, file);
+                    return blank;
+                });
+            }
             plans.set(source, {...plan, source, index: -1});
             render(files);
             const button = document.createElement('button');
@@ -361,8 +405,15 @@ function createTableBatches(container, selectFiles, changed) {
             inputs(files).forEach((file, i) => {
                 const plan = plans.get(file);
                 if (plan && plan.index >= 0) {
-                    const {line, multiple_answers} = plan.groups[plan.index];
-                    parts.push({file: i + 1, line, header: !!plan.header, companion_key: plan.companion_key,
+                    const group = plan.groups[plan.index];
+                    const {line, multiple_answers} = group;
+                    if (plan.joint) {
+                        plan.members.forEach(j => {
+                            if (j !== i) parts.push({file: j + 1, line: 1, header: false,
+                                inactive: true, multiple_answers: []});
+                        });
+                    }
+                    parts.push({file: i + 1, line, header: !!(plan.joint ? group.header : plan.header), companion_key: plan.companion_key,
                         multiple_answers: multiple_answers && [...multiple_answers, ...(plan.companion_answers || [])]});
                 }
             });

@@ -714,6 +714,52 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["package_scope"], ["rows"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_joint_tables_send_only_active_records_and_restore_remaining_files_after_reorder(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        a = b'Term,Definition\nbank,finance\none,"private\n' + b"x" * 55000 + b'"\ntwo,' + b"y" * 52000
+        b = b"bank\triver\nthree\t" + b"x" * 53000 + b"\nfour\t" + b"y" * 53000
+        loc("#fileInput").set_input_files([
+            {"name": "同名.csv", "mimeType": "text/csv", "buffer": a},
+            {"name": "同名.tsv", "mimeType": "text/plain", "buffer": b}])
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.tsv", "mimeType": "text/plain", "buffer": b"bank\tfinance"})
+        loc("#updateAnswers").check()
+        loc("#subdecks").check()
+        loc("#checkBtn").click()
+        picker = loc("#tableBatches select")
+        picker.select_option("2")
+        self.assertIn("第 2 份", loc("#tableBatches small").first.inner_text())
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        data = result.value.json()
+        self.assertEqual(data["package_scope"], ["rows"])
+        self.assertNotIn(b"private", result.value.request.post_data_buffer)
+        stats = data["stats"]
+        self.assertEqual((stats["answers_revised"], stats["answers_ambiguous"]), (0, 1))
+        inactive, active = stats["files"]
+        self.assertTrue(inactive["other_batch"])
+        self.assertEqual(inactive["warnings"], [])
+        self.assertTrue(active["subdeck"].endswith("同名 (2)"))
+        self.assertEqual(active["table_lines"], [1, 2])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        picker.select_option("0")
+        with page.expect_response("**/check") as first:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"river", first.value.request.post_data_buffer)
+        self.assertEqual(first.value.json()["stats"]["files"][0]["table_lines"], [2, 4])
+        loc("#fileList .file-row").first.get_by_role("button", name=re.compile("下移")).click()
+        self.assertEqual(picker.count(), 0)
+        loc("#checkBtn").click()
+        picker.select_option("0")
+        loc("#fileList .file-remove").first.click()
+        self.assertEqual(picker.count(), 0)
+        with page.expect_response("**/check") as remaining:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"river", remaining.value.request.post_data_buffer)
+        self.assertIn(b"private", remaining.value.request.post_data_buffer)
+        self.assertEqual(len(remaining.value.json()["table_plan"]["groups"]), 2)
+
     def test_large_table_review_reuses_only_the_selected_records_and_restores_the_edited_batch(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 560})

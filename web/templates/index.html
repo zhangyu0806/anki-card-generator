@@ -1512,6 +1512,7 @@
         
         // 选择文件
         function selectFiles(files, previous = false, snapshot) {
+            if (!previous) files = tableBatches.normalizeFiles(files);
             const packageSelected = previous && files.some(file => /\.(apkg|ankiref)$/i.test(file.name));
             if (packageSelected && !files.every(file => /\.(apkg|ankiref)$/i.test(file.name))) {
                 return showError('请单独选择一份旧 APKG 或 .ankiref 对照，先移除其他旧版文件。');
@@ -2078,7 +2079,8 @@
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
                 if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;
-                if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
+                if (row.other_batch) text = (i + 1) + '. ' + row.name + ' · 不在本批';
+                else if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
                     text += ' · 请查看上方提示';
                 }
                 if (row.subdeck) text += ' · 子牌组 ' + row.subdeck;

@@ -14,7 +14,7 @@ from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
-from .pasted_table import TableReadError, open_text_input, parse_pasted_table, table_batches
+from .pasted_table import TableReadError, joint_table_batches, open_text_input, parse_pasted_table, table_batches
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
@@ -61,7 +61,7 @@ def _read_text(path, name, max_chars, *, measure=False):
 
 
 def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, paste_index, companions):
-    """仅超限且无法拆 PDF 时尝试拆一份原表。按材料位置区分同名文件。"""
+    """仅超限且无法拆 PDF 时尝试拆表。按材料位置区分同名文件。"""
     if parts:
         raise BatchReadError(f"{error}请先将已分批的表格切回原表，再检查材料并重新分批。")
     if budget <= 0:
@@ -97,7 +97,7 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
         if progress:
             progress(stage="table", file=i + 1, files=len(sources), item=1)
         try:
-            compare = (lambda i=i: companions(i)) if len(sources) > 1 else None
+            compare = (lambda i=i: companions({i})) if len(sources) > 1 else None
             plan = table_batches(path, DELIMITERS[Path(name).suffix.lower()], available, progress, companions=compare)
         except (UnicodeDecodeError, OSError) as exc:
             raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
@@ -114,6 +114,22 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             if len(sources) > 1:
                 message += "其他材料会保留在每批中。"
             raise BatchReadError(message, table_plan=dict(plan, file=i + 1))
+    # 无论拆哪一份表，其余材料都会用完全部容量。按原序逐表处理，其他附件仍随每批提交。
+    files = [i for i in tables if i != paste_index]
+    available = budget - total + sum(lengths[i] for i in files)
+    if available > 0 and len(files) >= 2 and all(total - lengths[i] >= budget for i in files):
+        sequence = [(i + 1, sources[i][0], DELIMITERS[Path(sources[i][1]).suffix.lower()]) for i in files]
+        compare = (lambda: companions(set(files))) if len(files) < len(sources) else None
+        try:
+            plan = joint_table_batches(sequence, available, progress, len(sources), compare)
+        except BatchReadError:
+            raise
+        except ValueError as exc:
+            raise BatchReadError(f"{exc}请检查其他材料或分开处理。") from exc
+        message = "多份表格合计超出文本容量。可按文件顺序分批，每批只取一份表格的选中记录。"
+        if compare:
+            message += "其他材料和粘贴内容会保留在每批中。"
+        raise BatchReadError(message, table_plan=plan)
     if issue and len(sources) == 1:
         raise BatchReadError(issue)
     raise BatchReadError(f"{error}无法只拆一份表格，请减少其他材料或单独添加表格后重试。")
@@ -293,7 +309,12 @@ def _table_parts(sources, table_parts):
         if prompts is not None and (not isinstance(prompts, list) or any(
                 not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) for key in prompts)):
             raise BatchReadError(invalid)
+        if type(part.get("inactive", False)) is not bool:
+            raise BatchReadError(invalid)
         parts[number - 1] = part
+    if any(part.get("inactive") for part in parts.values()) and sum(
+            not part.get("inactive") for part in parts.values()) != 1:
+        raise BatchReadError(invalid)
     return parts
 
 
@@ -444,7 +465,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
 
     def companions(skip):
         # 用空材料占位，不改变 PDF 的文件号、选页和补录。单独试算时不再请求分批。
-        fixed = [(BytesIO(), "占位.txt") if i == skip else (path, name)
+        fixed = [(BytesIO(), "占位.txt") if i in skip else (path, name)
                  for i, (path, name) in enumerate(sources) if path is not None]
         notes, _ = generate_batch(fixed, card_types, text=text, paste_format=paste_format, page_range=page_range,
                                   page_texts=page_texts, max_text_chars=max_text_chars, progress=progress)
@@ -562,7 +583,12 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
-        if part:
+        inactive = part and part.get("inactive")
+        if inactive:
+            if content:
+                raise BatchReadError("本批不处理的表格仍含正文，请重新检查原表分批。")
+            row["other_batch"] = True
+        elif part:
             first = part["line"]
             row["table_lines"] = [first, first + lines - 1 - int(part["header"])]
         if summary.get("replaced_pages"):
@@ -619,7 +645,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             continue
         matched = row["notes_generated"] or row["duplicate_notes"]
         reason = ""
-        if not matched and (summary["key_points"] or not source_issues):
+        if not inactive and not matched and (summary["key_points"] or not source_issues):
             # 仅在整份材料没有产出时试算未选题型，不将试算结果计入去重和限量。
             other_types = [kind for kind in TYPE_NAMES if kind not in card_types]
             available = set()
@@ -644,8 +670,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     if failures:
         raise _failed_pdfs(sources, ranges, failures, review)
     if companion_keys is not None:
-        actual = fingerprint(sorted(companion_keys)) if len(sources) > 1 else None
-        if any(part.get("companion_key") != actual for part in parts.values()):
+        actual = fingerprint(sorted(companion_keys)) if len(sources) > len(parts) else None
+        active = [part for part in parts.values() if not part.get("inactive")]
+        if len(active) != 1 or active[0].get("companion_key") != actual:
             raise BatchReadError("分批后其他材料已变化。请切回原表重新检查分批，或关闭答案修订。")
     if report:
         stats["issue_report"] = "\n".join(report)
