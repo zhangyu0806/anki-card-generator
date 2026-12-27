@@ -735,12 +735,16 @@ function createPageTexts(onChange, options) {
         return ranges.join(',');
     }
 
-    function downloadDraft(digest, omitReview = false, recordPages = gaps(pending).length ? true : undefined,
-                           recordVersion = true, resplit = false) {
+    function downloadDraft(digest, options = {}) {
+        const {omitReview, recordPages = gaps(pending).length ? true : undefined,
+            recordVersion = true, resplit, omitAngles} = options;
         // 只为中断的批次附带核对页码。未完成页不能写成空的补录，旧版和命令行仍只读 pages。
         const run = active.run;
         const review = !omitReview && run?.pages.some(([n]) => !pending.has(n))
             ? run.pages.map(([n]) => n) : undefined;
+        const angles = review?.filter(n => !pending.has(n) && active.rotations.has(n))
+            .map(n => [n, active.rotations.get(n)]);
+        const rotations = !omitAngles && angles?.length ? angles : undefined;
         const coverage = recordPages ? [...pending.keys(), ...gaps(pending)].sort((a, b) => a - b) : undefined;
         // 完整分份每次另发批次号。重新保存未读齐的部分时，要能继续读取原来的其余分份。
         let version, versions;
@@ -757,7 +761,8 @@ function createPageTexts(onChange, options) {
             }
         }
         const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
-            pages, review_pages: review, backup_pages: coverage, backup_id: version, backup_origins: versions})],
+            pages, review_pages: review, review_rotations: rotations,
+            backup_pages: coverage, backup_id: version, backup_origins: versions})],
             {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
         const save = (pages, suffix = '') => {
@@ -771,9 +776,11 @@ function createPageTexts(onChange, options) {
             backed.set(active.file, copy);
             showBackupHint();
             const hint = review ? '已附上批核对页码。' : omitReview ? '空间不足以附带上批核对页码，请另行记下。' : '';
+            const direction = rotations ? '已记录 ' + rotations.length + ' 个待补页的旋转方向。'
+                : omitAngles ? '空间不足以记录旋转方向，请另行记下。' : '';
             const warning = recordPages === false ? '空间不足以记录整组页码，请手动核对分份。'
                 : coverage && !version ? '未记录备份批次，请手动核对分份版本。' : '';
-            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + warning + '请确认文件已保存并妥善保管。';
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + warning + '请确认文件已保存并妥善保管。';
         };
         // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
         const encoder = new TextEncoder();
@@ -785,9 +792,10 @@ function createPageTexts(onChange, options) {
             const row = {page, text};
             const size = encoder.encode(JSON.stringify(row)).length;
             if (base + size > maxDraft) {
-                if (version) return downloadDraft(digest, omitReview, recordPages, false);
-                if (review) return downloadDraft(digest, true, recordPages);
-                if (recordPages) return downloadDraft(digest, omitReview, false);
+                if (rotations) return downloadDraft(digest, {...options, omitAngles: true});
+                if (version) return downloadDraft(digest, {omitReview, recordPages, recordVersion: false});
+                if (review) return downloadDraft(digest, {omitReview: true, recordPages});
+                if (recordPages) return downloadDraft(digest, {omitReview, recordPages: false});
                 status.textContent = '第 ' + page + ' 页单独超过 8 MB，请先另存本页文字并缩短后重试。';
                 return;
             }
@@ -800,9 +808,9 @@ function createPageTexts(onChange, options) {
             group.push(row);
         }
         if (groups.length === 1) return save(groups[0]);
-        if (recordPages === undefined) return downloadDraft(digest, omitReview, true);
+        if (recordPages === undefined) return downloadDraft(digest, {omitReview, recordPages: true});
         if (recordPages && recordVersion && !versions && gaps(pending).length) {
-            return downloadDraft(digest, omitReview, recordPages, true, true);
+            return downloadDraft(digest, {omitReview, recordPages, resplit: true});
         }
         groups.forEach((pages, i) => {
             const button = document.createElement('button');
@@ -847,6 +855,20 @@ function createPageTexts(onChange, options) {
         return numbers;
     }
 
+    // 旋转方向只跟随待补页。损坏或混用的元数据不能影响正文与核对列表的恢复。
+    function sharedRotations(previous, pairs = []) {
+        if (previous === null || !Array.isArray(pairs) || (previous && pairs.length !== previous.length)) return null;
+        let last = 0;
+        for (const [i, pair] of pairs.entries()) {
+            if (!Array.isArray(pair) || pair.length !== 2) return null;
+            const [n, angle] = pair;
+            if (!Number.isSafeInteger(n) || n <= last || ![90, 180, 270].includes(angle)) return null;
+            if (previous && (previous[i][0] !== n || previous[i][1] !== angle)) return null;
+            last = n;
+        }
+        return pairs;
+    }
+
     function validVersion(id) {
         return typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
     }
@@ -885,7 +907,7 @@ function createPageTexts(onChange, options) {
             if (!files.length) return downloadDraft(digest);
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
-            let review, reviewRanges;
+            let review, reviewRanges, rotations;
             const expected = openVersions(pending);
             let versionHint = '';
             const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -917,6 +939,7 @@ function createPageTexts(onChange, options) {
                     return;
                 }
                 review = sharedReview(review, data.review_pages);
+                rotations = sharedRotations(rotations, data.review_rotations);
                 const versions = data.backup_origins;
                 if (data.backup_id !== undefined &&
                     (data.backup_pages === undefined || !validVersion(data.backup_id))) throw new Error();
@@ -1001,7 +1024,18 @@ function createPageTexts(onChange, options) {
                 const missing = review.filter(n => !pending.has(n));
                 if (missing.length) {
                     resume = {pages: review.map(n => [n, '上批核对', 'manual']), spec: pageSpec(review)};
-                    reviewHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。请确认各份已读齐，再核对识别设置。';
+                    reviewHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。';
+                    const targets = new Set(missing);
+                    if (rotations === null || rotations?.some(([n]) => !targets.has(n))) {
+                        reviewHint += '稿内旋转方向无效或各份不一致，请逐页核对。';
+                    } else if (rotations?.length) {
+                        if (active.rotations.size) reviewHint += '已保留手动设置的旋转方向，未套用稿内方向。';
+                        else {
+                            active.rotations = new Map(rotations);
+                            reviewHint += '已恢复 ' + rotations.length + ' 页的旋转方向。';
+                        }
+                    }
+                    reviewHint += '请确认各份已读齐，再核对识别设置。';
                 }
             }
             if (resume) showRun(resume);
