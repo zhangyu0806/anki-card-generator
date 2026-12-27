@@ -2160,6 +2160,81 @@ class BrowserTests(unittest.TestCase):
         loc("#pageTextList").select_option("40")
         self.assertIn("Italy", loc("#pageTextValue").input_value())
 
+    def test_applied_unfinished_native_range_follows_the_pdf_and_can_be_cleared_without_losing_pages(self):
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 510})
+        loc = page.locator
+        loc("#fileInput").set_input_files([{"name": "讲义.pdf", "mimeType": "application/pdf",
+                                             "buffer": synthetic_pdf(pages)} for pages in ([QA, QA, SCAN], [QA])])
+        openers = loc("#fileList .page-text-open")
+        openers.first.click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("2-3")
+        loc("#setReviewRange").click()
+        loc("#batchPageText").click()
+        loc("#pageTextStatus").filter(has_text="未载入第 3 页").wait_for()
+        loc("#applyPageText").click()
+        page.get_by_label("上移第 2 份 讲义.pdf").click()
+        self.assertEqual(openers.all_inner_texts(), ["按页补录", "已补录 1 页 · 上批待补 1 页"])
+        openers.first.click()
+        self.assertEqual(loc("#reviewRange").input_value(), "")
+        loc("#cancelPageText").click()
+        openers.last.click()
+        self.assertEqual(loc("#reviewRange").input_value(), "2-3")
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        self.assertIn("没有可提取的文字", loc("#pageTextStatus").inner_text())
+        self.assertIn("待重试", loc("#pageProblems").inner_text())
+        self.assertLessEqual(loc("#pageTextDialog").evaluate("d=>d.scrollWidth-d.clientWidth"), 0)
+        loc("#resetReviewRange").click()
+        loc("#applyPageText").click()
+        self.assertEqual(openers.last.inner_text(), "已补录 1 页")
+        openers.last.click()
+        self.assertEqual(loc("#reviewRange").input_value(), "")
+        self.assertIn("Rome", loc("#pageTextValue").input_value())
+
+    def test_resume_only_unfilled_scans_after_applying_a_partial_ocr_batch(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "扫描.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN] * 3)})
+        requested = []
+
+        def recognize(path, spec, language, **settings):
+            requested.append((spec, settings["page_rotations"]))
+            if len(requested) == 1:
+                yield {"page": 1, "text": "问：第一题？答：甲"}
+                yield {"page": 2, "error": "识别未完成，请核对方向"}
+                return  # 后续页尚未返回即中断。
+            yield {"page": 2, "text": "问：第二题？答：乙"}
+            yield {"page": 3, "text": "问：第三题？答：丙"}
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_pages", recognize):
+            loc("#checkBtn").click()
+            loc("#error .pdf-issue-link").click()
+            loc("#pageTextTargets").select_option("2")
+            loc("#pageRotation").select_option("180")
+            loc("#loadOcr").click()
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="识别中断").wait_for()
+            loc("#applyPageText").click()
+            open_pdf = loc("#fileList .page-text-open")
+            open_pdf.filter(has_text="上批待补 2 页").click()
+            self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+            self.assertEqual(loc("#pageRotation").input_value(), "180")
+            self.assertIn("核对方向", loc("#pageTextStatus").inner_text())
+            self.assertEqual(requested, [("1,2,3", {2: 180})])
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            self.assertEqual(requested[-1], ("2,3", {2: 180}))
+            loc("#applyPageText").click()
+            self.assertEqual(open_pdf.inner_text(), "已补录 3 页")
+            loc("#generateBtn").click()
+            loc("#statNotes").filter(has_text="3").wait_for()
+
     def test_batch_ocr_preserves_page_results_on_cancel_and_retries_only_missing_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

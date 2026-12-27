@@ -3,6 +3,7 @@ function createPageTexts(onChange, options) {
     const saved = new WeakMap();
     const serialized = new WeakMap();
     const backed = new WeakMap();
+    const unfinished = new WeakMap();
     const openers = new WeakMap();
     const byId = id => document.getElementById(id);
     const dialog = byId('pageTextDialog');
@@ -456,6 +457,10 @@ function createPageTexts(onChange, options) {
         const action = fromLayer ? '载入' : '识别';
         const numbers = remaining(fromLayer);
         if (!numbers.length || controller) return;
+        // 手动列表沿用原范围。从整批报告开始时，只记下这次实际要求处理的页。
+        const requested = new Set(numbers);
+        active.run = active.listedRange ? {pages: active.pages, spec: active.listedRange}
+            : {pages: active.pages.filter(([n]) => requested.has(n)), spec: numbers.join(',')};
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
@@ -839,7 +844,10 @@ function createPageTexts(onChange, options) {
     }
 
     function restore(files, data) {
-        for (const file of files) saved.delete(file);
+        for (const file of files) {
+            saved.delete(file);
+            unfinished.delete(file);
+        }
         for (const [file, pages] of decode(files, data)) saved.set(file, pages);
     }
 
@@ -881,6 +889,21 @@ function createPageTexts(onChange, options) {
     function updateLabel(button, file) {
         const count = saved.get(file)?.size;
         button.textContent = count ? '已补录 ' + count + ' 页' : '按页补录';
+        const retry = unfinished.get(file);
+        if (retry) {
+            const hint = '上批待补 ' + retry.count + ' 页';
+            button.textContent += ' · ' + hint;
+            button.setAttribute('aria-description', hint);
+        } else button.removeAttribute('aria-description');
+    }
+
+    function rememberRun(file) {
+        const {run, errors, rotations} = active;
+        const missing = run?.pages.filter(([n]) => !pending.has(n)) || [];
+        if (!missing.length) return unfinished.delete(file);
+        // 只保存待补页的状态，检查结论可能随题型和已填文字变化，重新打开后另行检查。
+        const keep = map => missing.filter(([n]) => map.has(n)).map(([n]) => [n, map.get(n)]);
+        unfinished.set(file, {run, count: missing.length, errors: keep(errors), rotations: keep(rotations)});
     }
 
     // 流式识别每返回一页、手工补录每输入一字都会更新。复用页码选项，避免重建整张列表。
@@ -1010,6 +1033,7 @@ function createPageTexts(onChange, options) {
     };
     resetRange.onclick = () => {
         range.value = '';
+        active.run = null;
         showTargets(active.originalPages);
         resetRange.hidden = true;
         status.textContent = '已恢复原核对列表，保留所有补录。';
@@ -1085,21 +1109,26 @@ function createPageTexts(onChange, options) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
-            active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(),
+            const last = unfinished.get(file);
+            const resume = pages.length ? null : last?.run;
+            active = {file, open, previous, originalPages: pages, rest, run: last?.run,
+                errors: new Map(last?.errors), checks: new Map(),
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
                     .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
-                rotations: new Map(), differences: new Map()};
+                rotations: new Map(last?.rotations), differences: new Map()};
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
-            reviewPages.open = false;
-            range.value = '';
-            resetRange.hidden = true;
+            reviewPages.open = !!resume;
+            range.value = resume?.spec || '';
+            resetRange.hidden = !resume;
             renderDifferences();
-            showTargets(pages);
+            showTargets(resume?.pages || pages, range.value);
+            if (resume) status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
+                + (status.textContent || '请核对识别设置后继续。');
             dialog.showModal();
             page.select();
         };
@@ -1168,10 +1197,9 @@ function createPageTexts(onChange, options) {
             return;
         }
         const modified = changed();
-        if (modified) {
-            saved.set(file, pending);
-            updateLabel(open, file);
-        }
+        if (modified) saved.set(file, pending);
+        rememberRun(file);
+        updateLabel(open, file);
         close();
         if (modified) onChange(previous);
         if (next) next.start(next.pages, rest.slice(1));
