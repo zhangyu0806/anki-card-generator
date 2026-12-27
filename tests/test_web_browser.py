@@ -4417,6 +4417,44 @@ class BrowserTests(unittest.TestCase):
         loc("#clearPrevious").click()
         self.assertTrue(loc("#useLastPackage").is_hidden())
 
+    def test_rebuild_missing_first_partial_reference_only_after_confirming_empty_history(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: planet A: world\nQ: river A: private")
+        loc("#cardLimit").fill("1")
+        loc("#generateBtn").click()
+        with page.expect_download() as package:
+            loc("#downloadButtons a").click()
+        partial = self.root / "首批.apkg"
+        package.value.save_as(partial)
+        with page.expect_download() as expected:
+            loc("#batchReference a").click()
+        original = expected.value.path().read_bytes()
+        page.reload()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(partial)
+        loc("#historyRecovery summary").click()
+        option, confirm = loc("#fromEmpty"), loc("#recoverHistory")
+        self.assertFalse(option.is_checked())
+        confirm.click()
+        loc("#historyResult").filter(has_text="部分卡包").wait_for()
+        option.check()
+        self.assertIn("从首批", confirm.inner_text())
+        loc("#previousFiles").set_input_files(partial)
+        self.assertFalse(option.is_checked())
+        self.assertIn("首份完整", confirm.inner_text())
+        loc("#previousNames .file-remove").last.click()
+        loc("#historyRecovery summary").click()
+        option.check()
+        confirm.click()
+        loc("#historyResult").filter(has_text="恢复的 1 条").wait_for()
+        with page.expect_download() as recovered:
+            loc("#historyResult a").click()
+        self.assertEqual(recovered.value.path().read_bytes(), original)
+        self.assertTrue(option.is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_history_recovery_checks_first_package_and_uses_the_reordered_files_on_mobile(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

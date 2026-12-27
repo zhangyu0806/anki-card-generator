@@ -3,6 +3,14 @@ function createReferenceRecovery(attach) {
     const panel = document.getElementById('historyRecovery');
     const button = document.getElementById('recoverHistory');
     const result = document.getElementById('historyResult');
+    const fromEmpty = document.getElementById('fromEmpty');
+    const standard = button.textContent;
+    fromEmpty.onchange = updateMode;
+
+    function updateMode() {
+        button.textContent = fromEmpty.checked ? '确认从首批开始且均已导入，恢复对照' : standard;
+        result.replaceChildren();
+    }
     let files = [], controller, url;
 
     function reset(items) {
@@ -13,8 +21,10 @@ function createReferenceRecovery(attach) {
         files = items;
         panel.hidden = !files.length;
         panel.open = files.length > 1;
-        button.disabled = false;
-        result.replaceChildren();
+        button.disabled = fromEmpty.disabled = false;
+        fromEmpty.checked = false;
+        fromEmpty.parentElement.hidden = !/\.apkg$/i.test(files[0]?.name || '');
+        updateMode();
     }
 
     function label() {
@@ -31,7 +41,7 @@ function createReferenceRecovery(attach) {
 
     function blocked() {
         if (controller) return true;
-        if (files.length < 2) return false;
+        if (files.length < 2 && !fromEmpty.checked) return false;
         explain('请先核对文件顺序并恢复对照，再继续生成。');
         return true;
     }
@@ -40,10 +50,11 @@ function createReferenceRecovery(attach) {
         if (controller || !files.length) return;
         const current = new AbortController();
         controller = current;
-        button.disabled = true;
+        button.disabled = fromEmpty.disabled = true;
         result.textContent = '正在核对历史卡包…';
         const body = new FormData();
         body.append('confirmed', '1');
+        if (fromEmpty.checked) body.append('from_empty', '1');
         for (const file of files) body.append('history', file);
         try {
             await checkBatchSize(body);
@@ -70,7 +81,7 @@ function createReferenceRecovery(attach) {
         } finally {
             if (current === controller) {
                 controller = null;
-                button.disabled = false;
+                button.disabled = fromEmpty.disabled = false;
             }
         }
     };

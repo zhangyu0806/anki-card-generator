@@ -9,15 +9,17 @@ from core.package_index import recover_reference
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="仅使用已成功导入的文件。首份应为完整 APKG 或累计对照，"
+    parser = argparse.ArgumentParser(description="仅使用已成功导入的文件。默认首份为完整 APKG 或累计对照，"
                                      "后续按导入顺序列出每份 APKG。不会打开 Anki 或修复库内已有的重复项。")
-    parser.add_argument("files", type=Path, nargs="+", help="完整旧包或 .ankiref，之后为已导入的增量包")
+    parser.add_argument("files", type=Path, nargs="+", help="首包或累计 .ankiref，之后为已导入的 APKG")
+    parser.add_argument("--from-empty", action="store_true",
+                        help="确认首批为未用旧版对照的分批包，导入前没有旧卡，并已按顺序列全导入记录")
     parser.add_argument("-o", "--output", type=Path, required=True, help="新建的 .ankiref 对照文件")
     args = parser.parse_args(argv)
     if args.output.suffix.lower() != ".ankiref":
         parser.error("输出文件名请以 .ankiref 结尾。")
     try:
-        content, count = recover_reference(args.files)
+        content, count = recover_reference(args.files, from_empty=args.from_empty)
         write_new_files([args.output], [content])
     except FileExistsError:
         parser.error("文件已存在，请另选对照文件名。")

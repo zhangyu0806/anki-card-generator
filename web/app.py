@@ -329,7 +329,8 @@ def restore_reference():
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(files, folder)
-            content, count = recover_reference(path for path, _ in documents)
+            content, count = recover_reference((path for path, _ in documents),
+                                               from_empty=request.form.get('from_empty') == '1')
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except OSError:

@@ -96,9 +96,9 @@
         #previousNames, #lastPackageInfo { overflow-wrap: anywhere; }
         #lastPackageChoice { max-width: 100%; }
         #filteredHistory { max-height: 220px; overflow-y: auto; margin: 8px 0; }
-        #filteredHistory label { display: flex; gap: 8px; align-items: center; padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
+        #filteredHistory label, #historyRecovery label:not([hidden]) { display: flex; gap: 8px; align-items: center; padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
         #filteredHistory label + label { border-top: 1px solid #dbeafe; }
-        #filteredHistory input { flex: none; width: 18px; height: 18px; }
+        #filteredHistory input, #fromEmpty { flex: none; width: 18px; height: 18px; }
         #filteredHistory small { min-width: 0; }
         /* 本机文件名较长。优先显示末尾区分同一秒导出的卡包。 */
         #filteredHistory span { display: block; direction: rtl; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -875,7 +875,8 @@
                 <div id="previousNames" aria-live="polite"></div>
                 <details id="historyRecovery" hidden>
                     <summary>从历史卡包恢复对照</summary>
-                    <small>第一份应为完整 APKG 或累计 .ankiref。用「添加旧版文件」追加后续卡包，按导入顺序排列。不要加入未导入的包。恢复只合并摘要，不会修改 Anki 库。</small>
+                    <small>默认从完整 APKG 或累计 .ankiref 开始。按导入顺序追加后续卡包。遗漏历史可能导致重复，请勿加入未导入的包。恢复只合并摘要，不会修改 Anki 库。</small>
+                    <label hidden><input type="checkbox" id="fromEmpty"> 从空白开始。首份是分批包，导入前没有这套题的旧卡，我已列全导入记录。</label>
                     <button type="button" class="editor-button" id="recoverHistory">确认首份完整且均已导入，恢复对照</button>
                 </details>
                 <div class="reference-info" id="historyResult" role="status"></div>

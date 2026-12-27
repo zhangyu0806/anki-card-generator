@@ -37,6 +37,29 @@ class RecoveryTests(unittest.TestCase):
             package.writestr("collection.anki2", b"not a database")
         return path
 
+    def test_empty_start_needs_a_marked_first_batch_and_explicit_confirmation(self):
+        def part(name, scope, **extra):
+            return self.package(name, 100, [self.planet], format=PARTIAL_FORMAT, scope=scope, **extra)
+
+        delta = self.package("delta", 101, [self.revised, self.apple], format=PARTIAL_FORMAT, scope=["changes"])
+        for scope in (["limited"], ["selection"], ["pages"], ["rows", "limited", "selection"]):
+            first = part("first", scope, no_previous=True)
+            with self.assertRaisesRegex(ValueError, "部分卡包"):
+                recover_reference([first, delta])
+            with redirect_stdout(io.StringIO()):
+                result = self.root / (scope[0] + ".ankiref")
+                args = ["--from-empty", str(first), str(delta), "-o", str(result)]
+                self.assertEqual(main(args), 0)
+            index = PackageIndex(result)
+            self.assertEqual(index.entries, [self.revised, self.apple])
+            self.assertFalse(index.no_previous)
+        for unsafe in (self.first, delta, result, part("legacy", ["pages"]), part("subset", ["subset"])):
+            with self.assertRaisesRegex(ValueError, "未用旧版对照"):
+                recover_reference([unsafe], from_empty=True)
+        for scope, flag in [(["changes"], True), (["pages", "subset"], True), (["rows"], 1), (["rows"], "yes")]:
+            with self.assertRaisesRegex(ValueError, "索引"):
+                PackageIndex(part("conflict", scope, no_previous=flag))
+
     def test_recovery_replaces_only_exported_ids_and_never_overwrites_existing_files(self):
         second = self.package("amended", 101, [self.revised])
         third = self.package("delta", 101, [self.apple], format=PARTIAL_FORMAT, scope=["changes"])

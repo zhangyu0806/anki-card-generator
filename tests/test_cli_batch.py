@@ -471,6 +471,8 @@ class CliBatchTests(unittest.TestCase):
         return notes
 
     def test_limited_reference_only_remembers_actual_exports_and_rejects_the_small_package(self):
+        from core.package_index import recover_reference
+
         path = self.root / "deck.tsv"
         path.write_text("planet\told answer\nriver\ta flow of water\n", encoding="utf8")
         self.export_notes("first", path, "--limit", 1)
@@ -494,6 +496,9 @@ class CliBatchTests(unittest.TestCase):
         second_ref = second.with_suffix(".ankiref")
         self.assertEqual(PackageIndex(second).scope, ("changes",))
         self.assertEqual(len(PackageIndex(second_ref).entries), 2)
+        self.assertTrue(PackageIndex(first).no_previous)
+        self.assertFalse(PackageIndex(second).no_previous)
+        self.assertEqual(recover_reference([first, second], from_empty=True), (second_ref.read_bytes(), 2))
         for term in ("deck.tsv", "planet", "old answer", "a flow of water"):
             self.assertNotIn(term, second_ref.read_text())
         self.output = self.root / "unchanged"
@@ -507,6 +512,12 @@ class CliBatchTests(unittest.TestCase):
         old.write_text("river\ta flow of water", encoding="utf8")
         self.export_notes("raw", path, "--previous-file", old, "--changes-only")
         self.assertFalse(list(self.output.glob("*.ankiref")))
+        self.export_notes("raw-limited", path, "--previous-file", old, "--limit", 1)
+        [small] = self.output.glob("*.apkg")
+        self.assertIn("limited", PackageIndex(small).scope)
+        self.assertFalse(PackageIndex(small).no_previous)
+        with self.assertRaisesRegex(ValueError, "未用旧版对照"):
+            recover_reference([small], from_empty=True)
 
     @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
     def test_consecutive_deltas_preserve_review_history_after_revising_the_same_answer_twice(self):

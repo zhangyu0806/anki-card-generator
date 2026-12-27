@@ -397,7 +397,7 @@ class AnkiExporter:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
-                            note_versions=versions)
+                            note_versions=versions, no_previous=previous_index is None)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()

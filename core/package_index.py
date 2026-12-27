@@ -12,6 +12,8 @@ FORMAT = "anki-card-generator/index-v1"
 PARTIAL_FORMAT = "anki-card-generator/partial-v1"
 REFERENCE_FORMAT = "anki-card-generator/reference-v1"
 SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "pages": "选页", "rows": "表格分批", "subset": "未覆盖全部旧笔记的"}
+# 旧包没有记录是否用过旧版对照。不能从题数、文件名或范围推测是首次制卡。
+_INITIAL_SCOPES = {"limited", "selection", "pages", "rows"}
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -28,11 +30,13 @@ def index_entry(card, guid):
 
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
-                  note_versions=None):
+                  note_versions=None, no_previous=False):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
         index["scope"] = list(scope)
+        if no_previous and scope and set(scope) <= _INITIAL_SCOPES:
+            index["no_previous"] = True
     # 新问答可能在后续批次出现。保留四列记录和旧版冲突标记，另存实际导出的概念题面摘要。
     if concept_prompts:
         index["concept_prompts"] = concept_prompts
@@ -48,10 +52,12 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     return content
 
 
-def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *, note_versions=None):
+def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
+                note_versions=None, no_previous=False):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
-                            modified, concept_prompts or {}, scope, note_versions=note_versions)
+                            modified, concept_prompts or {}, scope, note_versions=note_versions,
+                            no_previous=no_previous)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
@@ -178,6 +184,10 @@ class PackageIndex(NoteIndex):
                 or len(set(scope)) != len(scope)):
             raise ValueError(invalid)
         self.scope = tuple(scope)
+        self.no_previous = data.get("no_previous", False)
+        if (type(self.no_previous) is not bool
+                or self.no_previous and (not scope or not set(scope) <= _INITIAL_SCOPES)):
+            raise ValueError(invalid)
         self.unmarked = not self.is_reference and "scope" not in data
         self.entries = data["notes"]
         super().__init__(data["bidirectional"], data["modified"])
@@ -218,7 +228,7 @@ class PackageIndex(NoteIndex):
                         for guid, pair in versions.items()))
 
 
-def recover_reference(paths):
+def recover_reference(paths, *, from_empty=False):
     """从用户确认已入库的历史包按顺序恢复对照。绝不打开包内数据库或读取个人库。"""
     rows, timestamps, owners, concepts = {}, {}, {}, {}
     conflicts = set()
@@ -230,8 +240,12 @@ def recover_reference(paths):
         if suffix != ".apkg" and not (number == 1 and suffix == ".ankiref"):
             raise ValueError("首份请选择完整 APKG 或 .ankiref，后续请按导入顺序选择 APKG。")
         package = PackageIndex(path)
-        if number == 1 and package.scope:
-            raise ValueError("首份是部分卡包，请从已导入的完整 APKG 或累计 .ankiref 开始。")
+        if number == 1:
+            if from_empty and not package.no_previous:
+                raise ValueError("从空白开始时，首批分批包须明确记录「未用旧版对照」。请核对导入历史或改用原累计对照。")
+            if package.scope and not from_empty:
+                hint = "若确实从该批开始且没有旧卡，请确认从空白开始（命令行加 --from-empty）。" if package.no_previous else ""
+                raise ValueError("首份是部分卡包，请从已导入的完整 APKG 或累计 .ankiref 开始。" + hint)
         if package.modified < latest:
             raise ValueError(f"第 {number} 份比前一份更早，请核对导出时间和导入顺序。")
         latest = package.modified
@@ -270,10 +284,10 @@ def recover_reference(paths):
             # 新包可能带有未改动的旧笔记。相同内容不应让时间倒退。
             if guid not in timestamps or modified >= timestamps[guid]:
                 timestamps[guid] = modified
+                # 与 write_reference 一样，已重导的版本按本批顺序排在旧版之后。
+                versions.pop(guid, None)
                 if version:
                     versions[guid] = version
-                else:
-                    versions.pop(guid, None)
             rows[guid] = row
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
