@@ -6,7 +6,7 @@ from unicodedata import normalize
 from .qa import ANSWER
 
 
-_FORMULA = re.compile(r"化学式|分子式|化学方程式|(?:chemical|molecular)\s+formula\b", re.I)
+_FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
 _TEMPERATURE = re.compile(r"温度|气温|常温|摄氏|华氏|沸点|熔点|temperature", re.I)
 _ZERO = re.compile(r"(?<![A-Za-z])(?!(?:Q|A)\d+:)[A-Z][a-z]?\d*0")
 _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])")

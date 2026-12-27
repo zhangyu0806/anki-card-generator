@@ -83,7 +83,7 @@ function createPageTexts(onChange, options) {
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
             const mark = issues.has(Number(line.value)) && answerMark();
             fixMark.hidden = !mark;
-            if (mark) fixMark.textContent = '第 ' + mark.number + ' 行「' + mark.before.trim()
+            if (mark) fixMark.textContent = (mark.missing ? '确认是答案后，将第 ' : '第 ') + mark.number + ' 行「' + mark.before.trim()
                 + '」改为「' + mark.after + '」';
         };
         line.onchange();
@@ -107,9 +107,18 @@ function createPageTexts(onChange, options) {
                 before: item[2], after: item[2][0] + '1', label: '编号'};
         }
         const match = /^(\s*)((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-Za-z\u3400-\u9fff])/.exec(following);
-        if (!match) return;
-        return {number: n + 1, start: next + match[1].length, before: match[0].slice(match[1].length),
+        if (match) return {number: n + 1, start: next + match[1].length, before: match[0].slice(match[1].length),
             after: match[2] + '：', label: '答标'};
+
+        // 识别可能只剩「· H20」「： 北京」。必须紧跟显式问句，且不处在选项或项目列表中。
+        const prompt = /^\s*问题?\s*[:：]/;
+        if (!prompt.test(question) || question.includes('___') || /[?？]|\{\{/.test(following)) return;
+        const missing = /^(\s*)(?:[·:：]|答\s*['’])\s+(?![A-H](?:[\s.．、:：)）]|$))(?=[A-Za-z\u3400-\u9fff])/.exec(following);
+        if (!missing) return;
+        const after = rows.slice(n + 1).find(row => row.trim());
+        if (after && !prompt.test(after)) return;
+        return {number: n + 1, start: next + missing[1].length, before: missing[0].slice(missing[1].length),
+            after: '答：', label: '答标', missing: true};
     }
 
     function changeMark(start, before, after) {
@@ -121,7 +130,7 @@ function createPageTexts(onChange, options) {
 
     fixMark.onclick = () => {
         const mark = answerMark();
-        if (!mark || result.hidden) return;
+        if (!mark || result.hidden || fixMark.hidden) return;
         changeMark(mark.start, mark.before, mark.after);
         undoMark.textContent = '撤销第 ' + mark.number + ' 行' + mark.label + '修正';
         undoMark.onclick = () => changeMark(mark.start, mark.after, mark.before);

@@ -977,6 +977,43 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(undo.is_hidden())
         self.assertEqual(field.input_value(), "")
 
+    def test_missing_ocr_answer_prefix_is_optional_and_excludes_numbers_and_lists(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "原页.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        summary = loc("#pageCheckSummary")
+        raw = "问：氧化铁？\n  · Fe203\n问：地名？\n： Paris\n问题：城市？\n答 ' 北京"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for count, before in enumerate(("· ", "： ", "答 ' "), 1):
+            self.assertIn("确认是答案", fix.inner_text())
+            self.assertIn(f"第 {count * 2} 行", fix.inner_text())
+            self.assertFalse(any(value in fix.inner_text() for value in ("Fe203", "Paris", "北京")))
+            fix.click()
+            summary.filter(has_text=f"{count} 条笔记").wait_for()
+            raw = raw.replace(before, "答：")
+            self.assertEqual(field.input_value(), raw)
+        self.assertEqual(loc("#pageCheckLine").input_value(), "2")
+        self.assertIn("字母 O", loc("#pageCheckMessage").inner_text())
+        self.assertTrue(fix.is_hidden())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答：北京", "答 ' 北京"))
+        for tail in ("· 5 cm", "· A. 首项", "· 北京\n· 上海", "： 下一题？", "· {{c1::填空}}", "\n· 分段"):
+            field.fill("问：哪一项？\n" + tail)
+            loc("#checkPageText").click()
+            loc("#pageCheckLine").wait_for()
+            self.assertTrue(fix.is_hidden(), tail)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
