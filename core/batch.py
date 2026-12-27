@@ -44,7 +44,7 @@ def _read_text(path, name, max_chars):
     if "\x00" in content:
         raise BatchReadError(f"「{name}」不是有效的 UTF-8 文本，请检查文件格式。")
     if max_chars is not None and len(content) > max_chars:
-        raise BatchReadError(f"「{name}」超出文本容量。文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
+        raise BatchReadError(f"「{name}」超出文本容量。选中页补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
     return content
 
 
@@ -203,10 +203,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     if text:
         sources.append((None, "粘贴文本"))
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
-    if remaining is not None and supplied:
-        remaining -= sum(len(value) for pages in supplied.values() for value in pages.values())
-        if remaining < 0:
-            raise BatchReadError("PDF 补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
+    if remaining is not None and remaining < 0:
+        raise BatchReadError("粘贴内容最多 10 万个字符，请分批生成。")
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
@@ -243,7 +241,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 summary["total_pages"] = 0
             else:
                 try:
-                    summary = parser.parse(ranges.get(index, ""), page_texts=supplied.get(index))
+                    summary = parser.parse(ranges.get(index, ""), page_texts=supplied.get(index),
+                                           max_page_text_chars=remaining)
+                    if remaining is not None:
+                        remaining -= summary["replaced_chars"]
                 except PageExtractionError as exc:
                     message = f"第 {index + 1} 份材料「{name}」{exc}本次未导出。"
                     retry = None

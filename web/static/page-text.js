@@ -381,6 +381,8 @@ function createPageTexts(onChange, options) {
 
     function renderList() {
         const index = page.valueAsNumber;
+        const length = Array.from(text.value.normalize('NFC')).length;
+        byId('checkPageText').textContent = length ? '检查本页（' + length + ' 字符）' : '检查本页';
         const options = entries(pending).map(([n]) => new Option('第 ' + n + ' 页', String(n)));
         list.replaceChildren(new Option('已补录 ' + pending.size + ' 页', ''), ...options);
         list.disabled = !pending.size;

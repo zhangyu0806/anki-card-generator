@@ -220,6 +220,43 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("第 1 页，不在选页范围", data["issue_report"])
         self.assertNotIn("机密", str(data))
 
+    def test_web_budget_counts_only_selected_transcriptions_in_each_version(self):
+        def value(page):
+            return dict(file=1, page=page, text=f"问：第{page}题？答：隐藏".ljust(60000))
+
+        entries = json.dumps([value(2), value(1)])
+        result = self.upload([SCAN, SCAN], page_texts=entries)
+        self.assertEqual(result.status_code, 422)
+        self.assertIn("第 2 页补录有 60000 个字符，当前还可用 40000 个", result.get_json()["error"])
+        self.assertNotIn("隐藏", str(result.get_json()))
+        self.assertFalse((self.root / "output").exists())
+        for page in (1, 2):
+            response = self.upload([SCAN, SCAN], pages=f"{page},{page}", page_texts=entries,
+                                   previous_pdf=(io.BytesIO(synthetic_pdf([SCAN, SCAN])), "旧.pdf"),
+                                   previous_pages=str(page), previous_page_texts=entries)
+            stats = response.get_json()["stats"]
+            self.assertEqual((stats["notes_generated"], stats["previous_matches"]), (1, 1))
+            self.assertEqual(stats["files"][0]["replaced_pages"], [page])
+            self.assertEqual(stats["files"][0]["page_issues"], {"unselected": [3 - page]})
+        invalid = self.upload([SCAN, SCAN], pages="1", page_texts=json.dumps([value(1), value(3)]))
+        self.assertIn("超过文件总页数", invalid.get_json()["error"])
+
+    def test_shared_text_budget_handles_both_file_orders_multiple_ranges_and_exact_boundary(self):
+        for position in (0, 2):
+            for delta in (0, 1):
+                files = [(io.BytesIO(synthetic_pdf([SCAN, SCAN])), "同名.pdf") for _ in range(2)]
+                files.insert(position, (io.BytesIO(b"Q: Third? A: Yes".ljust(20000 + delta)), "附录.txt"))
+                text = [{"file": n + 1, "page": page, "text": f"问：第{n}份第{page}题？答：隐藏".ljust(35000)}
+                        for n in range(3) if n != position for page in [1, 2]]
+                # 网页会移除粘贴内容末尾的空格，使用实际字符撑到边界。
+                result = self.upload([], file=files, text="问：粘贴？答：正常".ljust(10000, "文"),
+                                     pages="1|2", page_texts=json.dumps(text))
+                if delta:
+                    self.assertEqual(result.status_code, 422)
+                    self.assertIn("10 万", result.get_json()["error"])
+                else:
+                    self.assertEqual(result.get_json()["stats"]["notes_generated"], 4)
+
     def test_invalid_and_ambiguous_replacements_fail_without_creating_downloads(self):
         entry = dict(file=1, page=1, text="问：测试？答：隐藏")
         for rows in [None, {}, [1], [entry, entry], [dict(entry, page=True)], [dict(entry, file=0)],

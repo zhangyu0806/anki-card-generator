@@ -185,7 +185,7 @@ class PDFParser:
         self.key_points: List[KeyPoint] = []
         self.issues = []
         
-    def parse(self, page_range="", *, page_texts=None) -> Dict:
+    def parse(self, page_range="", *, page_texts=None, max_page_text_chars=None) -> Dict:
         """解析PDF，提取结构化内容"""
         print(f"📖 开始解析PDF: {self.pdf_path}")
         
@@ -196,6 +196,14 @@ class PDFParser:
             if supplied and max(supplied) > total:
                 raise PageRangeError(f"补录的第 {max(supplied)} 页超过文件总页数 {total}。")
             replaced = sorted(n for n in supplied if selected is None or n in selected)
+            # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
+            used = 0
+            for number in replaced:
+                if max_page_text_chars is not None and used + len(supplied[number]) > max_page_text_chars:
+                    raise PageRangeError(
+                        f"第 {number} 页补录有 {len(supplied[number])} 个字符，当前还可用 {max_page_text_chars - used} 个。"
+                        "选中页补录、文本文件和粘贴内容合计最多 10 万字符。请缩小页码范围或减少材料，未选页补录可保留。")
+                used += len(supplied[number])
             last = max(selected) if selected else total
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
@@ -234,7 +242,7 @@ class PDFParser:
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total,
                     pages_without_text=no_text, sparse_image_pages=sparse, damaged_text_pages=damaged,
-                    replaced_pages=replaced,
+                    replaced_pages=replaced, replaced_chars=used,
                     ignored_page_texts=sorted(set(supplied).difference(replaced)))
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
