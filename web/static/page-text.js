@@ -338,7 +338,7 @@ function createPageTexts(onChange, options) {
     };
     byId('useOcr').onclick = () => {
         if (candidateInfo?.fromDraft) {
-            backed.get(active.file).set(page.valueAsNumber, preview.value);
+            if (!active.progressDraft) backed.get(active.file).set(page.valueAsNumber, preview.value);
             finishComparison();
         }
         useText(preview.value, candidateInfo);
@@ -437,6 +437,48 @@ function createPageTexts(onChange, options) {
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
 
+    function validPage(row) {
+        return Number.isInteger(row?.page) && row.page >= 1 && row.page <= 999999999 &&
+            typeof row.text === 'string' && row.text.trim() && !row.text.includes('\0');
+    }
+
+    // 与 core.page_draft.read_progress 同步。完整行才解码，关窗时可能恰好写到汉字中间。
+    async function readProgress(file, digest, current) {
+        const decoder = new TextDecoder('utf-8', {fatal: true});
+        const additions = new Map(), changed = new Set();
+        let prior, tail = new Uint8Array();
+        const block = 512 * 1024;
+        for (let offset = 0; offset < file.size; offset += block) {
+            const bytes = new Uint8Array(await file.slice(offset, offset + block).arrayBuffer());
+            if (controller !== current) return;
+            const data = new Uint8Array(tail.length + bytes.length);
+            data.set(tail);
+            data.set(bytes, tail.length);
+            let start = 0;
+            for (let end; (end = data.indexOf(10, start)) !== -1; start = end + 1) {
+                if (end - start + 1 > (prior === undefined ? 1024 : maxDraft)) throw new Error();
+                const row = JSON.parse(decoder.decode(data.subarray(start, end)));
+                if (prior === undefined) {
+                    if (row?.format !== 'anki-card-generator/ocr-progress-v1' ||
+                        !Number.isSafeInteger(row.prior) || row.prior < 0) throw new Error();
+                    if (row.pdf_sha256 !== digest) return {error: '识别进度与当前 PDF 不匹配，请选择原文件。'};
+                    prior = row.prior;
+                    continue;
+                }
+                // 一次重识别可替换原稿中的同一页，原稿或新增页内部不能有重复。
+                if (!validPage(row) || Object.keys(row).length !== 2 ||
+                    (prior ? additions : changed).has(row.page)) throw new Error();
+                if (prior) prior--;
+                else changed.add(row.page);
+                additions.set(row.page, row.text);
+            }
+            tail = data.subarray(start);
+            if (tail.length > (prior === undefined ? 1024 : maxDraft)) throw new Error();
+        }
+        if (!changed.size) return {error: '进度中没有完整的新增页，请使用原稿。'};
+        return {additions, incomplete: !!tail.length};
+    }
+
     function renderDifferences() {
         const pages = entries(active.differences);
         differences.hidden = !pages.length;
@@ -455,7 +497,7 @@ function createPageTexts(onChange, options) {
         differences.value = '';
         page.value = String(n);
         showPage();
-        showCandidate(active.differences.get(n), '补录稿', null, true);
+        showCandidate(active.differences.get(n), active.progressDraft ? '识别进度' : '补录稿', null, true);
     };
 
     // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
@@ -556,7 +598,12 @@ function createPageTexts(onChange, options) {
             status.textContent = '还没有要保存的补录。';
             return;
         }
-        const oversized = files.findIndex(file => file.size > maxDraft);
+        const progress = files.find(file => /\.ocr-progress$/i.test(file.name));
+        if (progress && files.length > 1) {
+            status.textContent = '识别进度已含原稿，请单独选择一份 .ocr-progress 文件。本次未合并。';
+            return;
+        }
+        const oversized = files.findIndex(file => file !== progress && file.size > maxDraft);
         if (oversized !== -1) {
             status.textContent = '第 ' + (oversized + 1) + ' 份补录稿超过 8 MB，请检查文件。本次未合并。';
             return;
@@ -574,9 +621,22 @@ function createPageTexts(onChange, options) {
             if (controller !== current) return;
             if (!files.length) return downloadDraft(digest);
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
-            const additions = new Map();
+            let additions = new Map(), progressHint = '';
             const decoder = new TextDecoder('utf-8', {fatal: true});
             for (const [i, file] of files.entries()) {
+                if (file === progress) {
+                    status.textContent = '正在本机读取识别进度…';
+                    const result = await readProgress(progress, digest, current);
+                    if (controller !== current) return;
+                    if (result.error) {
+                        status.textContent = result.error + '本次未合并。';
+                        return;
+                    }
+                    additions = result.additions;
+                    progressHint = (result.incomplete ? '已忽略末尾未写完的一页。' : '') +
+                        '请核对缺页和重做页，下载补录稿保存进度。';
+                    continue;
+                }
                 part = files.length > 1 ? '第 ' + (i + 1) + '/' + files.length + ' 份' : '';
                 status.textContent = '正在读取' + part + '补录稿…';
                 const raw = await file.arrayBuffer();
@@ -590,8 +650,7 @@ function createPageTexts(onChange, options) {
                     return;
                 }
                 for (const row of data.pages) {
-                    if (!Number.isInteger(row?.page) || row.page < 1 || row.page > 999999999 ||
-                        typeof row.text !== 'string' || !row.text.trim() || row.text.includes('\0')) throw new Error();
+                    if (!validPage(row)) throw new Error();
                     if (additions.has(row.page)) {
                         status.textContent = '无法读取' + part + '补录稿，第 ' + row.page + ' 页重复。请只保留一份。本次未合并。';
                         return;
@@ -608,6 +667,7 @@ function createPageTexts(onChange, options) {
             }
             const outside = [];
             active.differences.clear();
+            active.progressDraft = !!progress;
             let skipped = 0, restored = 0;
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of entries(additions)) {
@@ -622,7 +682,8 @@ function createPageTexts(onChange, options) {
                     pending.set(n, value);
                     active.errors.delete(n);
                 }
-                if (n <= bounds.total && pending.get(n) === value) known.set(n, value);
+                // 进度文件可能在命令行成功退出时被清理，不能视为已下载的正式稿。
+                if (!progress && n <= bounds.total && pending.get(n) === value) known.set(n, value);
             }
             backed.set(active.file, known);
             renderDifferences();
@@ -633,9 +694,11 @@ function createPageTexts(onChange, options) {
             const compare = active.differences.size
                 ? '其中 ' + active.differences.size + ' 页不同，可在上方「对照补录稿」逐页选择。' : '';
             const total = files.length > 1 ? '共 ' + files.length + ' 份，' : '';
-            status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare + '请核对后应用。';
+            status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare +
+                (progressHint || '请核对后应用。');
         } catch {
-            if (controller === current) status.textContent = files.length
+            if (controller !== current) return;
+            status.textContent = progress ? '无法读取识别进度，请检查文件格式与 UTF-8 编码。本次未合并。' : files.length
                 ? '无法读取' + part + '补录稿，请检查 JSON 格式与 UTF-8 编码。本次未合并。'
                 : '备份失败，请在本机页面重试或另存文字。';
         } finally {

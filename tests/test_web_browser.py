@@ -1258,6 +1258,70 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("已补录 4 页", loc("#fileList").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_interrupted_cli_progress_can_be_compared_and_backed_up_without_ocr(self):
+        from core.page_draft import pdf_digest, read_draft, save_progress
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc = page.locator
+        pdf, target = self.root / "校对.pdf", self.root / "中断.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        prior = {1: dict(page=1, text="手工页"), 2: dict(page=2, text="待重做")}
+        revised = dict(page=2, text="重识别")
+        third = dict(page=3, text="本次新增")
+        digest = pdf_digest(pdf)
+        with self.assertRaises(InterruptedError):
+            with save_progress(target, digest, prior, pdf, pdf.stat()) as save:
+                save(revised)
+                save(third)
+                raise InterruptedError()
+        progress = target.with_suffix(".ocr-progress")
+        raw = progress.read_bytes()
+        lines = raw.splitlines(keepends=True)
+        progress.write_bytes(raw + '{"page":4,"text":"残'.encode()[:-1])
+        requests = []
+        page.on("request", lambda r: requests.append((r.url, r.post_data_buffer)) if r.method == "POST" else None)
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field, drafts, status = loc("#pageTextValue"), loc("#pageTextFile"), loc("#pageTextStatus")
+        self.assertIn(".ocr-progress", drafts.get_attribute("accept"))
+        loc("#pageTextNumber").fill("2")
+        field.fill("网页校对")
+        bad = self.root / "错误.ocr-progress"
+        for data, reason in (
+            (raw.replace(digest.encode(), b"0" * 64), "不匹配"),
+            (b"".join(lines[:3]), "没有完整的新增页"),
+            (raw + lines[-1], "无法读取"),
+            (raw.replace(lines[2], lines[1]), "无法读取"),
+            (raw + b'\xff\n', "无法读取"),
+        ):
+            bad.write_bytes(data)
+            drafts.set_input_files(bad)
+            status.filter(has_text=reason).wait_for()
+            self.assertIn("未合并", status.inner_text())
+            self.assertEqual(field.input_value(), "网页校对")
+        drafts.set_input_files([progress, bad])
+        status.filter(has_text="单独选择").wait_for()
+        self.assertEqual(requests, [])
+        drafts.set_input_files(progress)
+        status.filter(has_text="已忽略末尾未写完").wait_for()
+        self.assertIn("已读取 2 页，跳过已有补录 1 页", status.inner_text())
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(requests[0][0].endswith("/pdf/selected-pages"))
+        self.assertNotIn("本次新增".encode(), requests[0][1])
+        loc("#draftDifferences").select_option("2")
+        self.assertEqual(field.input_value(), "网页校对")
+        self.assertEqual(loc("#ocrPreview").input_value(), revised["text"])
+        loc("#useOcr").click()
+        self.assertIn("3 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        self.assertFalse(self.can_leave())
+        with page.expect_download() as event:
+            loc("#exportPageText").click()
+        self.assertEqual(read_draft(pdf, event.value.path()), [prior[1], revised, third])
+        self.assertTrue(self.can_leave())
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

@@ -350,7 +350,11 @@ python -m core.ocr 讲义.pdf --pages 2,4-6 --resume-from 讲义补录.json --la
 
 **意外关窗后继续。** 命令行批量识别从首个新增或改动的页面起，在输出目录逐页写入同名
 `.ocr-progress` 文件。正常保存 JSON 时会清理本次的进度文件。如果窗口意外关闭或正式稿写入失败，
-保留原 PDF，用这份进度文件和新的输出名再次识别。例如原来打算保存到 `讲义补录.json`，可以运行
+请保留原 PDF 和进度文件。可以在网页打开原 PDF 的补录窗口，点「读取补录稿」，
+单独选择一份 `.ocr-progress`。网页在本机分块读取完整记录，已有补录可逐页对照，不需要先安装识别语言。
+读取后请核对缺页和重做页，点「下载补录稿」另存正式 JSON，再应用补录。
+
+也可以用这份进度文件和新的输出名继续命令行识别。例如原来打算保存到 `讲义补录.json`，可以运行
 
 ```powershell
 python -m core.ocr 讲义.pdf --pages 1-200 --resume-from 讲义补录.ocr-progress --language zh-Hans-CN -o 讲义恢复.json
