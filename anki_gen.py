@@ -31,6 +31,7 @@ Options:
 import os
 import sys
 import argparse
+from contextlib import contextmanager
 from pathlib import Path
 
 # 添加当前目录到路径
@@ -42,7 +43,7 @@ from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_ba
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 from core.console import prepare_console
-from core.page_draft import read_draft
+from core.page_draft import pdf_digest, read_draft, same_pdf_file
 
 
 def parse_args():
@@ -158,20 +159,30 @@ def parse_args():
     return args
 
 
-def _read_page_texts(entries, drafts, files):
+@contextmanager
+def _read_page_texts(entries, drafts, files, *, previous=False):
+    """每份材料的所有补录稿须对应同一份原文，解析结束前检查原文件有无变化。"""
     rows = []
+    sources = {}
+    label = "旧版" if previous else "当前"
     expected = {}
     backup_ids = {}
     for number, path in drafts:
         if (not number.isdecimal() or len(number) > 9 or not 1 <= int(number) <= len(files)
                 or files[int(number) - 1].suffix.lower() != ".pdf"):
             raise BatchReadError("补录稿的材料序号必须对应一份 PDF，从 1 开始计数。")
+        index = int(number)
+        pdf = files[index - 1]
         try:
-            pages = read_draft(files[int(number) - 1], path, expected_pages=expected.setdefault(int(number), set()),
-                               backup_ids=backup_ids.setdefault(int(number), {}))
+            if index not in sources:
+                sources[index] = pdf.stat(), pdf_digest(pdf)
+            pages = read_draft(pdf, path, digest=sources[index][1], expected_pages=expected.setdefault(index, set()),
+                               backup_ids=backup_ids.setdefault(index, {}))
+        except OSError as exc:
+            raise BatchReadError(f"{label}第 {index} 份材料无法核对 PDF，请检查原文件。") from exc
         except ValueError as exc:
-            raise BatchReadError(f"第 {number} 份材料「{Path(path).name}」{exc}") from exc
-        rows.extend({"file": int(number), **row} for row in pages)
+            raise BatchReadError(f"{label}第 {index} 份材料「{Path(path).name}」{exc}") from exc
+        rows.extend({"file": index, **row} for row in pages)
     for number, page, path in entries:
         if not all(value.isdecimal() and len(value) <= 9 for value in (number, page)):
             raise BatchReadError("PDF 补录需要文件序号、页码和 UTF-8 文本文件路径，序号与页码从 1 开始。")
@@ -186,7 +197,14 @@ def _read_page_texts(entries, drafts, files):
             expected[row["file"]].discard(row["page"])
     for number, missing in expected.items():
         rows.extend({"file": number, "page": n, "omitted": True} for n in sorted(missing))
-    return rows
+    yield rows
+    for index, (original, _) in sources.items():
+        try:
+            current = files[index - 1].stat()
+        except OSError as exc:
+            raise BatchReadError(f"{label}第 {index} 份材料无法核对 PDF，请检查原文件。") from exc
+        if not same_pdf_file(original, current):
+            raise BatchReadError(f"读取{label}第 {index} 份材料时原 PDF 发生变更，请核对原文件和补录稿后重试。")
 
 
 def _select_changes(cards, files, matched, updates, limit, cloze_changes):
@@ -257,15 +275,17 @@ def main():
         matched = None
         cloze_changes = set()
         previous_index = None
-        cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
-                                      full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
-                                      page_texts=_read_page_texts(args.page_text, args.page_draft, paths), check_pages=args.check)
+        with _read_page_texts(args.page_text, args.page_draft, paths) as page_texts:
+            cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
+                                          full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
+                                          page_texts=page_texts, check_pages=args.check)
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
-            old_texts = _read_page_texts(args.previous_page_text, args.previous_page_draft, args.previous_file)
-            previous_index = load_previous_index(previous, card_types, args.bidirectional,
-                                                 previous_pages=args.previous_pages, previous_page_texts=old_texts,
-                                                 diagnostics=stats, full_issues=args.all_issues, check_pages=args.check)
+            with _read_page_texts(args.previous_page_text, args.previous_page_draft,
+                                  args.previous_file, previous=True) as old_texts:
+                previous_index = load_previous_index(previous, card_types, args.bidirectional,
+                                                     previous_pages=args.previous_pages, previous_page_texts=old_texts,
+                                                     diagnostics=stats, full_issues=args.all_issues, check_pages=args.check)
             if getattr(previous_index, "unmarked", False) and not args.confirm_legacy_full:
                 warning = (f"旧卡包没有范围标记，含 {len(previous_index.guids)} 条笔记。"
                            "仅当它是已导入的完整包时加 --confirm-legacy-full。"

@@ -25,6 +25,12 @@ def pdf_digest(pdf):
     return sha.hexdigest()
 
 
+def same_pdf_file(original, current):
+    """读取期间比较文件身份、大小和修改时间。补录稿与原文匹配仍以完整摘要为准。"""
+    return (os.path.samestat(original, current) and original.st_size == current.st_size
+            and original.st_mtime_ns == current.st_mtime_ns)
+
+
 def _encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
@@ -170,9 +176,7 @@ def save_progress(output, digest, completed, pdf, original, *, review_ranges=())
     def record(row):
         nonlocal stream, identity, size
         # 写入前做轻量检查，避免将换过文件后的新页追加到旧进度。最终稿仍核对整个 PDF。
-        source = pdf.stat()
-        if (not os.path.samestat(original, source) or source.st_size != original.st_size
-                or source.st_mtime_ns != original.st_mtime_ns):
+        if not same_pdf_file(original, pdf.stat()):
             raise ValueError("识别期间原 PDF 发生变更，已停止保存识别结果。请核对原文件后重试。")
         if stream is None:
             stream = path.open("xb")

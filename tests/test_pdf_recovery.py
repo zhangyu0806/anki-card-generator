@@ -1238,12 +1238,47 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn("不能混用", log)
             self.assertFalse(output.exists())
         # 同一材料可分章节保存，当前和旧版也要允许同时读取各自的版本。
-        code, log = run("--page-draft", "1", first, "--page-draft", "1", part(2, "a"),
-                        "--page-draft", "1", part(3, "c", (3, 4)), "--page-draft", "1", part(4, "c", (3, 4)),
-                        "--previous-file", str(pdf), "--previous-page-draft", "1", second,
-                        "--previous-page-draft", "1", part(1, "b"))
+        with patch("anki_gen.pdf_digest", wraps=pdf_digest) as digest:
+            code, log = run("--page-draft", "1", first, "--page-draft", "1", part(2, "a"),
+                            "--page-draft", "1", part(3, "c", (3, 4)), "--page-draft", "1", part(4, "c", (3, 4)),
+                            "--previous-file", str(pdf), "--previous-page-draft", "1", second,
+                            "--previous-page-draft", "1", part(1, "b"))
         self.assertEqual(code, 0, log)
+        self.assertEqual(digest.call_count, 2)
         self.assertEqual(len(list(output.glob("*.apkg"))), 1)
+
+    def test_cli_refuses_to_mix_drafts_if_source_changes_during_read(self):
+        from core.page_draft import read_draft, write_draft
+
+        pdf = self.root / "材料.pdf"
+        output = self.root / "输出"
+        first, second, revised = [self.root / name for name in ("一.json", "二.json", "新版二.json")]
+        before = synthetic_pdf([QA, SCAN])
+        after = synthetic_pdf([QA, QA])
+        pdf.write_bytes(before)
+        write_draft(pdf, first, [dict(page=1, text="问：旧题？答：私密旧答")])
+        write_draft(pdf, second, [dict(page=2, text="问：另一题？答：私密旧答")])
+        pdf.write_bytes(after)
+        write_draft(pdf, revised, [dict(page=2, text="问：新题？答：私密新答")])
+
+        def replace_pdf(*args, **kwargs):
+            rows = read_draft(*args, **kwargs)
+            if Path(args[1]) == first:
+                pdf.write_bytes(after)
+            return rows
+
+        for prefix, flag in (([], "--page-draft"), (["--previous-file", str(pdf)], "--previous-page-draft")):
+            for part, reason in ((revised, "不匹配"), (second, "原 PDF 发生变更")):
+                pdf.write_bytes(before)
+                cmd = ["anki_gen.py", str(pdf), "--output-dir", str(output), *prefix,
+                       flag, "1", str(first), flag, "01", str(part)]
+                with patch.object(sys, "argv", cmd), patch("anki_gen.read_draft", replace_pdf):
+                    with redirect_stdout(io.StringIO()) as log:
+                        self.assertEqual(main(), 1)
+                self.assertIn(reason, log.getvalue())
+                self.assertIn("旧版第 1 份" if prefix else "当前第 1 份", log.getvalue())
+                self.assertNotIn("私密", log.getvalue())
+                self.assertFalse(output.exists())
 
     def test_cli_invalid_page_drafts_stop_before_writing(self):
         pdf = self.root / "扫描页.pdf"
