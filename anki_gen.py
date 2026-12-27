@@ -15,6 +15,7 @@ Options:
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --pages PAGES        选择当前 PDF 的原页码，例如 3,5-7
     --page-text N P TXT  用 UTF-8 文本替换第 N 份材料第 P 页的文字
+    --page-draft N JSON  读取第 N 份材料的网页补录稿
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照本工具上一版 APKG 或首次导入的材料，复用相同笔记的标识
@@ -38,6 +39,7 @@ from core.anki_exporter import normalize_deck_name
 from core.batch import (AnswerUpdates, BatchReadError, generate_batch, limit_batch,
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
+from core.page_draft import read_draft
 
 
 def parse_args():
@@ -92,6 +94,11 @@ def parse_args():
             option, nargs=3, metavar=("N", "P", "TXT"), action="append", default=[],
             help=f"用 UTF-8 文本替换{label}第 N 份材料第 P 页的文字，文件号和页码从 1 起算，可重复指定"
         )
+    for option, label in (("--page-draft", "本次"), ("--previous-page-draft", "旧版")):
+        parser.add_argument(
+            option, nargs=2, metavar=("N", "JSON"), action="append", default=[],
+            help=f"读取{label}第 N 份材料的 PDF 补录 JSON 文件，核对原文件后应用，可重复指定"
+        )
     parser.add_argument(
         "--bidirectional",
         action="store_true",
@@ -132,6 +139,8 @@ def parse_args():
         parser.error("--previous-pages 需要用 --previous-file 指定旧版 PDF")
     if args.previous_page_text and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
         parser.error("--previous-page-text 需要用 --previous-file 指定旧版 PDF")
+    if args.previous_page_draft and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
+        parser.error("--previous-page-draft 需要用 --previous-file 指定旧版 PDF")
     if args.previous_file and args.format not in ("apkg", "all"):
         parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
     if args.subdecks and args.format not in ("apkg", "all"):
@@ -139,8 +148,17 @@ def parse_args():
     return args
 
 
-def _read_page_texts(entries):
+def _read_page_texts(entries, drafts, files):
     rows = []
+    for number, path in drafts:
+        if (not number.isdecimal() or len(number) > 9 or not 1 <= int(number) <= len(files)
+                or files[int(number) - 1].suffix.lower() != ".pdf"):
+            raise BatchReadError("补录稿的材料序号必须对应一份 PDF，从 1 开始计数。")
+        try:
+            pages = read_draft(files[int(number) - 1], path)
+        except ValueError as exc:
+            raise BatchReadError(f"第 {number} 份材料「{Path(path).name}」{exc}") from exc
+        rows.extend({"file": int(number), **row} for row in pages)
     for number, page, path in entries:
         if not all(value.isdecimal() and len(value) <= 9 for value in (number, page)):
             raise BatchReadError("PDF 补录需要文件序号、页码和 UTF-8 文本文件路径，序号与页码从 1 开始。")
@@ -217,12 +235,12 @@ def main():
         previous_index = None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
-                                      page_texts=_read_page_texts(args.page_text))
+                                      page_texts=_read_page_texts(args.page_text, args.page_draft, paths))
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
+            old_texts = _read_page_texts(args.previous_page_text, args.previous_page_draft, args.previous_file)
             previous_index = load_previous_index(previous, card_types, args.bidirectional,
-                                                 previous_pages=args.previous_pages,
-                                                 previous_page_texts=_read_page_texts(args.previous_page_text))
+                                                 previous_pages=args.previous_pages, previous_page_texts=old_texts)
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)

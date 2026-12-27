@@ -1,5 +1,6 @@
 """离线混合 PDF，验证页码诊断和制卡结果。"""
 
+import hashlib
 import io
 import json
 import sys
@@ -259,3 +260,54 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
             engine.assert_not_called()
             self.assertFalse(list(self.root.iterdir()))
+
+    def test_cli_page_drafts_match_file_content_and_support_old_answer_updates(self):
+        pdf = self.root / "讲义.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN, SCAN]))
+        folder = self.root / "旧"
+        folder.mkdir()
+        old = folder / pdf.name
+        old.write_bytes(synthetic_pdf([SCAN]))
+        word = self.root / "单词.tsv"
+        word.write_text("保留题\t原答", encoding="utf8")
+
+        def draft(book, page, answer):
+            target = book.with_suffix(".json")
+            data = {"format": "anki-card-generator/pdf-text-v1", "pdf_sha256": hashlib.sha256(book.read_bytes()).hexdigest(),
+                    "pages": [{"page": page, "text": "问：扫描题？答：" + answer}]}
+            target.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+            return target
+
+        previous = draft(old, 1, "原稿")
+        current = draft(pdf, 2, "订正")
+        cmd = ["anki_gen.py", str(word), str(pdf), "--page-draft", "2", str(current),
+               "--previous-file", str(old), "--previous-page-draft", "1", str(previous),
+               "--previous-file", str(word), "--changes-only", "--update-answers", "--format", "all",
+               "--output-dir", str(self.root / "output")]
+        output = io.StringIO()
+        with patch.object(sys, "argv", cmd), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertIn("增量收录 1 条，其中修订答案 1 条", output.getvalue())
+        path, = (self.root / "output").glob("*.json")
+        record, = json.loads(path.read_text("utf8"))
+        self.assertEqual((record["back"], record["source"]), ("订正", "讲义.pdf · 第2页"))
+
+    def test_cli_invalid_page_drafts_stop_before_writing(self):
+        pdf = self.root / "扫描页.pdf"
+        pdf.write_bytes(synthetic_pdf([QA]))
+        draft = self.root / "补录稿.json"
+        page = {"page": 1, "text": "问：扫描题？答：隐藏内文"}
+        valid = {"format": "anki-card-generator/pdf-text-v1", "pdf_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                 "pages": [page]}
+        cmd = ["anki_gen.py", str(pdf), "--output-dir", str(self.root / "output"), "--page-draft", "1", str(draft)]
+        for data, reason in [({}, "JSON"), ({**valid, "pdf_sha256": "0" * 64}, "不匹配"),
+                             ({**valid, "pages": [page, page]}, "重复补录"),
+                             ({**valid, "pages": [dict(page, file=2)]}, "JSON"),
+                             ({**valid, "pages": [dict(page, page=2)]}, "超过文件总页数")]:
+            draft.write_text(json.dumps(data), encoding="utf8")
+            output = io.StringIO()
+            with patch.object(sys, "argv", cmd), redirect_stdout(output):
+                self.assertEqual(main(), 1)
+            self.assertIn(reason, output.getvalue())
+            self.assertNotIn("隐藏内文", output.getvalue())
+            self.assertFalse((self.root / "output").exists())

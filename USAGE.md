@@ -271,6 +271,15 @@ python -m core.ocr 讲义.pdf 3 --language zh-Hans-CN -o 第三页.txt
 同名但内容不同的文件无法恢复。已有补录的页会跳过，想用备份替换某页时，先在窗口清空该页再读取。
 核对后点击「应用补录」。如果还备份了笔记编辑草稿，请先恢复补录、重新生成原批次，再在笔记编辑器里读取草稿。
 
+命令行可直接使用这份 JSON，省去逐页另存文本。材料序号从 1 开始，以下示例使用第 2 份材料的补录稿。
+
+```bash
+python anki_gen.py 题库.tsv 讲义.pdf --page-draft 2 补录稿.json --format all
+python anki_gen.py 讲义.pdf --page-draft 1 补录稿.json --previous-file 旧讲义.pdf --previous-page-draft 1 旧补录稿.json
+```
+
+可以为不同材料分别指定补录稿，也能与下方的单页文本配合使用。同一页重复指定时会提示调整并停止导出。
+
 扫描页只有图片、文字层乱码或单页提取失败时，可以将该页校对好的完整文字另存为 UTF-8 文本。
 每页一个文件，使用普通问答、填空或教材正文格式。例如下面的命令将 `讲义.pdf` 的第 3 页换成校对稿。
 
@@ -530,6 +539,7 @@ python anki_gen.py 题库.tsv 讲义.pdf --page-text 2 3 第三页.txt --format 
 | `--all-issues` | 在终端列出每份材料的完整问题位置与提示 | 关闭 |
 | `--pages` | 共用页码如 `3,5-7`，分别选页如 `"3,5-7\|*"` | 全部页面 |
 | `--page-text`、`--previous-page-text` | 依次填写材料序号、页码和 UTF-8 校对稿路径，分别用于新版、旧版 PDF | 无 |
+| `--page-draft`、`--previous-page-draft` | 材料序号和对应的 PDF 补录 JSON 路径，分别用于新版、旧版 | 无 |
 | `--limit` | 最多生成笔记数，一条笔记可对应多张 Anki 卡片 | 不限制 |
 | `--bidirectional` | Anki 问答卡、概念卡同时生成反向卡。填空、CSV 和 JSON 不受影响 | 关闭 |
 | `--subdecks` | 按文件创建 Anki 子牌组，适用于 `apkg` 或 `all` | 关闭 |
