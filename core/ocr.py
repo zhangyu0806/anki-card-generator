@@ -273,9 +273,37 @@ def _render(path, number, target, rotation, max_edge, columns):
         return _save_regions(image, target, columns)
 
 
-def _printed_blank(get_image, start, stop, center, height, before, after):
+def _sloped_line(ink, bounds, height, angle):
+    """轻微歪斜时，逐列验证笔画连续、等厚，且走向与文字大致一致。"""
+    left, top, right, bottom = bounds
+    width = right - left
+    if width < 12 or bottom - top > 0.15 * height + 0.1 * width:
+        return False
+    with ink.crop(bounds) as stroke:
+        pixels = stroke.tobytes()
+    centers = []
+    thickness = set()
+    for x in range(width):
+        column = pixels[x::width]
+        start, end = column.find(255), column.rfind(255)
+        depth = end + 1 - start
+        if start < 0 or depth > 0.15 * height or column.count(255) != depth:
+            return False
+        thickness.add(depth)
+        centers.append((start + end) / 2)
+    if max(thickness) - min(thickness) > 1:
+        return False
+    span = width // 4
+    slope = (sum(centers[-span:]) - sum(centers[:span])) / span / (width - span)
+    if not 0.009 <= abs(slope) <= 0.09 or abs(slope - math.tan(angle)) > 0.045:
+        return False
+    middle = sum(centers) / width
+    return all(abs(y - middle - (x - (width - 1) / 2) * slope) <= 0.75 for x, y in enumerate(centers))
+
+
+def _printed_blank(get_image, angle, start, stop, center, height, before, after):
     """只认文字底部两端留白、连续且较细的横线。单凭间距不能推断填空。"""
-    if not 1.1 * height < stop - start <= 8 * height:
+    if abs(angle) > math.radians(5) or not 1.1 * height < stop - start <= 8 * height:
         return False
     before, after = (_BETWEEN_CHINESE.sub("", part) for part in (before, after))
     prompt = QUESTION.match(before)
@@ -293,9 +321,17 @@ def _printed_blank(get_image, start, stop, center, height, before, after):
     image = get_image()
     if image is None:
         return False
+    if angle:
+        # WinRT 的文字框在校正过角度的坐标中。只为核对横线将间隙中心映回原图。
+        x, y = (start + stop - image.width) / 2, center - image.height / 2
+        c, s = math.cos(angle), math.sin(angle)
+        dx = round((c - 1) * x - s * y)
+        start += dx
+        stop += dx
+        center += s * x + (c - 1) * y
     top = max(0, int(center - 0.6 * height))
     bottom = min(image.height, math.ceil(center + height))
-    if stop > image.width or bottom <= top:
+    if start < 0 or stop > image.width or bottom <= top:
         return False
     with image.crop((start, top, stop, bottom)) as strip, strip.convert("L") as grey:
         with grey.point(lambda pixel: 255 if pixel < 185 else 0) as ink:
@@ -305,10 +341,12 @@ def _printed_blank(get_image, start, stop, center, height, before, after):
             left, y, right, end = bounds
             width, depth = right - left, end - y
             level = top + (end + y) / 2 - center
-            if (left < 1 or right >= strip.width or depth > max(1, 0.15 * height)
+            if (left < 1 or right >= strip.width
                     or width < max(1.3 * height, 0.55 * strip.width) or not 0.30 * height <= level <= 0.88 * height):
                 return False
-            return all(ink.getprojection()[0][left:right]) and ink.histogram()[255] >= 0.85 * width * depth
+            if depth <= max(1, 0.15 * height) and ink.histogram()[255] >= 0.85 * width * depth:
+                return all(ink.getprojection()[0][left:right])
+            return _sloped_line(ink, bounds, height, angle)
 
 
 def _join_fragments(raw, image_path=None):
@@ -331,7 +369,11 @@ def _join_fragments(raw, image_path=None):
 def _merge_fragments(raw, get_image):
     """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
     boxes = []
-    for row in raw.splitlines():
+    angle = 0
+    for i, row in enumerate(raw.splitlines()):
+        if not i and re.fullmatch(r"Angle=-?\d{1,6}", row):
+            angle = math.radians(int(row[6:]) / 1000)
+            continue
         if not row.strip():
             continue
         match = re.fullmatch(r"(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})"
@@ -348,7 +390,7 @@ def _merge_fragments(raw, get_image):
             words = text.split(" ")
             if left < start < stop < right and 0 < split < len(words):
                 before, after = " ".join(words[:split]), " ".join(words[split:])
-                if _printed_blank(get_image, start, stop, center, height, before, after):
+                if _printed_blank(get_image, angle, start, stop, center, height, before, after):
                     text = before + " ___ " + after
         boxes.append((center, left, right, height, text))
 
@@ -377,7 +419,7 @@ def _merge_fragments(raw, get_image):
             fragments.append(text)
             last_right, last_height = right, height
         groups.append(" ".join(fragments))
-        if len(groups) == 2 and possible and _printed_blank(get_image, *possible, *groups):
+        if len(groups) == 2 and possible and _printed_blank(get_image, angle, *possible, *groups):
             groups = [" ___ ".join(groups)]
         # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
         if len(groups) > 1 and lines and lines[-1]:

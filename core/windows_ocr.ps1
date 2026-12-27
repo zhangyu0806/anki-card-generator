@@ -37,12 +37,16 @@ function Read-Image([string]$Path) {
         $bitmap = Read-Operation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
         try {
             $result = Read-Operation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+            # Integer millidegrees avoid locale-dependent decimal separators.
+            if ($LineBounds -and $result.TextAngle) {
+                "Angle=$([int]($result.TextAngle * 1000))"
+            }
             foreach ($line in $result.Lines) {
                 if (!$LineBounds) {
                     $line.Text
                     continue
                 }
-                # Keep the engine's text. Bounds are used only to place fragments on the same row.
+                # Keep the engine's text. Bounds locate fragments and possible underlines.
                 $left = $top = [int]::MaxValue
                 $right = $bottom = 0
                 $gap = $count = 0

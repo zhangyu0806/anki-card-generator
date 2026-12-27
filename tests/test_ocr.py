@@ -246,6 +246,47 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
         self.assertEqual([lines for reason, lines in report["symbols"].items() if "「干」" in reason], [[2]])
         self.assertNotIn("symbols", check_page_text(text.replace("干米", "千米"), list(TYPE_NAMES)))
 
+    def test_underline_check_maps_engine_boxes_back_to_the_scanned_page(self):
+        target = self.root / "angle.png"
+        separate = "10,1010,106,1050\tQ: Length\n200,1010,440,1050\tcm. A: 15"
+        joined = "10,1010,440,1050,106,200,2\tQ: Length cm. A: 15"
+        for angle, box in ((-2000, (132, 1070, 196, 1073)), (2000, (108, 1031, 172, 1034))):
+            with Image.new("L", (1400, 1400), 255) as page:
+                page.paste(0, box)
+                page.save(target)
+            for body in (separate, joined):
+                text = ocr._join_fragments(f"Angle={angle}\r\n" + body, target)
+                self.assertEqual(text, "Q: Length ___ cm. A: 15")
+                for other in ("", "Angle=0\n", f"Angle={-angle}\n", "Angle=6000\n"):
+                    self.assertNotIn("___", ocr._join_fragments(other + body, target))
+        self.assertEqual(ocr._join_fragments("Angle=500"), "")
+        for header in ("Angle=oops", "Angle=3.4", "Angle=1\nAngle=2", joined + "\nAngle=500"):
+            with self.assertRaises(ocr.OCRError):
+                ocr._join_fragments(header)
+
+    def test_lightly_sloping_underline_still_requires_a_continuous_straight_stroke(self):
+        target = self.root / "slope.png"
+        raw = "10,10,440,50,106,200,2\tQ: Length cm. A: 15"
+        for kind in ("up", "down", "center", "split", "curve", "thick", "steep", "two"):
+            with Image.new("L", (500, 90), 255) as page:
+                for i in range(64):
+                    y = 50 + round((i - 32) / 25) * (-1 if kind == "up" else 1)
+                    if kind == "center":
+                        y -= 20
+                    if kind == "curve":
+                        y += round((i - 32) ** 2 / 200)
+                    if kind == "steep":
+                        y += round((i - 32) / 10)
+                    if kind == "split" and i == 23:
+                        continue
+                    x = 120 + i
+                    page.paste(0, (x, y, x + 1, y + (6 if kind == "thick" and i > 32 else 3)))
+                    if kind == "two":
+                        page.putpixel((x, y + 4), 0)
+                page.save(target)
+            with self.subTest(kind=kind):
+                self.assertEqual("___" in ocr._join_fragments(raw, target), kind in ("up", "down"))
+
     def test_underlines_need_position_and_complete_labels_not_just_a_wide_gap(self):
         target = self.root / "line.png"
         separate = "10,10,106,50\tQ: Length\n200,10,440,50\tcm. A: 15"
@@ -278,7 +319,7 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
 import base64, sys
 assert sys.argv[1:] == ["-Language", "en-US", "-Batch", "-LineBounds"]
 for n, _ in enumerate(sys.stdin, 1):
-    text = f"90,0,140,20\tA: Secret\n0,0,80,20\tQ: Row {n}?"
+    text = f"Angle=-1800\r\n90,0,140,20\tA: Secret\n0,0,80,20\tQ: Row {n}?"
     print(base64.b64encode(text.encode()).decode())
 """
         with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as log, \
