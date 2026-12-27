@@ -1715,6 +1715,8 @@ class WebExportTests(unittest.TestCase):
         for index, change, field in [
                 (0, {"front": "乙？", "back": "秘密二"}, "front"),
                 (1, {"front": "甲？", "back": "秘密一"}, "front"),
+                (0, {"front": "甲？", "back": "秘密\ud800"}, "back"),
+                (1, {"front": "秘密\udfff", "back": "秘密二"}, "front"),
                 (1, {"front": "乙？", "back": "{{c1::秘密}}"}, "back")]:
             request = dict(data, edits=json.dumps({str(index): change}))
             result = self.client.post("/upload", data=request)

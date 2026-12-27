@@ -530,6 +530,7 @@ class MixedPDFTests(unittest.TestCase):
         entry = dict(file=1, page=1, text="问：测试？答：隐藏")
         for rows in [None, {}, [1], [entry, entry], [dict(entry, page=True)], [dict(entry, file=0)],
                      [dict(entry, text="  ")], [dict(entry, text="a\x00b")], [dict(entry, page=2)],
+                     [dict(entry, text="问：题？答：隐藏\ud800")],
                      [dict(entry, text="密" * 100001)], [dict(entry, file=2)], [dict(entry, test="bad")]]:
             with self.subTest(entry_type=type(rows)):
                 result = self.upload([QA], page_texts=json.dumps(rows))

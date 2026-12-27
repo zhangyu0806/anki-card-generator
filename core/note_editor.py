@@ -5,7 +5,7 @@ from dataclasses import replace
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
 from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
-from .plain_text import field_text
+from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
 
 
@@ -37,6 +37,9 @@ def _revise(card, edit, index=None):
             or not all(isinstance(value, str) for value in edit.values())):
         raise NoteEditError(f"{label}笔记的编辑格式无效。", index)
     front, back = (field_text(edit[key]).strip() for key in ("front", "back"))
+    if has_surrogate(front) or has_surrogate(back):
+        raise NoteEditError(f"{label}笔记的字符不完整，请检查题面和答案。", index,
+                            "front" if has_surrogate(front) else "back")
     if not front:
         raise NoteEditError(f"{label}笔记的题面不能为空。", index)
     if card.card_type != "cloze" and not back:

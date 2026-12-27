@@ -610,6 +610,9 @@ function createNoteEditor(showResult, readyToEdit) {
                 || ['front', 'back', 'type', 'source'].some(key => typeof entry.original?.[key] !== 'string')
                 || typeof entry.front !== 'string' || typeof entry.back !== 'string'
                 || typeof entry.include !== 'boolean') throw new Error(invalid);
+            if (/[\ud800-\udfff]/u.test(entry.front) || /[\ud800-\udfff]/u.test(entry.back)) {
+                throw new Error('草稿中的字符不完整，本次未恢复。请重新选择完好的 JSON 文件。');
+            }
             seen.add(entry.index);
             const key = originalKey(entry.original);
             const target = match ? positions.get(key) : entry.index;
@@ -703,7 +706,15 @@ function createNoteEditor(showResult, readyToEdit) {
         dialog.inert = true;
         try {
             if (file.size > maxDraftBytes) throw new Error('请选择小于 8 MB 的草稿。');
-            const merged = mergeDraft(JSON.parse(await file.text()), originals(), draft, byId('matchDraft').checked);
+            // File.text() 会把损坏字节默默替换成 �，导致答案被改写后仍显示恢复成功。
+            const raw = await file.arrayBuffer();
+            let content;
+            try {
+                content = new TextDecoder('utf-8', {fatal: true}).decode(raw);
+            } catch {
+                throw new Error('草稿不是有效的 UTF-8 文件，本次未恢复。请重新选择完好的 JSON 文件。');
+            }
+            const merged = mergeDraft(JSON.parse(content), originals(), draft, byId('matchDraft').checked);
             const selected = await selectRestored(merged);
             if (!selected) return;
             previousSelection.clear();

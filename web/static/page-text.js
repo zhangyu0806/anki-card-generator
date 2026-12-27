@@ -443,7 +443,7 @@ function createPageTexts(onChange, options) {
 
     function validPage(row) {
         return Number.isInteger(row?.page) && row.page >= 1 && row.page <= 999999999 &&
-            typeof row.text === 'string' && row.text.trim() && !row.text.includes('\0');
+            typeof row.text === 'string' && row.text.trim() && !/[\0\ud800-\udfff]/u.test(row.text);
     }
 
     // 与 core.page_draft.read_progress 同步。完整行才解码，关窗时可能恰好写到汉字中间。

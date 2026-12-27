@@ -6,6 +6,12 @@ import unicodedata
 
 _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1b\x7f]")
 _LINE_BREAKS = re.compile(r"\r\n?|[\v\f\x1c-\x1e]")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def has_surrogate(text):
+    """JSON 转义可能留下未配对的 UTF-16 代理码，无法写入 UTF-8。"""
+    return _SURROGATE.search(text) is not None
 
 
 def material_text(text):

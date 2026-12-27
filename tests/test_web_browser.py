@@ -1253,6 +1253,8 @@ class BrowserTests(unittest.TestCase):
         for path, numbers in ((first, (1, 2)), (second, (3, 4))):
             write_draft(pdf, path, [{"page": i, "text": f"问：题目{i}？答：复核{i}"} for i in numbers])
         broken, other = self.root / "损坏.json", self.root / "不符.json"
+        incomplete = self.root / "坏字符.json"
+        incomplete.write_bytes(second.read_bytes().replace("复核".encode(), b"\\ud800"))
         broken.write_bytes(second.read_bytes().replace("复核".encode(), b"\xff"))
         other.write_text(json.dumps(dict(json.loads(second.read_bytes()), pdf_sha256="0" * 64)), encoding="utf8")
         requests = []
@@ -1265,7 +1267,7 @@ class BrowserTests(unittest.TestCase):
             loc("#pageTextNumber").fill(str(n))
             field.fill(f"问：题目{n}？答：手工{n}")
         drafts, status = loc("#pageTextFile"), loc("#pageTextStatus")
-        for bad, reason in ((broken, "UTF-8"), (other, "不匹配"), (first, "第 1 页重复")):
+        for bad, reason in ((broken, "UTF-8"), (incomplete, "UTF-8"), (other, "不匹配"), (first, "第 1 页重复")):
             drafts.set_input_files([first, bad])
             status.filter(has_text=reason).wait_for()
             self.assertIn("第 2/2 份", status.inner_text())
@@ -3182,6 +3184,33 @@ class BrowserTests(unittest.TestCase):
         download.value.save_as(str(path))
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([record["back"] for record in records], ["已补全", "元素甲", "尾答已修改"])
+
+    def test_damaged_answer_bytes_or_unpaired_escapes_cannot_replace_unsaved_edits(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：这是哪里？答：原文")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").fill("已保存🪐")
+        loc("#draftTools summary").click()
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        content = event.value.path().read_bytes()
+        loc("#noteBack").fill("正在校对")
+        for invalid, message in ((b"\xff", "UTF-8"), (b"\\ud800", "字符不完整")):
+            damaged = content.replace("已保存".encode(), invalid)
+            loc("#draftFile").set_input_files({"name": "坏稿.json", "mimeType": "application/json", "buffer": damaged})
+            loc("#editorError").filter(has_text=message).wait_for()
+            self.assertTrue(loc("#restoreReview").is_hidden())
+            self.assertFalse(self.can_leave())
+            self.assertEqual(loc("#noteBack").input_value(), "正在校对")
+        escaped = json.dumps(json.loads(content)).encode("utf-8-sig")
+        loc("#draftFile").set_input_files({"name": "好稿.json", "mimeType": "application/json", "buffer": escaped})
+        loc("#restoreAll").click()
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "已保存🪐")
+        self.assertTrue(self.can_leave())
 
     def test_draft_requires_original_batch_even_when_edited_question_and_page_match(self):
         page = self.page

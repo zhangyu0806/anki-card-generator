@@ -524,6 +524,13 @@ class OCRTests(unittest.TestCase):
             self.assertFalse(new.exists())
             self.assertEqual(read_draft(self.path, old), [row])
 
+    def test_draft_rejects_unpaired_unicode_before_recognition(self):
+        path = self.root / "坏稿.json"
+        write_draft(self.path, path, [dict(page=1, text="正常")])
+        path.write_bytes(path.read_bytes().replace("正常".encode(), b"\\ud800"))
+        with self.assertRaisesRegex(ValueError, "第 1 页"):
+            read_draft(self.path, path)
+
     def test_batch_does_not_bind_results_to_a_changed_pdf(self):
         new = self.root / "续录.json"
         argv = ["core.ocr", str(self.path), "--pages", "1", "--language", "en-US", "-o", str(new)]
