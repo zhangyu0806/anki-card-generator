@@ -3913,6 +3913,50 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#reviewRange").input_value(), "")
         self.assertIn("Rome", loc("#pageTextValue").input_value())
 
+    def test_return_to_unfinished_fill_after_a_manual_detour_without_comparison(self):
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "讲义.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([QA, QA, SCAN, SCAN, QA])})
+        loc("#pageRange").fill("2-4")
+        loc(".page-text-open").click()
+        loc("#reviewPages summary").click()
+
+        def review(spec):
+            loc("#reviewRange").fill(spec)
+            loc("#setReviewRange").click()
+            loc("#pageTextStatus").filter(has_text="已列出").wait_for()
+
+        review("2-4")
+        loc("#batchPageText").click()
+        loc("#pageTextStatus").filter(has_text="未载入第 3、4 页").wait_for()
+        text = loc("#pageTextValue")
+        self.assertIn("Rome", text.input_value())
+        text.fill("问：已改？答：罗马")
+        review("1,5")
+        text.fill("问：临时校对？答：保留")
+        resume = loc("#resumeReview")
+        resume.filter(has_text="回到上批补录 · 剩 2 页").click()
+        self.assertEqual(loc("#reviewRange").input_value(), "2-4")
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        self.assertTrue(resume.is_hidden())
+        text.fill("问：补图？答：第三页")
+        loc("#pageTextTargets").select_option("4")
+        text.fill("问：续图？答：第四页")
+        review("1,5")
+        self.assertTrue(resume.is_hidden())
+        loc("#pageTextTargets").select_option("1")
+        self.assertIn("临时校对", text.input_value())
+        loc("#applyPageText").click()
+        self.assertEqual(loc("#pageRange").input_value(), "2-4")
+        loc("#generateBtn").click()
+        loc("#statNotes").filter(has_text="3").wait_for()
+        self.assertIn("已改", loc("#previewCards").inner_text())
+        self.assertNotIn("临时校对", loc("#previewCards").inner_text())
+
     def test_resume_only_unfilled_scans_after_applying_a_partial_ocr_batch(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

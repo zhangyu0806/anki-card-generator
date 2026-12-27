@@ -1457,11 +1457,10 @@ function createPageTexts(onChange, options, firstPage) {
     // 待补和待对照可能来自两批不同的页。切换只还原列表与参数，不会启动识别。
     function otherReview() {
         const pass = active?.comparison, run = active?.run;
-        if (!pass) return;
         const elsewhere = job => (job.pages !== active.pages && job.spec !== active.listedRange)
             || (job.layout && job.layout !== columns.value)
             || (job.settings && job.settings !== recognitionSettings());
-        if (elsewhere(pass)) {
+        if (pass && elsewhere(pass)) {
             const count = comparisonPages(pass.pages, pass.settings).length;
             if (count) return {target: pass, label: '回到上次对照 · 剩 ' + count + ' 页'};
         }
