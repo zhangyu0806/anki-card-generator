@@ -206,6 +206,44 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("已补录 1 页", page.locator("#fileList").inner_text())
         self.assertNotIn("已补录", page.locator("#previousNames").inner_text())
 
+    def test_raw_page_text_repairs_skipped_questions_and_protects_manual_work(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#pageRange").fill("1-2")
+        source = "问：首题？答：完整隐答\n问：缺答案？"
+        reads = []
+        page.on("request", lambda req: reads.append(req.url) if req.url.endswith("/pdf/page-text") else None)
+        with patch("pdfplumber.page.Page.extract_text", lambda p: source if p.page_number == 1 else ""), \
+                patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]):
+            page.locator("#generateBtn").click()
+            page.locator("#issuesSummary").click()
+            self.assertNotIn("完整隐答", page.locator("#result").inner_text())
+            page.locator("#issuesDetails .pdf-issue-link").click()
+            page.locator("#loadOcr").click()
+            page.locator("#batchOcr").filter(has_text="批量识别 1 页").wait_for()
+            self.assertFalse(reads)
+            page.locator("#loadPageText").click()
+            page.locator("#gotoPageLine").click()
+            field = page.locator("#pageTextValue")
+            self.assertEqual(field.input_value(), source)
+            self.assertEqual(field.evaluate("s=>s.value.slice(s.selectionStart,s.selectionEnd)"), "问：缺答案？")
+            field.fill(source + "答：人工修订")
+            page.locator("#loadPageText").click()
+            page.locator("#keepPageText").click()
+            self.assertIn("人工修订", field.input_value())
+            page.locator("#pageTextTargets").select_option("2")
+            page.locator("#loadPageText").click()
+            page.locator("#pageTextStatus").filter(has_text="没有可提取").wait_for()
+            field.fill("问：补录？答：第二页")
+            page.locator("#applyPageText").click()
+            page.locator("#generateBtn").click()
+            page.locator("#result").wait_for()
+            self.assertEqual(page.locator("#statNotes").inner_text(), "3")
+            self.assertTrue(page.locator("#inputIssues").is_hidden())
+            self.assertNotIn("人工修订", page.locator("#result").inner_text())
+
     def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

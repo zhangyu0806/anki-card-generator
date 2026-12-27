@@ -57,6 +57,7 @@ FOOTER = b"BT /F 12 Tf 310 8 Td (Page 2) Tj ET"
 
 LOGO = b"q 40 0 0 40 0 0 cm /Im Do Q "
 BROKEN = b"BT /F 12 Tf 20 200 Td (ERROR) Tj ET"
+INCOMPLETE = b" BT /F 16 Tf 20 455 Td (Q: Largest planet?) Tj ET"
 
 
 def fail_marked_pages():
@@ -296,6 +297,43 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("旧版对照匹配 1 条", output.getvalue())
         path, = (self.root / "output").glob("*.json")
         self.assertEqual([r["front"] for r in json.loads(path.read_text("utf8"))], ["另一题？"])
+
+    def test_skipped_pdf_questions_link_to_selected_pages_once_without_duplicating_sparse_pages(self):
+        twice = INCOMPLETE + INCOMPLETE.replace(b"455", b"420")
+        pages = [QA + INCOMPLETE, SCAN + twice, twice, twice]
+        data = self.upload(pages, pages="1-3").get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["issue_count"], 5)
+        self.assertEqual(row["page_issues"], {"sparse": [2], "questions": [1, 3]})
+        self.assertNotIn("Largest", str(data))
+        self.assertNotIn("Rome", str(data))
+        self.assertEqual(self.upload([twice]).get_json()["pdf_issues"][0]["page_issues"], {"questions": [1]})
+
+    def test_page_text_is_explicit_and_independent_of_other_failed_pages_and_ocr(self):
+        pdf = synthetic_pdf([BROKEN, QA + INCOMPLETE, SCAN])
+
+        def read(number):
+            response = self.client.post("/pdf/page-text", data={
+                "file": (io.BytesIO(pdf), "原件.pdf"), "page": str(number), "card_types": "qa"})
+            response.request.input_stream.close()
+            self.assertFalse(any((self.root / "uploads").glob("*")))
+            self.assertFalse(any((self.root / "output").glob("*")))
+            return response
+
+        with fail_marked_pages(), patch("web.app.ocr.recognize_page") as engine:
+            response = read(2)
+            self.assertTrue(response.cache_control.no_store)
+            data = response.get_json()
+            self.assertEqual(data["text"], "Q: Capital of Italy? A: Rome\nQ: Largest planet?")
+            self.assertEqual(list(data["check"]["issues"].values()), [[2]])
+            for n, reason in [(0, "页码"), (1, "无法读取"), (3, "没有可提取"), (4, "没有第 4 页")]:
+                response = read(n)
+                self.assertEqual(response.status_code, 400 if not n else 422)
+                self.assertIn(reason, response.get_json()["error"])
+                self.assertNotIn("内部错误", str(response.get_json()))
+            engine.assert_not_called()
+        with patch.object(Page, "extract_text", return_value="题" * 100001):
+            self.assertEqual(read(2).status_code, 422)
 
     def test_ocr_is_request_only_and_cleans_up_on_success_and_failure(self):
         def recognize(path, page, language):

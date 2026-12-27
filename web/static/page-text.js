@@ -12,13 +12,13 @@ function createPageTexts(onChange, options) {
     const submit = byId('applyPageText');
     const language = byId('ocrLanguage');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
-    const batch = byId('batchOcr');
+    const batch = byId('batchOcr'), layer = byId('loadPageText');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
-    let active, pending, controller, candidateCheck;
+    let active, pending, controller, candidateInfo;
     const original = createPageImage(dialog, page, () => active.file);
 
     function addOptions(body) {
@@ -87,13 +87,15 @@ function createPageTexts(onChange, options) {
     };
 
     function remaining() {
-        return active ? active.pages.map(([n]) => n).filter(n => !pending.has(n)) : [];
+        return active ? active.pages.filter(([n, , kind]) => kind !== 'questions' && !pending.has(n))
+            .map(([n]) => n) : [];
     }
 
     function updateActions() {
         const busy = !!controller;
         stop.hidden = !busy;
-        load.hidden = language.options.length > 0 || busy;
+        layer.disabled = busy || !candidate.hidden || !page.validity.valid;
+        load.hidden = language.options.length > 0 || busy || !candidate.hidden;
         language.hidden = !language.options.length;
         language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
@@ -112,36 +114,39 @@ function createPageTexts(onChange, options) {
         controller?.abort();
         controller = null;
         candidate.hidden = true;
-        candidateCheck = null;
+        candidateInfo = null;
         preview.value = '';
         updateActions();
     }
 
-    function useText(value, report) {
+    function useText(value, {report, source}) {
         text.value = value;
         text.dispatchEvent(new Event('input'));
         if (report) {
             active.checks.set(page.valueAsNumber, report);
             renderList();
         }
-        status.textContent = needsReview(report) ? '本页识别稿有待核对的内容，请检查下方提示。'
-            : '已填入识别稿，请核对题号、换行和答案后再应用。';
+        status.textContent = needsReview(report) ? source + '有待核对的内容，请检查下方提示。'
+            : '已填入' + source + '，请核对题号、换行和答案后再应用。';
         text.focus();
     }
 
-    async function requestOcr(body) {
+    async function requestPage(body, fromLayer = false) {
         const current = new AbortController();
         controller = current;
         updateActions();
-        status.textContent = body ? '正在本机识别第 ' + page.value + ' 页…' : '正在读取本机识别语言…';
+        const source = fromLayer ? '原页文字' : '识别稿';
+        const url = fromLayer ? '/pdf/page-text' : body ? '/ocr/page' : '/ocr/languages';
+        status.textContent = fromLayer ? '正在读取第 ' + page.value + ' 页文字层…'
+            : body ? '正在本机识别第 ' + page.value + ' 页…' : '正在读取本机识别语言…';
         try {
-            const response = await fetch(body ? '/ocr/page' : '/ocr/languages', {
+            const response = await fetch(url, {
                 method: body ? 'POST' : 'GET', body, signal: current.signal, cache: 'no-store'
             });
             const data = await response.json();
             if (controller !== current) return;
             if (!response.ok) {
-                status.textContent = data.error || '识别失败，请重试或手动补录。';
+                status.textContent = data.error || '读取失败，请重试或手动补录。';
             } else if (!body) {
                 const options = data.languages.map(tag => new Option(tag, tag));
                 language.replaceChildren(...options);
@@ -149,15 +154,17 @@ function createPageTexts(onChange, options) {
                 status.textContent = '请选择与原文相符的识别语言。';
             } else if (text.value.trim()) {
                 preview.value = data.text;
-                candidateCheck = data.check;
+                candidateInfo = {source, report: data.check};
+                candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
+                byId('useOcr').textContent = '用' + source + '替换';
                 candidate.hidden = false;
-                status.textContent = '本页已有文字，请选择保留原文或用识别稿替换。';
+                status.textContent = '本页已有文字，请选择保留原文或用' + source + '替换。';
                 byId('keepPageText').focus();
             } else {
-                useText(data.text, data.check);
+                useText(data.text, {source, report: data.check});
             }
         } catch {
-            if (controller === current) status.textContent = '无法读取本机识别结果，请重试或手动补录。';
+            if (controller === current) status.textContent = '无法读取' + source + '，请重试或手动补录。';
         } finally {
             if (controller === current) {
                 controller = null;
@@ -166,15 +173,16 @@ function createPageTexts(onChange, options) {
         }
     }
 
-    load.onclick = () => requestOcr();
-    read.onclick = () => {
+    load.onclick = () => requestPage();
+    layer.onclick = read.onclick = event => {
         if (!page.reportValidity()) return;
+        const fromLayer = event.currentTarget === layer;
         const body = new FormData();
         body.append('file', active.file);
         body.append('page', String(page.valueAsNumber));
-        body.append('language', language.value);
+        if (!fromLayer) body.append('language', language.value);
         addOptions(body);
-        requestOcr(body);
+        requestPage(body, fromLayer);
     };
     stop.onclick = () => {
         resetOcr();
@@ -185,7 +193,7 @@ function createPageTexts(onChange, options) {
         status.textContent = '已保留本页原文。';
         text.focus();
     };
-    byId('useOcr').onclick = () => useText(preview.value, candidateCheck);
+    byId('useOcr').onclick = () => useText(preview.value, candidateInfo);
 
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
     async function* readPages(response) {
@@ -401,9 +409,10 @@ function createPageTexts(onChange, options) {
 
     function offer(container, file, issues, valid) {
         if (!file || !issues || !openers.has(file)) return;
-        const labels = {failed: '提取失败', images: '图片页', sparse: '文字少', damaged: '疑似乱码', other: '无文字'};
+        const labels = {failed: '提取失败', images: '图片页', sparse: '文字少', damaged: '疑似乱码',
+            other: '无文字', questions: '题目待校对'};
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
-            (issues[kind] || []).map(n => [n, label])).sort(([a], [b]) => a - b);
+            (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
         if (!pages.length) return;
         const button = document.createElement('button');
         button.type = 'button';

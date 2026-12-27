@@ -29,6 +29,7 @@ from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remov
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
 from core.pasted_table import HEADERS
+from core.pdf_parser import PageTextError, read_page_text
 from web.study import study_side
 
 app = Flask(__name__)
@@ -112,10 +113,11 @@ def page_check():
     return response
 
 
-@app.post('/pdf/page-image', defaults={'preview': True})
-@app.post('/ocr/page', defaults={'preview': False})
-def ocr_page(preview):
-    """仅在补录窗口主动获取原图或识别稿，不写入下载目录。"""
+@app.post('/pdf/page-image', defaults={'mode': 'image'})
+@app.post('/pdf/page-text', defaults={'mode': 'text'})
+@app.post('/ocr/page', defaults={'mode': 'ocr'})
+def pdf_page(mode):
+    """仅在补录窗口主动获取原图、文字层或识别稿，不写入下载目录。"""
     files = request.files.getlist('file')
     if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
         return jsonify(error='请选择一份 PDF 进行识别。'), 400
@@ -126,12 +128,17 @@ def ocr_page(preview):
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             [(path, _)] = save_materials(files, folder)
-            if preview:
+            if mode == 'image':
                 response = Response(ocr.page_preview(path, int(number)), mimetype='image/png')
             else:
-                text = ocr.recognize_page(path, int(number), request.form.get('language'))
+                if mode == 'text':
+                    text = read_page_text(path, int(number))
+                    if len(text) > TEXT_LIMIT:
+                        raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
+                else:
+                    text = ocr.recognize_page(path, int(number), request.form.get('language'))
                 response = jsonify(text=text, check=_page_check(text)) if 'card_types' in request.form else jsonify(text=text)
-    except ocr.OCRError as exc:
+    except (ocr.OCRError, PageTextError) as exc:
         return jsonify(error=str(exc)), 422
     except OSError:
         return jsonify(error='无法处理本页临时文件，请检查可用空间或手动补录。'), 422

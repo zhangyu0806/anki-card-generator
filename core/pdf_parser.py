@@ -64,6 +64,26 @@ def page_numbers(spec, total):
     return selected
 
 
+class PageTextError(ValueError):
+    """读取单页供人工校对，错误说明不包含原文或系统路径。"""
+
+
+def read_page_text(path, number):
+    """只提取指定页的原文字层，不依赖之前页的章节或补录文字。"""
+    try:
+        with pdfplumber.open(path, pages=[number]) as pdf:
+            if not pdf.pages:
+                raise PageTextError(f"文件没有第 {number} 页，请检查原页码。")
+            text = material_text(pdf.pages[0].extract_text() or "")
+    except PageTextError:
+        raise
+    except (PdfminerException, OSError, ValueError) as exc:
+        raise PageTextError("无法读取本页文字层，请核对原图后识别或手动补录。") from exc
+    if not text.strip():
+        raise PageTextError("本页没有可提取的文字，请核对原图后识别或手动补录。")
+    return text
+
+
 def _image_area(rectangles):
     """沿 x 轴扫描，按 y 区间累计并集。大量分块或重叠图像也不需要逐像素渲染。"""
     ys = sorted({y for _, y0, _, y1 in rectangles for y in (y0, y1)})

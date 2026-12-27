@@ -272,8 +272,15 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             "issue_count": len(source_issues), "issues": list(_issue_lines(source_issues[:5], is_pdf)),
             "duplicate_notes": 0, "limited_notes": 0, "notes_generated": 0,
         }
-        if is_pdf and (groups := _page_issues(summary)):
-            row["page_issues"] = groups
+        if is_pdf:
+            groups = _page_issues(summary)
+            # 同页多个跳过项只提供一个入口。少字或乱码页仍可参加批量识别。
+            located = {n for pages in groups.values() for n in pages}
+            questions = {issue["page"] for issue in source_issues} - located
+            if questions:
+                groups["questions"] = sorted(questions)
+            if groups:
+                row["page_issues"] = groups
         if summary.get("replaced_pages"):
             row["replaced_pages"] = summary["replaced_pages"]
         if path is None and source_issues:
