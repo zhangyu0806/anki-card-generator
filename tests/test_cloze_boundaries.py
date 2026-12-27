@@ -54,6 +54,28 @@ class ClozeBoundaryTests(unittest.TestCase):
         other = "{{c4::New York}} NewYork | New\nYork | New  Yorker | XNew York"
         self.assertEqual(cloze_preview(other), ("［…］ NewYork | New\nYork | New  Yorker | XNew York", ""))
 
+    def test_width_variants_are_checked_without_rewriting_units_or_word_boundaries(self):
+        raw = "式子{{c4::Ｈ２Ｏ::H2O}}，H２o / {{c2::12}} Ａ12Ｂ １２｜{{c7::A}} ａ Ａ"
+        expected = "式子［…］，［…］ / ［…］ Ａ12Ｂ ［…］｜［…］ ａ ［…］"
+        card, note, preview = self.marked_note(raw)
+        self.assertEqual(note.fields[0], raw)
+        self.assertEqual(card.plain_sides(), (expected, reveal_cloze(raw)))
+        self.assertEqual(preview["front"], expected)
+        self.assertIn("提示与同号", preview["cloze_warning"])
+        fixed, removed = remove_revealing_hints(raw)
+        self.assertEqual(removed, 1)
+        filled, count, skipped = fill_repeated_clozes(fixed)
+        self.assertEqual((count, skipped), (3, 0))
+        self.assertEqual(filled, "式子{{c4::Ｈ２Ｏ}}，{{c4::H２o}} / {{c2::12}} Ａ12Ｂ {{c2::１２}}｜"
+                                 "{{c7::A}} ａ {{c7::Ａ}}")
+        self.assertEqual(reveal_cloze(filled), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(filled), "")
+        conflict = "{{c1::C++}} {{c2::Ｃ＋＋}} c＋+"
+        self.assertIn("不同编号", cloze_warning(conflict))
+        self.assertEqual(fill_repeated_clozes(conflict), (conflict, 0, 1))
+        self.assertIn("相邻文字", cloze_warning("{{c1::New York}} New {{c2::Ｙｏｒｋ City}}"))
+        self.assertEqual(cloze_preview("{{c1::m²}} m2 {{c2::①}} 1"), ("［…］ m2 ［…］ 1", ""))
+
     def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
         for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
                      "{{c2::甲::乙}}和{{c5::乙}}"]:

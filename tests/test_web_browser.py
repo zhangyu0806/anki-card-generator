@@ -5555,6 +5555,28 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#clozeFilter").is_hidden())
         self.assertEqual(loc("#statCards").inner_text(), "1")
 
+    def test_pasted_fullwidth_phrase_reuses_the_number_and_preserves_the_selected_spelling(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "首字母{{c5::A}}和ａ，城市{{c3::New York}}及ＮＥＷ　Ｙｏｒｋ，另写Ｎｅｗ York"
+        field.fill(raw)
+        for word, number in (("ＮＥＷ　Ｙｏｒｋ", 3), ("ａ", 1)):
+            start = raw.index(word)
+            field.evaluate("(el,range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}")
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertNotIn("Ｎｅｗ", loc("#result").inner_text())
+        self.assertEqual(loc("#statCards").inner_text(), "3")
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("Ｎｅｗ York", "{{c3::Ｎｅｗ York}}"))
+
     def test_fill_cloze_repeats_is_undoable_and_late_results_cannot_edit_another_note(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

@@ -91,9 +91,33 @@ def cloze_back(question: str, answer: str) -> str:
 _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 
 
+# 只折叠全角 ASCII，一对一转换后仍可按相同位置取回原文。避免用 NFKC 合并上标等字符。
+_WIDE = re.compile(r"[\uff01-\uff5e]")
+_NARROW = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
+
+
+def _narrow(text):
+    return text.translate(_NARROW) if _WIDE.search(text) else text
+
+
+def _repeat_text(text):
+    return _SPACING.sub(" ", _narrow(text))
+
+
+def _replace_repeats(pattern, text, replace):
+    parts = []
+    start = 0
+    for match in pattern.finditer(_narrow(text)):
+        parts.append(text[start:match.start()])
+        parts.append(replace(text[match.start():match.end()]))
+        start = match.end()
+    parts.append(text[start:])
+    return "".join(parts)
+
+
 def _repeat_key(value):
     # 仅用于查重，不重排下划线题或旧包中已有的编号。
-    return _answer_key(_SPACING.sub(" ", value))
+    return _answer_key(_repeat_text(value))
 
 
 def _repeat_pattern(value):
@@ -102,14 +126,14 @@ def _repeat_pattern(value):
         return char.isascii() and (char.isalnum() or char == "_")
     left = r"(?<![A-Za-z0-9_])" if word(value[0]) else ""
     right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
-    # 匹配原串而非替换空格后的副本，保留补挖时的原文与位置。
+    # 在原有空格处匹配，不改变长度，补挖时保留原文。
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
     return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
 
 
 def _repeated_pattern(values, visible):
-    folded = _SPACING.sub(" ", visible).casefold()
-    variants = {_SPACING.sub(" ", v) for v in values if v}
+    folded = _repeat_text(visible).casefold()
+    variants = {_repeat_text(v) for v in values if v}
     repeats = [v for v in variants if v.casefold() in folded]
     if repeats:
         return re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
@@ -145,7 +169,7 @@ def _revealing_hints(blanks):
         pattern = _repeated_pattern(answers.get(number, ()), "\0".join(hint for _, hint in group))
         if pattern:
             for start, hint in group:
-                if pattern.search(hint):
+                if pattern.search(_narrow(hint)):
                     yield start
 
 
@@ -173,7 +197,7 @@ def _crossing_words(parts, blanks, answers):
     length = 0
     for part, blank in zip(parts, [*blanks, ""]):
         for raw in (part, blank):
-            piece = _SPACING.sub(" ", raw).casefold()
+            piece = _repeat_text(raw).casefold()
             if not piece:
                 continue
             if chunks and chunks[-1].endswith(" "):
@@ -185,7 +209,7 @@ def _crossing_words(parts, blanks, answers):
             edges.append(length)
     full = "".join(chunks)
     for number, answer in answers:
-        word = _SPACING.sub(" ", answer).casefold()
+        word = _repeat_text(answer).casefold()
         if len(word) < 2:
             continue
         start = 0
@@ -208,7 +232,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(visible):
+        if pattern and pattern.search(_narrow(visible)):
             return True
     if not check_context:
         return False
@@ -222,14 +246,14 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
         visible = "".join(part + ("\0" if m[1] == number else word)
                           for part, word, m in zip(parts, words, blanks)) + parts[-1]
         pattern = _repeated_pattern(values, visible)
-        if pattern and pattern.search(visible):
+        if pattern and pattern.search(_narrow(visible)):
             return True
     return False
 
 
 def _mask_parts(parts, pattern):
     if pattern:
-        return "［…］".join(pattern.sub("［…］", part) for part in parts)
+        return "［…］".join(_replace_repeats(pattern, part, lambda _: "［…］") for part in parts)
     return "［…］".join(parts)
 
 
@@ -238,7 +262,7 @@ def cloze_preview(text: str):
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
     answers = {(number, _repeat_key(value)) for number, value in raw_answers}
-    unmarked = pattern and any(pattern.search(part) for part in parts)
+    unmarked = pattern and any(pattern.search(_narrow(part)) for part in parts)
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
@@ -265,17 +289,17 @@ def fill_repeated_clozes(text):
         by_answer.setdefault(key, set()).add(blank[1])
     count = skipped = 0
 
-    def fill(match):
+    def fill(value):
         nonlocal count, skipped
-        choices = by_answer.get(_repeat_key(match[0]), set())
+        choices = by_answer.get(_repeat_key(value), set())
         if len(choices) != 1:
             skipped += 1
-            return match[0]
+            return value
         count += 1
-        return "{{c" + next(iter(choices)) + "::" + match[0] + "}}"
+        return "{{c" + next(iter(choices)) + "::" + value + "}}"
 
-    updated = "".join(pattern.sub(fill, part) + blank[0] for part, blank in zip(parts, blanks))
-    updated += pattern.sub(fill, parts[-1])
+    updated = "".join(_replace_repeats(pattern, part, fill) + blank[0] for part, blank in zip(parts, blanks))
+    updated += _replace_repeats(pattern, parts[-1], fill)
     if cloze_numbers(updated) != numbers or reveal_cloze(updated) != reveal_cloze(text):
         raise ValueError("补空会影响原标记，请手动选词挖空。")
     return updated, count, skipped
