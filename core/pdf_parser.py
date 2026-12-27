@@ -6,7 +6,7 @@ PDF解析器 - 从PDF中提取文本内容
 """
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from contextlib import closing
 from typing import List, Dict
 from dataclasses import dataclass, field
@@ -275,6 +275,45 @@ def _image_area(rectangles):
     return area
 
 
+def _outside_body(rectangles, centers):
+    """只保留没有正文字形中心落入的图。两轴必须同时命中同一个字。"""
+    if not centers:
+        return rectangles
+    if len(rectangles) == 1:
+        x0, y0, x1, y1 = next(iter(rectangles))
+        return set() if any(x0 <= x <= x1 and y0 <= y <= y1 for x, y in centers) else rectangles
+
+    # 多张拼图沿 x 扫描。用树状数组记录各高度已遇到的字数，避免逐图扫描所有字形。
+    ys = sorted({y for _, y in centers})
+    tree = [0] * (len(ys) + 1)
+
+    def count(end):
+        total = 0
+        while end:
+            total += tree[end]
+            end -= end & -end
+        return total
+
+    points = iter(sorted(centers))
+    point = next(points, None)
+    before, empty = {}, set()
+    edges = ((x, right, r) for r in rectangles for x, right in ((r[0], False), (r[2], True)))
+    for x, right, rect in sorted(edges):
+        # 左边界上的字算在图内，右边界同理。
+        while point and (point[0] < x or right and point[0] == x):
+            i = bisect_right(ys, point[1])
+            while i < len(tree):
+                tree[i] += 1
+                i += i & -i
+            point = next(points, None)
+        hits = count(bisect_right(ys, rect[3])) - count(bisect_left(ys, rect[1]))
+        if not right:
+            before[rect] = hits
+        elif hits == before.pop(rect):
+            empty.add(rect)
+    return empty
+
+
 def _sparse_image_text(page, compact):
     """短文字页检查所有图，长文字页只检查与正文分离的图。"""
     images = page.objects.get("image")
@@ -284,36 +323,25 @@ def _sparse_image_text(page, compact):
     area = (right - left) * (bottom - top)
     if area <= 0:
         return False
-    xs, ys = [], []
-    if len(compact) >= 80:
-        # 字形中心按轴排序。仅在横向或纵向明确分开时提示，避免逐图扫描所有字形。
-        margin = (bottom - top) / 10
-        for char in page.chars:
-            y = (char["top"] + char["bottom"]) / 2
-            if top + margin <= y <= bottom - margin and char["text"].strip():
-                xs.append((char["x0"] + char["x1"]) / 2)
-                ys.append(y)
-        xs.sort()
-        ys.sort()
-
-    def overlaps(centers, start, end):
-        last = bisect_right(centers, end)
-        return last > 0 and centers[last - 1] >= start
-
     rectangles = set()
     for image in images:
         if not all(k in image for k in ("x0", "x1", "top", "bottom")):
             continue
         x0, x1 = max(left, image["x0"]), min(right, image["x1"])
         y0, y1 = max(top, image["top"]), min(bottom, image["bottom"])
-        if x0 >= x1 or y0 >= y1:
-            continue
-        if xs and overlaps(xs, x0, x1) and overlaps(ys, y0, y1):
-            continue
-        if (x1 - x0) * (y1 - y0) >= area / 2:
-            return True
-        rectangles.add((x0, y0, x1, y1))
-    return len(rectangles) > 1 and _image_area(rectangles) >= area / 2
+        if x0 < x1 and y0 < y1:
+            rectangles.add((x0, y0, x1, y1))
+    if sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in rectangles) < area / 2:
+        return False
+    if len(compact) >= 80:
+        margin = (bottom - top) / 10
+        centers = []
+        for char in page.chars:
+            y = (char["top"] + char["bottom"]) / 2
+            if top + margin <= y <= bottom - margin and char["text"].strip():
+                centers.append(((char["x0"] + char["x1"]) / 2, y))
+        rectangles = _outside_body(rectangles, centers)
+    return bool(rectangles) and _image_area(rectangles) >= area / 2
 
 
 def _missing_glyphs(page, text):

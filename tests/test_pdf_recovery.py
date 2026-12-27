@@ -186,6 +186,39 @@ class MixedPDFTests(unittest.TestCase):
                 "file": (io.BytesIO(pdf), "混排.pdf"), "page": "1"}) as response:
             self.assertIn("Rome", response.get_json()["text"])
 
+    def test_native_text_above_and_beside_scan_does_not_count_as_text_inside(self):
+        top = b"BT /F 11 Tf 232 708 Td (Q: What is the capital of Italy? A: Rome) Tj ET\n"
+        side = b"".join(b"BT /F 11 Tf 18 %d Td (Q: Capital of %s? A: %s) Tj ET\n" % row
+                        for row in [(620, b"UK", b"London"), (420, b"US", b"Washington"), (220, b"Canada", b"Ottawa")])
+        inside = b"BT /F 11 Tf 260 315 Td (Body text) Tj ET\n"
+        single = b"q 400 0 0 600 200 90 cm /Im Do Q\n"
+        tiled = b"".join(b"q 200 0 0 300 %d %d cm /Im Do Q\n" % (x, y)
+                         for x in (200, 400) for y in (90, 390))
+        pages = [top + side + image for image in (single, tiled, single + inside, tiled + inside,
+                                                  single.replace(b"400", b"399"))]
+        row, = self.upload(pages).get_json()["stats"]["files"]
+        self.assertEqual(row["page_issues"], {"sparse": [1, 2]})
+        self.assertEqual(row["mixed_pages"], [1, 2])
+        self.assertEqual(row["notes_generated"], 4)
+        with self.client.post("/pdf/page-texts", data={
+                "file": (io.BytesIO(synthetic_pdf(pages)), "组合.pdf"), "pages": "1-3", "card_types": "qa"}) as response:
+            one, two, three, end = map(json.loads, response.data.splitlines())
+            self.assertEqual(end, {"done": True})
+            self.assertEqual([one["page"], two["page"], three["page"]], [1, 2, 3])
+            self.assertIn("大图页", one["error"])
+            self.assertIn("大图页", two["error"])
+            self.assertEqual(three["check"]["notes"], 4)
+
+    def test_body_overlap_uses_both_coordinates_and_includes_shared_tile_edges(self):
+        from core.pdf_parser import _outside_body
+
+        rectangles = {(0, 0, 2, 2), (2, 2, 4, 4), (0, 4, 1, 5), (4, 0, 5, 1)}
+        for points in ([], [(2, 2)], [(0, 0), (5, 1), (1, 5)], [(2, 1), (3, 4), (2, 1)], [(1, 2), (3, 1)]):
+            expected = {r for r in rectangles if not any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for x, y in points)}
+            self.assertEqual(_outside_body(rectangles, points), expected)
+            for r in rectangles:
+                self.assertEqual(_outside_body({r}, points), {r} & expected)
+
     def test_tiled_images_union_counts_only_visible_area_even_at_the_half_page_boundary(self):
         def tile(x, y, w, h):
             return b"q %d 0 0 %d %d %d cm /Im Do Q\n" % (w, h, x, y)
