@@ -367,6 +367,39 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual([r["back"] for r in records], ["保密", "答案甲与乙"])
         self.assertEqual(records[1]["tags"], ["第一章 练习"])
 
+    def test_suspect_characters_in_supplied_pages_do_not_skip_notes_or_duplicate_repair_targets(self):
+        rows = [dict(file=1, page=i, text=f"问：第{i}题的化学式？\n答：H20") for i in range(1, 9)]
+        rows[1]["text"] += "\n问：缺答？"
+        data = self.upload([SCAN] * 8, pages="1-7", page_texts=json.dumps(rows), format="all").get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["notes_generated"], 7)
+        self.assertEqual(row["issue_count"], 1)
+        self.assertEqual(row["page_issues"], {"unselected": [8], "questions": [2], "symbols": [1, 3, 4, 5, 6, 7]})
+        self.assertIn("另有 2 页补录需核对字符", str(row["warnings"]))
+        self.assertNotIn("第 7 页补录第", str(row["warnings"]))
+        self.assertIn("第 7 页补录第 2 行需核对字符", data["issue_report"])
+        self.assertIn("第 2 页补录第 2 行需核对字符", data["issue_report"])
+        self.assertNotIn("第 8 页补录第", data["issue_report"])
+        self.assertNotIn("H20", str(data))
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        self.assertEqual([record["back"] for record in records], ["H20"] * 7)
+
+    def test_cli_checks_supplied_characters_without_disclosing_answers_or_writing_files(self):
+        from core.page_draft import write_draft
+        pdf, draft = self.root / "扫描.pdf", self.root / "补录.json"
+        pdf.write_bytes(synthetic_pdf([QA, SCAN]))
+        write_draft(pdf, draft, [dict(page=2, text="问：温度？\n答：300C")])
+        for flags in ([], ["--all-issues"]):
+            output = io.StringIO()
+            args = ["anki_gen.py", str(pdf), "--check", "--page-draft", "1", str(draft),
+                    "--output-dir", str(self.root / "output")]
+            with patch.object(sys, "argv", args + flags), redirect_stdout(output):
+                self.assertEqual(main(), 0, output.getvalue())
+            self.assertIn("第 2 页补录第 2 行需核对字符", output.getvalue())
+            self.assertIn("预计导出 2 条笔记", output.getvalue())
+            self.assertNotIn("300C", output.getvalue())
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_unselected_page_text_is_reported_but_not_included(self):
         texts = [{"file": 1, "page": 1, "text": "问：漏选？答：机密"}]
         data = self.upload([SCAN, QA], pages="2", page_texts=json.dumps(texts)).get_json()

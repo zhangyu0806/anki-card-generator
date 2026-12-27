@@ -47,6 +47,10 @@ function createPageTexts(onChange, options) {
         if (active.invalid.has(n)) return pending.has(n) ? '页码越界' : '';
         if (active.errors.has(n)) return '待重试';
         const report = active.checks.get(n);
+        // 从整批报告返回时，已有文字也可能正是待校对的那一版。
+        if (report === undefined && pending.has(n) && active.reported.has(n)) {
+            return saved.get(active.file)?.get(n) === pending.get(n) ? active.reported.get(n) : '待复查';
+        }
         // null 表示问题页已手改，原检查结果过期，尚未复查。
         if (report === null) return pending.has(n) ? '待复查' : '待补录';
         return needsReview(report) ? '待校对' : '';
@@ -955,7 +959,7 @@ function createPageTexts(onChange, options) {
     function offer(container, group, file, issues, valid) {
         if (!file || !issues || !openers.has(file)) return;
         const labels = {out_of_range: '页码越界', failed: '提取失败', images: '图片页', sparse: '核对正文', damaged: '疑似乱码',
-            other: '无文字', questions: '题目待校对', unmatched: '未匹配题型'};
+            other: '无文字', questions: '题目待校对', unmatched: '未匹配题型', symbols: '核对补录字符'};
         const pages = Object.entries(labels).flatMap(([kind, label]) =>
             (issues[kind] || []).map(n => [n, label, kind])).sort(([a], [b]) => a - b);
         if (!pages.length) return;
@@ -991,6 +995,8 @@ function createPageTexts(onChange, options) {
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
             active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(),
+                reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
+                    .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
                 rotations: new Map(), differences: new Map()};
             advance.hidden = !rest.length;

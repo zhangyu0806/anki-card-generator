@@ -1018,6 +1018,41 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#pageCheckLine").is_hidden())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_batch_check_finds_misread_character_after_json_restore_and_returns_to_the_right_page(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf, draft = self.root / "试卷.pdf", self.root / "校对.json"
+        pdf.write_bytes(synthetic_pdf([QA, SCAN]))
+        raw = "问：水的化学式？\n答：H20"
+        write_draft(pdf, draft, [dict(page=2, text=raw)])
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取 1 页").wait_for()
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="第 2 页补录第 2 行需核对字符").wait_for()
+        self.assertNotIn("H20", loc("#checkResult").inner_text())
+        loc("#checkResult .pdf-issue-link").click()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+        self.assertIn("核对补录字符", loc("#pageTextTargets").inner_text())
+        loc("#checkPageText").click()
+        loc("#gotoPageLine").click()
+        field = loc("#pageTextValue")
+        self.assertEqual(field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)"), "答：H20")
+        field.fill(raw.replace("H20", "H2O"))
+        self.assertIn("待复查", loc("#pageTextTargets").inner_text())
+        loc("#checkPageText").click()
+        loc("#pageTextTargets option").filter(has_text="已填").wait_for(state="attached")
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="预计导出 2 条笔记").wait_for()
+        self.assertNotIn("需核对字符", loc("#checkResult").inner_text())
+        self.assertEqual(loc("#checkResult .pdf-issue-link").count(), 0)
+
     def test_fix_only_selected_ocr_answer_marker_and_undo_without_rewriting_other_lines(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

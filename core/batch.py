@@ -78,6 +78,15 @@ def _page_warnings(summary, *, full=False):
         positions = "、".join(map(str, pages if full else pages[:5]))
         suffix = f"等 {len(pages)} 页" if not full and len(pages) > 5 else ""
         yield f"第 {positions} 页{suffix}，{descriptions[kind]}"
+    symbols = summary.get("symbol_checks", {})
+    for i, (page, checks) in enumerate(symbols.items()):
+        if not full and i >= 5:
+            yield f"另有 {len(symbols) - i} 页补录需核对字符，请查看完整问题清单。"
+            break
+        for reason, lines in checks.items():
+            positions = "、".join(map(str, lines if full else lines[:5]))
+            suffix = f"等 {len(lines)} 行" if not full and len(lines) > 5 else ""
+            yield f"第 {page} 页补录第 {positions} 行{suffix}需核对字符。{reason}"
 
 
 def _empty_reason(summary, is_pdf, table, content, available):
@@ -240,6 +249,10 @@ def _pdf_coverage(row, summary, issues, matched, check_pages):
     unmatched = set(selected) - located - questions - matched
     if unmatched:
         summary["unmatched_pages"] = groups["unmatched"] = sorted(unmatched)
+    # 同一页可能还缺答或未匹配题型。保留全部提示，但在网页核对列表中只出现一次。
+    symbols = set(summary.get("symbol_checks", {})) - located - questions - unmatched
+    if symbols:
+        groups["symbols"] = sorted(symbols)
     if groups:
         row["page_issues"] = groups
 
@@ -310,6 +323,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 try:
                     summary = parser.parse(ranges.get(index, ""), page_texts=supplied.get(index),
                                            max_page_text_chars=remaining, progress=progress)
+                    # 导入 JSON 后可能未经单页试算。只检查实际用到的文字，不计入跳题数。
+                    summary["symbol_checks"] = {
+                        n: checks for n in summary["replaced_pages"] if (checks := symbol_checks(supplied[index][n]))
+                    }
                     if remaining is not None:
                         remaining -= summary["replaced_chars"]
                 except PageExtractionError as exc:
