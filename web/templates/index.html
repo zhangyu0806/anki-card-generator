@@ -1837,7 +1837,7 @@
             const reuse = !editing && editor.prepare(formData);
             
             try {
-                const response = await fetchBatch(checking ? '/check' : editing ? '/editor' : '/upload', {
+                const data = await requestCardData(checking ? '/check' : editing ? '/editor' : '/upload', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal
@@ -1848,15 +1848,7 @@
                         stopStatus.textContent = '后台已收到停止请求，当前步骤结束后将停止处理。';
                     }
                 });
-                const data = await response.json().catch(() => null);
                 if (controller.signal.aborted) return;
-                if (!response.ok || !data?.success) {
-                    const failure = new Error(data?.error || '生成失败，请检查材料后重试。');
-                    failure.report = data?.issue_report;
-                    failure.locations = data;
-                    failure.field = data?.field;
-                    throw failure;
-                }
                 if (!tableBatches.partialPaste()) pasteTracker.processed(text);
                 if (checking) {
                     progress.classList.remove('show');

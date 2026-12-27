@@ -52,6 +52,50 @@ async function checkBatchSize(body) {
     throw error;
 }
 
+// 先确认本机返回的批次可用，再替换旧下载或已打开的编辑草稿。
+function completeBatch(path, data, body) {
+    if (path === '/editor') {
+        return !!data.batch_key && Array.isArray(data.notes) && data.notes.length > 0
+            && data.notes.every(note => typeof note?.front === 'string' && typeof note.back === 'string');
+    }
+    if (path !== '/check' && path !== '/upload') return true;
+    const count = data.stats?.notes_generated;
+    if (!Number.isInteger(count) || count < 1 || !Array.isArray(data.stats.files)) return false;
+    if (path === '/check') return true;
+    const formats = Object.keys(data.files || {});
+    return formats.length > 0 && formats.every(key => data.download_urls?.[key])
+        && Array.isArray(data.preview) && data.preview.length === (body.has('full_preview') ? count : Math.min(count, 5));
+}
+
+async function requestCardData(path, options, onProgress, onStopped) {
+    const request = options.body instanceof FormData ? fetchBatch : fetch;
+    let response, data;
+    try {
+        response = await request(path, options, onProgress, onStopped);
+        data = await response.json();
+    } catch (err) {
+        if (options.signal?.aborted || err.batchSize || (!response && !(err instanceof TypeError))) throw err;
+        // 本机服务中断，或响应只读到一部分。保留原结果，不能自动重发可能已完成的导出。
+    }
+    if (response?.ok && data?.success === true && completeBatch(path, data, options.body)) return data;
+    const tooLarge = response?.status === 413;
+    const message = tooLarge ? '超出本机服务大小限制，请减少材料或分批处理。'
+        : '未收到完整结果。请保留此页，确认本机制卡窗口仍在运行、地址与此页相同后重试。'
+            + (path === '/upload' ? '后台可能已写出文件。' : '');
+    const failure = new Error(data?.error || message);
+    if (!tooLarge && !data?.error) {
+        failure.interrupted = true;
+        throw failure;
+    }
+    failure.batchSize = tooLarge;
+    failure.noteIndex = data?.note_index;
+    failure.duplicateIndex = data?.duplicate_index;
+    failure.field = data?.field;
+    failure.report = data?.issue_report;
+    failure.locations = data;
+    throw failure;
+}
+
 async function fetchBatch(path, options, onProgress, onStopped) {
     if (options.body instanceof FormData) {
         options = {...options, body: selectedTranscripts(options.body)};

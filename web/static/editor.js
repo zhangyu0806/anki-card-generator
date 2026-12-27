@@ -207,18 +207,7 @@ function createNoteEditor(showResult, readyToEdit) {
         const options = body instanceof FormData ? {body} : {
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         };
-        const request = path === '/upload' || path === '/editor' ? fetchBatch : fetch;
-        const response = await request(path, { method: 'POST', signal, ...options }, onProgress);
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.success) {
-            const failure = new Error(data?.error || '处理失败，请重试。');
-            failure.batchSize = response.status === 413;
-            failure.noteIndex = data?.note_index;
-            failure.duplicateIndex = data?.duplicate_index;
-            failure.field = data?.field;
-            throw failure;
-        }
-        return data;
+        return requestCardData(path, {method: 'POST', signal, ...options}, onProgress);
     }
 
     function clearError() {
@@ -247,8 +236,9 @@ function createNoteEditor(showResult, readyToEdit) {
         const followGroup = matchesOnly.checked;
         if (Number.isInteger(err.noteIndex) && draft[err.noteIndex]) display(err.noteIndex);
         error.textContent = err.message;
-        if (err.batchSize) {
-            error.textContent = '编辑仍在，请先下载草稿再调整材料。' + err.message;
+        if (err.batchSize || (err.interrupted && hasPendingEdits())) {
+            error.textContent = (err.batchSize ? '编辑仍在，请先下载草稿再调整材料。'
+                : '编辑仍在，可先下载草稿备份。') + err.message;
             byId('draftTools').open = true;
             queueMicrotask(() => byId('exportDraft').focus());
         }

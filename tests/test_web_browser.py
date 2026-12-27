@@ -6347,6 +6347,82 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertTrue(self.can_leave())
 
+    def test_interrupted_save_offers_offline_backup_and_keeps_previous_download_until_retry(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：校对？答：初稿\n问：略过？答：私下核对")
+        loc("#outputFormat").select_option("flashcards")
+        loc("#generateBtn").click()
+        link = loc("#downloadButtons a")
+        previous = link.get_attribute("href")
+        loc("#openEditor").click()
+        loc("#noteBack").fill("已改")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        sent = []
+        page.on("request", lambda r: sent.append(r.url) if r.url.endswith("/upload") else None)
+        for count, handler in enumerate((
+                lambda r: r.abort("connectionfailed"),
+                lambda r: r.fulfill(status=200, content_type="application/json", body='{"success":true,'),
+                lambda r: r.fulfill(json={"success": True})), 1):
+            page.route("**/upload", handler, times=1)
+            loc("#saveNotes").click()
+            loc("#savingNotes").wait_for(state="hidden")
+            loc("#editorError").filter(has_text="下载草稿").wait_for()
+            self.assertIn("后台可能已写出文件", loc("#editorError").inner_text())
+            self.assertTrue(loc("#exportDraft").is_visible())
+            self.assertFalse(loc("#includeNote").is_checked())
+            self.assertEqual(link.get_attribute("href"), previous)
+            self.assertEqual(len(sent), count)
+            if count < 3:
+                loc("#draftTools summary").click()
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        entries = json.loads(event.value.path().read_bytes())["entries"]
+        self.assertEqual([(entry["back"], entry["include"]) for entry in entries],
+                         [("已改", True), ("私下核对", False)])
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotEqual(link.get_attribute("href"), previous)
+        self.assertEqual(len(sent), 4)
+        with page.expect_download() as event:
+            link.click()
+        self.assertEqual([n["back"] for n in json.loads(event.value.path().read_bytes())], ["已改"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_incomplete_batch_result_cannot_replace_materials_or_applied_edits(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        original = "问：已编辑？答：初稿"
+        loc("#sourceText").fill(original)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").fill("已保存")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        previous = loc("#downloadButtons a").get_attribute("href")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：新材料？答：另一个私密答案")
+        page.route("**/check", lambda r: r.abort("connectionrefused"), times=1)
+        loc("#checkBtn").click()
+        loc("#error").filter(has_text="未收到完整结果").wait_for()
+        self.assertNotIn("写出文件", loc("#error").inner_text())
+        page.route("**/upload", lambda r: r.fulfill(json={
+            "success": True, "stats": {"notes_generated": 1, "files": []},
+            "files": {"apkg": "bad.apkg"}, "download_urls": {"apkg": "/download/bad.apkg"}, "preview": []
+        }), times=1)
+        loc("#generateBtn").click()
+        loc("#error").filter(has_text="后台可能已写出文件").wait_for()
+        self.assertNotIn("私密答案", loc("#error").inner_text())
+        self.assertEqual(loc("#downloadButtons a").get_attribute("href"), previous)
+        self.assertIn("新材料", loc("#sourceText").input_value())
+        loc("#sourceText").fill(original)
+        loc("#openEditor").click()
+        self.assertEqual(loc("#noteBack").input_value(), "已保存")
+
     def test_cancel_pending_save_keeps_draft_and_old_download_until_successful_retry(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
