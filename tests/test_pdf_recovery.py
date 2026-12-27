@@ -975,6 +975,27 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((report["notes"], report["issues"]), (7, {}))
         self.assertEqual(sorted(report["symbols"].values()), [[1], [1], [1], [2, 4]])
 
+    def test_measurement_checks_cover_split_digits_and_leading_dots_without_rewriting(self):
+        text = ("问：电压？答：1 2 V\nQ2. 温度？\nA2. 1 00 ℃\n问：气温？答：· 15 ℃\n问：容积？答：\n"
+                "1 2 cm³\nQ3. 强度？ A3. ＋ １　２ mA Q4. 误差？ A4. ± 1 6.8％")
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (6, 12, {}))
+        self.assertEqual(sorted(report["symbols"].values()), [[1, 3, 6, 7], [4]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 6)
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        self.assertEqual([r["back"] for r in records[:3]], ["1 2 V", "1 00 ℃", "· 15 ℃"])
+        for reason in ("分开的数字", "数值前有点号"):
+            self.assertIn(reason, data["issue_report"])
+        for value in ("1 2 V", "1 00 ℃", "· 15 ℃", "1 2 cm³"):
+            self.assertNotIn(value, str(report) + data["issue_report"])
+
+        clean = ("问：海拔？答：1 000 m\n问：频率？答：12\u202f345\u202f678 Hz\n问：电压？答：- 12 V\n"
+                 "问：编号？答：3 4 V\n问：值？答：± 1.5 V\n问：温度？答：100 ℃\n问：列表？答：1 2 3\n"
+                 "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_ordinary_numbers_dates_lists_and_correct_units_do_not_need_ocr_review(self):
         text = ("问：低温？答：−18 ℃\n问：列式？答：5 − 8 = −3\n问：海拔？答：-125 m\n"
                 "问：单位？答：一千米\n问：误差？答：±1.5 mm\n问：时间？答：星期一 8:30\n"

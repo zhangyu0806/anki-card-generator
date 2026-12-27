@@ -14,6 +14,10 @@ _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
+_MEASUREMENT = re.compile(
+    r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
+    r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)[。.]*", re.I)
+_SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d\s+[0Oo][。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
@@ -71,6 +75,25 @@ def _number_checks(rows, checks):
                 pass  # 错号已由制卡流程单独报告。
 
 
+def _measurement_issue(row, previous, marker):
+    if marker:
+        answer = row[marker.end():]
+        question = row[:marker.start()] or previous
+    elif (previous.endswith((":", "：")) and (label := ANSWER.search(previous))
+          and label.end() == len(previous)):
+        answer, question = row, previous[:label.start()]
+    else:
+        return
+    # 仅看带单位的短数值。保留正常的三位分组，不把算式、列表或型号当成读数。
+    value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
+    if not value or _IDENTIFIER.search(question):
+        return
+    if value["sign"] in {"·", "∙", "⋅"}:
+        return "数值前有点号，请对照原页核对正负号和小数点。"
+    if _SPLIT_DIGITS.search(value["number"]):
+        return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
+
+
 def _mixed_identifier(row, previous, marker) -> bool:
     # 仅检查明确答标后的短编号。单独的汉字前缀、英文字母 O 或 I 都不足以判定有疑点。
     if not marker or not _IDENTIFIER.search(row[:marker.start()] if marker.start() else previous):
@@ -108,6 +131,8 @@ def symbol_checks(text):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
             if _RESISTANCE.search(context) and _OHM.search(row):
                 checks.setdefault("电阻单位 Ω 可能被识别成数字 0 或字母 O，请核对原页。", []).append(number)
+        if issue := _measurement_issue(row, previous, marker):
+            checks.setdefault(issue, []).append(number)
         if _mixed_identifier(row, previous, marker):
             checks.setdefault("编号中的字母或数字之间出现汉字、竖线或度数符号，请对照原页核对。", []).append(number)
         previous = row
