@@ -767,6 +767,7 @@ def join_answer_lines(text, lines):
 
 
 _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNORECASE)
+_STACKED_PROMPT = re.compile(r"[?？\s]" + QUESTION_LABEL, re.IGNORECASE)
 
 
 def inline_questions(line):
@@ -858,6 +859,28 @@ def _suspect_pair(question, following):
     if _SUSPECT_ANSWER.match(following):
         return "下一行疑似把答标的冒号识别成其他标点，请对照原页核对。"
     return None
+
+
+def _stacked_questions(lines, index):
+    """两道题在前、两个答案在后时，不能把第一条答案配给最后一道题。"""
+    answer = lines[index + 1]
+    prefix = ANSWER.match(answer)
+    following = lines[index + 2] if index + 2 < len(lines) else ""
+    if not (ANSWER.match(following) or _SUSPECT_ANSWER.match(following)
+            or _DIVIDER.search(answer, prefix.end()) or _SUSPECT_ANSWER.search(answer, prefix.end())):
+        return False
+    current = lines[index]
+    if CLOZE_START.search(current):
+        return False
+    # OCR 可能在同一行的两栏之间省略空格。
+    if _STACKED_PROMPT.search(current):
+        return True
+    if not index:
+        return False
+    previous = lines[index - 1]
+    return bool((QUESTION.match(previous) or previous.endswith(("?", "？")))
+                and not (ANSWER.match(previous) or EXPLANATION.match(previous)
+                         or CLOZE_START.search(previous) or split_qa(previous)))
 
 
 def numbered_rows(rows, report=None, *, with_previous=False):
@@ -962,6 +985,10 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     report(number, warning)
         if pair or QUESTION.match(line) or (CLOZE_START.search(line) and next_answer):
             if not pair and next_answer:
+                if _stacked_questions(lines, i - 1):
+                    if report:
+                        report(number, "连续题目后出现多个答标，可能串栏。请逐题配对，双栏材料可选「等宽双栏」重读。")
+                    continue
                 line += "\n" + lines[i]
                 i += 1
                 pair = split_qa(line)

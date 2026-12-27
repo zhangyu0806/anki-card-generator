@@ -804,6 +804,36 @@ class MixedPDFTests(unittest.TestCase):
         with patch.object(Page, "extract_text", return_value="题" * 100001):
             self.assertEqual(read(2).status_code, 422)
 
+    def test_stacked_questions_never_borrow_the_first_answer_from_the_next_row(self):
+        samples = [
+            "问：首都在哪里？\n问：一年几个月？\n答：私密地名\n答：十二",
+            "问：首都在哪里？ 问：一年几个月？\n答案：私密地名    答案：十二",
+            "问：首都在哪里？问：一年几个月？\n答：私密地名答：十二",
+            "首都在哪里？\n一年几个月？\n答：私密地名\n答案 · 十二",
+            "Question: Capital?\nQuestion: Months?\nAnswer: Private\nAnswer: Twelve",
+        ]
+        for raw in samples:
+            text = raw + "\n问：保留？答：是"
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual((report["notes"], report["cards"]), (1, 1), report)
+            self.assertIn("可能串栏", str(report["issues"]))
+            self.assertNotIn("私密", str(report))
+            self.assertNotIn("Private", str(report))
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+            self.assertIn("可能串栏", data["issue_report"])
+            output = (self.root / "output" / data["files"]["flashcards"]).read_text("utf8")
+            self.assertEqual([row["back"] for row in json.loads(output)], ["是"])
+
+    def test_incomplete_question_does_not_hide_an_unambiguous_pair_choice_or_cloze(self):
+        text = ("问：缺答？\n问：首都在哪里？\n答：北京\n"
+                "问：上一题？\n问：颜色？\nA: 红\nB: 蓝\n答案：A\n"
+                "问：上一问？答：是吗？\n问：例子？\n答：示例 答：原文\n"
+                "问：未完成？\n问：原生{{c1::填空}}？\n答：说明\n答：另一行")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (5, 5), report)
+        self.assertNotIn("可能串栏", str(report["issues"]))
+
     def test_separate_columns_never_complete_a_trailing_question_or_answer_fragment(self):
         pages = [b"BT /F 13 Tf 25 600 Td (" + left + b") Tj ET\n"
                  b"BT /F 13 Tf 325 600 Td (" + right + b") Tj ET\n"
