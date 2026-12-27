@@ -470,6 +470,43 @@ class CliBatchTests(unittest.TestCase):
             notes[front] = guid, back, source
         return notes
 
+    def test_cloze_revisions_keep_one_identity_through_limited_deltas_and_recovered_history(self):
+        from core.package_index import recover_reference
+
+        material = self.root / "测量.txt"
+        old = "距离 ___ 千米。答：15\n温度{{c2::零}}度\n问：保留？答：原值"
+        new = old.replace("15", "16").replace("零", "十")
+        material.write_text(old, encoding="utf8")
+        rows = self.export_notes("first", material)
+        first, = self.output.glob("*.apkg")
+        saved = {front[:2]: row[0] for front, row in rows.items()}
+        self.assertEqual(len(PackageIndex(first).cloze_prompts), 2)
+        material.write_text(new, encoding="utf8")
+        option = "--update-cloze-answers"
+        for invalid in ((), ("--previous-file", first, "--types", "qa")):
+            status, log = self.run_cli(material, option, *invalid, "--check")
+            self.assertNotEqual(status, 0)
+            self.assertIn(option, log)
+        status, log = self.run_cli(material, "--previous-file", first, option, "--check")
+        self.assertEqual(status, 0, log)
+        self.assertIn("修订答案 2 条", log)
+        self.assertNotIn("千米", log)
+        history = [first]
+        previous = first
+        for folder, label in (("second", "距离"), ("third", "温度")):
+            delta = self.export_notes(folder, material, "--previous-file", previous, option,
+                                      "--changes-only", "--limit", 1)
+            self.assertEqual([row[0] for row in delta.values()], [saved[label]])
+            package, = self.output.glob("*.apkg")
+            history.append(package)
+            self.assertEqual(set(PackageIndex(package).cloze_prompts), {saved[label]})
+            previous = package.with_suffix(".ankiref")
+            self.assertEqual(recover_reference(history), (previous.read_bytes(), 3))
+        self.output = self.root / "unchanged"
+        status, log = self.run_cli(material, "--previous-file", previous, option, "--changes-only")
+        self.assertEqual(status, 0, log)
+        self.assertFalse(self.output.exists())
+
     def test_limited_reference_only_remembers_actual_exports_and_rejects_the_small_package(self):
         from core.package_index import recover_reference
 

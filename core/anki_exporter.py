@@ -25,7 +25,7 @@ import genanki
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
 from .output_files import publish_files
-from .package_index import PackageIndex, fingerprint, index_entry, write_index, write_reference
+from .package_index import PackageIndex, cloze_prompt, fingerprint, index_entry, write_index, write_reference
 from .plain_text import field_text
 
 
@@ -317,6 +317,7 @@ class AnkiExporter:
         self.reference_count = 0
         self.session_versions = {}
         self._concept_prompts = {}
+        self._cloze_prompts = {}
         self.export_timestamp = None
         
     def _decks(self):
@@ -347,6 +348,8 @@ class AnkiExporter:
             self._index.append(index_entry(card, note.guid))
             if card.card_type == "concept":
                 self._concept_prompts[note.guid] = fingerprint(card.front)
+            elif card.card_type == "cloze":
+                self._cloze_prompts[note.guid] = cloze_prompt(card.front)
             self._seen.add(card.note_key)
 
     def _index_for_export(self, previous_index):
@@ -397,13 +400,15 @@ class AnkiExporter:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
-                            note_versions=versions, no_previous=previous_index is None)
+                            note_versions=versions, no_previous=previous_index is None,
+                            cloze_prompts=self._cloze_prompts)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
-                    int(self.export_timestamp), concepts, note_versions=versions)
+                    int(self.export_timestamp), concepts, note_versions=versions,
+                    cloze_prompts=self._cloze_prompts)
         return output_path
     
     def get_stats(self) -> Dict:

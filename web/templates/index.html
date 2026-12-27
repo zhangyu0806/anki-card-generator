@@ -894,7 +894,7 @@
                         <input type="checkbox" id="updateAnswers" aria-describedby="answerUpdateHint">
                         按原题修订问答卡答案
                     </label>
-                    <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。未选页不参与新版答案核对。导入时可能覆盖旧答案和手工修改。同题多答、概念和填空仍按原规则匹配。</small>
+                    <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。未选页不参与新版答案核对。导入时可能覆盖旧答案和手工修改。同题多答和概念卡不自动改答。</small>
                     <div id="promptRepairTools" hidden>
                         <label class="editor-row">
                             <input type="checkbox" id="repairOcrPrompts" aria-describedby="promptRepairHint">
@@ -902,6 +902,13 @@
                         </label>
                         <small id="promptRepairHint">仅在已核对原页，确认只改了「问 ·」「Q.」等题首标记时勾选。题目须唯一且答案不变。导入会更新旧题面，请先备份。</small>
                     </div>
+                </div>
+                <div id="clozeUpdateTools" hidden>
+                    <label class="editor-row">
+                        <input type="checkbox" id="updateClozeAnswers" aria-describedby="clozeUpdateHint">
+                        按相同空位修订填空答案
+                    </label>
+                    <small id="clozeUpdateHint">仅限两版中固定题干、空位、编号和提示都相同且各自唯一的填空。未选页不参与核对。导入时会更新答案和背面补充，可能覆盖手工修改，请先备份并检查匹配结果。</small>
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
@@ -1004,7 +1011,7 @@
                         <input type="checkbox" id="sameFrontOnly"> <span id="reviewCount"></span>
                     </label>
                     <label id="revisionFilter" hidden>
-                        <input type="checkbox" id="revisionOnly"> 只看修订答案或同题多答未合并的问答题
+                        <input type="checkbox" id="revisionOnly"> 只看修订答案或同题多答未合并的笔记
                     </label>
                     <label id="clozeFilter" hidden>
                         <input type="checkbox" id="clozeWarningOnly"> <span id="clozeWarningCount"></span>
@@ -1390,6 +1397,8 @@
         const previousInput = document.getElementById('previousFiles');
         const updateAnswers = document.getElementById('updateAnswers');
         updateAnswers.onchange = updateAction;
+        const updateCloze = document.getElementById('updateClozeAnswers');
+        updateCloze.onchange = updateAction;
         const repairPrompts = document.getElementById('repairOcrPrompts');
         repairPrompts.onchange = updateAction;
         let references = [];
@@ -1553,7 +1562,10 @@
                     ? (packageSelected ? recovery.label() : '重导时对照 ' + files.length + ' 份旧版材料')
                     : '换页或重排后重导 · 对照旧版材料（可选）');
                 document.getElementById('clearPrevious').hidden = !files.length;
-                if (!files.length) updateAnswers.checked = false;
+                if (!files.length) {
+                    updateAnswers.checked = false;
+                    updateCloze.checked = false;
+                }
                 repairPrompts.checked = false;
                 previousRanges.setFiles(files);
                 error.classList.remove('show');
@@ -1642,6 +1654,7 @@
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled),
+                update_cloze_answers: String(updateCloze.checked && !updateCloze.disabled),
                 repair_ocr_prompts: String(repairPrompts.checked && !repairPrompts.disabled)
             };
         }
@@ -1649,6 +1662,7 @@
         function sameComparison(options, previous) {
             return editor.matchesOptions({
                 previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
+                update_cloze_answers: options.update_cloze_answers,
                 update_answers: options.update_answers, repair_ocr_prompts: options.repair_ocr_prompts
             }, previous);
         }
@@ -1684,6 +1698,8 @@
             document.getElementById('previousTools').hidden = !hasAnki;
             updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
             document.getElementById('answerUpdateTools').hidden = updateAnswers.disabled;
+            updateCloze.disabled = !previousFiles().length || !cardTypes().includes('cloze');
+            document.getElementById('clozeUpdateTools').hidden = updateCloze.disabled;
             repairPrompts.disabled = updateAnswers.disabled || previousFiles().length !== 1
                 || !/\.(apkg|ankiref)$/i.test(previousFiles()[0].name);
             document.getElementById('promptRepairTools').hidden = repairPrompts.disabled;
@@ -2130,7 +2146,7 @@
             let applied = 0;
             pageBatch.onchange = () => {
                 // 分批只提交本批的补录，无法核对其他批次中的同题多答。
-                const revision = [updateAnswers, repairPrompts].find(option => option.checked && !option.disabled);
+                const revision = [updateAnswers, updateCloze, repairPrompts].find(option => option.checked && !option.disabled);
                 if (pageBatch.selectedIndex > 0 && revision && !confirm(
                     '只会核对当前批次的选页。其他批次有相同题目时，可能把不同答案覆盖到同一张旧卡。'
                     + '已核对其他批次，确定继续修订旧卡吗？取消可保留原选页，关闭修订后再选批次。')) {

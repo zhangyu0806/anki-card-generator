@@ -22,6 +22,7 @@ Options:
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
+    --update-cloze-answers  修订新旧版中题干、空位、编号和提示相同的唯一填空
     --repair-ocr-prompts 核对已修正中英文问标、答案不变的旧问答
     --changes-only       只导出未匹配旧版或内容有修订的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
@@ -125,6 +126,10 @@ def parse_args():
         help="配合 --previous-file，复用新旧材料中题面完全相同、各只有一个答案的问答笔记标识"
     )
     parser.add_argument(
+        "--update-cloze-answers", action="store_true",
+        help="配合 --previous-file，按唯一的固定题干、空位、编号和提示修订填空答案及背面补充"
+    )
+    parser.add_argument(
         "--repair-ocr-prompts", action="store_true",
         help="配合旧 APKG 或累计 .ankiref，修正中英文问标后沿用答案不变且唯一的旧问答标识"
     )
@@ -150,6 +155,8 @@ def parse_args():
     if args.repair_ocr_prompts and (len(args.previous_file) != 1
                                     or args.previous_file[0].suffix.lower() not in {".apkg", ".ankiref"}):
         parser.error("--repair-ocr-prompts 需要 --previous-file 指定完整 APKG 或累计 .ankiref")
+    if args.update_cloze_answers and not args.previous_file:
+        parser.error("--update-cloze-answers 需要 --previous-file 指定旧版材料")
     if args.update_answers and not args.previous_file:
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
     if args.changes_only and not args.previous_file:
@@ -257,6 +264,9 @@ def main():
     if args.repair_ocr_prompts and "qa" not in card_types:
         print("❌ --repair-ocr-prompts 需要选择问答卡")
         return 1
+    if args.update_cloze_answers and "cloze" not in card_types:
+        print("❌ --update-cloze-answers 需要选择填空卡")
+        return 1
     if args.update_answers and "qa" not in card_types:
         print("❌ --update-answers 需要选择问答卡")
         return 1
@@ -280,7 +290,9 @@ def main():
     
     print("\n📖 检查材料（不导出文件）..." if args.check else "\n📖 [1/2] 解析材料并生成笔记...")
     try:
-        updates = AnswerUpdates() if args.update_answers else None
+        updates = None
+        if args.update_answers or args.update_cloze_answers:
+            updates = AnswerUpdates(qa=args.update_answers, cloze=args.update_cloze_answers)
         matched = None
         cloze_changes = set()
         choice_changes = set()

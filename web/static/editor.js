@@ -194,7 +194,8 @@ function createNoteEditor(showResult, readyToEdit) {
         body.delete('previous_mod');
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
-        previousAnswers = body.get('update_answers') === 'true' ? null : {};
+        previousAnswers = body.get('update_answers') === 'true' || body.get('update_cloze_answers') === 'true'
+            ? null : {};
         modified = timestamp ?? modified;
     }
 
@@ -295,8 +296,9 @@ function createNoteEditor(showResult, readyToEdit) {
     function refreshComparison() {
         const original = originals()[index];
         const current = draft[index];
-        byId('rematchHint').hidden = original.type !== 'qa' || current.front === original.front
-            || activeSource().get('update_answers') !== 'true';
+        const option = original.type === 'cloze' ? 'update_cloze_answers' : 'update_answers';
+        byId('rematchHint').hidden = original.type === 'concept' || current.front === original.front
+            || activeSource().get(option) !== 'true';
         comparison.hidden = original.front === current.front && original.back === current.back;
         if (comparison.hidden) comparison.open = false;
         if (comparison.open) compareOriginal();
@@ -365,7 +367,7 @@ function createNoteEditor(showResult, readyToEdit) {
         const old = (candidate?.previousAnswers ?? previousAnswers)[index];
         byId('oldAnswerBlock').hidden = !old;
         byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
-            : old ? '原始题面对应的旧答案 · ' + old.source : '';
+            : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;

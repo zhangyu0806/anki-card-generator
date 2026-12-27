@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
+from .cloze import cloze_layout
+
 
 INDEX_FILE = "anki-card-generator.index.json"
 FORMAT = "anki-card-generator/index-v1"
@@ -27,6 +29,12 @@ def fingerprint(value):
     return hashlib.sha256(raw).hexdigest()
 
 
+def cloze_prompt(front):
+    # 区别于旧包缺少摘要，空字符串表示已核对但没有固定文字。
+    layout = cloze_layout(front)
+    return fingerprint(layout) if layout else ""
+
+
 def index_entry(card, guid):
     # 填空直接核对含完整编号的原题面，不能使用遮盖后的 CSV 题面。
     prompt = fingerprint(card.front) if card.card_type == "qa" else ""
@@ -34,7 +42,7 @@ def index_entry(card, guid):
 
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
-                  note_versions=None, no_previous=False):
+                  note_versions=None, no_previous=False, cloze_prompts=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -44,6 +52,9 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     # 新问答可能在后续批次出现。保留四列记录和旧版冲突标记，另存实际导出的概念题面摘要。
     if concept_prompts:
         index["concept_prompts"] = concept_prompts
+    if cloze_prompts:
+        # 累计对照重新打开时也按笔记顺序读取。修订后再追加一批，结果应与从历史包恢复一致。
+        index["cloze_prompts"] = {row[0]: cloze_prompts[row[0]] for row in entries if row[0] in cloze_prompts}
     if note_versions:
         index["note_versions"] = note_versions
     protected = set(legacy_conflicts).union(concept_prompts.values())
@@ -63,35 +74,42 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 
 
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
-                note_versions=None, no_previous=False):
+                note_versions=None, no_previous=False, cloze_prompts=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
-                            no_previous=no_previous)
+                            no_previous=no_previous, cloze_prompts=cloze_prompts)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
-def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *, note_versions=None):
+def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
+                    note_versions=None, cloze_prompts=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
+    clozes = {}
     versions = {}
     legacy = set()
     if previous is not None:
         merged.update((row[0], row) for row in previous.entries)
         prompts.update(previous.concept_prompts)
+        clozes.update(previous.cloze_prompts)
         versions.update(previous.note_versions)
         legacy = previous.conflicts.difference(prompts.values())
         modified = max(previous.modified, modified)
         if all(row[1] == "cloze" for row in entries):
             bidirectional = previous.bidirectional
-    merged.update((row[0], row) for row in entries)
+    for row in entries:
+        if row[0] in clozes and merged[row[0]][2] != row[2]:
+            clozes.pop(row[0])
+        merged[row[0]] = row
+    clozes.update(cloze_prompts or {})
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
     versions.update(note_versions or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
-                            legacy_conflicts=legacy, note_versions=versions)
+                            legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -147,6 +165,9 @@ class NoteIndex:
         self.concept_guids = set()
         self.by_note = {}
         self.by_question = {}
+        self.by_cloze = {}
+        self.cloze_prompts = {}
+        self.cloze_count = 0
         self.originals = {}
 
     def add(self, guid, kind, sides, prompt, original=None):
@@ -154,10 +175,20 @@ class NoteIndex:
         self.by_note[_note_key(kind, sides)] = guid
         if kind == "concept":
             self.concept_guids.add(guid)
+        if kind == "cloze":
+            self.cloze_count += 1
+            if original is not None:
+                self._add_cloze(guid, cloze_prompt(original.front))
+                self.originals[guid] = original
         if kind == "qa":
             self.by_question[prompt] = None if prompt in self.by_question else guid
             if original is not None:
                 self.originals[guid] = original
+
+    def _add_cloze(self, guid, key):
+        self.cloze_prompts[guid] = key
+        if key:
+            self.by_cloze[key] = None if key in self.by_cloze else guid
 
     def exact(self, card):
         return self.find_note(card.card_type, card.note_key)
@@ -216,6 +247,17 @@ class PackageIndex(NoteIndex):
                     or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
                 raise ValueError(invalid)
             self.add(guid, kind, sides, prompt)
+        clozes = data.get("cloze_prompts", {})
+        if not isinstance(clozes, dict):
+            raise ValueError(invalid)
+        for guid, kind, _, _ in self.entries:
+            if kind == "cloze" and guid in clozes:
+                key = clozes[guid]
+                if not isinstance(key, str) or (key and not _DIGEST.fullmatch(key)):
+                    raise ValueError(invalid)
+                self._add_cloze(guid, key)
+        if len(clozes) != len(self.cloze_prompts):
+            raise ValueError(invalid)
         # 老卡包只提供整包时间。不能假定此前的章节、来源或标签与这次相同。
         self.note_versions = data.get("note_versions", {})
         if not self.valid_versions(self.note_versions, self.modified):
@@ -253,6 +295,7 @@ def recover_reference(paths, *, from_empty=False):
     if references and references[0] != 1:
         raise ValueError(f"第 {references[0]} 份是累计对照，只能放在首位。请核对顺序，后续仅追加已导入的 APKG。")
     rows, timestamps, owners, concepts = {}, {}, {}, {}
+    clozes = {}
     conflicts = set()
     versions = {}
     direction = None
@@ -299,6 +342,7 @@ def recover_reference(paths, *, from_empty=False):
                     row = [guid, "concept", sides, ""]
                 elif sides != old[2]:
                     concepts.pop(guid, None)
+                    clozes.pop(guid, None)
             key = _note_key(kind, sides)
             if key in owners:
                 raise ValueError(f"第 {number} 份含有相同题目和答案但标识不同的笔记，请先核对重复项。")
@@ -313,10 +357,11 @@ def recover_reference(paths, *, from_empty=False):
             rows[guid] = row
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
+        clozes.update(package.cloze_prompts)
     if not rows:
         raise ValueError("请选择已导入的完整卡包。")
     if direction is None:
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
-                            legacy_conflicts=conflicts, note_versions=versions)
+                            legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes)
     return content, len(rows)

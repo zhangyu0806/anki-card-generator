@@ -418,7 +418,10 @@ def upload(editing, checking=False, progress=None):
     repair_prompts = request.form.get('repair_ocr_prompts', '').lower() in {'1', 'true', 'on'}
     if repair_prompts and (not package or 'qa' not in card_types):
         return jsonify(error='修正问标需要添加完整卡包或累计对照，并选择问答卡。'), 400
-    updates = AnswerUpdates() if update_answers else None
+    update_cloze = request.form.get('update_cloze_answers', '').lower() in {'1', 'true', 'on'}
+    if update_cloze and (not references or 'cloze' not in card_types):
+        return jsonify(error='修订填空答案需要添加旧版材料并选择填空卡。'), 400
+    updates = AnswerUpdates(qa=update_answers, cloze=update_cloze) if update_answers or update_cloze else None
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
         if card_limit < 0:
@@ -451,7 +454,7 @@ def upload(editing, checking=False, progress=None):
                                           page_texts=page_texts, check_pages=checking, progress=progress,
                                           table_parts=table_parts, plan_table=True,
                                           pasted_table=pasted[0].stream if pasted else None)
-            if cards and references and (not editing or update_answers):
+            if cards and references and (not editing or updates is not None):
                 if progress:
                     progress(stage='compare', previous=True)
                 previous = save_materials(references, folder, 'previous-')
@@ -508,10 +511,17 @@ def upload(editing, checking=False, progress=None):
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
         data = {'success': True, 'notes': notes, 'batch_key': hashlib.sha256(raw).hexdigest()}
         if updates is not None:
-            data['previous_answers'] = {
-                str(i): {'back': old.back, 'source': old.display_source} if old else {'package': True}
-                for i, old in updates.revised.items()
-            }
+            answers = {}
+            for i, old in updates.revised.items():
+                if old is None:
+                    answers[str(i)] = {'package': True}
+                    continue
+                back = old.back
+                if old.card_type == 'cloze':
+                    extra = editable_note(old)['back']
+                    back = old.front + ('\n' + extra if extra else '')
+                answers[str(i)] = {'back': back, 'source': old.display_source}
+            data['previous_answers'] = answers
         response = jsonify(data)
         response.cache_control.no_store = True
         return response

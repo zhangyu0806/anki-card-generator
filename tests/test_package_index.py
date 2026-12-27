@@ -80,6 +80,65 @@ class PackageIndexTests(unittest.TestCase):
                     else:
                         self.assertNotIn(cards[0].anki_identity, ids.values())
 
+    def test_cloze_revision_needs_the_same_visible_text_hints_ordinals_and_positions(self):
+        old = "季节{{c2::春}}和{{c5::秋}}"
+        new = "季节{{c2::夏}}和{{c5::冬}}"
+        saved = next(identity for (front, _), identity in self.ids.items() if front == old)
+        for text, enabled, match in (
+                (new, False, False), (new, True, True), (new.replace("夏", "夏::季节"), True, False),
+                (new.replace("c5", "c3"), True, False), ("季节{{c5::夏}}和{{c2::冬}}", True, False),
+                ("季节{{c2::夏和}}{{c5::冬}}", True, False), ("季节{{c2::夏}}或{{c5::冬}}", True, False),
+                (new + "和{{c2::夏}}", True, False), (new + "\n" + old, True, False)):
+            with self.subTest(text=text, enabled=enabled):
+                updates = AnswerUpdates(qa=False, cloze=enabled)
+                notes, _ = generate_batch([], self.types, text=text, answer_updates=updates, limit=1)
+                matched = reuse_previous_ids(notes, self.previous, self.types, answer_updates=updates)
+                self.assertEqual(matched, {0} if match else set())
+                self.assertEqual(bool(updates.revised), match)
+                self.assertEqual(notes[0].anki_identity == saved, match)
+                self.assertEqual(updates.ambiguous, {0} if "\n" in text else set())
+
+    def test_edited_or_excluded_clozes_still_check_for_conflicts_without_touching_the_qa_toggle(self):
+        text = "季节{{c2::夏}}和{{c5::冬}}\n颜色{{c2::红}}和{{c5::蓝}}\n问：独立？答：新值"
+        for excluded in (False, True):
+            updates = AnswerUpdates(qa=False, cloze=True)
+            notes, _ = generate_batch([], self.types, text=text, answer_updates=updates)
+            matched = reuse_previous_ids(notes, self.previous, self.types, answer_updates=updates)
+            self.assertEqual(matched, {0})
+            edits = {"1": {"front": "季节{{c2::秋}}和{{c5::冬}}", "back": ""}}
+            if excluded:
+                edits["0"] = None
+            edited = apply_edits(notes, edits)
+            index = PackageIndex(self.path)
+            match_package_edits(edited, [1, 2] if excluded else [0, 1, 2], matched, index, updates)
+            self.assertFalse(matched)
+            self.assertEqual(updates.ambiguous, {1} if excluded else {0, 1})
+            self.assertFalse(updates.revised)
+            self.assertTrue(index.guids.isdisjoint(c.anki_identity[1] for c in edited))
+
+    def test_missing_or_invalid_cloze_keys_cannot_match_a_new_answer_by_guessing(self):
+        with ZipFile(self.path) as archive:
+            data = json.loads(archive.read(INDEX_FILE))
+        keys = data.pop("cloze_prompts")
+        guid, = keys
+        self.assertNotIn("春", str(keys))
+        for invalid in ([], {guid: True}, {guid: "x"}, {data["notes"][0][0]: keys[guid]}):
+            with ZipFile(self.path, "w") as archive:
+                archive.writestr(INDEX_FILE, json.dumps(dict(data, cloze_prompts=invalid)))
+                archive.writestr("collection.anki2", b"unused")
+            with self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.path)
+        with ZipFile(self.path, "w") as archive:
+            archive.writestr(INDEX_FILE, json.dumps(data))
+            archive.writestr("collection.anki2", b"unused")
+        old, _ = generate_batch([], self.types, text=self.text)
+        self.assertEqual(reuse_previous_ids(old, self.previous, self.types), set(range(5)))
+        new, _ = generate_batch([], self.types, text=self.text.replace("春", "夏"))
+        with self.assertRaisesRegex(BatchReadError, "缺少填空题干摘要"):
+            reuse_previous_ids(new, self.previous, self.types, answer_updates=AnswerUpdates(cloze=True))
+        self.assertEqual(reuse_previous_ids(new, self.previous, self.types, answer_updates=AnswerUpdates()),
+                         set(range(4)))
+
     def test_answer_updates_stay_opt_in_and_count_all_candidates_before_limit(self):
         text = "第二章 复习\n问：独立？答：修正\n问：相同？答：新答\n问：另一题？答：新答\n问：另一题？答：别解"
         for updates in (None, AnswerUpdates()):

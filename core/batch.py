@@ -12,7 +12,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
-from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
+from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
@@ -239,9 +239,11 @@ def _issue_lines(issues, is_pdf):
 
 
 class AnswerUpdates:
-    """本次自选的问答修订。歧义判断在去重后、限量和手工排除前完成。"""
+    """本次自选的答案修订。歧义判断在去重后、限量和手工排除前完成。"""
 
-    def __init__(self):
+    def __init__(self, *, qa=True, cloze=False):
+        self.qa = qa
+        self.cloze = cloze
         self.started = int(time())
         self.questions = {}  # 包括排除项和超限题。按最初序号替换编辑后的题面。
         self.current = Counter()
@@ -253,26 +255,40 @@ class AnswerUpdates:
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
-        self.questions.update((i, c.front) for i, c in zip(indices, cards) if c.card_type != "cloze")
+        for i, card in zip(indices, cards):
+            if card.card_type == "cloze":
+                if self.cloze:
+                    self.questions[i] = cloze_prompt(card.front)
+            elif self.qa:
+                self.questions[i] = fingerprint(card.front)
         self.current = Counter(self.questions.values())
         self.revised.clear()
         self.ambiguous.clear()
         self.review_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
-        if card.card_type != "qa":
+        if card.card_type == "cloze" and self.cloze:
+            if index.cloze_count != len(index.cloze_prompts):
+                raise BatchReadError("旧版对照缺少填空题干摘要，无法核对是否同题多答。请先用原来导入的材料和"
+                                     "旧版对照重新导出，确认完整匹配后再用新对照。也可关闭填空修订。")
+            prompts = index.by_cloze
+        elif card.card_type == "qa" and self.qa:
+            prompts = index.by_question
+        else:
             return None
-        key = fingerprint(card.front)
-        if key not in index.by_question:
+        key = self.questions[i]
+        if key not in prompts:
             return None
-        guid = index.by_question[key]
-        if not guid or key in self.multiple_answers or self.current[card.front] != 1 or guid in claimed:
+        guid = prompts[key]
+        if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
         self.revised[i] = index.originals.get(guid)
         # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
-        if i in self.transcribed_notes and symbol_checks(f"{card.front}\n答：{card.back}"):
-            self.review_revisions.add(i)
+        if i in self.transcribed_notes:
+            content = reveal_cloze(card.front) if card.card_type == "cloze" else card.front
+            if symbol_checks(f"{content}\n答：{card.back}"):
+                self.review_revisions.add(i)
         return guid
 
 
@@ -675,7 +691,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if failures:
                 # 仍要检查其他 PDF 的匹配页，但不再收录卡片或登记修订。
                 continue
-            if companion_keys is not None and not part and card.card_type != "cloze":
+            if companion_keys is not None and not part:
                 companion_keys.add(fingerprint(card.note_key))
             if card.note_key in seen:
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
@@ -685,10 +701,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 row["duplicate_notes"] += 1
                 continue
             seen[card.note_key] = card
-            if answer_updates is not None and card.card_type != "cloze":
-                answer_updates.questions[len(cards)] = card.front
-                if is_pdf and point and point.page in supplied.get(index, ()):
-                    answer_updates.transcribed_notes.add(len(cards))
+            if answer_updates is not None and is_pdf and point and point.page in supplied.get(index, ()):
+                answer_updates.transcribed_notes.add(len(cards))
             card.source_index = index
             if not is_pdf:
                 card.source = ""
@@ -736,6 +750,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             raise BatchReadError("分批后其他材料已变化。请切回原表或原文重新检查分批，或关闭答案修订。")
     if report:
         stats["issue_report"] = "\n".join(report)
+    if answer_updates is not None and limit and limit < len(cards):
+        answer_updates.prepare(cards, range(len(cards)))
     limit_batch(cards, stats, limit)
     return cards, stats
 
@@ -1022,7 +1038,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
 
 def reuse_previous_ids(cards, previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
                        answer_updates=None, previous_pages=""):
-    """先按 Anki 模型、题面和答案匹配。显式开启时，允许两版中均唯一的问答题修订答案。"""
+    """先按 Anki 模型、题面和答案匹配。显式开启时，允许两版中均唯一的问答或填空修订答案。"""
     index = load_previous_index(previous_documents, card_types, bidirectional, max_text_chars=max_text_chars,
                                 previous_pages=previous_pages)
     matched = reuse_package_ids(cards, index, bidirectional, answer_updates)

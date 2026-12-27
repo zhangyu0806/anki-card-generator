@@ -124,6 +124,36 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ankiref"):
                 PackageIndex(self.out)
 
+    def test_cloze_layout_order_matches_recovery_after_reopening_a_cumulative_reference(self):
+        def row(guid, value):
+            return entry(guid, guid + "{{c2::" + value + "}}", guid + value, "cloze")
+
+        keys = {guid: fingerprint([guid, ["2", ""], ""]) for guid in ("a", "b", "c")}
+        first = self.package("base", 100, [row("a", "one"), row("b", "two")],
+                             cloze_prompts={k: keys[k] for k in ("a", "b")})
+        history = [first]
+        previous = PackageIndex(first)
+        for step, guid in enumerate(("a", "c"), 101):
+            rows = [row(guid, "new")]
+            changed = {guid: keys[guid]}
+            history.append(self.package(guid, step, rows, cloze_prompts=changed, scope=["changes"],
+                                        format=PARTIAL_FORMAT))
+            write_reference(self.out, previous, rows, False, step, {}, cloze_prompts=changed)
+            previous = PackageIndex(self.out)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), len(previous.guids)))
+
+    def test_legacy_history_cannot_leave_a_stale_cloze_layout_for_changed_contents(self):
+        first = entry("cloze", "距离{{c1::12}}千米", "距离12千米", "cloze")
+        revised = entry("cloze", "速度{{c1::40}}千米每小时", "速度40千米每小时", "cloze")
+        keys = {"cloze": fingerprint(["距离", ["1", ""], "千米"])}
+        start = self.package("known", 101, [first], cloze_prompts=keys)
+        exact = self.package("same", 102, [first])
+        old = self.package("old", 103, [revised])
+        self.out.write_bytes(recover_reference([start, exact])[0])
+        self.assertEqual(PackageIndex(self.out).cloze_prompts, keys)
+        self.out.write_bytes(recover_reference([start, exact, old])[0])
+        self.assertEqual(PackageIndex(self.out).cloze_prompts, {})
+
     def test_preserve_actual_note_versions_and_reject_stale_or_conflicting_revisions(self):
         digest = fingerprint("one")
         changed = fingerprint("changed metadata")

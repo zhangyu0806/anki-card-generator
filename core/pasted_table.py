@@ -9,7 +9,7 @@ from itertools import chain
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import EXPLANATION, QUESTION_LABEL, choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
-from .package_index import fingerprint
+from .package_index import cloze_prompt, fingerprint
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text, normalize_newlines
 from .qa import (ANSWER, QUESTION, blank_sides, has_extra_answer, indexed_columns, is_exercise, numbered_cloze_key,
@@ -328,7 +328,7 @@ _LITERAL_HEADERS = {("term", "definition"), ("术语", "定义")}
 
 
 def _track_answers(questions, row, literal, group):
-    """记录每个问答题面在哪些批次出现，以及答案是否一致。只留摘要和批号。"""
+    """记录每个问答或填空题面在哪些批次出现，以及答案是否一致。只留摘要和批号。"""
     if len(row) != 2:
         return
     front, back = (field_text(value).strip() for value in row)
@@ -338,7 +338,10 @@ def _track_answers(questions, row, literal, group):
             card = _note(front, back, literal=literal)
         except ValueError:
             return  # 无法成题的行仍由对应批次报告。
-        if card.card_type != "qa":
+        if card.card_type == "cloze":
+            key = cloze_prompt(card.front)
+            if key:
+                _track_digests(questions, key, fingerprint(card.note_key), group)
             return
         front, back = card.note_key
     elif not back:
@@ -347,7 +350,10 @@ def _track_answers(questions, row, literal, group):
 
 
 def _track_pair(questions, front, back, group):
-    prompt, answer = fingerprint(front), fingerprint(back)
+    _track_digests(questions, fingerprint(front), fingerprint(back), group)
+
+
+def _track_digests(questions, prompt, answer, group):
     if prompt not in questions:
         questions[prompt] = (answer, [group])
         return
@@ -495,11 +501,13 @@ def _review_batches(plan, questions, companions):
         # 每批都会带上附件。若附件抢先改了另一批中旧题的答案，后来补入原题也无法找回复习记录。
         notes, conflicts = set(), set()
         for card in companions():
+            note = fingerprint(card.note_key)
+            notes.add(note)
             if card.card_type == "cloze":
-                continue
-            notes.add(fingerprint(card.note_key))
-            key = fingerprint(card.front)
-            if key in questions and questions[key][0] != fingerprint(card.back):
+                key, answer = cloze_prompt(card.front), note
+            else:
+                key, answer = fingerprint(card.front), fingerprint(card.back)
+            if key in questions and questions[key][0] != answer:
                 conflicts.add(key)
         plan["companion_key"] = fingerprint(sorted(notes))
         if conflicts:

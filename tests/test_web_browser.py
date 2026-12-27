@@ -4347,6 +4347,35 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
 
+    def test_cloze_revision_is_independent_rechecked_after_edits_and_only_revealed_on_request(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("车站{{c2::新站::地点}}\n问：同题？答：新答")
+        page.locator("#previousLabel").click()
+        page.locator("#previousFiles").set_input_files({
+            "name": "旧.txt", "mimeType": "text/plain", "buffer": "车站{{c2::旧站::地点}}\n问：同题？答：原答".encode()})
+        option = page.locator("#updateClozeAnswers")
+        self.assertFalse(option.is_checked())
+        option.check()
+        self.assertFalse(page.locator("#updateAnswers").is_checked())
+        page.locator("#generateBtn").click()
+        summary = page.locator("#previousSummary")
+        summary.filter(has_text="修订答案 1 条").wait_for()
+        page.locator("#revisionOnly").check()
+        self.assertEqual(page.locator(".preview-card-front").inner_text(), "车站［…］")
+        for value in ("旧站", "新站", "新答", "原答"):
+            self.assertNotIn(value, page.locator("#result").inner_text())
+        page.locator("#openEditor").click()
+        page.locator("#oldAnswer").filter(has_text="旧站").wait_for()
+        page.locator("#noteFront").fill("车站{{c2::新站::新提示}}")
+        self.assertTrue(page.locator("#rematchHint").is_visible())
+        page.locator("#saveNotes").click()
+        summary.filter(has_text="修订答案 0 条").wait_for()
+        self.assertIn("与旧版匹配 0 条，另有 2 条按当前材料生成标识", summary.inner_text())
+        page.locator("#clearPrevious").click()
+        self.assertTrue(option.is_hidden())
+        self.assertFalse(option.is_checked())
+
     def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()

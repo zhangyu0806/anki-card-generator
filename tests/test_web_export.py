@@ -728,6 +728,60 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data["stats"]["previous_matches"], 1)
             self.assertEqual([n.get("answer_status") for n in data["preview"][-2:]], ["ambiguous", "revised"])
 
+    def test_cloze_updates_guard_table_batches_and_repeated_companions(self):
+        from core.package_index import cloze_prompt
+
+        header = b"Front,Back\n"
+        raw = header + ("距离 ___ 千米,15\none," + "x" * 54000 + "\n"
+                        "two," + "y" * 52000 + "\n距离 ___ 千米,16\n温度 ___ 度,12\n").encode()
+        old = "距离 ___ 千米,13\n温度 ___ 度,8".encode()
+        plan = self.upload(endpoint="/check", file=(io.BytesIO(raw), "表.csv")).get_json()["table_plan"]
+        first, second = plan["groups"]
+        key = cloze_prompt("距离 {{c1::13}} 千米")
+        self.assertEqual([g["multiple_answers"] for g in (first, second)], [[key], [key]])
+        for group in (first, second):
+            selected = header + raw[group["start"]:group["end"]]
+            meta = dict(file=1, header=True, line=group["line"], multiple_answers=[key])
+            info = self.upload(file=(io.BytesIO(selected), "表.csv"), table_parts=json.dumps([meta]),
+                               endpoint="/check", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(old), "旧.csv")).get_json()
+            self.assertEqual(info["stats"]["answers_ambiguous"], 1)
+            self.assertEqual(info["stats"]["answers_revised"], int(group is second))
+
+        def plan_with_attachment(answer):
+            text = f"温度 ___ 度 答：{answer}"
+            return self.upload(endpoint="/check", file=(io.BytesIO(raw), "表.csv"),
+                               text=text).get_json()["table_plan"]
+
+        same, different = plan_with_attachment("12"), plan_with_attachment("19")
+        self.assertFalse(same.get("companion_answers"))
+        self.assertEqual(different["companion_answers"], [cloze_prompt("温度 {{c1::12}} 度")])
+        self.assertNotEqual(same["companion_key"], different["companion_key"])
+
+    def test_cloze_changes_require_fixed_text_and_a_unique_prior_and_keep_answers_in_the_editor(self):
+        old = "站名{{c2::旧站::地点}} 答：旧注\n地区{{c1::甲城}}\n地区{{c1::乙城}}\n{{c1::旧词}}"
+        new = "站名{{c2::新站::地点}} 答：新注\n地区{{c1::丙城}}\n{{c1::新词}}"
+        for endpoint in ("/check", "/upload", "/editor"):
+            data = {"text": new, "update_cloze_answers": "true", "previous_pdf": (io.BytesIO(old.encode()), "旧.txt")}
+            response = self.client.post(endpoint, data=data)
+            result = response.get_json()
+            self.assertEqual(response.status_code, 200, result)
+            if endpoint == "/editor":
+                self.assertTrue(response.cache_control.no_store)
+                self.assertEqual(result["previous_answers"],
+                                 {"0": {"back": "站名{{c2::旧站::地点}}\n旧注", "source": "旧.txt"}})
+                continue
+            self.assertEqual(result["stats"]["previous_matches"], 1)
+            self.assertEqual(result["stats"]["answers_revised"], 1)
+            self.assertEqual(result["stats"]["answers_ambiguous"], 1)
+            self.assertEqual(result["stats"]["notes_generated"], 3)
+            for word in ("旧站", "新站", "旧注", "新注", "甲城", "乙城", "丙城", "旧词", "新词"):
+                self.assertNotIn(word, str(result))
+        for invalid in ({"previous_pdf": None}, {"card_types": "qa"}):
+            params = dict(text=new, update_cloze_answers="true", previous_pdf=(io.BytesIO(old.encode()), "旧.txt"))
+            params.update(invalid)
+            self.assertEqual(self.client.post("/check", data=params).status_code, 400)
+
     def test_unverified_or_invalid_cross_batch_checks_cannot_authorize_answer_updates(self):
         from core.pasted_table import table_batches
 

@@ -80,6 +80,21 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
+def cloze_layout(text):
+    """保留每个空的位置、编号和提示。无固定文字的题不能仅凭编号推断是同一道题。"""
+    parts = []
+    offset = 0
+    for match in _CLOZE.finditer(text):
+        parts.append(text[offset:match.start()])
+        _, sep, hint = match[2].partition("::")
+        parts.append((match[1], sep + hint))
+        offset = match.end()
+    parts.append(text[offset:])
+    if offset and any(char.isalnum() for part in parts[::2] for char in part):
+        return parts
+    return None
+
+
 def reveal_cloze(text: str) -> str:
     return _CLOZE.sub(lambda m: m[2].partition("::")[0], text)
 
