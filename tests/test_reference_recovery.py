@@ -1,14 +1,18 @@
 """从明确已导入的历史导出恢复摘要。旧格式与新格式均不读取包内数据库。"""
 
+import bz2
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
-from core.package_index import FORMAT, INDEX_FILE, PARTIAL_FORMAT, PackageIndex, fingerprint, recover_reference
+from core.package_index import (
+    FORMAT, INDEX_FILE, PARTIAL_FORMAT, PackageIndex, fingerprint, recover_reference, write_reference,
+)
 from recover_reference import main
 
 
@@ -79,6 +83,46 @@ class RecoveryTests(unittest.TestCase):
         repeated, count = recover_reference([self.out, third])
         self.assertEqual(count, 3)
         self.assertEqual(repeated, before)
+
+    def test_large_private_reference_preserves_rows_versions_and_history_with_bounded_expansion(self):
+        previous = PackageIndex(self.first)
+        rows = [entry(str(i), f"question {i}", "answer") for i in range(80)]
+        versions = {row[0]: [fingerprint(row), 102] for row in rows}
+        amended = self.package("revised", 103, [self.revised], format=PARTIAL_FORMAT, scope=["changes"])
+        write_reference(self.out, previous, rows, False, 102, {}, note_versions=versions)
+        plain = self.out.read_bytes()
+        self.assertEqual(len(json.loads(plain)["notes"]), 82)
+        with patch("core.package_index.MAX_INDEX_BYTES", len(plain) * 3 // 4):
+            with self.assertRaisesRegex(ValueError, "32 MB"):
+                PackageIndex(self.out)
+            with self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.package("large", 102, rows, note_versions=versions))
+            write_reference(self.out, previous, rows, False, 102, {}, note_versions=versions)
+            packed = self.out.read_bytes()
+            self.assertEqual(bz2.decompress(packed), plain)
+            recovered, count = recover_reference([self.out, amended])
+            self.assertEqual(count, 82)
+            self.out.write_bytes(recovered)
+            updated = PackageIndex(self.out)
+            self.assertEqual(updated.entries, [self.revised, self.river, *rows])
+            self.assertEqual(updated.note_versions, versions)
+            self.assertEqual(updated.modified, 103)
+            with patch("core.package_index._MAX_REFERENCE_JSON", len(plain) - 1):
+                with self.assertRaisesRegex(ValueError, "累计对照"):
+                    write_reference(self.out, previous, rows, False, 102, {}, note_versions=versions)
+                self.assertEqual(self.out.read_bytes(), recovered)
+                self.out.write_bytes(packed)
+                with self.assertRaisesRegex(ValueError, "ankiref"):
+                    PackageIndex(self.out)
+            with patch("core.package_index._MAX_REFERENCE_JSON", len(plain)):
+                self.assertEqual(len(PackageIndex(self.out).entries), 82)
+        duplicate = json.loads(plain)
+        duplicate["notes"].append(rows[0])
+        for broken in (packed[:-1], packed + b"tail", packed + packed, b"BZh0", bz2.compress(b"{}"),
+                       bz2.compress(json.dumps(duplicate).encode())):
+            self.out.write_bytes(broken)
+            with self.assertRaisesRegex(ValueError, "ankiref"):
+                PackageIndex(self.out)
 
     def test_preserve_actual_note_versions_and_reject_stale_or_conflicting_revisions(self):
         digest = fingerprint("one")

@@ -1,5 +1,6 @@
 """本工具 APKG 中的对照索引。只记录已导出的笔记，不附上原文、草稿或个人库信息。"""
 
+import bz2
 import hashlib
 import json
 import re
@@ -16,6 +17,8 @@ SCOPES = {"changes": "增量", "limited": "限量", "selection": "筛选", "page
 # 旧包没有记录是否用过旧版对照。不能从题数、文件名或范围推测是首次制卡。
 _INITIAL_SCOPES = {"limited", "selection", "pages", "rows", "lines"}
 MAX_INDEX_BYTES = 32 * 1024 * 1024
+# 仅累计对照可压缩。限制磁盘大小和解压后的 JSON 大小，APKG 索引上限保持不变。
+_MAX_REFERENCE_JSON = 64 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -48,7 +51,13 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if conflicts:
         index["concept_conflicts"] = sorted(conflicts)
     content = json.dumps(index, separators=(",", ":")).encode("utf-8")
-    if len(content) > MAX_INDEX_BYTES:
+    if fmt == REFERENCE_FORMAT and len(content) > MAX_INDEX_BYTES:
+        if len(content) <= _MAX_REFERENCE_JSON:
+            content = bz2.compress(content, compresslevel=2)
+        if len(content) > MAX_INDEX_BYTES:
+            raise ValueError("累计对照超过容量（文件 32 MB、展开后 64 MB）。请保留原对照，"
+                             "将新题另建独立牌组并单独保存对照。")
+    elif len(content) > MAX_INDEX_BYTES:
         raise ValueError("对照索引超过 32 MB，请按牌组分批处理。")
     return content
 
@@ -113,9 +122,14 @@ def _read_reference(path):
             content = stream.read(MAX_INDEX_BYTES + 1)
         if len(content) > MAX_INDEX_BYTES:
             raise ValueError
+        if content.startswith(b"BZh"):
+            reader = bz2.BZ2Decompressor()
+            content = reader.decompress(content, max_length=_MAX_REFERENCE_JSON + 1)
+            if len(content) > _MAX_REFERENCE_JSON or not reader.eof or reader.unused_data:
+                raise ValueError
         return json.loads(content.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as error:
-        raise ValueError("无法读取对照文件或超过 32 MB，请选择原始 .ankiref 文件。") from error
+        raise ValueError("无法读取对照文件或超过限制（文件 32 MB、展开后 64 MB），请选择原始 .ankiref 文件。") from error
 
 
 def _note_key(kind, sides):
