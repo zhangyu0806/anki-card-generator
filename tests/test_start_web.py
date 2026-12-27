@@ -70,6 +70,32 @@ class LauncherTests(unittest.TestCase):
             start_web._check_packages(False)
             run.assert_not_called()
 
+    def test_repair_interrupted_pip_only_in_the_project_environment_before_install(self):
+        (self.root / "requirements.txt").write_text("example==2.1\n", encoding="utf8")
+        with patch.object(start_web.subprocess, "call") as run, \
+                patch("importlib.metadata.version", return_value="2.0"), \
+                patch.object(start_web, "_in_project_env", return_value=False) as project:
+            with self.assertRaisesRegex(RuntimeError, "无法确认"):
+                start_web._check_packages(False)
+            project.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "example==2.1"):
+                start_web._check_packages(True)
+            run.assert_not_called()
+
+            run.side_effect = [1, 0, 0, 0]
+            start_web._check_packages(False)
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertTrue(all(cmd[:3] == [sys.executable, "-I", "-m"] for cmd in commands))
+            self.assertEqual([cmd[3] for cmd in commands], ["pip", "ensurepip", "pip", "pip"])
+            self.assertIn("--require-virtualenv", commands[-1])
+            self.assertEqual(commands[-1][commands[-1].index("--prefix") + 1], sys.prefix)
+            for results in ([1, 1], [1, 0, 1]):
+                run.reset_mock()
+                run.side_effect = results
+                with self.assertRaisesRegex(RuntimeError, "未能恢复.*pip"):
+                    start_web._check_packages(False)
+                self.assertFalse(any("install" in call.args[0] for call in run.call_args_list))
+
     def test_busy_port_serves_the_application_only_on_new_loopback_address(self):
         with socket.socket() as occupied:
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

@@ -55,6 +55,18 @@ def _check_packages(check):
         return
     if check:
         raise RuntimeError("缺少或版本不符的项目依赖：" + "、".join(missing))
+    if not _in_project_env():
+        raise RuntimeError("无法确认项目虚拟环境。已停止安装，请核对 venv 目录。")
+    # 首次创建环境时关窗，可能只写入了 Python 和 pyvenv.cfg。仅在确需安装时检查 pip。
+    def pip_ready():
+        return subprocess.call([sys.executable, "-I", "-m", "pip", "--disable-pip-version-check", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+
+    if not pip_ready():
+        print("项目环境中的 pip 不可用，正在用 Python 自带的安装包恢复…", flush=True)
+        if subprocess.call([sys.executable, "-I", "-m", "ensurepip", "--upgrade"]) or not pip_ready():
+            raise RuntimeError("未能恢复项目环境中的 pip。请确认 Python 包含 ensurepip，"
+                               "保留原目录并将完整项目解压到新的可写目录后重试。")
     print("正在为本项目安装依赖。首次安装需要可用的软件包来源…", flush=True)
     if subprocess.call([sys.executable, "-I", "-m", "pip", "--disable-pip-version-check", "--require-virtualenv",
                         "install", "--no-input", "--no-user", "--prefix", sys.prefix,
