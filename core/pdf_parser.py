@@ -7,6 +7,7 @@ PDF解析器 - 从PDF中提取文本内容
 
 import re
 from bisect import bisect_right
+from contextlib import closing
 from typing import List, Dict
 from dataclasses import dataclass, field
 import pdfplumber
@@ -77,6 +78,21 @@ class PageTextError(ValueError):
     """读取单页供人工校对，错误说明不包含原文或系统路径。"""
 
 
+def _visible_page(page):
+    """限制在原图显示的范围内，排除排版时移到纸外或被裁去的文字和图像。"""
+    left, top, right, bottom = page.bbox
+    x0, y0, x1, y1 = page.cropbox
+    # pdfplumber 0.11 已为横向页互换两轴。裁切框还需和旋转后的文字坐标同向。
+    if page.rotation in (180, 270):
+        x0, x1 = left + right - x1, left + right - x0
+    if page.rotation in (90, 180):
+        y0, y1 = top + bottom - y1, top + bottom - y0
+    bounds = pdfplumber.utils.get_bbox_overlap(page.bbox, (x0, y0, x1, y1))
+    if not bounds or bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+        raise ValueError("PDF 的裁切范围无效。")
+    return page.crop(bounds)
+
+
 def _column_text(page):
     """只按用户指定的等宽双栏取文，保留独立的页眉和页脚。"""
     x0, top, x1, bottom = page.bbox
@@ -115,8 +131,9 @@ def _column_text(page):
 
 def _page_text(page, columns, *, batch=False):
     try:
-        text = material_text(_column_text(page) if columns == 2 else page.extract_text() or "")
-        sparse = batch and text.strip() and _sparse_image_text(page, "".join(text.split()))
+        with closing(_visible_page(page)) as visible:
+            text = material_text(_column_text(visible) if columns == 2 else visible.extract_text() or "")
+            sparse = batch and text.strip() and _sparse_image_text(visible, "".join(text.split()))
     except PageTextError:
         raise
     except (PdfminerException, OSError, ValueError) as exc:
@@ -309,18 +326,19 @@ class PDFParser:
                         # 用户已校对整页。即使原文字层解析失败，也保留该页原有位置和来源。
                         pages.append(supplied[number])
                         continue
-                    text = page.extract_text() or ""
-                    if included:
-                        compact = "".join(material_text(text).split())
-                        if not compact:
-                            objects = page.objects
-                            kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
-                            no_text[kind].append(number)
-                        elif _missing_glyphs(page, text):
-                            damaged.append(number)
-                        elif _sparse_image_text(page, compact):
-                            # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
-                            sparse.append(number)
+                    with closing(_visible_page(page)) as visible:
+                        text = visible.extract_text() or ""
+                        if included:
+                            compact = "".join(material_text(text).split())
+                            if not compact:
+                                objects = visible.objects
+                                kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
+                                no_text[kind].append(number)
+                            elif _missing_glyphs(visible, text):
+                                damaged.append(number)
+                            elif _sparse_image_text(visible, compact):
+                                # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
+                                sparse.append(number)
                 except (PdfminerException, OSError, ValueError):
                     # 范围外的页只补充章名。即使无法读取也要保留其位置，避免后续页码错位。
                     text = ""

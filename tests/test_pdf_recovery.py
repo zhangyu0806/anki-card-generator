@@ -20,7 +20,7 @@ from core.ocr import OCRError
 from web.app import app
 
 
-def synthetic_pdf(pages, image=None):
+def synthetic_pdf(pages, image=None, *, page_options=b""):
     """用标准字体和一张灰度图构造可被实际解析的 PDF，不依赖额外制图工具。"""
     def stream(commands, extra=b""):
         return b"<< /Length %d %s >>\nstream\n" % (len(commands), extra) + commands + b"\nendstream"
@@ -35,7 +35,7 @@ def synthetic_pdf(pages, image=None):
                b"/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode" % (width, height)),
     ]
     for commands in pages:
-        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] "
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] " + page_options +
                        b"/Resources << /Font << /F 3 0 R >> /XObject << /Im 4 0 R >> >> /Contents %d 0 R >>"
                        % (len(objects) + 2))
         objects.append(stream(commands))
@@ -105,6 +105,32 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(selected["stats"]["files"][0]["page_issues"], {"sparse": [6]})
         self.assertEqual(selected["preview"][0]["source"], "第6页")
         self.assertNotIn("第 2", selected["issue_report"])
+
+    def test_off_page_questions_never_become_cards_or_hide_scans(self):
+        invisible = b"BT /F 10 Tf 640 500 Td (Q: Outside? A: Private) Tj ET"
+        pages = [QA, SCAN + invisible, invisible.replace(b"640 500", b"20 900"),
+                 SCAN + invisible.replace(b"640 500", b"-400 320")]
+        data = self.upload(pages).get_json()
+        self.assertEqual([row["front"] for row in data["preview"]], ["Capital of Italy?"])
+        self.assertEqual(data["stats"]["files"][0]["page_issues"], {"images": [2, 4], "blank": [3]})
+        self.assertNotIn("Outside", str(data))
+
+    def test_crop_box_excludes_other_quadrants_from_single_and_batch_text_in_all_rotations(self):
+        page = QA + (b" BT /F 12 Tf 350 550 Td (SECRET1) Tj ET"
+                     b" BT /F 12 Tf 20 300 Td (SECRET2) Tj ET"
+                     b" BT /F 12 Tf 350 300 Td (SECRET3) Tj ET")
+        for angle in (0, 90, 180, 270):
+            options = b"/Rotate %d /CropBox [0 400 300 800] " % angle
+            pdf = synthetic_pdf([page], page_options=options)
+            for endpoint in ("/pdf/page-text", "/pdf/page-texts"):
+                with self.subTest(angle=angle, endpoint=endpoint), self.client.post(endpoint, data={
+                        "file": (io.BytesIO(pdf), "裁切.pdf"), "page": "1", "pages": "1"}) as response:
+                    row = json.loads(response.data.splitlines()[0])
+                    self.assertIn("Rome" if angle < 180 else "emoR", row["text"])
+                    self.assertNotIn("SECRET" if angle < 180 else "TERCES", row["text"])
+        data = self.upload([QA], file=(io.BytesIO(synthetic_pdf([page], page_options=b"/CropBox [0 400 300 800] ")),
+                                      "裁切.pdf")).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 1)
 
     def test_long_headers_and_footers_do_not_hide_scans_or_replace_usable_questions(self):
         header = b"BT /F 8 Tf 20 735 Td (" + b"Reference " * 10 + b") Tj ET\n"
