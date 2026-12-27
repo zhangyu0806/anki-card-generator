@@ -632,6 +632,26 @@ for n, _ in enumerate(sys.stdin, 1):
             self.assertFalse(new.exists())
         self.assertNotIn("私密", log.getvalue())
 
+    def test_split_identity_takes_precedence_over_pending_review_at_limit(self):
+        rows = [dict(page=i, text="正" * 300) for i in (1, 2)]
+        with patch("core.page_draft.MAX_BYTES", 1200):
+            sample = write_draft(self.path, self.root / "样本.json", rows, split=True)
+        limit = sample[0].stat().st_size
+        with patch("core.page_draft.MAX_BYTES", limit), redirect_stdout(io.StringIO()) as log:
+            first, last = write_draft(self.path, self.root / "修订.json", rows, split=True,
+                                      review_pages=[1, 2, 3], review_rotations=[[3, 180]])
+        self.assertIn("未附核对列表", log.getvalue())
+        versions = {}
+        for item, row in zip((first, last), rows):
+            self.assertEqual(item.stat().st_size, limit)
+            data = json.loads(item.read_bytes())
+            self.assertEqual(data["backup_pages"], [1, 2])
+            self.assertNotIn("review_pages", data)
+            self.assertNotIn("review_rotations", data)
+            self.assertEqual(read_draft(self.path, item, backup_ids=versions), [row])
+        with self.assertRaisesRegex(ValueError, "不同备份批次"):
+            read_draft(self.path, sample[0], backup_ids=versions)
+
     def test_split_backups_cannot_resume_other_revisions_of_the_same_pages(self):
         def split(name):
             rows = [dict(page=i, text=f"私密{name}" * 100) for i in (1, 2)]

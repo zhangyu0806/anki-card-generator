@@ -2340,6 +2340,47 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("分份稿还缺", loc("#pageBackupHint").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_near_limit_split_keeps_batch_identity_before_optional_review_hints(self):
+        from core.page_draft import FORMAT, MAX_BYTES, pdf_digest, read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf = self.root / "原稿.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        base = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf))
+
+        def encode(**data):
+            return json.dumps(dict(base, **data), ensure_ascii=False, separators=(",", ":")).encode()
+
+        first = dict(page=1, text="正文")
+        space = MAX_BYTES - len(encode(pages=[first], backup_pages=[1, 2], backup_id="a" * 32))
+        first["text"] += "字" * (space // 3) + "x" * (space % 3)
+        rows = [first, dict(page=2, text="下一页" * 100)]
+        inputs = []
+        for row in rows:
+            path = self.root / f"page{row['page']}.json"
+            path.write_bytes(encode(pages=[row], review_pages=[1, 2, 3]))
+            inputs.append(path)
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#pageTextFile").set_input_files(inputs)
+        loc("#pageTextStatus").filter(has_text="还有 1 页待补").wait_for()
+        loc("#pageRotation").select_option("180")
+        loc("#exportPageText").click()
+        loc("#pageTextStatus").filter(has_text="分为 2 份").wait_for()
+        versions = {}
+        for i, row in enumerate(rows):
+            with self.page.expect_download() as download:
+                loc("#pageDraftParts button").nth(i).click()
+            file = download.value.path()
+            data = json.loads(file.read_bytes())
+            self.assertEqual(data["backup_pages"], [1, 2])
+            self.assertRegex(data["backup_id"], "^[a-f0-9]{32}$")
+            self.assertNotIn("review_pages", data)
+            self.assertEqual(read_draft(pdf, file, backup_ids=versions), [row])
+        self.assertIn("不足以附带上批核对页码", loc("#pageTextStatus").inner_text())
+        self.assertIn("不足以记录旋转方向", loc("#pageTextStatus").inner_text())
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

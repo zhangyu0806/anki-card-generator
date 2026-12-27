@@ -135,32 +135,28 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
         data["review_pages"] = review_pages
         if review_rotations:
             data["review_rotations"] = review_rotations
-    # 极限大小的单页应优先保存正文，其次是核对页码。
+    # 先保正文和防止漏份、混版的标记。待核对范围和方向仅作提醒。
+    marked = False
     while True:
         try:
             groups = list(_groups(pages, len(_encode(data)), split))
-            break
+            if len(groups) == 1 or marked:
+                break
+            # 只有已保存的页可计入防漏份检查，待补页不能算作原稿。
+            data["backup_pages"] = sorted(row["page"] for row in pages)
+            data["backup_id"] = uuid4().hex
+            marked = True
         except ValueError:
             if data.pop("review_rotations", None):
                 print("补录稿已接近 8 MB，未附旋转方向，请手动核对。")
             elif data.pop("review_pages", None):
                 print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
+            elif data.pop("backup_id", None):
+                print("单页已接近 8 MB，未记录备份批次，请手动核对分份版本。")
+            elif data.pop("backup_pages", None):
+                print("单页已接近 8 MB，无法记录整组补录页码。请核对所有分份均已保存及读取。")
             else:
                 raise
-    if len(groups) > 1:
-        # 核对列表可能包含未完成的页。只有实际保存过的文字才需要防止漏读后回退到 PDF 原文。
-        data["backup_pages"] = sorted(row["page"] for row in pages)
-        data["backup_id"] = uuid4().hex
-        try:
-            groups = list(_groups(pages, len(_encode(data)), split))
-        except ValueError:
-            del data["backup_id"]
-            try:
-                groups = list(_groups(pages, len(_encode(data)), split))
-                print("单页已接近 8 MB，未记录备份批次，请手动核对分份版本。")
-            except ValueError:
-                del data["backup_pages"]
-                print("单页已接近 8 MB，无法记录整组补录页码。请核对所有分份均已保存及读取。")
     path = Path(path)
     paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
                       for i in range(2, len(groups) + 1)]

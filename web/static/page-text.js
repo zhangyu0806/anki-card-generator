@@ -854,9 +854,10 @@ function createPageTexts(onChange, options) {
             const size = encoder.encode(JSON.stringify(row)).length;
             if (base + size > maxDraft) {
                 if (rotations) return downloadDraft(digest, {...options, omitAngles: true});
-                if (version) return downloadDraft(digest, {omitReview, recordPages, recordVersion: false});
-                if (review) return downloadDraft(digest, {omitReview: true, recordPages});
-                if (recordPages) return downloadDraft(digest, {omitReview, recordPages: false});
+                // 优先保留整组页码和批次号，防止不同修订互相补齐。
+                if (review) return downloadDraft(digest, {...options, omitReview: true});
+                if (version) return downloadDraft(digest, {...options, recordVersion: false});
+                if (recordPages) return downloadDraft(digest, {...options, recordPages: false});
                 status.textContent = '第 ' + page + ' 页单独超过 8 MB，请先另存本页文字并缩短后重试。';
                 return;
             }
@@ -869,9 +870,9 @@ function createPageTexts(onChange, options) {
             group.push(row);
         }
         if (groups.length === 1) return save(groups[0]);
-        if (recordPages === undefined) return downloadDraft(digest, {omitReview, recordPages: true});
+        if (recordPages === undefined) return downloadDraft(digest, {...options, recordPages: true});
         if (recordPages && recordVersion && !versions && gaps(pending).length) {
-            return downloadDraft(digest, {omitReview, recordPages, resplit: true});
+            return downloadDraft(digest, {...options, resplit: true});
         }
         groups.forEach((pages, i) => {
             const button = document.createElement('button');
