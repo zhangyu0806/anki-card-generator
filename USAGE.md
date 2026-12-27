@@ -325,7 +325,7 @@ python -m core.ocr 讲义.pdf 3 --language zh-Hans-CN -o 第三页.txt
 python -m core.ocr 讲义.pdf --pages 2,4-6 --language zh-Hans-CN -o 讲义补录.json
 ```
 
-成功的页会写入一份补录稿，可在网页中读取并逐页校对，再下载校订后的补录稿。
+成功的页会写入补录稿，可在网页中读取并逐页校对，再下载校订后的补录稿。
 也可核对后用 `python anki_gen.py 讲义.pdf --page-draft 1 讲义补录.json` 制卡。
 单页失败时继续处理其他页，结束后列出可重试页码并返回状态码 1。全部失败时不写文件。
 按 Ctrl+C 停止识别时会尝试保存已完成的页，返回 130。中断、部分失败或已在网页校对过几页时，
@@ -337,6 +337,14 @@ python -m core.ocr 讲义.pdf --pages 2,4-6 --resume-from 讲义补录.json --la
 
 工具先核对原 PDF 与页码。旧稿的所有页（包括这次范围之外的页）均保留，只识别范围内缺少的页。
 有新增结果时另存合并稿，制卡时只需提供合并稿。若没有新增结果，则不另存，原稿始终保留。
+超过 8 MB 时命令行会按完整页面分份，第一份使用指定的输出名，后续文件名会逐一列出。
+若输出为 讲义补录.json 和 讲义补录-part2-of-2.json，下次续录请带上这两份文件。
+网页下载的分份稿也可按相同方法使用。各份页码不能重复，以免用识别结果覆盖人工校对。
+
+```powershell
+python -m core.ocr 讲义.pdf --pages 1-200 --resume-from 讲义补录.json --resume-from 讲义补录-part2-of-2.json --language zh-Hans-CN -o 续录.json
+```
+
 若某些页已有文字但缺行或标点不准，只在 `--pages` 中列出需要重做的页，另加 `--redo-selected`。
 
 ```powershell

@@ -19,19 +19,47 @@ def pdf_digest(pdf):
     return sha.hexdigest()
 
 
-def write_draft(pdf, path, pages, *, expected_digest=None):
+def _encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _groups(pages, base, split):
+    # 以写入文件的实际 UTF-8 字节计，计入 JSON 转义符、外层对象和页间的逗号。
+    group = []
+    used = base
+    for row in pages:
+        size = len(_encode(row))
+        if base + size > MAX_BYTES:
+            raise ValueError(f"补录稿第 {row['page']} 页单独超过 8 MB，请缩短后重试。")
+        if used + size + bool(group) > MAX_BYTES:
+            if not split:
+                raise ValueError("补录稿超过 8 MB，请分段选择页码。")
+            yield group
+            group, used = [], base
+        used += size + bool(group)
+        group.append(row)
+    yield group
+
+
+def write_draft(pdf, path, pages, *, expected_digest=None, split=False):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
     if not pages:
         raise ValueError("没有可保存的补录页。")
     digest = pdf_digest(pdf)
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("识别期间原 PDF 发生变更，未写入补录稿。请核对原文件后重试。")
-    data = {"format": FORMAT, "pdf_sha256": digest, "pages": pages}
-    raw = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
-    if len(raw) > MAX_BYTES:
-        raise ValueError("补录稿超过 8 MB，请分段选择页码。")
-    with Path(path).open("xb") as stream:
-        stream.write(raw)
+    data = {"format": FORMAT, "pdf_sha256": digest, "pages": []}
+    groups = list(_groups(pages, len(_encode(data)), split))
+    path = Path(path)
+    paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
+                      for i in range(2, len(groups) + 1)]
+    # 写第一份之前先核对整组目标。独占新建仍防止并发覆盖用户文件。
+    if any(target.exists() for target in paths):
+        raise FileExistsError
+    for target, group in zip(paths, groups):
+        with target.open("xb") as stream:
+            stream.write(_encode(dict(data, pages=group)))
+    return paths
 
 
 def read_draft(pdf, path, *, digest=None):

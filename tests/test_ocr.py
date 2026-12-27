@@ -250,6 +250,51 @@ class OCRTests(unittest.TestCase):
         self.assertNotIn("Private", log.getvalue())
         self.assertEqual(read_draft(self.path, target), [{"page": 2, "text": "Private"}])
 
+    def test_batch_splits_at_page_boundaries_and_resumes_all_parts_in_any_order(self):
+        output = self.root / "双页.json"
+        second = self.root / "双页-part2-of-2.json"
+        new = self.root / "续录.json"
+        first_text, second_text = "私密甲" * 12 + '"\\\n', "私密乙" * 12 + "\t"
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(output)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), redirect_stderr(log), \
+                patch("core.page_draft.MAX_BYTES", 300), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=[first_text, second_text]) as recognize:
+            self.assertEqual(ocr.main(), 0)
+            self.assertIn("分为 2 份", log.getvalue())
+            self.assertIn(second.name, log.getvalue())
+            for i, (file, expected) in enumerate([(output, first_text), (second, second_text)], 1):
+                self.assertLessEqual(file.stat().st_size, 300)
+                self.assertEqual(read_draft(self.path, file), [{"page": i, "text": expected}])
+            argv[-1] = str(new)
+            argv.extend(["--resume-from", str(second), "--resume-from", str(output)])
+            recognize.reset_mock()
+            self.assertEqual(ocr.main(), 0)
+            self.assertFalse(new.exists())
+            recognize.assert_not_called()
+            argv.extend(["--resume-from", str(second)])
+            with self.assertRaises(SystemExit):
+                ocr.main()
+            self.assertIn("都包含第 2 页", log.getvalue())
+            recognize.assert_not_called()
+            self.assertFalse(new.exists())
+        self.assertNotIn("私密", log.getvalue())
+
+    def test_draft_split_checks_all_output_names_before_writing_and_never_replaces_a_part(self):
+        output = self.root / "多页.json"
+        second = self.root / "多页-part2-of-2.json"
+        second.write_bytes(b"existing")
+        rows = [{"page": i, "text": "校对稿" * 12} for i in (1, 2)]
+        with patch("core.page_draft.MAX_BYTES", 300):
+            with self.assertRaises(FileExistsError):
+                write_draft(self.path, output, rows, split=True)
+            with self.assertRaisesRegex(ValueError, "8 MB"):
+                write_draft(self.path, output, rows)
+            with self.assertRaisesRegex(ValueError, "第 1 页单独"):
+                write_draft(self.path, output, [{"page": 1, "text": "字" * 300}], split=True)
+        self.assertEqual(second.read_bytes(), b"existing")
+        self.assertFalse(output.exists())
+
     def test_invalid_range_prevents_recognition_and_interrupt_keeps_completed_pages(self):
         target = self.root / "手动停止.json"
         with patch.object(ocr, "languages", return_value=["en-US"]), \

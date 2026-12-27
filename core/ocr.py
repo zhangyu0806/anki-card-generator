@@ -235,8 +235,13 @@ def _batch(args):
         digest = pdf_digest(args.pdf)
     except OSError as exc:
         raise OCRError("无法核对 PDF，请检查原文件。") from exc
-    rows = read_draft(args.pdf, args.resume_from, digest=digest) if args.resume_from else []
-    completed = {row["page"]: row for row in rows}
+    completed = {}
+    for path in args.resume_from or ():
+        for row in read_draft(args.pdf, path, digest=digest):
+            number = row["page"]
+            if number in completed:
+                raise ValueError(f"多份补录稿都包含第 {number} 页，请核对后只保留一份。")
+            completed[number] = row
     if args.redo_selected:
         print("重新识别所选页，失败或未处理的页沿用原稿。仅写入新文件，请核对原有手工修改。")
     elif completed:
@@ -266,10 +271,16 @@ def _batch(args):
         replaced = sorted(completed.keys() & updated.keys())
         completed.update(updated)
         rows = [completed[n] for n in sorted(completed)]
-        write_draft(args.pdf, args.output, rows, expected_digest=digest)
+        paths = write_draft(args.pdf, args.output, rows, expected_digest=digest, split=True)
         if replaced:
             print("新稿中已更新第 " + "、".join(map(str, replaced)) + " 页。")
-        print(f"已保存 {len(rows)} 页补录稿到 {args.output}，请在网页读取或核对后用 --page-draft 制卡。")
+        if len(paths) == 1:
+            print(f"已保存 {len(rows)} 页补录稿到 {args.output}，请在网页读取或核对后用 --page-draft 制卡。")
+        else:
+            print(f"已保存 {len(rows)} 页补录稿，超过 8 MB，按原页码分为 {len(paths)} 份。")
+            for i, path in enumerate(paths, 1):
+                print(f"第 {i} 份 {path}")
+            print("请逐份读取。续录时每份指定一次 --resume-from，制卡时每份指定一次 --page-draft。")
     elif completed:
         print("没有新增识别结果，未写入新稿。请继续使用原补录稿。")
     else:
@@ -284,7 +295,8 @@ def main():
     parser.add_argument("pdf", nargs="?", type=Path, help="扫描件路径")
     parser.add_argument("page", nargs="?", type=int, help="原页码，从 1 开始")
     parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
-    parser.add_argument("--resume-from", type=Path, help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页")
+    parser.add_argument("--resume-from", type=Path, action="append",
+                        help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页。分份时可重复指定")
     parser.add_argument("--redo-selected", action="store_true", help="续录时也重新识别选中范围内已有文字的页，只生成新稿")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
@@ -311,6 +323,8 @@ def main():
             return 0
         if args.output.exists():
             raise FileExistsError
+        if not args.output.parent.is_dir():
+            raise ValueError("输出目录不存在，请先准备好校对稿的保存目录。")
         if args.pages is not None:
             return _batch(args)
         text = recognize_page(args.pdf, args.page, args.language, args.rotate or 0,
