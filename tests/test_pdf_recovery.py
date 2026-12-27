@@ -890,6 +890,29 @@ class MixedPDFTests(unittest.TestCase):
         separate = "问：化学式？\n\n答：H20\n问：编号？答：C02\n问：温度？\n问：型号？答：10C"
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": separate}).get_json())
 
+    def test_numeric_ocr_checks_flag_signs_decimals_and_units_even_with_every_answer_present(self):
+        text = ("问：低温？答：一 18 ℃\n问：海拔？答：一 1 25 m\n问：差值？答：5 一 8 = 一 3\n"
+                "问：误差上限？答：± 1 ， 5 mm\n问：冷库温度？\n答：一 15 。 c\n"
+                "问：电阻 R？答：470 0\nQ: Resistance?\nA: 330 O\n问：变化率？答：一 3 ， 5 ％")
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (8, 16, {}))
+        for term, rows in (("负号", [1, 2, 3, 6, 10]), ("逗号", [4, 10]), ("°", [6]), ("Ω", [7, 9])):
+            self.assertEqual([lines for reason, lines in report["symbols"].items() if term in reason], [rows])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 8)
+        self.assertEqual(data["stats"]["files"][0]["page_issues"]["symbols"], [1])
+        self.assertIn("负号", data["issue_report"])
+        for value in ("一 18", "470 0", "330 O"):
+            self.assertNotIn(value, str(report) + data["issue_report"])
+
+    def test_ordinary_numbers_dates_lists_and_correct_units_do_not_need_ocr_review(self):
+        text = ("问：低温？答：−18 ℃\n问：列式？答：5 − 8 = −3\n问：海拔？答：-125 m\n"
+                "问：单位？答：一千米\n问：误差？答：±1.5 mm\n问：时间？答：星期一 8:30\n"
+                "问：电阻？答：470 Ω\n问：电阻 R？答：4700\n问：坐标？答：(-2, 4)\n问：列表？答：1, 2\n"
+                "问：比例？答：1,250 %\n问：编号？答：X123 0\n问：首日？答：大年初一 12 点\n一 3 章")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": text}).get_json())
+
     def test_mixed_identifier_checks_only_short_explicit_code_answers(self):
         text = ("问：编号是多少？答：P10 丨 50 创\n问：合同编号？答：XT-12 一 405\n"
                 "问：产品代码？答：B ℃ 12A05\n问：序列号？\n答：SOOI 凵 50\n"
