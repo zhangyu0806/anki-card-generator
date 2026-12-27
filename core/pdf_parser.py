@@ -64,18 +64,61 @@ def page_numbers(spec, total):
     return selected
 
 
+def _image_area(rectangles):
+    """沿 x 轴扫描，按 y 区间累计并集。大量分块或重叠图像也不需要逐像素渲染。"""
+    ys = sorted({y for _, y0, _, y1 in rectangles for y in (y0, y1)})
+    index = {y: i for i, y in enumerate(ys)}
+    events = sorted((x, change, index[y0], index[y1])
+                    for x0, y0, x1, y1 in rectangles for x, change in ((x0, 1), (x1, -1)))
+    counts = [0] * (4 * len(ys))
+    lengths = [0.0] * len(counts)
+
+    def update(node, start, end, low, high, change):
+        if low <= start and end <= high:
+            counts[node] += change
+        else:
+            mid = (start + end) // 2
+            if low < mid:
+                update(node * 2, start, mid, low, high, change)
+            if mid < high:
+                update(node * 2 + 1, mid, end, low, high, change)
+        if counts[node]:
+            lengths[node] = ys[end] - ys[start]
+        elif end == start + 1:
+            lengths[node] = 0.0
+        else:
+            lengths[node] = lengths[node * 2] + lengths[node * 2 + 1]
+
+    previous, area = 0, 0.0
+    for x, change, low, high in events:
+        area += (x - previous) * lengths[1]
+        update(1, 0, len(ys) - 1, low, high, change)
+        previous = x
+    return area
+
+
 def _large_image(page):
-    """只看图像在页内实际覆盖的部分，排除页眉图标和小插图。"""
+    """按多张图像在页内的合计覆盖面积判断，重叠部分仅计一次。"""
     left, top, right, bottom = page.bbox
     area = (right - left) * (bottom - top)
     if area <= 0:
         return False
+    rectangles = set()
     for image in page.objects.get("image", []):
-        width = min(right, image["x1"]) - max(left, image["x0"])
-        height = min(bottom, image["bottom"]) - max(top, image["top"])
-        if width > 0 and height > 0 and width * height >= area / 2:
+        x0, x1 = max(left, image["x0"]), min(right, image["x1"])
+        y0, y1 = max(top, image["top"]), min(bottom, image["bottom"])
+        if x0 >= x1 or y0 >= y1:
+            continue
+        if (x1 - x0) * (y1 - y0) >= area / 2:
             return True
-    return False
+        rectangles.add((x0, y0, x1, y1))
+    return len(rectangles) > 1 and _image_area(rectangles) >= area / 2
+
+
+def _missing_glyphs(page, text):
+    # pdfminer 会把单个无法映射的字形写为 (cid:数字)。区分原文逐字印出的同名术语。
+    return "\ufffd" in text or ("(cid:" in text and any(
+        re.fullmatch(r"\(cid:\d+\)", char["text"]) for char in page.chars))
 
 
 def _non_heading(line, lines, index):
@@ -137,6 +180,7 @@ class PDFParser:
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
             sparse = []
+            damaged = []
             failed = set()
             for number, page in enumerate(pdf.pages[:last], 1):
                 included = selected is None or number in selected
@@ -152,6 +196,8 @@ class PDFParser:
                             objects = page.objects
                             kind = "images" if objects.get("image") else "other" if any(objects.values()) else "blank"
                             no_text[kind].append(number)
+                        elif _missing_glyphs(page, text):
+                            damaged.append(number)
                         elif len(compact) < 80 and _large_image(page):
                             # 扫描页上的页码或页眉也会使 extract_text 非空。保留可用题目，仅做提示。
                             sparse.append(number)
@@ -167,7 +213,8 @@ class PDFParser:
                 raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1))
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total,
-                    pages_without_text=no_text, sparse_image_pages=sparse, replaced_pages=replaced,
+                    pages_without_text=no_text, sparse_image_pages=sparse, damaged_text_pages=damaged,
+                    replaced_pages=replaced,
                     ignored_page_texts=sorted(set(supplied).difference(replaced)))
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:

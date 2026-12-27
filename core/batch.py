@@ -50,7 +50,7 @@ def _read_text(path, name, max_chars):
 
 def _page_issues(summary):
     groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", []),
-              "unselected": summary.get("ignored_page_texts", [])}
+              "damaged": summary.get("damaged_text_pages", []), "unselected": summary.get("ignored_page_texts", [])}
     return {kind: pages for kind, pages in groups.items() if pages}
 
 
@@ -66,6 +66,7 @@ def _page_warnings(summary, *, full=False):
         "other": "未提取到文字，请检查原页或改用可复制文字的 PDF。",
         "blank": "未检测到页面内容，可能是空白页。",
         "sparse": "大图覆盖至少半页，只提取到少量文字。请核对图片中的正文，必要时做文字识别（OCR）。",
+        "damaged": "文字层含无法识别的字符。请对照原页检查题目和答案，必要时识别或补录整页。",
         "unselected": "不在选页范围内，本次未使用这些页的补录文字。",
     }
     for kind, pages in _page_issues(summary).items():

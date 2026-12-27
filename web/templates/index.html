@@ -1601,7 +1601,8 @@
             const skipped = batch.reduce((sum, row) => sum + row.issue_count, 0);
             const warnings = batch.filter(row => row.warnings.length).length;
             const missing = batch.reduce((sum, row) => sum + (row.page_issues?.images?.length || 0)
-                + (row.page_issues?.sparse?.length || 0) + (row.page_issues?.other?.length || 0), 0);
+                + (row.page_issues?.sparse?.length || 0) + (row.page_issues?.damaged?.length || 0)
+                + (row.page_issues?.other?.length || 0), 0);
             document.getElementById('inputIssues').hidden = !skipped && !warnings && !referencesWithIssues.length;
             const counts = [missing && `${missing} 页可能漏字`, skipped && `已跳过 ${skipped} 处内容`,
                 warnings && `${warnings} 份材料有提示`, referencesWithIssues.length && `${referencesWithIssues.length} 份旧版材料需核对`];

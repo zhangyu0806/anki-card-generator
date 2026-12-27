@@ -103,6 +103,34 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(selected["preview"][0]["source"], "第6页")
         self.assertNotIn("第 2", selected["issue_report"])
 
+    def test_tiled_images_union_counts_only_visible_area_even_at_the_half_page_boundary(self):
+        def tile(x, y, w, h):
+            return b"q %d 0 0 %d %d %d cm /Im Do Q\n" % (w, h, x, y)
+
+        tiles = [tile(x, y, 150, 200) for y in range(0, 800, 200) for x in range(0, 600, 150)]
+        overlap = tile(0, 0, 240, 800) + tile(10, 0, 240, 800)
+        outside = tile(-500, 0, 600, 800) + tile(500, 0, 600, 800)
+        pages = [QA, b"".join(tiles) + FOOTER, overlap + FOOTER, outside + FOOTER,
+                 b"".join(tiles[:8]) + FOOTER, b"".join(tiles[:7]) * 2 + FOOTER,
+                 tile(0, 0, 300, 410) + tile(0, 400, 300, 400) + QA]
+        row, = self.upload(pages).get_json()["stats"]["files"]
+        self.assertEqual(row["page_issues"], {"sparse": [2, 5, 7]})
+        self.assertEqual(row["duplicate_notes"], 1)
+
+    def test_undecodable_glyphs_are_not_literal_cid_examples_or_a_second_sparse_warning(self):
+        glyphs = b"BT /F 12 Tf 20 600 Td (" + b"\\001\\002\\003" * 8 + b") Tj ET"
+        literal = b"BT /F 12 Tf 20 600 Td (\\(cid:123\\)) Tj ET"
+        pages = [QA, glyphs, literal, SCAN + glyphs + QA]
+        data = self.upload(pages).get_json()
+        self.assertEqual(data["stats"]["files"][0]["page_issues"], {"damaged": [2, 4]})
+        self.assertIn("第 2、4 页，文字层含无法识别的字符", data["issue_report"])
+        self.assertNotIn("cid:", data["issue_report"])
+        repaired = self.upload(pages, pages="1-3", page_texts=json.dumps([
+            dict(file=1, page=2, text="问：校对？答：正常")])).get_json()
+        self.assertIsNone(repaired["issue_report"])
+        self.assertEqual(repaired["stats"]["notes_generated"], 2)
+        self.assertEqual(self.upload([glyphs]).get_json()["pdf_issues"][0]["page_issues"], {"damaged": [1]})
+
     def test_short_summary_and_complete_report_when_no_page_generated_cards(self):
         result = self.upload([SCAN + FOOTER] * 7 + [LOGO + FOOTER])
         self.assertEqual(result.status_code, 422)
