@@ -291,10 +291,10 @@ function createTableBatches(container, selectFiles, changed) {
             const {groups, index} = plan;
             const label = document.createElement('label');
             label.className = 'option-label';
-            const prefix = plan.joint ? '共 ' + plan.members.size + ' 份表格'
+            const prefix = plan.joint ? '共 ' + plan.members.size + ' 份材料'
                 : file === pasted ? (plan.questions ? '粘贴文本' : '粘贴表格') : '第 ' + (i + 1) + ' 份';
-            const origin = plan.questions ? '原文' : '原表';
-            label.textContent = prefix + (plan.questions ? ' · 按问答行分批' : ' · 按表格记录分批');
+            const origin = plan.joint ? '原文件' : plan.questions ? '原文' : '原表';
+            label.textContent = prefix + (plan.joint ? ' · 按文件和原行分批' : plan.questions ? ' · 按问答行分批' : ' · 按表格记录分批');
             const select = document.createElement('select');
             select.className = 'option-input';
             select.add(new Option(origin + ' · 请选择一批', '-1'));
@@ -335,7 +335,7 @@ function createTableBatches(container, selectFiles, changed) {
             if (index >= 0) {
                 const {line, through, chars, multiple_answers: conflicts} = groups[index];
                 const detail = document.createElement('small');
-                const which = plan.joint ? '本批表格取自第 ' + (i + 1) + ' 份「' + file.name + '」' : '已选' + origin;
+                const which = plan.joint ? '本批取自第 ' + (i + 1) + ' 份「' + file.name + '」' : '已选' + origin;
                 detail.textContent = which + '第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
                 if (conflicts === null) detail.textContent += origin + '太大，未完整核对跨批同题多答。请关闭答案修订。';
                 else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
@@ -349,12 +349,13 @@ function createTableBatches(container, selectFiles, changed) {
         if (!container.hidden) {
             const hint = document.createElement('small');
             const plain = inputs(files).some(file => plans.get(file)?.questions);
-            hint.textContent = (plain ? '每行保留完整问答。' : '保留表头和完整记录。')
+            const joint = files.some(file => plans.get(file)?.joint && current(plans.get(file), files));
+            hint.textContent = (joint ? '按完整问答行或表格记录拆分。' : plain ? '每行保留完整问答。' : '保留表头和完整记录。')
                 + '分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
-                + '变更其他材料后，请切回' + (plain ? '原文' : '原表') + '重新检查。';
-            if (files.some(file => plans.get(file)?.joint && current(plans.get(file), files))) {
-                hint.textContent += '请按顺序逐表取题，其他附件和粘贴内容每批都参与。增删或重排文件会切回保留的原表。';
+                + '变更其他材料后，请切回' + (joint ? '原文件' : plain ? '原文' : '原表') + '重新检查。';
+            if (joint) {
+                hint.textContent += '请按文件顺序取题，其他附件和粘贴内容每批都参与。增删或重排文件会切回保留的原文件。';
             }
             if (pasted && plans.has(pasted)) {
                 hint.textContent += '文本框保留' + (plain ? '全文' : '整表') + '。修改原文会清除分批，离开网页前请先下载粘贴原文。';

@@ -552,6 +552,36 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("table_plan", bad)
             self.assertIn("第 7 行", bad["error"])
 
+    def test_joint_question_files_keep_companions_and_validate_every_line_across_files(self):
+        from core.package_index import fingerprint
+
+        first = b"Q: bank A: finance\nQ: private A: " + b"x" * 55000 + b"\nQ: two A: " + b"y" * 52000
+        second = b"\xef\xbb\xbf\r\nQ: bank A: river\r\nQ: three A: " + b"a" * 54000 + b"\r\nQ: city A: Rome," + b"b" * 53000
+
+        def request(*texts):
+            files = [(io.BytesIO(raw), "同名.txt") for raw in texts]
+            return self.upload(endpoint="/check", file=files).get_json()
+
+        fixed = b"Q: bank A: old"
+        plan = request(first, fixed, second)["table_plan"]
+        self.assertTrue(plan["joint"])
+        self.assertEqual(plan["companion_answers"], [fingerprint("bank")])
+        groups = plan["groups"]
+        self.assertEqual([(g["source"], g["line"], g["through"]) for g in groups],
+                         [(1, 1, 2), (1, 3, 3), (3, 2, 3), (3, 4, 4)])
+        self.assertEqual([g["multiple_answers"] for g in groups], [[fingerprint("bank")], []] * 2)
+        self.assertTrue(second[groups[2]["start"]:groups[2]["end"]].startswith(b"Q: bank A: river\r\n"))
+        self.assertNotIn("private", str(plan))
+        for ending in (b"Q: missing", b"continuation", b"Q: gap A: {{c1::cloze}}"):
+            bad = request(first, second + b"\r\n" + ending)
+            self.assertNotIn("table_plan", bad)
+            self.assertIn("第 2 份材料第 5 行", bad["error"])
+        smaller = [f"Q: test{i} A: ".encode() + b"x" * 52000 for i in range(3)]
+        self.assertEqual([g["source"] for g in request(*smaller)["table_plan"]["groups"]], [1, 2, 3])
+        self.assertEqual([g["source"] for g in request(first, smaller[0])["table_plan"]["groups"]], [1, 1, 2])
+        crowded = request(first, second, smaller[0])["table_plan"]
+        self.assertEqual([g["source"] for g in crowded["groups"]], [1, 1, 2, 2, 3])
+
     def test_joint_table_plan_if_one_record_does_not_fit_beside_smaller_table(self):
         smaller = b"Term,Definition\none," + b"x" * 99000 + b"\nbank,river"
         large = b"bank\tfinance\nfirst\t" + b"z" * 2000 + b"\nsecond\t" + b"y" * 99000

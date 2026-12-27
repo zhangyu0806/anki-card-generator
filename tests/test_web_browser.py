@@ -797,6 +797,40 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#fileList .file-row").count(), len(files) - 1)
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_joint_txt_and_tsv_preserve_question_lines_and_skip_inactive_files(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        a = b"bank\tfinance\nprivate\t" + b"x" * 51000 + b"\nother\t" + b"y" * 52000
+        b = b"Q: one A: " + b"x" * 51000 + b"\nQ: two A: " + b"y" * 52000 + b"\nQ: bank A: river"
+        loc("#fileInput").set_input_files([
+            {"name": "同名.tsv", "mimeType": "text/plain", "buffer": a},
+            {"name": "同名.txt", "mimeType": "text/plain", "buffer": b}])
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "上次.tsv", "mimeType": "text/plain", "buffer": b"bank\tfinance"})
+        loc("#updateAnswers").check()
+        loc("#subdecks").check()
+        loc("#checkBtn").click()
+        picker = loc("#tableBatches select")
+        picker.select_option("3")
+        self.assertIn("第 2 份「同名.txt」第 2–3 行", loc("#tableBatches small").first.inner_text())
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        data = result.value.json()
+        self.assertEqual(data["package_scope"], ["lines"])
+        self.assertNotIn(b"private", result.value.request.post_data_buffer)
+        stats = data["stats"]
+        self.assertEqual((stats["answers_revised"], stats["answers_ambiguous"]), (0, 1))
+        inactive, active = stats["files"]
+        self.assertTrue(inactive["other_batch"])
+        self.assertEqual(active["qa_lines"], [2, 3])
+        self.assertTrue(active["subdeck"].endswith("同名 (2)"))
+        picker.select_option("0")
+        with page.expect_response("**/check") as first:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"river", first.value.request.post_data_buffer)
+        self.assertEqual(first.value.json()["stats"]["files"][0]["table_lines"], [1, 2])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_joint_tables_send_only_active_records_and_restore_remaining_files_after_reorder(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

@@ -22,6 +22,10 @@ HEADERS = {
 }
 
 
+class TableLimitError(ValueError):
+    """增加本批可用字符数后，可以重新尝试拆分。"""
+
+
 class TableReadError(ValueError):
     """无法安全分批或读取时，保留原始文件的物理行号。"""
 
@@ -379,9 +383,9 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
             if "\x00" in line:
                 raise ValueError(f"第 {n} 行含有无效字符，请检查文件格式。")
             if chars - before > limit:
-                if delimiter is None:
+                if delimiter is None and not joint:
                     raise TableReadError(n, f"第 {n} 行超过 {limit} 个字符，请缩短此行或减少其他材料。")
-                raise ValueError(f"第 {first_line} 行开始的单条记录超过 {limit} 个字符，请先缩短这一条。")
+                raise TableLimitError(f"第 {first_line} 行开始的单条记录超过 {limit} 个字符，请先缩短这一条。")
             line = material_text(line)
             if first and not first_text and line.strip():
                 first_text = line.rstrip("\n")
@@ -419,12 +423,12 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
                 if joint and len(row) != 2:
                     raise ValueError(f"第 {first_line} 行不是两列，请修正后再分批。")
                 if chars - before + header_chars > limit:
-                    raise ValueError(f"第 {first_line} 行开始的记录连同表头超过 {limit} 个字符，请先缩短这一条。")
+                    raise TableLimitError(f"第 {first_line} 行开始的记录连同表头超过 {limit} 个字符，请先缩短这一条。")
                 if not group or chars - base + header_chars > limit:
                     base = before
                     # 其他材料挤占容量时可能每条都要单独一批，避免生成海量浏览器选项。
                     if len(groups) >= 2000:
-                        raise ValueError("表格分批超过 2000 批，请减少其他材料或分开处理。")
+                        raise TableLimitError("按记录分批超过 2000 批，请减少其他材料或分开处理。")
                     group = {"start": start, "line": first_line}
                     groups.append(group)
                 group.update(end=end, through=line_num, chars=chars - base + header_chars)
@@ -451,7 +455,7 @@ def table_batches(path, delimiter, limit, progress=None, *, companions=None):
 
 
 def joint_table_batches(tables, limit, progress, file_count, companions):
-    """按原文件顺序逐表分批。相同题面在不同文件出现时也核对是否有多份答案。"""
+    """按原文件顺序分批，逐行问答与两列表格可混用。相同题面在不同文件出现时也核对是否有多份答案。"""
     groups, questions, records = [], {}, 0
     for number, path, delimiter in tables:
         if progress:
@@ -461,11 +465,13 @@ def joint_table_batches(tables, limit, progress, file_count, companions):
             header, questions, records = _append_table(path, delimiter, limit, progress, groups,
                                                        questions, records, joint=True)
         except (UnicodeDecodeError, OSError) as exc:
-            raise ValueError(f"第 {number} 份表格无法读取，请检查文件和 UTF-8 编码。") from exc
+            raise ValueError(f"第 {number} 份材料无法读取，请检查文件和 UTF-8 编码。") from exc
+        except TableLimitError as exc:
+            raise TableLimitError(f"第 {number} 份材料{exc}") from exc
         except ValueError as exc:
-            raise ValueError(f"第 {number} 份表格{exc}") from exc
+            raise ValueError(f"第 {number} 份材料{exc}") from exc
         if len(groups) == start:
-            raise ValueError(f"第 {number} 份表格没有可分批的记录。")
+            raise ValueError(f"第 {number} 份材料没有可分批的记录。")
         for group in groups[start:]:
             group.update(source=number, header=header)
     plan = {"file": tables[0][0], "joint": True, "groups": groups}

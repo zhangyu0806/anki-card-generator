@@ -14,8 +14,8 @@ from .choices import CHOICE_KEY_ISSUE
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
-from .pasted_table import (TableReadError, header_delimiter, joint_table_batches, open_text_input,
-                           parse_pasted_table, question_line, table_batches)
+from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
+                           open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
@@ -82,7 +82,7 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             return
 
     # 只计到上限多一个字符即可判定能否保留该附件，不将大文件全文读入内存。
-    lengths, tables = {}, {}
+    lengths, tables, short_questions = {}, {}, set()
     for i, (path, name) in enumerate(sources):
         suffix = Path(name).suffix.lower()
         if path and suffix in TEXT_SUFFIXES:
@@ -97,11 +97,14 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
                 tables[i] = None
             elif delimiter := DELIMITERS.get(suffix) or header_delimiter(sample):
                 tables[i] = delimiter
-            elif lengths[i] > budget:
-                first = next((s for s in StringIO(sample) if s.strip()), "")
-                if question_line(first):
-                    tables[i] = None
-    if not tables:
+            else:
+                rows = (s for s in StringIO(sample) if s.strip())
+                if question_line(next(rows, "")):
+                    if lengths[i] > budget:
+                        tables[i] = None
+                    elif all(map(question_line, rows)):
+                        short_questions.add(i)
+    if not tables and len(short_questions) < 2:
         return
     total = sum(lengths.values())
     issue = ""
@@ -120,6 +123,8 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
         except (UnicodeDecodeError, OSError) as exc:
             raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
         except TableReadError as exc:
+            if i != paste_index and tables[i] is None and (short_questions or len(tables) > 1):
+                break  # 其他问答占用空间时，按文件重新核对行长和完整性。
             raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if i == paste_index else None) from exc
         except BatchReadError:
             raise
@@ -136,20 +141,30 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             if len(sources) > 1:
                 message += "其他材料会保留在每批中。"
             raise BatchReadError(message, table_plan=dict(plan, file=i + 1))
-    # 其他表可能占满容量，或留下的空间不足以容纳大表的一条完整记录。
-    files = [i for i in tables if i != paste_index and tables[i] is not None]
-    available = budget - total + sum(lengths[i] for i in files)
-    if available > 0 and len(files) >= 2 and (
-            all(total - lengths[i] >= budget for i in files) or any(lengths[i] > available for i in files)):
+    # 先保留问答附件。只有空间仍不够，才将能逐行拆分的小文件也纳入分批。
+    primary = [i for i in tables if i != paste_index]
+    options = [primary]
+    if short_questions:
+        tables.update(dict.fromkeys(short_questions))
+        options.append(sorted([*primary, *short_questions]))
+    for files in options:
+        available = budget - total + sum(lengths[i] for i in files)
+        if available <= 0 or len(files) < 2:
+            continue
+        if (all(tables[i] is not None and lengths[i] <= available for i in files)
+                and any(total - lengths[i] < budget for i in files)):
+            continue  # 普通小表沿用原有的单表分批约束。
         sequence = [(i + 1, sources[i][0], tables[i]) for i in files]
-        compare = (lambda: companions(set(files))) if len(files) < len(sources) else None
+        compare = (lambda files=files: companions(set(files))) if len(files) < len(sources) else None
         try:
             plan = joint_table_batches(sequence, available, progress, len(sources), compare)
         except BatchReadError:
             raise
         except ValueError as exc:
+            if isinstance(exc, TableLimitError) and files is primary and short_questions:
+                continue
             raise BatchReadError(f"{exc}请检查其他材料或分开处理。") from exc
-        message = "多份表格合计超出文本容量。可按文件顺序分批，每批只取一份表格的选中记录。"
+        message = "多份材料合计超出文本容量。可按文件顺序分批，每批只取一份文件的选中记录。"
         if compare:
             message += "其他材料和粘贴内容会保留在每批中。"
         raise BatchReadError(message, table_plan=plan)
@@ -628,7 +643,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         inactive = part and part.get("inactive")
         if inactive:
             if content:
-                raise BatchReadError("本批不处理的表格仍含正文，请重新检查原表分批。")
+                raise BatchReadError("本批不处理的文件仍含正文，请重新检查原文件分批。")
             row["other_batch"] = True
         elif part:
             first = part["line"]
