@@ -518,6 +518,37 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(mixed[term], old[term])
             self.assertIn(first.name, mixed[term][2])
 
+    def test_concept_in_a_later_table_stays_protected_across_full_and_incremental_revisions(self):
+        book, table = self.root / "书.txt", self.root / "摘录.tsv"
+        term, sentence = "📖 光合作用", "光合作用是植物制造有机物的过程"
+        book.write_text(sentence + "。", encoding="utf8")
+        old = self.export_notes("book", book, "--types", "concept")
+        [package] = self.output.glob("*.apkg")
+        original_id = old[term][0]
+        self.assertEqual(PackageIndex(package).concept_prompts, {original_id: fingerprint(term)})
+        table.write_text(term + "\t" + sentence, encoding="utf8")
+        exact = self.export_notes("copy", table, "--previous-file", package)
+        [copy] = self.output.glob("*.apkg")
+        self.assertEqual(exact[term][0], original_id)
+        self.assertEqual(PackageIndex(copy).concept_guids, {original_id})
+
+        table.write_text(term + "\t另一种解释", encoding="utf8")
+        opts = ["--update-answers", "--changes-only", "--previous-file"]
+        other = self.export_notes("other", table, *opts, copy)
+        [small] = self.output.glob("*.apkg")
+        self.assertNotEqual(original_id, other[term][0])
+        self.assertEqual(PackageIndex(small).concept_prompts, {})
+        self.assertNotIn(original_id, PackageIndex(small).guids)
+        ref = small.with_suffix(".ankiref")
+        self.assertEqual(PackageIndex(ref).conflicts, {fingerprint(term)})
+        table.write_text(term + "\t新解释", encoding="utf8")
+        third = self.export_notes("third", table, *opts, ref)
+        self.assertEqual(len({original_id, other[term][0], third[term][0]}), 3)
+        table.write_text(term + "\t另一种解释", encoding="utf8")
+        status, log = self.run_cli(table, *opts, ref)
+        self.assertEqual(status, 0, log)
+        self.assertIn("没有需要导出", log)
+
     def test_limit_and_changes_only_agree_when_two_questions_share_the_legacy_first_option(self):
         old, new = self.root / "old.txt", self.root / "new.txt"
         old.write_text("问：另一题？答：旧值", encoding="utf-8")

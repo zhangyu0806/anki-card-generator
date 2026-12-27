@@ -242,8 +242,10 @@ class PackageIndexTests(unittest.TestCase):
             index = json.loads(package.read(INDEX_FILE))
         duplicated = dict(index, notes=index["notes"] * 2)
         invalid_conflicts = dict(index, concept_conflicts=[["not a question digest"]])
+        invalid_concept = dict(index, concept_prompts={index["notes"][0][0]: index["notes"][0][2]})
         for body, method in [(None, ZIP_STORED), (b"bad", ZIP_STORED), (json.dumps(duplicated), ZIP_STORED),
                              (json.dumps(invalid_conflicts), ZIP_STORED),
+                             (json.dumps(invalid_concept), ZIP_STORED),
                              (json.dumps(index), ZIP_DEFLATED), (json.dumps({"format": "other"}), ZIP_STORED)]:
             with self.subTest(body=body), ZipFile(self.path, "w") as package:
                 package.writestr("collection.anki2", b"unused")

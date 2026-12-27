@@ -205,7 +205,7 @@ class AnkiExporter:
         self._seen = set()
         self._index = []
         self.reference_count = 0
-        self._concept_prompts = set()
+        self._concept_prompts = {}
         self.export_timestamp = None
         
     def _decks(self):
@@ -241,12 +241,26 @@ class AnkiExporter:
             target.add_note(note)
             self._index.append(index_entry(card, note.guid))
             if card.card_type == "concept":
-                self._concept_prompts.add(fingerprint(card.front))
+                self._concept_prompts[note.guid] = fingerprint(card.front)
             self._seen.add(card.note_key)
+
+    def _index_for_export(self, previous_index):
+        # 概念和问答共用模型。把概念原样抄进表格后仍须阻止下一版按同题自动改答。
+        if not previous_index or not previous_index.concept_guids:
+            return self._index, self._concept_prompts
+        entries, concepts = [], self._concept_prompts.copy()
+        for row in self._index:
+            guid, kind, sides, prompt = row
+            if kind == "qa" and guid in previous_index.concept_guids:
+                concepts[guid] = prompt
+                row = [guid, "concept", sides, ""]
+            entries.append(row)
+        return entries, concepts
     
     def export(self, output_path: str, *, scope=(), reference_path=None, previous_index=None) -> str:
         """导出为.apkg文件"""
         self.export_timestamp = time()
+        entries, concepts = self._index_for_export(previous_index)
         # genanki 0.13.0 的 write_to_file 会遗留包含答案的 SQLite 文件。
         # 仍由 genanki 创建数据表和记录，文本牌组在受管目录中完成打包。
         with TemporaryDirectory() as folder:
@@ -258,12 +272,11 @@ class AnkiExporter:
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
                 package.writestr("media", "{}")
-                write_index(package, self._index, self.bidirectional, int(self.export_timestamp),
-                            self._concept_prompts, scope)
+                write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope)
             if reference_path is not None:
                 self.reference_count = write_reference(
-                    reference_path, previous_index, self._index, self.bidirectional,
-                    int(self.export_timestamp), self._concept_prompts)
+                    reference_path, previous_index, entries, self.bidirectional,
+                    int(self.export_timestamp), concepts)
         return output_path
     
     def get_stats(self) -> Dict:

@@ -27,12 +27,15 @@ def index_entry(card, guid):
     return [guid, card.card_type, fingerprint(card.note_key), prompt]
 
 
-def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=()):
+def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=()):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     if scope:
         index["scope"] = list(scope)
-    # 只标出已有问答摘要中与概念卡同题的部分。保留旧版四列索引，不写入其他概念题面。
-    conflicts = set(concept_prompts).intersection(row[3] for row in entries if row[1] == "qa")
+    # 新问答可能在后续批次出现。保留四列记录和旧版冲突标记，另存实际导出的概念题面摘要。
+    if concept_prompts:
+        index["concept_prompts"] = concept_prompts
+    protected = set(legacy_conflicts).union(concept_prompts.values())
+    conflicts = protected.intersection(row[3] for row in entries if row[1] == "qa")
     if conflicts:
         index["concept_conflicts"] = sorted(conflicts)
     content = json.dumps(index, separators=(",", ":")).encode("utf-8")
@@ -41,25 +44,29 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     return content
 
 
-def write_index(archive, entries, bidirectional, modified, concept_prompts=(), scope=()):
+def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=()):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
-                            modified, concept_prompts, scope)
+                            modified, concept_prompts or {}, scope)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
-def write_reference(path, previous, entries, bidirectional, modified, concept_prompts=()):
+def write_reference(path, previous, entries, bidirectional, modified, concept_prompts):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
-    prompts = set(concept_prompts)
+    prompts = {}
+    legacy = set()
     if previous is not None:
         merged.update((row[0], row) for row in previous.entries)
-        prompts.update(previous.conflicts)
+        prompts.update(previous.concept_prompts)
+        legacy = previous.conflicts.difference(prompts.values())
         modified = max(previous.modified, modified)
         if all(row[1] == "cloze" for row in entries):
             bidirectional = previous.bidirectional
     merged.update((row[0], row) for row in entries)
-    content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts)
+    prompts.update(concept_prompts)
+    content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
+                            legacy_conflicts=legacy)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -107,6 +114,7 @@ class NoteIndex:
         self.bidirectional = bidirectional
         self.modified = modified
         self.guids = set()
+        self.concept_guids = set()
         self.by_note = {}
         self.by_question = {}
         self.originals = {}
@@ -114,6 +122,8 @@ class NoteIndex:
     def add(self, guid, kind, sides, prompt, original=None):
         self.guids.add(guid)
         self.by_note[_note_key(kind, sides)] = guid
+        if kind == "concept":
+            self.concept_guids.add(guid)
         if kind == "qa":
             self.by_question[prompt] = None if prompt in self.by_question else guid
             if original is not None:
@@ -160,6 +170,11 @@ class PackageIndex(NoteIndex):
                     or (not _DIGEST.fullmatch(prompt) if kind == "qa" else prompt != "")):
                 raise ValueError(invalid)
             self.add(guid, kind, sides, prompt)
+        self.concept_prompts = data.get("concept_prompts", {})
+        if (not isinstance(self.concept_prompts, dict)
+                or any(guid not in self.concept_guids or not isinstance(key, str) or not _DIGEST.fullmatch(key)
+                       for guid, key in self.concept_prompts.items())):
+            raise ValueError(invalid)
         conflicts = data.get("concept_conflicts", [])
         if (not isinstance(conflicts, list) or len(conflicts) > len(self.by_question)
                 or any(not isinstance(key, str) or key not in self.by_question for key in conflicts)
@@ -167,3 +182,4 @@ class PackageIndex(NoteIndex):
             raise ValueError(invalid)
         self.conflicts = set(conflicts)
         self.protect_concepts(conflicts)
+        self.protect_concepts(self.concept_prompts.values())
