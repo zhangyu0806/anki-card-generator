@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from core.output_files import write_new_files
 from core.package_index import recover_reference
 
 
@@ -16,8 +17,7 @@ def main(argv=None):
         parser.error("输出文件名请以 .ankiref 结尾。")
     try:
         content, count = recover_reference(args.files)
-        with args.output.open("xb") as stream:
-            stream.write(content)
+        write_new_files([args.output], [content])
     except FileExistsError:
         parser.error("文件已存在，请另选对照文件名。")
     except OSError:

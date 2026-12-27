@@ -13,7 +13,6 @@ from contextlib import closing
 from datetime import datetime
 from html import escape
 from itertools import count
-from os.path import samestat
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from time import time
@@ -25,6 +24,7 @@ import genanki
 
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
+from .output_files import publish_files
 from .package_index import PackageIndex, fingerprint, index_entry, write_index, write_reference
 from .plain_text import field_text
 
@@ -337,31 +337,6 @@ class FlashcardsExporter:
         return output_path
 
 
-def _publish_exports(staged, output):
-    """只回收本次已移出的文件。卡包最后发布，避免新卡包先于累计对照出现。"""
-    published = []
-    try:
-        for kind in sorted(staged, key=lambda key: key == "apkg"):
-            source = staged[kind]
-            target = output / source.name
-            if target.exists() or target.is_symlink():
-                raise FileExistsError("目标文件已存在。请换用空目录或重试。")
-            identity = source.stat()
-            source.rename(target)
-            published.append((target, identity))
-    except (OSError, KeyboardInterrupt):
-        for target, identity in reversed(published):
-            try:
-                current = target.lstat()
-                if (samestat(identity, current) and identity.st_size == current.st_size
-                        and identity.st_mtime_ns == current.st_mtime_ns):
-                    target.unlink()
-            except OSError:
-                # 文件已被移走或锁定。继续回收其他文件，保留原始失败原因。
-                continue
-        raise
-
-
 def export_cards(
     cards: List[AnkiCard],
     deck_name: str = "Anki学习卡片",
@@ -433,7 +408,8 @@ def export_cards(
         # 所选格式全部生成成功后才放入下载目录。
         if before_publish:
             before_publish()
-        _publish_exports(staged, output)
+        # 卡包最后发布，避免新卡包先于累计对照出现。
+        publish_files(sorted(staged.values(), key=lambda file: file.suffix == ".apkg"), output, place=Path.rename)
         if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
             if package_scope:

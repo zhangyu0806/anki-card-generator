@@ -6,6 +6,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 
+from .output_files import write_new_files
 from .plain_text import material_text
 
 
@@ -56,12 +57,7 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False):
     path = Path(path)
     paths = [path] + [path.with_name(f"{path.stem}-part{i}-of-{len(groups)}{path.suffix}")
                       for i in range(2, len(groups) + 1)]
-    # 写第一份之前先核对整组目标。独占新建仍防止并发覆盖用户文件。
-    if any(target.exists() for target in paths):
-        raise FileExistsError
-    for target, group in zip(paths, groups):
-        with target.open("xb") as stream:
-            stream.write(_encode(dict(data, pages=group)))
+    write_new_files(paths, (_encode(dict(data, pages=group)) for group in groups))
     return paths
 
 

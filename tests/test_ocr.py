@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from core import ocr
+from core import ocr, output_files
 from core.page_draft import read_draft, write_draft
 
 
@@ -361,6 +361,66 @@ class OCRTests(unittest.TestCase):
                 write_draft(self.path, output, [{"page": 1, "text": "字" * 300}], split=True)
         self.assertEqual(second.read_bytes(), b"existing")
         self.assertFalse(output.exists())
+
+    def test_failure_writing_later_part_leaves_only_progress_and_can_resume_without_ocr(self):
+        output = self.root / "双页.json"
+        second = self.root / "双页-part2-of-2.json"
+        progress, recovered = self.root / "双页.ocr-progress", self.root / "恢复.json"
+        original = Path.open
+        contents = ["私密第一页" * 8, "私密第二页" * 8]
+
+        def fail(path, *args, **kwargs):
+            if path.name == second.name and args[0] == "xb":
+                self.assertFalse(output.exists())
+                with original(path, "xb") as stream:
+                    stream.write(b'{"partial":')
+                raise OSError("disk full")
+            return original(path, *args, **kwargs)
+
+        argv = ["core.ocr", str(self.path), "--pages", "1-2", "--language", "en-US", "-o", str(output)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), redirect_stderr(log), \
+                patch("core.page_draft.MAX_BYTES", 300), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=contents) as engine:
+            with patch.object(Path, "open", fail), self.assertRaises(SystemExit):
+                ocr.main()
+            self.assertEqual(set(self.root.iterdir()), {self.path, progress})
+            self.assertIn("--resume-from", log.getvalue())
+            before = progress.read_bytes()
+            argv[-1:] = [str(recovered), "--resume-from", str(progress)]
+            self.assertEqual(ocr.main(), 0)
+            self.assertEqual(engine.call_count, 2)
+            self.assertEqual(progress.read_bytes(), before)
+            saved = read_draft(self.path, recovered) + read_draft(self.path, self.root / "恢复-part2-of-2.json")
+            self.assertEqual(saved, [{"page": i, "text": text} for i, text in enumerate(contents, 1)])
+        self.assertNotIn("私密", log.getvalue())
+
+    def test_stopped_or_conflicting_publication_preserves_only_external_changes(self):
+        paths = [self.root / name for name in ("主稿.json", "第二份.json", "第三份.json")]
+        main, second, third = paths
+        publish = output_files.publish_files
+
+        def interrupt(sources, output, *, place):
+            def move(source, target):
+                if target == main:
+                    self.assertTrue(second.is_file() and third.is_file())
+                    if conflict:
+                        third.write_bytes(b"external update")
+                        main.write_bytes(b"external file")
+                    else:
+                        raise KeyboardInterrupt
+                place(source, target)
+            publish(sources, output, place=move)
+
+        for conflict in (False, True):
+            with patch.object(output_files, "publish_files", interrupt), \
+                    self.assertRaises(FileExistsError if conflict else KeyboardInterrupt):
+                output_files.write_new_files(paths, [b"one", b"two", b"three"])
+            self.assertFalse(second.exists())
+            if not conflict:
+                self.assertEqual(set(self.root.iterdir()), {self.path})
+        self.assertEqual(main.read_bytes(), b"external file")
+        self.assertEqual(third.read_bytes(), b"external update")
 
     def test_invalid_range_prevents_recognition_and_interrupt_keeps_completed_pages(self):
         target = self.root / "手动停止.json"

@@ -11,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock
 
+from .output_files import write_new_files
 from .page_draft import pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers
 
@@ -343,14 +344,14 @@ def main():
             return _batch(args)
         text = recognize_page(args.pdf, args.page, args.language, args.rotate or 0,
                               max_edge=args.max_edge or EDGE_LIMITS[0], columns=args.columns or 1)
-        with args.output.open("x", encoding="utf-8") as stream:
-            stream.write(text + "\n")
+        write_new_files([args.output], [(text + "\n").replace("\n", os.linesep).encode("utf-8")])
     except FileExistsError:
         parser.error("输出文件已存在，请另选校对稿文件名。")
     except ValueError as exc:
         parser.error(str(exc))
     except OSError:
-        parser.error("无法写入校对稿，请检查输出目录。")
+        parser.error("无法写入校对稿，请检查输出目录权限和剩余空间。若有分份残留请勿使用。"
+                     "若已保存 .ocr-progress，请用 --resume-from 和新输出名续录。")
     print(f"已保存第 {args.page} 页识别稿到 {args.output}，请核对题面和答案后再制卡。")
     _report_issues(args.page, text)
     return 0
