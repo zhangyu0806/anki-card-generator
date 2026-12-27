@@ -756,6 +756,50 @@ class BrowserTests(unittest.TestCase):
         page.locator("#applyPageText").click()
         self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
 
+    def test_imported_alternatives_are_opt_in_per_page_and_scoped_to_one_transcript(self):
+        import hashlib
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = synthetic_pdf([SCAN] * 4)
+        file = {"name": "重试.pdf", "mimeType": "application/pdf", "buffer": pdf}
+        loc("#fileInput").set_input_files([file, file])
+        loc("#fileList .page-text-open").first.click()
+        for n in (1, 2, 3):
+            loc("#pageTextNumber").fill(str(n))
+            loc("#pageTextValue").fill(f"问：问题{n}？答：手录")
+        contents = ["问：问题1？答：手录", "问：问题2？答：修订", "问：问题3？答：保密", "问：问题4？答：新增"]
+        data = {"format": "anki-card-generator/pdf-text-v1", "pdf_sha256": hashlib.sha256(pdf).hexdigest(),
+                "pages": [{"page": i + 1, "text": t} for i, t in enumerate(contents)]}
+        loc("#pageTextFile").set_input_files({
+            "name": "校订.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()})
+        loc("#pageTextStatus").filter(has_text="其中 2 页不同").wait_for()
+        self.assertEqual(loc("#pageTextValue").input_value(), contents[3])
+        compare = loc("#draftDifferences")
+        self.assertEqual(compare.locator("option").evaluate_all("os => os.map(o => o.value)"), ["", "2", "3"])
+        self.assertEqual(loc("#ocrPreview").input_value(), "")
+        compare.select_option("2")
+        self.assertEqual(loc("#ocrPreview").input_value(), contents[1])
+        self.assertIn("手录", loc("#pageTextValue").input_value())
+        self.assertTrue(loc("#applyPageText").is_disabled())
+        loc("#pageTextNumber").fill("1")
+        self.assertTrue(loc("#ocrCandidate").is_hidden())
+        compare.select_option("2")
+        loc("#useOcr").click()
+        self.assertEqual(loc("#pageTextValue").input_value(), contents[1])
+        self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        compare.select_option("3")
+        loc("#keepPageText").click()
+        self.assertTrue(compare.is_hidden())
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：问题3？答：手录")
+        loc("#applyPageText").click()
+        loc("#fileList .page-text-open").last.click()
+        self.assertTrue(compare.is_hidden())
+        self.assertEqual(loc("#ocrPreview").input_value(), "")
+        self.assertEqual(loc("#pageTextList option").count(), 1)
+
     def test_restore_checks_real_pdf_bounds_without_sending_the_transcript_or_losing_edits(self):
         import hashlib
         from test_pdf_recovery import QA, SCAN, synthetic_pdf

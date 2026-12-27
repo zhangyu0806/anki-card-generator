@@ -21,6 +21,7 @@ function createPageTexts(onChange, options) {
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
+    const differences = byId('draftDifferences');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     const fixMark = byId('fixAnswerMark'), undoMark = byId('undoAnswerMark');
@@ -160,6 +161,7 @@ function createPageTexts(onChange, options) {
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
+        differences.disabled = busy || !candidate.hidden;
         fixMark.disabled = undoMark.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
         advance.disabled = submit.disabled = busy || !candidate.hidden || !page.validity.valid;
@@ -192,6 +194,20 @@ function createPageTexts(onChange, options) {
         text.focus();
     }
 
+    function showCandidate(value, source, report, fromDraft = false) {
+        preview.value = value;
+        candidateInfo = {source, report, fromDraft};
+        candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
+        const count = countText(report);
+        byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
+            needsReview(report) && '有待核对的内容'].filter(Boolean).join(' · ');
+        byId('useOcr').textContent = '用' + source + '替换';
+        candidate.hidden = false;
+        status.textContent = '请选择保留原文或用' + source + '替换本页文字。';
+        updateActions();
+        byId('keepPageText').focus();
+    }
+
     async function requestPage(body, fromLayer = false) {
         const current = new AbortController();
         controller = current;
@@ -214,16 +230,7 @@ function createPageTexts(onChange, options) {
                 language.value = data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
                 status.textContent = '请选择与原文相符的识别语言。';
             } else if (text.value.trim()) {
-                preview.value = data.text;
-                candidateInfo = {source, report: data.check};
-                candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
-                const count = countText(data.check);
-                byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
-                    needsReview(data.check) && '有待核对的内容'].filter(Boolean).join(' · ');
-                byId('useOcr').textContent = '用' + source + '替换';
-                candidate.hidden = false;
-                status.textContent = '本页已有文字，请选择保留原文或用' + source + '替换。';
-                byId('keepPageText').focus();
+                showCandidate(data.text, source, data.check);
             } else {
                 useText(data.text, {source, report: data.check});
             }
@@ -257,11 +264,18 @@ function createPageTexts(onChange, options) {
         status.textContent = '已停止等待，已保留 ' + pending.size + ' 页补录。';
     };
     byId('keepPageText').onclick = () => {
+        if (candidateInfo?.fromDraft) finishComparison();
         resetOcr();
         status.textContent = '已保留本页原文。';
         text.focus();
     };
-    byId('useOcr').onclick = () => useText(preview.value, candidateInfo);
+    byId('useOcr').onclick = () => {
+        if (candidateInfo?.fromDraft) {
+            backed.get(active.file).set(page.valueAsNumber, preview.value);
+            finishComparison();
+        }
+        useText(preview.value, candidateInfo);
+    };
 
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
     async function* readPages(response) {
@@ -349,6 +363,27 @@ function createPageTexts(onChange, options) {
 
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
+
+    function renderDifferences() {
+        const pages = entries(active.differences);
+        differences.hidden = !pages.length;
+        differences.replaceChildren(new Option('对照补录稿 · ' + pages.length + ' 页不同', ''),
+            ...pages.map(([n]) => new Option('对照第 ' + n + ' 页', String(n))));
+    }
+
+    function finishComparison() {
+        active.differences.delete(page.valueAsNumber);
+        renderDifferences();
+    }
+
+    differences.onchange = () => {
+        const n = Number(differences.value);
+        if (!active.differences.has(n)) return;
+        differences.value = '';
+        page.value = String(n);
+        showPage();
+        showCandidate(active.differences.get(n), '补录稿', null, true);
+    };
 
     // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
     function unbacked(file) {
@@ -442,11 +477,15 @@ function createPageTexts(onChange, options) {
                 return;
             }
             const outside = [];
+            active.differences.clear();
             let skipped = 0, restored = 0;
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of additions) {
                 if (n > bounds.total) outside.push(n);
-                else if (pending.has(n)) skipped++;
+                else if (pending.has(n)) {
+                    skipped++;
+                    if (pending.get(n) !== value) active.differences.set(n, value);
+                }
                 else {
                     if (!restored) page.value = String(n);
                     restored++;
@@ -456,11 +495,14 @@ function createPageTexts(onChange, options) {
                 if (n <= bounds.total && pending.get(n) === value) known.set(n, value);
             }
             backed.set(active.file, known);
+            renderDifferences();
             showPage();
             outside.sort((a, b) => a - b);
             const warning = outside.length
                 ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
-            status.textContent = warning + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。请核对后应用。`;
+            const compare = active.differences.size
+                ? '其中 ' + active.differences.size + ' 页不同，可在上方「对照补录稿」逐页选择。' : '';
+            status.textContent = warning + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare + '请核对后应用。';
         } catch {
             if (controller === current) status.textContent = file
                 ? '无法读取补录稿，请选择本工具下载的补录 JSON 文件。'
@@ -700,7 +742,8 @@ function createPageTexts(onChange, options) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
-            active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(), rotations: new Map()};
+            active = {file, open, previous, originalPages: pages, rest, errors: new Map(), checks: new Map(),
+                rotations: new Map(), differences: new Map()};
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
@@ -709,6 +752,7 @@ function createPageTexts(onChange, options) {
             reviewPages.open = false;
             range.value = '';
             resetRange.hidden = true;
+            renderDifferences();
             showTargets(pages);
             dialog.showModal();
             page.select();
@@ -762,6 +806,7 @@ function createPageTexts(onChange, options) {
         list.replaceChildren();
         targets.replaceChildren();
         problems.replaceChildren();
+        differences.replaceChildren();
         active = pending = null;
         dialog.close();
     }

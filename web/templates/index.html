@@ -538,7 +538,7 @@
         #reviewPages { margin-top: 10px; }
         #reviewPages summary { color: #4338ca; cursor: pointer; }
         #reviewRange { width: 100%; min-width: 0; }
-        #pageTextList, #pageTextTargets, #pageProblems, #ocrLanguage, #ocrSize { max-width: 100%; }
+        #pageTextList, #pageTextTargets, #pageProblems, #draftDifferences, #ocrLanguage, #ocrSize { max-width: 100%; }
         .pdf-issue-link:not([hidden]) { display: block; margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
@@ -981,6 +981,7 @@
                 <select id="pageTextTargets" class="editor-button" aria-label="跳到待核对页" hidden></select>
                 <select id="pageProblems" class="editor-button" aria-label="跳到本轮待处理的页" hidden></select>
                 <select id="pageTextList" class="editor-button" aria-label="跳到已补录的页"></select>
+                <select id="draftDifferences" class="editor-button" aria-label="对照上次读取的补录稿" hidden></select>
                 <button type="button" id="showPageImage" class="editor-button" aria-expanded="false"
                     aria-controls="pageImagePanel">查看原页</button>
                 <select id="pageRotation" class="editor-button" aria-label="本页预览和文字识别方向">
