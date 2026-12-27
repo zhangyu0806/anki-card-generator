@@ -42,6 +42,15 @@ _UNIT_POWERS = (
     (r"(?<!线)(?<!线性)密度", r"(?<!linear )\bdensity", r"[kmμ]?g/[kcdmμun]?m"),
     (r"加速度", r"\bacceleration", r"[kcm]?m/s"),
 )
+# 扫描件中 10 km 可变成 IO km，150 mg 可变成「巧 0 mg」。只检查询问物理量的短读数。
+_QUANTITY = re.compile(
+    r"密度|长度|高度|宽度|深度|距离|面积|体积|容积|速度|质量|重量|功率|电流|电压|多长|多高|多宽|多深|多重"
+    r"|\b(?:density|length|height|width|depth|distance|area|volume|speed|acceleration|mass|weight|power|"
+    r"current|voltage|how (?:far|long|high|wide|deep|heavy))\b", re.I)
+_READING = re.compile(
+    r"[+±−-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
+    r"(?:[kcdmμu]?m[23]?|[kc]?m/s2?|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVW]|[千厘毫]?[米克])[。.]*")
+_BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
@@ -192,6 +201,15 @@ def _measurement_issue(row, previous, marker):
         return "数值前有点号，请对照原页核对正负号和小数点。"
     if value and _SPLIT_DIGITS.search(value["number"]):
         return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
+    if len(answer) <= 64 and _QUANTITY.search(question) and not _CODE_CONTEXT.search(question):
+        compact = "".join(answer.split())
+        reading = _READING.fullmatch(compact)
+        if reading and re.search(r"[IO巧]|\dS\d", reading["number"]):
+            # 全是字母时要求数值和米、克类单位之间有间隔，避免把公式 IV 或缩写 Ig 当作读数。
+            if re.search(r"\d", reading["number"]) or re.search(r"[IO]\s+[kcdmμu]?[mg]", answer):
+                return "读数中有形似数字的字母或汉字，请对照原页核对数值。"
+        if _BROKEN_METRE.fullmatch(compact):
+            return "单位中的 m 可能被读成连续的字母或数字，请对照原页核对单位。"
     if _missing_unit_power(question, answer):
         return "单位中的上标可能漏读或识别有误，请对照原页核对单位和指数。"
 

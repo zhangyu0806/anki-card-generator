@@ -1395,6 +1395,30 @@ class MixedPDFTests(unittest.TestCase):
                  "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_readings_with_lookalike_letters_warn_without_rewriting_answers_or_formulas(self):
+        text = ("Q: Water density? A: I g/cm3\nQ: Distance? A: IO km\nQ: Speed? A: I IO m/s\n"
+                "问：油的密度？答：9S0 kg/m³\nQ1. Volume?\nA1. IO cm3\n问：高度？答：\nO.15 m\n"
+                "问：木板宽度？答：150 llllll\n问：水的密度？答：1 g/C111 3\n问：质量？答：巧 0 mg")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (9, 9, {}))
+        self.assertEqual([ns for reason, ns in report["symbols"].items() if "形似数字" in reason],
+                         [[1, 2, 3, 4, 6, 8, 11]])
+        self.assertEqual([ns for reason, ns in report["symbols"].items() if "单位中的 m" in reason], [[9, 10]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        self.assertEqual(data["stats"]["files"][0]["page_issues"]["symbols"], [1])
+        self.assertIn("形似数字", data["issue_report"])
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for index, answer in [(0, "I g/cm3"), (1, "IO km"), (3, "9S0 kg/m³"), (6, "150 llllll"), (8, "巧 0 mg")]:
+            self.assertEqual(records[index]["back"], answer)
+            self.assertNotIn(answer, str(report) + data["issue_report"])
+
+        clean = ("Q: Water density? A: 1 g/cm3\nQ: Distance? A: 10 km\nQ: Speed? A: 110 m/s\n"
+                 "问：密度？答：950 kg/m³\n问：电功率公式？答：I V\nQ: Power? A: IV\nQ: Mass? A: Ig\n"
+                 "问：宽度？答：150 mm\n问：质量？答：150 mg\n问：长度型号？答：IO km\nQ: Code? A: IO km\n"
+                 "Q: Current user? A: I am\nQ: Current? A: 105 mA\n问：速度？答：1 000 m/s")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_missing_unit_exponents_are_flagged_only_for_the_matching_quantity(self):
         text = ("问：正方形面积是多少？答：16 cm\n问：房间面积？答：30 m\nQ1. 水的密度？\nA1. 1 g/cm\n"
                 "Q2: 物体的密度？ A2: 950 kg/m\n问：加速度约为多少？答：4 m/s\n问：体积？答：\n0 · 3 m\n"
