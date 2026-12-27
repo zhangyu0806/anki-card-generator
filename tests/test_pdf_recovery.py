@@ -596,6 +596,40 @@ class MixedPDFTests(unittest.TestCase):
             single = b"one,answer".ljust(30000)
             self.assertEqual([g["pages"] for g in submit(single, pages="*").get_json()["page_batches"]], ["1", "2"])
 
+    def test_split_table_protects_answers_from_other_files_and_only_the_selected_pdf_transcript(self):
+        from core.package_index import fingerprint
+
+        header = b"Front,Back\n"
+        raw = header + b"one," + b"x" * 53000 + b"\ntwo," + b"y" * 53000 + b"\nbank,finance\nfile,saved\n"
+        pdf = synthetic_pdf([SCAN, SCAN])
+        for pasted in (True, False):
+            def read(table, page, meta=None):
+                files = [(io.BytesIO(pdf), "讲义.pdf"), (io.BytesIO(b"file\tarchive"), "同名.tsv")]
+                data = {"file": files, "page_texts": json.dumps([
+                    dict(file=1, page=1, text="Q: bank A: river"), dict(file=1, page=2, text="Q: bank A: finance")]),
+                    "pages": str(page), "update_answers": "true",
+                    "previous_pdf": (io.BytesIO(b"bank\tfinance\nfile\tsaved"), "old.tsv")}
+                if pasted:
+                    data.update(paste_format="csv", paste_table=(io.BytesIO(table), "表.csv"))
+                else:
+                    files.append((io.BytesIO(table), "表.csv"))
+                if meta:
+                    data["table_parts"] = json.dumps([meta])
+                return self.client.post("/check", data=data).get_json()
+
+            plan = read(raw, 1)["table_plan"]
+            self.assertCountEqual(plan["companion_answers"], [fingerprint("bank"), fingerprint("file")])
+            self.assertEqual(read(raw, 2)["table_plan"]["companion_answers"], [fingerprint("file")])
+            self.assertNotIn("finance", str(plan))
+            self.assertNotIn("archive", str(plan))
+            first = plan["groups"][0]
+            selected = header + raw[first["start"]:first["end"]]
+            meta = dict(file=3, line=first["line"], header=True, companion_key=plan["companion_key"],
+                        multiple_answers=first["multiple_answers"] + plan["companion_answers"])
+            stats = read(selected, 1, meta)["stats"]
+            self.assertEqual((stats["answers_revised"], stats["answers_ambiguous"]), (0, 2))
+            self.assertIn("重新检查分批", read(selected, 2, meta)["error"])
+
     def test_multiple_pdfs_reserve_other_ranges_and_attachments_before_splitting_one(self):
         def submit(spec, rows, old=False):
             pdf = synthetic_pdf([SCAN, QA, SCAN, SCAN])

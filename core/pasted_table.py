@@ -327,8 +327,8 @@ def _track_answers(questions, row, literal, group):
         questions[prompt] = (None, batches)
 
 
-def table_batches(path, delimiter, limit, progress=None):
-    """按完整 CSV 记录划分原文件字节范围。只返回位置，浏览器从原文件取出选定的一批。"""
+def table_batches(path, delimiter, limit, progress=None, *, companions=None):
+    """按完整记录划分文件字节范围。只返回位置和核对用的摘要，浏览器按批读取原文件。"""
     end = chars = 0
     first, first_line = True, 1
     header = group = None
@@ -408,7 +408,21 @@ def table_batches(path, delimiter, limit, progress=None):
             if answer is None and len(batches) > 1:
                 for batch in batches:
                     groups[batch]["multiple_answers"].append(prompt)
-    return {"header": header, "groups": groups}
+    plan = {"header": header, "groups": groups}
+    if questions is not None and groups and companions:
+        # 每批都会带上附件。若附件抢先改了另一批中旧题的答案，后来补入原题也无法找回复习记录。
+        notes, conflicts = set(), set()
+        for card in companions():
+            if card.card_type == "cloze":
+                continue
+            notes.add(fingerprint(card.note_key))
+            key = fingerprint(card.front)
+            if key in questions and questions[key][0] != fingerprint(card.back):
+                conflicts.add(key)
+        plan["companion_key"] = fingerprint(sorted(notes))
+        if conflicts:
+            plan["companion_answers"] = sorted(conflicts)
+    return plan
 
 
 def parse_pasted_table(text, *, delimiter=None, headerless=False):

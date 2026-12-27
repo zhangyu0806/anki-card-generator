@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from time import sleep, time
 
@@ -60,7 +60,7 @@ def _read_text(path, name, max_chars, *, measure=False):
     return content
 
 
-def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, paste_index):
+def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, paste_index, companions):
     """仅超限且无法拆 PDF 时尝试拆一份原表。按材料位置区分同名文件。"""
     if parts:
         raise BatchReadError(f"{error}请先将已分批的表格切回原表，再检查材料并重新分批。")
@@ -97,11 +97,14 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
         if progress:
             progress(stage="table", file=i + 1, files=len(sources), item=1)
         try:
-            plan = table_batches(path, DELIMITERS[Path(name).suffix.lower()], available, progress)
+            compare = (lambda i=i: companions(i)) if len(sources) > 1 else None
+            plan = table_batches(path, DELIMITERS[Path(name).suffix.lower()], available, progress, companions=compare)
         except (UnicodeDecodeError, OSError) as exc:
             raise BatchReadError(f"无法读取「{name}」，请确认文件可访问并另存为 UTF-8 文本。") from exc
         except TableReadError as exc:
             raise BatchReadError(f"「{name}」{exc}", paste_table_line=exc.line if i == paste_index else None) from exc
+        except BatchReadError:
+            raise
         except ValueError as exc:
             issue = issue or f"「{name}」{exc}"
             continue
@@ -273,7 +276,7 @@ def _failed_pdfs(sources, ranges, failures, review):
 
 
 def _table_parts(sources, table_parts):
-    """仅记录已上传的表格分批的原始行号和表头状态。"""
+    """核对当前批次的原始行号、表头和同题多答摘要。"""
     invalid = "表格分批信息无效，请重新选择原表。"
     parts = {}
     if not isinstance(table_parts, (tuple, list)):
@@ -438,6 +441,16 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     if remaining is not None and remaining < 0:
         raise BatchReadError("粘贴内容最多 10 万个字符，请分批生成。")
+
+    def companions(skip):
+        # 用空材料占位，不改变 PDF 的文件号、选页和补录。单独试算时不再请求分批。
+        fixed = [(BytesIO(), "占位.txt") if i == skip else (path, name)
+                 for i, (path, name) in enumerate(sources) if path is not None]
+        notes, _ = generate_batch(fixed, card_types, text=text, paste_format=paste_format, page_range=page_range,
+                                  page_texts=page_texts, max_text_chars=max_text_chars, progress=progress)
+        return _card_inputs(notes, progress, "verify")
+
+    companion_keys = set() if parts and answer_updates is not None else None
     # 附件在每批都会参与。先预留其实际字符数，保留原列表的解析、去重和导出顺序。
     attachments = {}
     can_split = plan_table and any(Path(name).suffix.lower() in DELIMITERS for _, name in sources)
@@ -450,7 +463,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
         except BatchReadError as error:
             if can_split and (isinstance(error, _TextLimitError) or error.page_batches == []):
-                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text), progress, error, paste_index)
+                _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text),
+                               progress, error, paste_index, companions)
             raise
     generator = AnkiCardGenerator()
     cards, seen = [], {}
@@ -530,7 +544,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                             batches = exc.batches
                             if can_split and not batches:
                                 _suggest_table(sources, parts, ranges, supplied, max_text_chars - len(text),
-                                               progress, exc, paste_index)
+                                               progress, exc, paste_index, companions)
                         raise BatchReadError(f"「{name}」{exc}", page_batches=batches) from exc
                     failures[index] = (str(exc), None, None)
                     continue
@@ -577,6 +591,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if failures:
                 # 仍要检查其他 PDF 的匹配页，但不再收录卡片或登记修订。
                 continue
+            if companion_keys is not None and not part and card.card_type != "cloze":
+                companion_keys.add(fingerprint(card.note_key))
             if card.note_key in seen:
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
                 first = seen[card.note_key]
@@ -627,6 +643,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         stats["files"].append(row)
     if failures:
         raise _failed_pdfs(sources, ranges, failures, review)
+    if companion_keys is not None:
+        actual = fingerprint(sorted(companion_keys)) if len(sources) > 1 else None
+        if any(part.get("companion_key") != actual for part in parts.values()):
+            raise BatchReadError("分批后其他材料已变化。请切回原表重新检查分批，或关闭答案修订。")
     if report:
         stats["issue_report"] = "\n".join(report)
     limit_batch(cards, stats, limit)

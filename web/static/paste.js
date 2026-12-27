@@ -288,7 +288,7 @@ function createTableBatches(container, selectFiles, changed) {
                         const parts = header ? [source.slice(...header)] : [];
                         parts.push(source.slice(group.start, group.end));
                         group.file = new File(parts, source.name, {type: source.type, lastModified: source.lastModified});
-                        plans.set(group.file, {source, header, groups, index: next});
+                        plans.set(group.file, {...plan, index: next});
                     }
                     input[i] = group.file;
                 }
@@ -308,13 +308,15 @@ function createTableBatches(container, selectFiles, changed) {
                 if (conflicts === null) detail.textContent += '原表太大，未完整核对跨批同题多答。请关闭答案修订。';
                 else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
                     + ' 个题面在原表跨批出现多个答案，不会按题面自动合并。';
+                if (plan.companion_answers?.length) detail.textContent += '原表与其他材料有 '
+                    + plan.companion_answers.length + ' 个题面存在不同答案，不会按题面自动合并。';
                 container.append(detail);
             }
         });
         container.hidden = !container.childElementCount;
         if (!container.hidden) {
             const hint = document.createElement('small');
-            hint.textContent = '保留表头和完整记录。不同材料可能有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
+            hint.textContent = '保留表头和完整记录。分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
                 + '变更其他材料后，请切回原表重新检查。';
             if (pasted && plans.has(pasted)) {
@@ -360,7 +362,8 @@ function createTableBatches(container, selectFiles, changed) {
                 const plan = plans.get(file);
                 if (plan && plan.index >= 0) {
                     const {line, multiple_answers} = plan.groups[plan.index];
-                    parts.push({file: i + 1, line, header: !!plan.header, multiple_answers});
+                    parts.push({file: i + 1, line, header: !!plan.header, companion_key: plan.companion_key,
+                        multiple_answers: multiple_answers && [...multiple_answers, ...(plan.companion_answers || [])]});
                 }
             });
             if (parts.length) body.set('table_parts', JSON.stringify(parts));

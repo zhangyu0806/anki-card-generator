@@ -665,6 +665,33 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("同题多答未合并", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_split_table_cannot_reassign_a_future_answer_to_an_attachment_on_an_earlier_batch(self):
+        page, loc = self.page, self.page.locator
+        raw = b"first," + b"x" * 51000 + b"\nsecond," + b"y" * 52000 + b"\nbank,finance"
+        loc("#fileInput").set_input_files({"name": "词表.csv", "mimeType": "text/csv", "buffer": raw})
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        text = "Q: bank A: river\nQ: city A: new"
+        field.fill(text)
+        loc("#checkBtn").click()
+        batch = loc("#tableBatches select")
+        batch.select_option("0")
+        self.assertIn("其他材料有 1 个题面", loc("#tableBatches").inner_text())
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.tsv", "mimeType": "text/plain",
+                                               "buffer": b"bank\tfinance\ncity\told"})
+        loc("#updateAnswers").check()
+        field.fill(text + " edition")
+        loc("#checkBtn").click()
+        loc("#error").filter(has_text="重新检查分批").wait_for()
+        field.fill(text)
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        stats = result.value.json()["stats"]
+        self.assertEqual((stats["answers_revised"], stats["answers_ambiguous"]), (1, 1))
+        self.assertEqual(batch.input_value(), "0")
+        self.assertFalse((self.root / "output").exists())
+
     def test_table_suggestion_tracks_the_file_after_reordering_and_keeps_pasted_questions(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})
