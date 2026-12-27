@@ -1797,6 +1797,49 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), raw.replace("A1:", "Al:", 1))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_english_answer_marks_without_rewriting_ocr_answers_or_choices(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 500})
+        loc("#fileInput").set_input_files({"name": "扫描.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, check = loc("#fixAnswerMark"), loc("#checkPageText")
+        raw = ("Q: 📖 Canada?\n  : Ottawa\nQuestion: Finland?\u2028Answer. Helsinki\n"
+               "Q: City?  Ans ·  New York\nQ: Final? A: Original")
+        field.fill(raw)
+        check.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for n, before, after, notes in [(2, ": Ottawa", "A: Ottawa", 2),
+                                         (4, "Answer.", "Answer:", 3), (5, "Ans ·", "Ans:", 4)]:
+            self.assertIn("确认是答案", fix.inner_text())
+            self.assertIn("第 " + str(n) + " 行", fix.inner_text())
+            self.assertNotIn("Ottawa", fix.inner_text())
+            fix.click()
+            summary.filter(has_text=f"{notes} 条笔记").wait_for()
+            raw = raw.replace(before, after)
+            self.assertEqual(field.input_value(), raw)
+        self.assertTrue(fix.is_hidden())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="3 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("Ans:", "Ans ·"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        field.fill("Q: Choice?\nA. Red\nB. Blue\nQ: Unit?\n: 5 kg\nQ: Who? Answer. Paris A: London\n"
+                   "Q: Variable x?: value\nQ: Two?\n: one\nA: two\nQ: Stacked?\nQ: Other?\n: city")
+        with page.expect_response("**/pdf/check-text"):
+            check.click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        issues = loc("#pageCheckLine")
+        numbers = issues.locator("option").evaluate_all("os => os.map(o => o.value)")
+        self.assertTrue({"4", "6", "7", "8", "11", "12"} <= set(numbers), numbers)
+        for value in numbers:
+            issues.select_option(value)
+            self.assertTrue(fix.is_hidden(), value)
+
     def test_ocr_suspect_markers_need_confirmation_and_leave_answer_content_alone(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

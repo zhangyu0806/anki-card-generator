@@ -151,6 +151,26 @@ function createPageTexts(onChange, options) {
             && !/^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(value);
     }
 
+    // 仅在明确的英文问句旁提示。A. 可能是选择题，数字和符号也留给人工核对。
+    function englishAnswerMark(rows, n, offset) {
+        const question = rows[n - 1];
+        const prefix = /^\s*Q(?:uestion)?\s*[:：]\s*/i;
+        const end = question.search(/[?？]/) + 1;
+        if (!end || !prefix.test(question) || /[_＿]{3}/.test(question)
+            || !question.slice(0, end - 1).replace(prefix, '').trim()) return;
+        const tail = question.slice(end);
+        const inline = !!tail.trim();
+        if (inline && !/^\s/.test(tail)) return;  // 保留代码里的 ?:。
+        const answer = inline ? tail : rows[n] || '';
+        const mark = /^(\s*)((Ans(?:wers?)?)\s*[.．·,，、]|[：:·])\s+(\S.*)$/i.exec(answer);
+        if (!mark || !/^[a-z]{2,}(?:[ \t'-]+[a-z]{2,}){0,5}$/i.test(mark[4].trimEnd())) return;
+        const after = rows.slice(n + (inline ? 0 : 1)).find(row => row.trim());
+        if (after && !prefix.test(after) && !/^\s*问题?\s*[:：]/.test(after)) return;
+        if (n > 1 && /[?？]\s*$/.test(rows[n - 2])) return;
+        return {number: inline ? n : n + 1, start: offset + (inline ? end : question.length + 1) + mark[1].length,
+            before: mark[2], after: (mark[3] || 'A') + ':', label: '答标', missing: true};
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -164,8 +184,8 @@ function createPageTexts(onChange, options) {
             if (key) return {number: n, start: offset + key.index, before: key[0], after: key[1] + '：', label: '答标'};
             return;
         }
-        const numbered = numberMark(question, following, n, offset);
-        if (numbered) return numbered;
+        const marked = numberMark(question, following, n, offset) || englishAnswerMark(rows, n, offset);
+        if (marked) return marked;
         const prompt = /^\s*问题?\s*[:：]/;
         const prefix = damagedPrompt.exec(question);
         if (prefix && !question.includes('___') && question.match(/[?？]/g)?.length === 1) {
