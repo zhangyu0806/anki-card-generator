@@ -1283,6 +1283,26 @@ class MixedPDFTests(unittest.TestCase):
                  "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_flattened_exponents_warn_only_in_context_without_rewriting_the_answer(self):
+        text = ("问：用科学记数法表示一千？答：1 × 1 03\n问：二万的科学计数氵去？答：2 × 104\n"
+                "问：一微米等于多少米？答：1 × 1 0 一 6 m\n问：一公顷等于多少平方米？答：1 × 104 m2\n"
+                "Q1. Scientific notation?\nA1. 2.1 x 107\nQ2. 科学计数法？ A2. 4 × 10")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 6)
+        self.assertEqual(list(report["symbols"].values()), [[1, 2, 3, 4, 6, 7]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        result = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertIn("上标", result["issue_report"])
+        self.assertNotIn("2.1 x 107", str(report) + result["issue_report"])
+        data = {"file": (io.BytesIO(synthetic_pdf([SCAN])), "教材.pdf"), "page_texts": pages}
+        notes = self.client.post("/editor", data=data).get_json()["notes"]
+        self.assertEqual(notes[0]["back"], "1 × 1 03")
+
+        clean = ("问：用科学记数法表示一千？答：1 × 10³\n问：用科学计数法表示？答：1 × 10⁻⁶ m\n"
+                 "Q: Scientific notation? A: 1.5 x 10^3\n问：一公顷等于多少平方米？答：1 × 10⁴ m²\n"
+                 "问：乘法？答：1 × 103\n问：等于多少？答：3 × 100 m\n问：编号？答：2X107")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
         text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
                 "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")

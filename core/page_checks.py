@@ -23,6 +23,12 @@ _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz|(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
+# NFKC 会把正确的 10³ 也压成 103。仅在校对用的副本中保留上标边界。
+_TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])")
+_NOTATION = re.compile(r"科学[记计]数(?:法|氵去)|scientificnotation", re.I)
+_FLAT_POWER = re.compile(
+    r"[+−-]?\d(?:\.\d+)?[×x*]10(?P<tail>[+−一-]?\d{0,3})"
+    r"(?P<unit>[kcmμn]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)?[。.]*", re.I)
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
@@ -140,6 +146,12 @@ def _measurement_issue(row, previous, marker):
     # WinRT 可能把十的负指数读成方框或部首「囗」，不把汉字「口」当作占位符。
     if re.search(r"(?<![A-Za-z\d])1\s*0\s*[囗□]", answer):
         return "数字 10 后出现方框形字符，请对照原页核对指数和负号。"
+    # 科学记数法的上标可能变成普通数字或直接消失。没有题干提示时只检查异常负号和换算单位。
+    if len(answer) <= 64 and (power := _FLAT_POWER.fullmatch("".join(answer.split()))):
+        tail = power["tail"]
+        if (_NOTATION.search("".join(question.split())) or tail.startswith("一")
+                or (power["unit"] and "等于多少" in question and re.fullmatch(r"[1-9]", tail))):
+            return "请核对科学记数法中 10 的上标和负号，留意指数被读成普通数字或遗漏。"
     # 仅看带单位的短数值。保留正常的三位分组，不把算式、列表或型号当成读数。
     value = _MEASUREMENT.fullmatch(answer) if len(answer) <= 64 else None
     if not value:
@@ -184,7 +196,7 @@ def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
     previous = ""
-    rows = [normalize("NFKC", raw).strip() for raw in text.rstrip().splitlines()]
+    rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in text.rstrip().splitlines()]
     _label_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())
