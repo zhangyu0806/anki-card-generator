@@ -455,6 +455,15 @@ function createPageTexts(onChange, options) {
         let count = 0;
         let flagged = 0;
         const failed = [];
+        // 每页立即保留。大量结果连续返回时，合并刷新整份页码列表，停止或结束时同步最后一批。
+        let listTimer;
+        function refreshList() {
+            if (listTimer === undefined) return;
+            clearTimeout(listTimer);
+            listTimer = undefined;
+            if (controller === current) renderList();
+        }
+        current.signal.addEventListener('abort', refreshList, {once: true});
         status.textContent = '正在本机' + action + ' ' + numbers.length + ' 页…';
         try {
             const url = fromLayer ? '/pdf/page-texts' : '/ocr/pages';
@@ -483,7 +492,7 @@ function createPageTexts(onChange, options) {
                     pending.set(row.page, row.text);
                     if (page.valueAsNumber === row.page) text.value = row.text;
                 }
-                renderList();
+                if (listTimer === undefined) listTimer = setTimeout(refreshList, 100);
                 status.textContent = '已处理 ' + (++count) + ' / ' + numbers.length + ' 页，未' + action + ' ' + failed.length + ' 页。';
             }
             throw new Error();
@@ -493,6 +502,8 @@ function createPageTexts(onChange, options) {
                 status.textContent = action + '中断，已保留成功的页，可再次' + action + '剩余页。';
             }
         } finally {
+            refreshList();
+            current.signal.removeEventListener('abort', refreshList);
             if (controller === current) {
                 controller = null;
                 updateActions();

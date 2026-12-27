@@ -2032,6 +2032,48 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#batchOcr").is_hidden())
         self.assertEqual(loc("#pageTextList option").count(), 5)
 
+    def test_fast_page_stream_groups_list_repaints_and_flushes_on_stop_and_completion(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        pdf = synthetic_pdf([QA] * 40)
+        loc("#fileInput").set_input_files({"name": "连续页.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc("#fileList .page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-40")
+        loc("#setReviewRange").click()
+        run, status = loc("#batchPageText"), loc("#pageTextStatus")
+        run.filter(has_text="40 页").wait_for()
+        # 一次返回多行，在第 20 行入队后立即停止。无需等待下次定时刷新。
+        page.evaluate("""() => {
+            window.listChanges = 0;
+            new MutationObserver(records => window.listChanges += records.length)
+                .observe(document.querySelector('#pageTextList option'), {childList: true});
+            const status = document.querySelector('#pageTextStatus');
+            const stop = new MutationObserver(() => {
+                if (!status.textContent.includes('已处理 20 / 40')) return;
+                stop.disconnect();
+                document.querySelector('#stopOcr').click();
+            });
+            stop.observe(status, {childList: true});
+        }""")
+        rows = [json.dumps(dict(page=i, text=f"Q: {i}? A: Answer")) for i in range(1, 41)]
+        page.route("**/pdf/page-texts", lambda r: r.fulfill(
+            content_type="application/x-ndjson", body="\n".join(rows + ['{"done":true}', ''])), times=1)
+        run.click()
+        status.filter(has_text="已保留 20 页补录").wait_for()
+        self.assertEqual(loc("#pageTextList option").count(), 21)
+        self.assertLess(page.evaluate("window.listChanges"), 20)
+        self.assertIn("20 页", run.inner_text())
+        run.click()
+        status.filter(has_text="已填入 20 页").wait_for()
+        self.assertEqual(loc("#pageTextList option").count(), 41)
+        loc("#pageTextList").select_option("20")
+        self.assertEqual(loc("#pageTextValue").input_value(), "Q: 20? A: Answer")
+        loc("#pageTextList").select_option("40")
+        self.assertIn("Italy", loc("#pageTextValue").input_value())
+
     def test_batch_ocr_preserves_page_results_on_cancel_and_retries_only_missing_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})
