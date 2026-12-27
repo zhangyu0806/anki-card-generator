@@ -11,6 +11,8 @@ function createPageTexts(onChange) {
     const language = byId('ocrLanguage');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
+    const backup = byId('exportPageText'), restoreFile = byId('importPageText');
+    const fileInput = byId('pageTextFile');
     let active, pending, controller;
 
     function updateActions() {
@@ -21,6 +23,7 @@ function createPageTexts(onChange) {
         language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
+        backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         submit.disabled = busy || !candidate.hidden || !page.validity.valid;
     }
 
@@ -94,6 +97,86 @@ function createPageTexts(onChange) {
         text.focus();
     };
     byId('useOcr').onclick = () => useText(preview.value);
+
+    const draftFormat = 'anki-card-generator/pdf-text-v1';
+    const maxDraft = 8 * 1024 * 1024;
+
+    async function transfer(file) {
+        if (!active || controller || !candidate.hidden) return;
+        if (!file && !pending.size) {
+            status.textContent = '还没有要保存的补录。';
+            return;
+        }
+        if (file && file.size > maxDraft) {
+            status.textContent = '补录稿超过 8 MB，请检查文件。';
+            return;
+        }
+        const current = new AbortController();
+        controller = current;
+        updateActions();
+        status.textContent = '正在本机核对原 PDF…';
+        try {
+            const bytes = await active.file.arrayBuffer();
+            const hash = await crypto.subtle.digest('SHA-256', bytes);
+            const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+            if (controller !== current) return;
+            if (!file) {
+                const pages = entries(pending).map(([page, text]) => ({page, text}));
+                const content = JSON.stringify({format: draftFormat, pdf_sha256: digest, pages});
+                const blob = new Blob([content], {type: 'application/json'});
+                if (blob.size > maxDraft) {
+                    status.textContent = '补录稿超过 8 MB，请减少本次保存的页数。';
+                    return;
+                }
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now() + '.json';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+                status.textContent = '已备份 ' + pages.length + ' 页补录。请妥善保管含答案的文件。';
+                return;
+            }
+            const data = JSON.parse(await file.text());
+            if (controller !== current) return;
+            if (data?.format !== draftFormat || !Array.isArray(data.pages) || !data.pages.length) {
+                throw new Error();
+            }
+            if (data.pdf_sha256 !== digest) {
+                status.textContent = '补录稿与当前 PDF 不匹配，请选择原文件。';
+                return;
+            }
+            const additions = new Map();
+            for (const row of data.pages) {
+                if (!Number.isInteger(row?.page) || row.page < 1 || row.page > 999999999 ||
+                    typeof row.text !== 'string' || !row.text.trim() || row.text.includes('\0') ||
+                    additions.has(row.page)) throw new Error();
+                additions.set(row.page, row.text);
+            }
+            // 全部验证后再合并，保留窗口里刚输入、尚未应用的手工稿。
+            for (const n of pending.keys()) additions.delete(n);
+            for (const [n, value] of additions) pending.set(n, value);
+            if (additions.size) page.value = String(additions.keys().next().value);
+            showPage();
+            status.textContent = `已读取 ${additions.size} 页，跳过已有补录 ${data.pages.length - additions.size} 页。请核对后应用。`;
+        } catch {
+            if (controller === current) status.textContent = file
+                ? '无法读取补录稿，请选择本工具下载的补录 JSON 文件。'
+                : '备份失败，请在本机页面重试或另存文字。';
+        } finally {
+            if (controller === current) {
+                controller = null;
+                updateActions();
+            }
+        }
+    }
+
+    backup.onclick = () => transfer();
+    restoreFile.onclick = () => fileInput.click();
+    fileInput.onchange = () => {
+        const file = fileInput.files[0];
+        fileInput.value = '';
+        if (file) transfer(file);
+    };
 
     function entries(pages) {
         return [...pages].sort(([a], [b]) => a - b);

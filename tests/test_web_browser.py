@@ -240,6 +240,51 @@ class BrowserTests(unittest.TestCase):
         page.locator("#fileList .page-text-open").click()
         self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
 
+    def test_page_text_backup_matches_pdf_bytes_and_merges_only_empty_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 500})
+        original = (Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf").read_bytes()
+        text = page.locator("#pageTextValue")
+        status = page.locator("#pageTextStatus")
+
+        def open_file(data, name="同名.pdf"):
+            page.locator("#fileInput").set_input_files(
+                {"name": name, "mimeType": "application/pdf", "buffer": data})
+            page.locator("#fileList .page-text-open").click()
+
+        open_file(original)
+        text.fill("问：原题？答：原答案")
+        page.locator("#pageTextNumber").fill("3")
+        text.fill("手录{{c1::北京}}")
+        with page.expect_download() as download:
+            page.locator("#exportPageText").click()
+        draft = self.root / "校对稿.json"
+        download.value.save_as(str(draft))
+        backup = json.loads(draft.read_text("utf8"))
+        self.assertEqual(set(backup), {"format", "pdf_sha256", "pages"})
+        self.assertEqual([row["page"] for row in backup["pages"]], [1, 3])
+        self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length"), 0)
+        page.reload()
+        open_file(original + b"\n")
+        page.locator("#pageTextFile").set_input_files(draft)
+        status.filter(has_text="不匹配").wait_for()
+        self.assertEqual(text.input_value(), "")
+        page.locator("#cancelPageText").click()
+        open_file(original, "同一文件新名称.pdf")
+        text.fill("手工校正")
+        malformed = {**backup, "pages": backup["pages"] + [backup["pages"][0]]}
+        page.locator("#pageTextFile").set_input_files({
+            "name": "坏稿.json", "mimeType": "application/json", "buffer": json.dumps(malformed).encode()})
+        status.filter(has_text="无法读取").wait_for()
+        self.assertEqual(page.locator("#pageTextList option").count(), 2)
+        page.locator("#pageTextFile").set_input_files(draft)
+        status.filter(has_text="已读取 1 页，跳过已有补录 1 页").wait_for()
+        self.assertEqual(text.input_value(), "手录{{c1::北京}}")
+        page.locator("#pageTextList").select_option("1")
+        self.assertEqual(text.input_value(), "手工校正")
+        page.locator("#applyPageText").click()
+        self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
