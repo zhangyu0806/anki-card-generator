@@ -1051,7 +1051,8 @@
                         <button class="editor-button" type="button" id="fixAnswerMark" hidden></button>
                     </div>
                     <button class="editor-button" type="button" id="undoAnswerMark" hidden></button>
-                    <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。仅选中页的补录与文本材料合计限 10 万字符，可按页分批。刷新前请备份补录稿。</small>
+                    <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。仅选中页的补录与文本材料合计限 10 万字符，可按页分批。</small>
+                    <small id="pageBackupHint" hidden></small>
                     <div class="editor-row">
                         <button class="editor-button" type="button" id="exportPageText">下载补录稿</button>
                         <button class="editor-button" type="button" id="importPageText">读取补录稿</button>
@@ -1255,6 +1256,11 @@
         );
         
         let selectedFiles = [];
+        window.addEventListener('beforeunload', event => {
+            if (!selectedFiles.some(pageTexts.unbacked) && !references.some(pageTexts.unbacked)) return;
+            event.preventDefault();
+            event.returnValue = true;
+        });
         let pendingUpload = null;
         let pendingCheck = null;
         const lastPackage = createLastPackage(file => selectFiles([file], true),

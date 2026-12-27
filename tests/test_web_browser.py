@@ -215,6 +215,48 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual([r["back"] for r in records], ["另一个答案", "校正答案", "次序春和秋"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_refresh_guard_tracks_unbacked_pages_including_manual_edits_and_old_materials(self):
+        page = self.page
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+
+        def can_leave():
+            return page.evaluate("() => dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        self.assertTrue(can_leave())
+        loc("#pageTextValue").fill("问：手工订正？答：保密")
+        self.assertFalse(can_leave())
+        self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        loc("#applyPageText").click()
+        with page.expect_event("dialog") as dialog:
+            page.evaluate("() => setTimeout(() => location.reload(), 0)")
+        self.assertEqual(dialog.value.type, "beforeunload")
+        dialog.value.dismiss()
+        loc("#fileList .page-text-open").click()
+        with page.expect_download() as download:
+            loc("#exportPageText").click()
+        draft = self.root / "补录.json"
+        download.value.save_as(str(draft))
+        self.assertTrue(can_leave())
+        page.reload()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+        loc("#previousNames .page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取 1 页").wait_for()
+        self.assertTrue(can_leave())
+        loc("#pageTextValue").fill("问：手工订正？答：另一份手改稿")
+        self.assertFalse(can_leave())
+        loc("#applyPageText").click()
+        self.assertFalse(can_leave())
+        loc("#clearPrevious").click()
+        loc("#discardPageTexts").click()
+        loc("#clearPrevious").wait_for(state="hidden")
+        self.assertTrue(can_leave())
+        self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length"), 0)
+
     def test_protect_applied_transcripts_before_replacing_or_removing_same_named_files(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
@@ -236,6 +278,13 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#fileList .page-text-open").all_inner_texts(), ["已补录 1 页"] * 2)
         loc("#fileInput").set_input_files(pdf)
         self.assertIn("2 份 PDF 中有 2 页", loc("#pageLossImpact").inner_text())
+        # 同一轮事件内取消替换、立即要求移除全部。等旧 close 派发后仍能回去查看。
+        loc("#pageLoss").evaluate("""dialog => new Promise(resolve => {
+            dialog.addEventListener('close', () => resolve(true), {once:true});
+            dialog.querySelector('[value=cancel]').click();
+            document.getElementById('fileRemove').click();
+        })""")
+        self.assertEqual(loc("#discardPageTexts").inner_text(), "仍然移除")
         loc("#reviewAtRisk").click()
         for i in range(2):
             loc("#pageTextSource").filter(has_text=f"第 {i + 1} 份").wait_for()

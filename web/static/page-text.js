@@ -1,6 +1,7 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
 function createPageTexts(onChange, options) {
     const saved = new WeakMap();
+    const backed = new WeakMap();
     const openers = new WeakMap();
     const byId = id => document.getElementById(id);
     const dialog = byId('pageTextDialog');
@@ -349,6 +350,25 @@ function createPageTexts(onChange, options) {
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
 
+    // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
+    function unbacked(file) {
+        const pages = active?.file === file ? pending : saved.get(file);
+        if (!pages?.size) return 0;
+        const copy = backed.get(file);
+        let count = 0;
+        for (const [n, value] of pages) {
+            if (copy?.get(n) !== value) count++;
+        }
+        return count;
+    }
+
+    function showBackupHint() {
+        const count = unbacked(active.file);
+        const hint = byId('pageBackupHint');
+        hint.hidden = !count;
+        hint.textContent = count ? '本文件有 ' + count + ' 页补录尚未备份，刷新或关闭网页前请下载补录稿。' : '';
+    }
+
     async function selectPages(spec, current) {
         const body = new FormData();
         body.append('file', active.file);
@@ -393,7 +413,9 @@ function createPageTexts(onChange, options) {
                 link.download = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now() + '.json';
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-                status.textContent = '已备份 ' + pages.length + ' 页补录。请妥善保管含答案的文件。';
+                backed.set(active.file, new Map(pending));
+                showBackupHint();
+                status.textContent = '已请求下载 ' + pages.length + ' 页补录。请确认文件已保存并妥善保管。';
                 return;
             }
             const data = JSON.parse(await file.text());
@@ -421,6 +443,7 @@ function createPageTexts(onChange, options) {
             }
             const outside = [];
             let skipped = 0, restored = 0;
+            const known = backed.get(active.file) || new Map();
             for (const [n, value] of additions) {
                 if (n > bounds.total) outside.push(n);
                 else if (pending.has(n)) skipped++;
@@ -430,7 +453,9 @@ function createPageTexts(onChange, options) {
                     pending.set(n, value);
                     active.errors.delete(n);
                 }
+                if (n <= bounds.total && pending.get(n) === value) known.set(n, value);
             }
+            backed.set(active.file, known);
             showPage();
             outside.sort((a, b) => a - b);
             const warning = outside.length
@@ -503,11 +528,14 @@ function createPageTexts(onChange, options) {
             + '请先核对' + first.label + ' 的第 ' + first.pages[0][0] + ' 页。';
         byId('discardPageTexts').textContent = replacement ? '仍恢复上次材料'
             : next.every(file => current.includes(file)) ? '仍然移除' : '仍更换材料';
-        warning.returnValue = '';
-        warning.onclose = () => {
-            warning.onclose = null;
-            if (warning.returnValue === 'discard') apply();
-            if (warning.returnValue === 'review') first.start(first.pages, affected.slice(1));
+        // close 事件延迟派发。取消后立即重开时，不能让上一次的事件清空本次操作。
+        const form = warning.querySelector('form');
+        warning.oncancel = form.onsubmit = event => {
+            event.preventDefault();
+            form.onsubmit = warning.oncancel = null;
+            warning.close();
+            if (event.submitter?.value === 'discard') apply();
+            if (event.submitter?.value === 'review') first.start(first.pages, affected.slice(1));
         };
         warning.showModal();
     }
@@ -554,6 +582,7 @@ function createPageTexts(onChange, options) {
         setPageOptions(problems, [['', '待处理 ' + unresolved.length + ' 页'], ...unresolved]);
         problems.selectedIndex = 0;
         renderCheck();
+        showBackupHint();
     }
 
     function showPage() {
@@ -763,5 +792,5 @@ function createPageTexts(onChange, options) {
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
-    return {button, value, restore, beforeChange, issueLinks};
+    return {button, value, restore, beforeChange, unbacked, issueLinks};
 }
