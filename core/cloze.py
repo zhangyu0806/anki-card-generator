@@ -87,19 +87,29 @@ def cloze_back(question: str, answer: str) -> str:
     return answer
 
 
+_SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
+
+
+def _repeat_key(value):
+    # 仅用于查重，不重排下划线题或旧包中已有的编号。
+    return _answer_key(_SPACING.sub(" ", value))
+
+
 def _repeat_pattern(value):
     # 英文和数字按完整词匹配，避免将 cat 从 category 中挖掉。单字母区分大小写。
     def word(char):
         return char.isascii() and (char.isalnum() or char == "_")
     left = r"(?<![A-Za-z0-9_])" if word(value[0]) else ""
     right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
-    literal = re.escape(value)
+    # 匹配原串而非替换空格后的副本，保留补挖时的原文与位置。
+    literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
     return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
 
 
 def _repeated_pattern(values, visible):
-    folded = visible.casefold()
-    repeats = [v for v in values if v and v.casefold() in folded]
+    folded = _SPACING.sub(" ", visible).casefold()
+    variants = {_SPACING.sub(" ", v) for v in values if v}
+    repeats = [v for v in variants if v.casefold() in folded]
     if repeats:
         return re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
     return None
@@ -182,7 +192,7 @@ def cloze_preview(text: str):
     """遮盖普通题面中的答案和漏标的重复词。原生 Anki 仍按原编号出题。"""
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
-    answers = {(number, _answer_key(value)) for number, value in raw_answers}
+    answers = {(number, _repeat_key(value)) for number, value in raw_answers}
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
@@ -205,13 +215,13 @@ def fill_repeated_clozes(text):
         return text, 0, 0
     by_answer = {}
     for blank in blanks:
-        key = _answer_key(blank[2].partition("::")[0])
+        key = _repeat_key(blank[2].partition("::")[0])
         by_answer.setdefault(key, set()).add(blank[1])
     count = skipped = 0
 
     def fill(match):
         nonlocal count, skipped
-        choices = by_answer.get(_answer_key(match[0]), set())
+        choices = by_answer.get(_repeat_key(match[0]), set())
         if len(choices) != 1:
             skipped += 1
             return match[0]

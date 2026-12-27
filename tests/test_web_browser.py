@@ -4023,6 +4023,45 @@ class BrowserTests(unittest.TestCase):
         page.locator("#openEditor").click()
         self.assertEqual(page.locator("#noteFront").input_value(), "{{c1::Paris}} in {{c1::Paris}}")
 
+    def test_phrase_spacing_reuses_one_ordinal_and_masks_repeats_in_both_plain_downloads(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        source = loc("#sourceText")
+        raw = "城市{{c4::New York::NEW\u00a0YORK}}又称 New  York，另写 NEW\u3000YORK"
+        source.fill(raw)
+        start = raw.index("New  York")
+        source.evaluate("(el,n)=>el.setSelectionRange(n,n+9)", start)
+        loc("#pasteCloze [data-mark]").click()
+        marked = raw.replace("New  York", "{{c4::New  York}}")
+        self.assertEqual(source.input_value(), marked)
+        loc("#outputFormat").select_option("all")
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "1")
+        self.assertNotIn("york", loc("#result").inner_text().lower())
+        for suffix in ("csv", "json"):
+            with page.expect_download() as event:
+                loc(f"#downloadButtons a[download$='.{suffix}']").click()
+            path = event.value.path()
+            if suffix == "csv":
+                with path.open(encoding="utf-8-sig") as stream:
+                    front = list(csv.reader(stream))[1][0]
+            else:
+                front = json.loads(path.read_text("utf8"))[0]["front"]
+            self.assertEqual(front, "城市［…］又称 ［…］，另写 ［…］")
+        loc("#openEditor").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), marked)
+        loc("#noteCloze [data-hints]").click()
+        loc("#noteCloze [data-hints]").wait_for(state="hidden")
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(loc("#clozeFilter").is_hidden())
+        self.assertEqual(loc("#statCards").inner_text(), "1")
+
     def test_fill_cloze_repeats_is_undoable_and_late_results_cannot_edit_another_note(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

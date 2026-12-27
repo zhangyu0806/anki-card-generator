@@ -86,8 +86,8 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     }
 
     function answerKey(value) {
-        // 与生成时的 NFC 和 _answer_key 一致。大小写不同的单字母可代表不同变量。
-        const plain = value.trim().normalize('NFC');
+        // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
+        const plain = value.trim().normalize('NFC').replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 

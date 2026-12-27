@@ -32,6 +32,28 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(cloze_preview("{{c1::A}} is a letter"), ("［…］ is a letter", ""))
         self.assertEqual(cloze_preview("{{c2::…}}和{{c3::甲}}"), ("［…］和［…］", ""))
 
+    def test_repeats_and_hints_use_horizontal_spacing_without_rewriting_any_words_or_ids(self):
+        raw = "城市{{c4::New York::NEW\u00a0YORK}}又称 New  York，另写 NEW\u3000YORK"
+        card, note, preview = self.marked_note(raw)
+        self.assertEqual(note.fields[0], raw)
+        self.assertEqual(card.plain_sides(), ("城市［…］又称 ［…］，另写 ［…］", reveal_cloze(raw)))
+        self.assertEqual(preview["front"], card.plain_sides()[0])
+        self.assertIn("未挖空", preview["cloze_warning"])
+        self.assertIn("提示与同号", preview["cloze_warning"])
+        clean, count = remove_revealing_hints(raw)
+        self.assertEqual((count, clean), (1, raw.replace("::NEW\u00a0YORK", "")))
+        filled, count, skipped = fill_repeated_clozes(clean)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertEqual(filled, "城市{{c4::New York}}又称 {{c4::New  York}}，另写 {{c4::NEW\u3000YORK}}")
+        self.assertEqual(reveal_cloze(filled), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(filled), "")
+
+        mixed = "{{c1::New\u202fYork}} / {{c3::New York}} / New\tYork"
+        self.assertIn("不同编号", cloze_warning(mixed))
+        self.assertEqual(fill_repeated_clozes(mixed), (mixed, 0, 1))
+        other = "{{c4::New York}} NewYork | New\nYork | New  Yorker | XNew York"
+        self.assertEqual(cloze_preview(other), ("［…］ NewYork | New\nYork | New  Yorker | XNew York", ""))
+
     def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
         for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
                      "{{c2::甲::乙}}和{{c5::乙}}"]:
