@@ -182,6 +182,64 @@ function trackPaste(field, format, backup) {
     };
 }
 
+// 只有用户主动分列才改动原文。先核对所有行，避免改到半途发现正文、缺答或填空。
+function attachGlossary(field, format, replaceText) {
+    const tools = document.getElementById('glossaryTools');
+    const status = tools.querySelector('small');
+    const hint = status.textContent;
+    const label = /^(?:问(?:题)?|答(?:案)?|Q(?:uestion)?|A(?:nswer)?)\s*\d*\s*[:：]/i;
+    const extraLabel = /(?:问|答(?:案)?|\b[QA])\s*[:：]/i;
+    function pair(line) {
+        if (/[\t{}｛｝]|[_＿]{3}/.test(line)) return;
+        if (label.test(line)) {
+            // 只接受明确的单行问答，防止把「问」当作正面，整道题当作答案。
+            const parts = line.match(/^((?:问|Q)\s*[:：]([^?？]+[?？]))\s*((?:答(?:案)?|A)\s*[:：]\s*(\S.*))$/i);
+            if (parts && !extraLabel.test(parts[2]) && !extraLabel.test(parts[4])) {
+                return {front: parts[1], back: parts[3], question: true};
+            }
+            return;
+        }
+        const at = line.search(/[:：]/);
+        if (at <= 0) return;
+        const front = line.slice(0, at).trim(), back = line.slice(at + 1).trim();
+        if (!/\p{L}/u.test(front) || /[?？]/.test(front) || !back || /^[:：/\\]/.test(back)) return;
+        return {front, back};
+    }
+    function update() {
+        status.textContent = hint;
+        tools.hidden = true;
+        if (format.value !== 'auto' && format.value !== 'text') return;
+        // 长材料输入时只看开头，点击后才校验全篇。
+        const rows = field.value.slice(0, 4096).split(plainLineBreak, 12).map(row => row.trim());
+        const pairs = rows.map(pair).filter(Boolean);
+        if (pairs.length > 1 && pairs.some(item => !item.question)) tools.hidden = false;
+    }
+    field.addEventListener('input', update);
+    format.addEventListener('change', update);
+    const cell = value => value.includes('"') ? '"' + value.replaceAll('"', '""') + '"' : value;
+    tools.querySelector('button').onclick = () => {
+        const rows = field.value.split(plainLineBreak);
+        let start = 0;
+        for (const [i, raw] of rows.entries()) {
+            const line = raw.trim();
+            if (line) {
+                const item = !raw.includes('\t') && pair(line);
+                if (!item) {
+                    status.textContent = '第 ' + (i + 1) + ' 行无法分列，原文未改动。' + hint;
+                    field.focus();
+                    field.setSelectionRange(start, start + raw.length);
+                    scrollToPasteLine(field, start);
+                    return;
+                }
+                rows[i] = cell(item.front) + '\t' + cell(item.back);
+            } else rows[i] = '';
+            start += raw.length + 1;
+        }
+        replaceText(rows.join('\n'), 'tsv', '撤销词表分列');
+        field.focus();
+    };
+}
+
 // 批量粘贴、清空和恢复材料都会绕过文本框的原生撤销记录。仅在本页保留最近一次替换。
 function attachBatchPaste(field, undo, format, hint) {
     function reset() {

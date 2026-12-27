@@ -789,6 +789,10 @@
                     <small id="pasteHint">两列表格左题右答。没有表头的逗号分列数据请选择 CSV。每批合计最多 10 万字符，超长表格请选择 CSV 或 TSV 后检查分批。超长单行问答请保留问答标记，每行一题。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
+                <div id="glossaryTools" hidden>
+                    <button type="button" class="editor-button" aria-describedby="glossaryHint">按首个冒号分列</button>
+                    <small id="glossaryHint" role="status">仅用于每行一条的「词条：释义」，可穿插「问：…？答：…」。转成 TSV 后可撤销。</small>
+                </div>
                 <div id="pasteBackup" hidden>
                     <div class="editor-row">
                         <button type="button" class="editor-button" aria-describedby="backupHint">下载粘贴原文 (.txt)</button>
@@ -1369,6 +1373,7 @@
         const pasteFormat = document.getElementById('pasteFormat');
         const replaceSourceText = attachBatchPaste(sourceText, document.getElementById('undoPaste'),
             pasteFormat, document.getElementById('pasteUndoHint'));
+        attachGlossary(sourceText, pasteFormat, replaceSourceText);
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pasteTracker = trackPaste(sourceText, pasteFormat, document.getElementById('pasteBackup'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';

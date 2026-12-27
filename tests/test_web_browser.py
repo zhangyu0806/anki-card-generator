@@ -7023,6 +7023,64 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#statCards").inner_text(), "3")
         self.assertEqual(page.locator("#preview").inner_text().count("［…］"), 4)
 
+    def test_convert_pasted_glossary_on_request_with_single_line_questions_and_undo(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        field, mode = loc("#sourceText"), loc("#pasteFormat")
+        commands = loc("#glossaryTools button")
+        text = ('问：车次？答：一号\nQ: Time? A: 09:30\n\n网址：https://example.test/a:b\n'
+                '"apple" : a "fruit", maybe\u2028词条：读法：示例')
+        mode.select_option("text")
+        field.fill(text)
+        field.evaluate("el => el.setSelectionRange(2, 4)")
+        self.assertEqual(field.input_value(), text)
+        commands.click()
+        self.assertEqual(mode.input_value(), "tsv")
+        self.assertTrue(commands.is_hidden())
+        self.assertIn('"""apple"""\t"a ""fruit"", maybe"', field.input_value())
+        field.press("Control+z")
+        self.assertEqual(field.input_value(), text)
+        self.assertEqual(mode.input_value(), "text")
+        self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), "车次")
+        commands.click()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="预计导出 5 条").wait_for()
+        loc("#outputFormat").select_option("flashcards")
+        loc("#generateBtn").click()
+        loc("#statNotes").filter(has_text="5").wait_for()
+        self.assertNotIn("09:30", loc("#previewCards").inner_text())
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        rows = json.loads(event.value.path().read_bytes())
+        self.assertEqual([(row["front"], row["back"]) for row in rows], [
+            ("车次？", "一号"), ("Time?", "09:30"), ("网址", "https://example.test/a:b"),
+            ('"apple"', 'a "fruit", maybe'), ("词条", "读法：示例")])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_glossary_conversion_stops_at_uncertain_lines_and_preserves_original(self):
+        page = self.page
+        loc = page.locator
+        loc("#pasteSummary").click()
+        field, mode = loc("#sourceText"), loc("#pasteFormat")
+        button = loc("#glossaryTools button")
+        for bad in ("river:", "空白", "地名{{c2::台北}}", "填空 ___：保留", "https://example.test",
+                    "09:30", "问：遗漏答标？", "Q: Where? A: Here. Q: When? A: Now", "term\texplanation"):
+            with self.subTest(line=bad):
+                text = "星球：行星\n\n" + bad + "\napple: 苹果"
+                field.fill(text)
+                button.click()
+                self.assertIn("第 3 行", loc("#glossaryHint").inner_text())
+                self.assertEqual(field.input_value(), text)
+                self.assertEqual(mode.input_value(), "auto")
+                self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), bad)
+        mode.select_option("csv")
+        self.assertTrue(button.is_hidden())
+        mode.select_option("auto")
+        field.fill("Q: When? A: 10:30\n问：首都？答：巴黎")
+        self.assertTrue(button.is_hidden())
+
     def test_explicit_paste_format_tracks_cloze_cells_edits_and_restoring_materials(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 560})
