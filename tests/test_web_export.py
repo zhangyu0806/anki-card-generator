@@ -253,6 +253,42 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_old_embedded_cloze_key_is_a_change_but_missing_or_changed_extras_are_not_matches(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import INDEX_FILE
+
+        text = "旧题{{c1::甲}}和{{c3::乙}}〖 答案 〗 补充说明"
+        bare = "单独{{c1::丙}}"
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(line, reveal_cloze(line), "cloze", [], "") for line in (text, bare)])
+        path = self.root / "old.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(path))
+        with ZipFile(path) as archive:
+            first, second = json.loads(archive.read(INDEX_FILE))["notes"]
+
+        def generate(**fields):
+            raw = "\n".join([text, bare, "〔答案〕新增内容", text.replace("补充说明", "修改说明")])
+            data = {"text": raw, "previous_pdf": (io.BytesIO(path.read_bytes()), "旧版.apkg"), **fields}
+            return self.client.post("/upload", data=data).get_json()
+
+        current = generate()
+        self.assertEqual(current["stats"]["previous_matches"], 1)
+        self.assertEqual(current["stats"]["matched_changes"], 1)
+        self.assertEqual(current["stats"]["cloze_labels_moved"], 1)
+        self.assertTrue(current["preview"][0]["previous_changed"])
+        self.assertNotIn("补充说明", str(current["preview"]))
+        with ZipFile(io.BytesIO(self.download(current, "apkg"))) as archive:
+            ids = [row[0] for row in json.loads(archive.read(INDEX_FILE))["notes"]]
+        self.assertEqual(ids[0], first[0])
+        self.assertNotIn(second[0], ids)
+        selected = generate(export_indices="[0]", update_answers="true")
+        self.assertEqual(selected["stats"]["matched_changes"], 1)
+        self.assertEqual(selected["stats"]["answers_revised"], 0)
+        self.assertEqual(selected["stats"]["cloze_labels_moved"], 1)
+        self.assertEqual(generate(edits='{"0":null}')["stats"]["matched_changes"], 0)
+
     def test_selection_reference_continues_only_importable_edits_without_disclosing_other_notes(self):
         from core.package_index import INDEX_FILE, fingerprint
 

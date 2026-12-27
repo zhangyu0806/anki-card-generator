@@ -37,6 +37,32 @@ class CliBatchTests(unittest.TestCase):
                 status = exc.code
         return status, buf.getvalue()
 
+    def test_changes_only_moves_old_inline_cloze_extra_once_without_changing_guid(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+
+        raw = "欧洲城市{{c2::巴黎}}〔 解析 〕 说明文字"
+        path = self.root / "扫描稿.txt"
+        path.write_text(raw, encoding="utf-8")
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(raw, reveal_cloze(raw), "cloze", [], "")])
+        package = self.root / "旧版.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(package))
+        with patch("core.anki_exporter.time", return_value=1750000001):
+            status, log = self.run_cli(path, "--changes-only", "--previous-file", package)
+        self.assertEqual(status, 0, log)
+        self.assertIn("增量收录 1 条，其中修订答案 0 条", log)
+        self.assertIn("1 条填空", log)
+        self.assertNotIn("说明文字", log)
+        [reference] = self.output.glob("*.ankiref")
+        self.assertEqual(PackageIndex(reference).guids, PackageIndex(package).guids)
+        self.output = self.root / "再次生成"
+        status, log = self.run_cli(path, "--changes-only", "--previous-file", reference)
+        self.assertEqual(status, 0, log)
+        self.assertIn("没有需要导出", log)
+        self.assertFalse(self.output.exists())
+
     def test_check_counts_before_any_export_and_never_prints_question_or_answer_text(self):
         path = self.root / "题库.txt"
         path.write_text("问：原题？答：隐答\n问：原题？答：隐答\n记住{{c1::甲}}与{{c1::乙}}和{{c4::丙}}\n问：缺答案？",

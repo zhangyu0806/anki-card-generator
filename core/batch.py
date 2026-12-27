@@ -9,10 +9,12 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
+from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextRangeError
 from .plain_text import material_text
+from .qa import split_qa
 
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
@@ -462,12 +464,29 @@ def load_previous_package(previous_documents, previous_pages=""):
     return index
 
 
-def reuse_package_ids(cards, index, bidirectional, updates):
+def _cloze_label_match(card, index):
+    """只有旧题面本身能完整还原新笔记，才沿用旧标识。截断的首行和新增补充均不匹配。"""
+    if card.card_type != "cloze" or not card.original_sides:
+        return None
+    front, back = card.original_sides
+    guid = index.find_note("cloze", card.original_sides)
+    if not guid or back != reveal_cloze(front):
+        return None
+    pair = split_qa(front)
+    if (pair and pair[0] == card.front and cloze_back(*pair) == card.back
+            and cloze_numbers(front) == cloze_numbers(card.front)):
+        return guid
+    return None
+
+
+def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()
+    candidates = {}
+    claimed = set()
     if updates is not None:
         updates.prepare(cards, range(len(cards)))
     for i, card in enumerate(cards):
@@ -478,6 +497,15 @@ def reuse_package_ids(cards, index, bidirectional, updates):
             model = CLOZE_MODEL_ID if card.card_type == "cloze" else basic
             card.anki_identity = model, guid
             matched.add(i)
+            claimed.add(guid)
+        elif old := _cloze_label_match(card, index):
+            candidates[old] = None if old in candidates else i
+    for guid, i in candidates.items():
+        if i is not None and guid not in claimed:
+            cards[i].anki_identity = CLOZE_MODEL_ID, guid
+            matched.add(i)
+            if cloze_changes is not None:
+                cloze_changes.add(i)
     _assign_unmatched(cards, matched, bidirectional, index.guids)
     return matched
 

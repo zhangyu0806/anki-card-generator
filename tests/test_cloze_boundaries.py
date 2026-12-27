@@ -295,6 +295,32 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertIsNone(card.original_sides)
             self.assertEqual(card.front, "水是{{c1::化合物}}。")
 
+    def test_scanned_brackets_match_pairs_and_keep_extra_text_off_the_front(self):
+        for start, end in ("〖", "〗"), ("〔", "〕"):
+            with self.subTest(start=start):
+                key = start + " 答案 " + end
+                explanation = start + " 解析 " + end
+                source = ("1. 一周有____天。\n" + key + " 七\n"
+                          "2 · 漏掉了横线\n" + key + " 隐藏内容\n"
+                          "问题3：颜色？\n" + start + " 答案 3 " + end + " 蓝色\n"
+                          "选偶数？\nA. 1 B. 2\n" + key + " B\n"
+                          "问：字母？" + key + " 甲\n"
+                          "首都{{c2::巴黎}}" + explanation + " 背面")
+                cards, stats = generate_batch([], ["qa", "cloze"], text=source)
+                self.assertEqual(stats["paste_issue_lines"], [4])
+                self.assertIn("___", stats["files"][0]["issues"][0])
+                self.assertEqual([c.back for c in cards], ["1. 一周有七天。", "蓝色", "B. 2", "甲", "背面"])
+                self.assertEqual(cards[-1].plain_sides()[0], "首都［…］")
+                for label in (key, explanation):
+                    raw = "{{c1::巴黎}}" + label + " 补充内容"
+                    card, note, preview = self.marked_note(raw)
+                    self.assertNotIn("补充内容", str(preview))
+                    self.assertEqual(note.fields[:2], ["{{c1::巴黎}}", "补充内容"])
+                    with self.assertRaisesRegex(NoteEditError, "补充说明"):
+                        apply_edits([card], {"0": {"front": raw, "back": ""}})
+        notes, _ = generate_batch([], ["cloze"], text="一周有____天。\n〖答案〕七")
+        self.assertFalse(notes)
+
     def test_answer_explanations_are_preserved_without_moving_prompts_or_hints(self):
         text = ("{{c1::地球}}\n【答案】第三颗行星\n问：答案是什么？【标准答案】甲\n"
                 "问：{{c1::乙::【答案】}}的答案是什么？答：补充\n首都{{c1::北京}}（答案：北京）")

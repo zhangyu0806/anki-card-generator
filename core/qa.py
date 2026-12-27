@@ -2,7 +2,8 @@
 
 import re
 
-from .choices import ENGLISH_ANSWER, EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, option_line
+from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, ENGLISH_ANSWER, EXPLANATION, QUESTION,
+                      QUESTION_LABEL, choice_block, option_line)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -12,9 +13,7 @@ _PLAIN_ANSWER = re.compile(r"(?:" + _CHINESE_ANSWER + r"|回答|A(?:nswer)?)\s*[
 # 中文答标可紧接题面，避开「请回答：」「请简答：」等提示语。
 _PLAIN_DIVIDER = re.compile(r"(?<=[\s?？。.!！;；,，}])" + _PLAIN_ANSWER.pattern +
                             r"|(?<![回解作问抢简应对])" + _CHINESE_ANSWER + r"\s*[:：]\s*", re.IGNORECASE)
-_KEYWORD = r"(?:参考|正确|标准)?答案"
-_LABEL = (r"(?:【\s*" + _KEYWORD + r"\s*】|\[\s*" + _KEYWORD + r"\s*\])\s*[:：]?\s*"
-          r"|" + _KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*|" + ENGLISH_ANSWER)
+_LABEL = (BRACKETED_ANSWER + r"\s*|" + ANSWER_KEYWORD + r"\s*(?:[是为]\s*)?[:：]\s*|" + ENGLISH_ANSWER)
 ANSWER = re.compile(_LABEL + "|" + _PLAIN_ANSWER.pattern, re.IGNORECASE)
 _DIVIDER = re.compile(_LABEL + "|" + _PLAIN_DIVIDER.pattern, re.IGNORECASE)
 _QUESTION_NUMBER = re.compile(
@@ -24,18 +23,18 @@ _QUESTION_NUMBER = re.compile(
 _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六七八九十百零]+[)）])\s*")
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*[:：][ \t]*", re.I)
-_SUSPECT_ANSWER = re.compile(r"^(?:" + _KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_SUSPECT_ANSWER = re.compile(r"^(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
 _QUESTION_ONE = re.compile(r"^Q([1Il|])\s*[:：]\s*\S", re.I)
 _ANSWER_ONE = re.compile(r"^A([1Il|])\s*[:：]\s*\S", re.I)
 _INDEXED_ANSWER = re.compile(
-    r"(?:(?P<wide>【)[ \t]*|(?P<square>(?<![a-z0-9_])\[)[ \t]*)?"
+    r"(?P<wrapped>(?:(?P<wide>【)|(?P<square>(?<![a-z0-9_])\[)|(?P<book>〖)|(?P<shell>〔))[ \t]*)?"
     r"(?:(?<![a-z0-9_])A(?:ns(?:wers?)?)?|(?<![回解作问抢简应对])(?:答|(?:参考|正确|标准)?答案))"
     r"[ \t]*(?P<number>[0-9０-９]{1,4})[ \t]*"
-    r"(?(wide)】[ \t]*[:：]?|(?(square)\][ \t]*[:：]?|[:：]))[ \t]*", re.I)
+    r"(?(wide)】)(?(square)\])(?(book)〗)(?(shell)〕)(?(wrapped)[ \t]*[:：]?|[:：])[ \t]*", re.I)
 _CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
-    _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + _KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
+    _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + ANSWER_KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
     # 没写问号或问标时，答案仍可能带编号。保留表格表达式中的 A1:B2。
     + r"|(?!" + _CELL_RANGE.pattern + r")" + _INDEXED_ANSWER.pattern
     + r"|(?:" + CLOZE_EXPLANATION.pattern + r")\s*", re.IGNORECASE
@@ -785,7 +784,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             entries = [line]
         elif ANSWER.match(line) and not CLOZE_START.search(line):
             if report:
-                report(number, "这行答案缺少与之配对的问题。")
+                report(number, "这行答案缺少与之配对的问题。请检查上一行，填空题在空位补上 ___，问答题在开头加「问：」。")
             continue
         else:
             if i < len(lines) and _continues_definition(line, lines[i]):

@@ -5,13 +5,20 @@ import re
 from .plain_text import field_text
 
 
+def bracketed_label(pattern):
+    """扫描件常把【】识别成〖〗或〔〕。只接受成对的标记，保留题面中的其他括号。"""
+    forms = (re.escape(left) + r"\s*" + pattern + r"\s*" + re.escape(right)
+             for left, right in ("【】", "[]", "〖〗", "〔〕"))
+    return "(?:" + "|".join(forms) + r")\s*[:：]?"
+
+
 # 单括号和全角标记也需要进入校验，不能把打错的答案当作普通题面。
 CLOZE_START = re.compile(r"[{｛]{2}\s*[cｃ]\s*[\d:：]|[{｛]\s*[cｃ]\s*\d+\s*[:：]{2}", re.IGNORECASE)
 _CLOZE = re.compile(r"(?<!{){{c([1-9][0-9]{0,2})::((?:(?!{{|}}).)+?)}}(?!})", re.DOTALL)
 BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![a-zA-Z_＿])")
 _OLD_EXTRA = re.compile(r"【解析】|(?:^|(?<=[\s。;；.]))(?:解析|解释|Explanation)\s*[:：]", re.IGNORECASE)
 CLOZE_EXPLANATION = re.compile(
-    r"(?:【解析】|\[解析\])\s*[:：]?|(?:^|(?<=[\s?？。.!！;；,，}]))(?:解析|解释|Explanation)\s*[:：]",
+    bracketed_label("解析") + r"|(?:^|(?<=[\s?？。.!！;；,，}]))(?:解析|解释|Explanation)\s*[:：]",
     re.IGNORECASE,
 )
 

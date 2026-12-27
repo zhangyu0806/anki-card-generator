@@ -22,7 +22,7 @@ Options:
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
-    --changes-only       只导出未匹配旧版和明确修订答案的笔记，再应用数量上限
+    --changes-only       只导出未匹配旧版、修订答案或移走题面补充的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
     --check              只检查材料和预计数量，不导出文件
     --help               显示帮助
@@ -123,7 +123,7 @@ def parse_args():
     )
     parser.add_argument(
         "--changes-only", action="store_true",
-        help="配合 --previous-file，只导出未匹配旧版和明确修订答案的笔记，再应用 --limit"
+        help="配合 --previous-file，只导出未匹配旧版、修订答案或移走题面补充的笔记，再应用 --limit"
     )
     parser.add_argument(
         "--previous-pages", default="", metavar="PAGES",
@@ -179,25 +179,29 @@ def _read_page_texts(entries, drafts, files):
     return rows
 
 
-def _select_changes(cards, files, matched, updates, limit):
+def _select_changes(cards, files, matched, updates, limit, cloze_changes):
     """整批去重并分配标识后再筛选。旧题不占用本次增量上限。"""
     revised = updates.revised if updates else {}
     selected = []
     corrections = 0
+    moved = 0
     for item in files:
         item["unchanged"] = 0
     for i, card in enumerate(cards):
         item = files[card.source_index]
-        if i in matched and i not in revised:
+        if i in matched and i not in revised and i not in cloze_changes:
             item["unchanged"] += 1
         elif limit and len(selected) >= limit:
             item["limited_notes"] += 1
         else:
             selected.append(card)
             corrections += i in revised
+            moved += i in cloze_changes
             continue
         item["notes_generated"] -= 1
     print(f"   增量收录 {len(selected)} 条，其中修订答案 {corrections} 条")
+    if moved:
+        print(f"   其中 {moved} 条填空将题面上的答案或解析移至背面")
     return selected
 
 
@@ -241,6 +245,7 @@ def main():
     try:
         updates = AnswerUpdates() if args.update_answers else None
         matched = None
+        cloze_changes = set()
         previous_index = None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
                                       full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
@@ -258,7 +263,8 @@ def main():
                 if not args.check:
                     raise BatchReadError(warning)
                 print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
-            matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
+            matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates,
+                                        cloze_changes=cloze_changes)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
         if matched is not None:
@@ -274,7 +280,9 @@ def main():
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
             if args.changes_only:
-                cards = _select_changes(cards, stats["files"], matched, updates, args.limit)
+                cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes)
+            elif cloze_changes & matched:
+                print(f"   其中 {len(cloze_changes & matched)} 条填空将题面上的答案或解析移至背面")
         wait_for_newer_timestamp(cards, previous_index, updates)
     except BatchReadError as error:
         print(f"❌ {error}")

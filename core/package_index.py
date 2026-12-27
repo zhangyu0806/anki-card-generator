@@ -131,7 +131,10 @@ class NoteIndex:
                 self.originals[guid] = original
 
     def exact(self, card):
-        return self.by_note.get(_note_key(card.card_type, fingerprint(card.note_key)))
+        return self.find_note(card.card_type, card.note_key)
+
+    def find_note(self, kind, sides):
+        return self.by_note.get(_note_key(kind, fingerprint(sides)))
 
     def protect_concepts(self, prompts):
         # 完整匹配仍可用，只有依赖题面推断的答案修订需要暂停。

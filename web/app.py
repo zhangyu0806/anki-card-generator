@@ -388,6 +388,7 @@ def upload(editing, checking=False, progress=None):
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     previous_index = None
     matched = None
+    cloze_changes = set()
     try:
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             documents = save_materials(uploads, folder)
@@ -409,7 +410,8 @@ def upload(editing, checking=False, progress=None):
                                    '请先核对完整包和历次增量，再恢复对照。', recover_history=True), 422
                 if progress:
                     progress(stage='compare')
-                matched = reuse_package_ids(cards, previous_index, bidirectional, updates)
+                matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
+                                            cloze_changes=cloze_changes)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -456,6 +458,7 @@ def upload(editing, checking=False, progress=None):
     # 手动修改与本次生成的内容比较。旧版标识和自动修订不计入。
     originals = cards
     changed = set(updates.revised) if updates else set()
+    changed.update(cloze_changes.intersection(indices))
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
@@ -478,6 +481,10 @@ def upload(editing, checking=False, progress=None):
     if references:
         stats['previous_matches'] = len(matched.intersection(indices))
         stats['matched_changes'] = len(changed.intersection(indices))
+        if cloze_changes:
+            stats['cloze_labels_moved'] = sum(
+                i in cloze_changes and i in changed and card.note_key == originals[i].note_key
+                for i, card in zip(indices, cards))
         if package:
             stats['previous_package'] = True
             if previous_index.is_reference:
