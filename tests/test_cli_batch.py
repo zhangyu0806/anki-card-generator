@@ -55,6 +55,35 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(note["back"], "🪐𠀀 圆形")
         self.assertIn(source.name, note["source"])
 
+    def test_prompt_repair_is_opt_in_keeps_review_ids_and_is_only_exported_once(self):
+        text = self.root / "练习.txt"
+        text.write_text("问 · 地名？答：京都\n问题．河名？答：长江\n问：保留？答：不变", encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.export_notes("old", text, "--bidirectional")
+        [package] = self.output.glob("*.apkg")
+        text.write_text("问：保留？答：不变\n问：地名？答：京都\n问：河名？答：长江", encoding="utf8")
+        changes = [text, "--bidirectional", "--changes-only", "--previous-file"]
+        default = self.export_notes("default", *changes, package, "--update-answers")
+        self.assertNotEqual(default["地名？"][0], old["问 · 地名？"][0])
+        changes.insert(1, "--repair-ocr-prompts")
+        first = self.export_notes("first", *changes, package, "--limit", "1")
+        self.assertEqual(list(first), ["地名？"])
+        self.assertEqual(first["地名？"][0], old["问 · 地名？"][0])
+        [ref] = self.output.glob("*.ankiref")
+        second = self.export_notes("second", *changes, ref)
+        self.assertEqual(list(second), ["河名？"])
+        self.assertEqual(second["河名？"][0], old["问题．河名？"][0])
+        [ref] = self.output.glob("*.ankiref")
+        self.output = self.root / "none"
+        status, log = self.run_cli(*changes, ref)
+        self.assertEqual(status, 0, log)
+        self.assertIn("增量收录 0 条", log)
+        self.assertFalse(self.output.exists())
+        for bad in ([], ["--previous-file", text], ["--previous-file", package, "-t", "cloze"]):
+            status, log = self.run_cli(text, "--repair-ocr-prompts", *bad)
+            self.assertNotEqual(status, 0)
+            self.assertIn("--repair-ocr-prompts", log)
+
     def test_hiding_prefilled_answers_updates_exact_old_choice_only_once(self):
         from core import AnkiCard, AnkiExporter
 

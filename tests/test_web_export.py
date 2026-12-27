@@ -906,6 +906,55 @@ class WebExportTests(unittest.TestCase):
                     old = package.read_bytes()
                     initial = current
 
+    def test_repaired_ocr_prompts_require_unchanged_answers_and_unique_unclaimed_old_qa(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex
+
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(question, answer, kind, [], "") for question, answer, kind in [
+            ("问 · 地名？", "京都", "qa"), ("问题，河名？", "旧答", "qa"),
+            ("问· 多答？", "甲", "qa"), ("问· 多答？", "乙", "qa"),
+            ("问. 版本？", "甲", "qa"), ("问题·版本？", "甲", "qa"),
+            ("问·概念？", "释义", "concept"), ("问·保留？", "保留", "qa"),
+            ("问·新版？", "旧", "qa"), ("问·冲突？", "同", "qa"), ("冲突？", "不同", "qa"),
+        ]])
+        path = self.root / "旧版.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(path))
+        raw = ("问：地名？答：京都\n问：河名？答：新答\n问：多答？答：甲\n问：版本？答：甲\n"
+               "问：概念？答：释义\n问：保留？答：保留\n问·保留？答：保留\n"
+               "问：新版？答：旧\n问：新版？答：新\n问：冲突？答：同")
+
+        def send(**options):
+            body = dict(text=raw, previous_pdf=(io.BytesIO(path.read_bytes()), path.name),
+                        repair_ocr_prompts="true")
+            body.update(options)
+            data = self.client.post("/upload", data=body)
+            self.assertEqual(data.status_code, 200, data.get_json())
+            return data.get_json()
+
+        result = send()
+        stats = result["stats"]
+        # 旧问标仍在本批时，只有原样题可占用旧标识。
+        self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["ocr_prompts_repaired"]),
+                         (2, 1, 1))
+        self.assertTrue(result["preview"][0]["previous_changed"])
+        self.assertNotIn("source_conflicts", stats)
+        one = send(export_indices="[0]")
+        key = old.deck.notes[0].guid
+        self.assertEqual(PackageIndex(self.root / "output" / one["files"]["apkg"]).guids, {key})
+        for changed in ({"0": dict(front="地名？", back="新答")},
+                        {"1": dict(front="地名？", back="另一个答案")}, {"0": None}):
+            other = send(edits=json.dumps(changed))
+            self.assertNotIn(key, PackageIndex(self.root / "output" / other["files"]["apkg"]).guids)
+            self.assertEqual(other["stats"]["ocr_prompts_repaired"], 0)
+        for invalid in ({"previous_pdf": None}, {"card_types": "cloze"}):
+            data = self.client.post("/check", data=dict({"text": raw, "repair_ocr_prompts": "true",
+                                                        "previous_pdf": (io.BytesIO(path.read_bytes()), path.name)},
+                                                       **invalid))
+            self.assertEqual(data.status_code, 400)
+            self.assertIn("修正问标", data.get_json()["error"])
+
     def test_old_prefilled_choice_matches_only_complete_original_and_can_be_exported_alone(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

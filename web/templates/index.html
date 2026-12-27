@@ -883,6 +883,13 @@
                         按原题修订问答卡答案
                     </label>
                     <small id="answerUpdateHint">仅限两版中题面完全一致、各只有一个答案的问答题。未选页不参与新版答案核对。导入时可能覆盖旧答案和手工修改。同题多答、概念和填空仍按原规则匹配。</small>
+                    <div id="promptRepairTools" hidden>
+                        <label class="editor-row">
+                            <input type="checkbox" id="repairOcrPrompts" aria-describedby="promptRepairHint">
+                            修正 OCR 问标后沿用旧卡
+                        </label>
+                        <small id="promptRepairHint">仅在已核对原页，确认只改了「问 ·」等题首标记时勾选。题目须唯一且答案不变。导入会更新旧题面，请先备份。</small>
+                    </div>
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
@@ -1368,6 +1375,8 @@
         const previousInput = document.getElementById('previousFiles');
         const updateAnswers = document.getElementById('updateAnswers');
         updateAnswers.onchange = updateAction;
+        const repairPrompts = document.getElementById('repairOcrPrompts');
+        repairPrompts.onchange = updateAction;
         let references = [];
         const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
@@ -1521,6 +1530,7 @@
                     : '换页或重排后重导 · 对照旧版材料（可选）');
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
+                repairPrompts.checked = false;
                 previousRanges.setFiles(files);
                 error.classList.remove('show');
                 updateOptions();
@@ -1600,14 +1610,15 @@
                 previous_page_texts: pageTexts.value(previousFiles()),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
-                update_answers: String(updateAnswers.checked && !updateAnswers.disabled)
+                update_answers: String(updateAnswers.checked && !updateAnswers.disabled),
+                repair_ocr_prompts: String(repairPrompts.checked && !repairPrompts.disabled)
             };
         }
 
         function sameComparison(options, previous) {
             return editor.matchesOptions({
                 previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
-                update_answers: options.update_answers
+                update_answers: options.update_answers, repair_ocr_prompts: options.repair_ocr_prompts
             }, previous);
         }
 
@@ -1642,6 +1653,9 @@
             document.getElementById('previousTools').hidden = !hasAnki;
             updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
             document.getElementById('answerUpdateTools').hidden = updateAnswers.disabled;
+            repairPrompts.disabled = updateAnswers.disabled || previousFiles().length !== 1
+                || !/\.(apkg|ankiref)$/i.test(previousFiles()[0].name);
+            document.getElementById('promptRepairTools').hidden = repairPrompts.disabled;
             const canReverse = cardTypes().some(type => type !== 'cloze');
             bidirectional.disabled = !hasAnki || !canReverse;
             bidirectional.checked = !bidirectional.disabled && reversePreference;
@@ -1889,6 +1903,7 @@
                 if (stats.answers_revised !== undefined) {
                     info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answers_ambiguous} 条。`;
                 }
+                if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
                 if (stats.source_conflicts) note(sourceConflictWarning(stats), true);
@@ -1969,7 +1984,9 @@
             if (moved) summary.textContent += moved + ' 条填空已整理问答编号或将答案、解析移至背面。';
             const masked = data.stats.choices_masked || 0;
             if (masked) summary.textContent += masked + ' 条选择题已隐藏题干预填答案。';
-            const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked;
+            const prompts = data.stats.ocr_prompts_repaired || 0;
+            if (prompts) summary.textContent += prompts + ' 条问答已修正问标，沿用旧卡标识。';
+            const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked - prompts;
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {

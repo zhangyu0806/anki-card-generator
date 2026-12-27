@@ -22,7 +22,8 @@ Options:
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
-    --changes-only       只导出未匹配旧版、修订答案或整理了填空题面的笔记，再应用数量上限
+    --repair-ocr-prompts 核对已修正中文问标、答案不变的旧问答
+    --changes-only       只导出未匹配旧版或内容有修订的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
     --check              只检查材料和预计数量，不导出文件
     --help               显示帮助
@@ -124,8 +125,12 @@ def parse_args():
         help="配合 --previous-file，复用新旧材料中题面完全相同、各只有一个答案的问答笔记标识"
     )
     parser.add_argument(
+        "--repair-ocr-prompts", action="store_true",
+        help="配合旧 APKG 或累计 .ankiref，修正中文问标后沿用答案不变且唯一的旧问答标识"
+    )
+    parser.add_argument(
         "--changes-only", action="store_true",
-        help="配合 --previous-file，只导出未匹配旧版、修订答案或整理了填空题面的笔记，再应用 --limit"
+        help="配合 --previous-file，只导出未匹配旧版或内容有修订的笔记，再应用 --limit"
     )
     parser.add_argument(
         "--previous-pages", default="", metavar="PAGES",
@@ -142,6 +147,9 @@ def parse_args():
         parser.error("--limit 不能为负数")
     if args.confirm_legacy_full and (len(args.previous_file) != 1 or args.previous_file[0].suffix.lower() != ".apkg"):
         parser.error("--confirm-legacy-full 仅适用于单独指定一份旧 APKG 对照")
+    if args.repair_ocr_prompts and (len(args.previous_file) != 1
+                                    or args.previous_file[0].suffix.lower() not in {".apkg", ".ankiref"}):
+        parser.error("--repair-ocr-prompts 需要 --previous-file 指定完整 APKG 或累计 .ankiref")
     if args.update_answers and not args.previous_file:
         parser.error("--update-answers 需要 --previous-file 指定旧版材料")
     if args.changes_only and not args.previous_file:
@@ -207,34 +215,28 @@ def _read_page_texts(entries, drafts, files, *, previous=False):
             raise BatchReadError(f"读取{label}第 {index} 份材料时原 PDF 发生变更，请核对原文件和补录稿后重试。")
 
 
-def _select_changes(cards, files, matched, updates, limit, cloze_changes, choice_changes):
+def _select_changes(cards, files, matched, updates, limit, changes):
     """整批去重并分配标识后再筛选。旧题不占用本次增量上限。"""
     revised = updates.revised if updates else {}
     selected = []
     corrections = 0
-    moved = 0
-    masked = 0
+    included = set()
     for item in files:
         item["unchanged"] = 0
     for i, card in enumerate(cards):
         item = files[card.source_index]
-        if i in matched and i not in revised and i not in cloze_changes and i not in choice_changes:
+        if i in matched and i not in revised and i not in changes:
             item["unchanged"] += 1
         elif limit and len(selected) >= limit:
             item["limited_notes"] += 1
         else:
             selected.append(card)
             corrections += i in revised
-            moved += i in cloze_changes
-            masked += i in choice_changes
+            included.add(i)
             continue
         item["notes_generated"] -= 1
     print(f"   增量收录 {len(selected)} 条，其中修订答案 {corrections} 条")
-    if masked:
-        print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
-    if moved:
-        print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
-    return selected
+    return selected, included
 
 
 def main():
@@ -251,6 +253,9 @@ def main():
                   else [kind.strip() for kind in args.types.split(",")])
     if not set(card_types) <= {"qa", "cloze", "concept"}:
         print("❌ --types 请选择 qa、cloze、concept 或 all")
+        return 1
+    if args.repair_ocr_prompts and "qa" not in card_types:
+        print("❌ --repair-ocr-prompts 需要选择问答卡")
         return 1
     if args.update_answers and "qa" not in card_types:
         print("❌ --update-answers 需要选择问答卡")
@@ -279,6 +284,7 @@ def main():
         matched = None
         cloze_changes = set()
         choice_changes = set()
+        prompt_changes = set()
         previous_index = None
         with _read_page_texts(args.page_text, args.page_draft, paths) as page_texts:
             cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
@@ -299,7 +305,8 @@ def main():
                     raise BatchReadError(warning)
                 print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates,
-                                        cloze_changes=cloze_changes, choice_changes=choice_changes)
+                                        cloze_changes=cloze_changes, choice_changes=choice_changes,
+                                        prompt_changes=prompt_changes if args.repair_ocr_prompts else None)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
         if matched is not None:
@@ -314,13 +321,16 @@ def main():
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
+            included = matched
             if args.changes_only:
-                cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes, choice_changes)
-            else:
-                if cloze_changes & matched:
-                    print(f"   其中 {len(cloze_changes & matched)} 条填空已整理问答编号或将答案、解析移至背面")
-                if choice_changes & matched:
-                    print(f"   其中 {len(choice_changes & matched)} 条选择题已隐藏题干预填答案")
+                changes = cloze_changes | choice_changes | prompt_changes
+                cards, included = _select_changes(cards, stats["files"], matched, updates, args.limit, changes)
+            if moved := len(cloze_changes & included):
+                print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
+            if masked := len(choice_changes & included):
+                print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
+            if repaired := len(prompt_changes & included):
+                print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"

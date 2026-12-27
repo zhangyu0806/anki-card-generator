@@ -3785,6 +3785,50 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc(".preview-card-front").all_text_contents(), ["第三题？"])
         self.assertNotIn("未导入", loc("#result").inner_text())
 
+    def test_ocr_prompt_repair_is_explicit_and_current_only_for_the_selected_package(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex
+
+        old = AnkiExporter()
+        old.add_cards([AnkiCard("问 · 地名？", "京都", "qa", [], ""), AnkiCard("保留？", "原文", "qa", [], "")])
+        path = self.root / "初版.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old.export(str(path))
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：地名？答：京都\n问：保留？答：原文")
+        loc("#previousLabel").click()
+        repair = loc("#repairOcrPrompts")
+        self.assertTrue(repair.is_hidden())
+        loc("#previousFiles").set_input_files(path)
+        repair.wait_for()
+        self.assertFalse(repair.is_checked())
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="匹配旧版 1 条").wait_for()
+        repair.check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="1 条问答已修正问标").wait_for()
+        self.assertNotIn("京都", loc("#checkResult").inner_text())
+        loc("#generateBtn").click()
+        loc("#result").filter(has_text="1 条问答已修正问标").wait_for()
+        loc("#previousMatchFilter").select_option("changes")
+        with page.expect_response("**/upload") as response:
+            loc("#saveSelection").click()
+        data = response.value.json()
+        self.assertEqual(data["stats"]["matched_changes"], 1)
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        index = PackageIndex(self.root / "output" / data["files"]["apkg"])
+        self.assertEqual(index.guids, {old.deck.notes[0].guid})
+        loc("#clearPrevious").click()
+        self.assertTrue(repair.is_hidden())
+        loc("#previousFiles").set_input_files(path)
+        repair.wait_for()
+        self.assertFalse(repair.is_checked())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})

@@ -399,6 +399,9 @@ def upload(editing, checking=False, progress=None):
     update_answers = request.form.get('update_answers', '').lower() in {'1', 'true', 'on'}
     if update_answers and (not references or 'qa' not in card_types):
         return jsonify(error='按原题修订答案需要添加旧版材料并选择问答卡。'), 400
+    repair_prompts = request.form.get('repair_ocr_prompts', '').lower() in {'1', 'true', 'on'}
+    if repair_prompts and (not package or 'qa' not in card_types):
+        return jsonify(error='修正问标需要添加完整卡包或累计对照，并选择问答卡。'), 400
     updates = AnswerUpdates() if update_answers else None
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
@@ -416,6 +419,7 @@ def upload(editing, checking=False, progress=None):
     matched = None
     cloze_changes = set()
     choice_changes = set()
+    prompt_changes = set()
     try:
         # 纯粘贴的检查、编辑和导出不需要把材料落盘。
         temporary = nullcontext()
@@ -443,7 +447,8 @@ def upload(editing, checking=False, progress=None):
                 if progress:
                     progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
-                                            cloze_changes=cloze_changes, choice_changes=choice_changes)
+                                            cloze_changes=cloze_changes, choice_changes=choice_changes,
+                                            prompt_changes=prompt_changes if repair_prompts else None)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -502,6 +507,7 @@ def upload(editing, checking=False, progress=None):
     changed = set(updates.revised) if updates else set()
     changed.update(cloze_changes.intersection(indices))
     changed.update(choice_changes.intersection(indices))
+    changed.update(prompt_changes.intersection(indices))
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
@@ -521,7 +527,8 @@ def upload(editing, checking=False, progress=None):
                     restored = {i: guid for i, guid in candidates.items()
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
-                changed = match_package_edits(cards, indices, matched, previous_index, updates, prior_edits=prior_edits)
+                changed = match_package_edits(cards, indices, matched, previous_index, updates,
+                                              prior_edits=prior_edits, prompt_changes=prompt_changes)
         except (json.JSONDecodeError, RecursionError):
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:
@@ -540,14 +547,11 @@ def upload(editing, checking=False, progress=None):
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
         stats['matched_changes'] = len(changed.intersection(indices))
-        if cloze_changes:
-            stats['cloze_labels_moved'] = sum(
-                i in cloze_changes and i in changed and card.note_key == originals[i].note_key
-                for i, card in zip(indices, cards))
-        if choice_changes:
-            stats['choices_masked'] = sum(
-                i in choice_changes and i in changed and card.note_key == originals[i].note_key
-                for i, card in zip(indices, cards))
+        for key, fixes in (('cloze_labels_moved', cloze_changes), ('choices_masked', choice_changes),
+                           ('ocr_prompts_repaired', prompt_changes)):
+            if fixes:
+                stats[key] = sum(i in fixes and i in changed and card.note_key == originals[i].note_key
+                                 for i, card in zip(indices, cards))
         if package:
             stats['previous_package'] = True
             stats['unversioned_matches'] = unversioned_matches(cards, previous_index)

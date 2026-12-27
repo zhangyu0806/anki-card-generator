@@ -615,7 +615,32 @@ def _cloze_label_match(card, index):
     return candidates.pop() if len(candidates) == 1 else None
 
 
-def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None):
+def _repaired_prompt_match(card, index, current):
+    """用户确认改过问标后，只接受完整旧题、旧答都吻合的唯一配对。"""
+    front = card.front
+    if (card.card_type != "qa" or current[front] != 1 or not front.endswith(("?", "？"))
+            or front.count("?") + front.count("？") != 1 or "\n" in front
+            or fingerprint(front) in index.by_question):
+        return None
+    match = None
+    # 与网页问标修正的标点范围一致。只核对常见的零或一个空格，不规范化题目正文。
+    for label in ("问", "问题"):
+        for mark in "·.．，,":
+            for separator in (mark, " " + mark, mark + " ", " " + mark + " "):
+                old = label + separator + front
+                if old in current:
+                    return None
+                key = fingerprint(old)
+                if key in index.by_question:
+                    guid = index.by_question[key]
+                    if not guid or match or index.find_note("qa", (old, card.back)) != guid:
+                        return None
+                    match = guid
+    return match
+
+
+def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None,
+                      prompt_changes=None):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
@@ -623,6 +648,7 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     matched = set()
     candidates = {}
     claimed = set()
+    prompts = Counter(c.front for c in cards if c.card_type != "cloze") if prompt_changes is not None else None
     if updates is not None:
         updates.prepare(cards, range(len(cards)))
     for i, card in enumerate(cards):
@@ -634,21 +660,29 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
             card.anki_identity = model, guid
             matched.add(i)
             claimed.add(guid)
-        elif old := _cloze_label_match(card, index) or index.prefilled_choice(card):
-            candidates[old] = None if old in candidates else i
-    for guid, i in candidates.items():
-        if i is not None and guid not in claimed:
+            continue
+        if old := _cloze_label_match(card, index):
+            changes = cloze_changes
+        elif old := index.prefilled_choice(card):
+            changes = choice_changes
+        elif prompts is not None and (old := _repaired_prompt_match(card, index, prompts)):
+            changes = prompt_changes
+        else:
+            continue
+        candidates[old] = None if old in candidates else (i, changes)
+    for guid, candidate in candidates.items():
+        if candidate is not None and guid not in claimed:
+            i, changes = candidate
             cloze = cards[i].card_type == "cloze"
             cards[i].anki_identity = (CLOZE_MODEL_ID if cloze else basic), guid
             matched.add(i)
-            changes = cloze_changes if cloze else choice_changes
             if changes is not None:
                 changes.add(i)
     _assign_unmatched(cards, matched, bidirectional, index.guids)
     return matched
 
 
-def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None):
+def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None):
     """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
@@ -661,6 +695,13 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     claimed.update(retained.values())
     # 只靠题面推断的修订仍须按成品重新判断。已被其他成品占用的标识不能回退借用。
     original = matched.difference(updates.revised if updates else (), prior_edits)
+    if prompt_changes:
+        # 编辑可能更改答案、增加同题多答，或把另一题改回旧题面。筛选前再次核实完整成品。
+        current = Counter(c.front for c in cards if c.card_type != "cloze")
+        for i, card in zip(indices, cards):
+            if (i in prompt_changes and i in original
+                    and _repaired_prompt_match(card, index, current) != card.anki_identity[1]):
+                original.remove(i)
     retained.update((i, card.anki_identity[1]) for i, card in zip(indices, cards)
                     if i in original and i not in exact and card.anki_identity[1] not in claimed)
     if updates is not None:
