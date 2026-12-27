@@ -292,13 +292,21 @@ class AnkiExporter:
         with TemporaryDirectory() as folder:
             database = Path(folder) / "collection.anki2"
             ids = count(int(self.export_timestamp * 1000))
-            with closing(sqlite3.connect(database)) as conn:
-                # 仅这份从零创建、关闭后立即打包的临时库。避免逐条建表都等待磁盘同步。
-                # 失败时整个暂存区会丢弃，不会打开或更改用户的 Anki 库。
-                conn.execute("PRAGMA journal_mode=MEMORY")
-                conn.execute("PRAGMA synchronous=OFF")
-                genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
-                conn.commit()
+            try:
+                with closing(sqlite3.connect(database)) as conn:
+                    # 仅这份从零创建、关闭后立即打包的临时库。避免逐条建表都等待磁盘同步。
+                    # 失败时整个暂存区会丢弃，不会打开或更改用户的 Anki 库。
+                    conn.execute("PRAGMA journal_mode=MEMORY")
+                    conn.execute("PRAGMA synchronous=OFF")
+                    genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
+                    conn.commit()
+            except sqlite3.OperationalError as error:
+                # 扩展错误码的低八位是主错误码。只将存储问题转换为和其他格式相同的写入失败。
+                code = getattr(error, "sqlite_errorcode", 0) & 0xff
+                if code not in (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN,
+                                sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM):
+                    raise
+                raise OSError("无法写入临时制卡数据库，请检查系统临时目录的可用空间和权限。") from error
             with ZipFile(output_path, "w") as package:
                 package.write(database, database.name)
                 package.writestr("media", "{}")

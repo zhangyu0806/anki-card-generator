@@ -336,6 +336,25 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual([(n["front"], n["back"]) for n in notes],
                          [("第一题", "第一行\n第二行"), ("第二题", "第二个答案")])
 
+    def test_full_temporary_database_aborts_all_formats_and_allows_retry(self):
+        source = self.root / "原文.tsv"
+        source.write_text("planet\tblue\nriver\twater\n", encoding="utf-8")
+        connect = sqlite3.connect
+
+        def limited(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            db.execute("PRAGMA max_page_count=1")
+            return db
+
+        with patch("core.anki_exporter.sqlite3.connect", limited):
+            status, message = self.run_cli(source, "--format", "all")
+        self.assertEqual(status, 1)
+        self.assertIn("系统临时目录", message)
+        self.assertIn("请勿导入", message)
+        self.assertFalse(list(self.output.iterdir()))
+        self.assertEqual(self.run_cli(source, "--format", "all")[0], 0)
+        self.assertEqual({p.suffix for p in self.output.iterdir()}, {".apkg", ".csv", ".json"})
+
     def test_invalid_utf8_reports_filename_and_aborts_entire_batch(self):
         valid = self.root / "正常.txt"
         valid.write_text("问：首题？答：甲", encoding="utf-8")

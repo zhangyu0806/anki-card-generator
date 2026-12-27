@@ -47,6 +47,26 @@ class WebExportTests(unittest.TestCase):
             self.assertIn("attachment", response.headers["Content-Disposition"])
             return response.get_data()
 
+    def test_blocked_upload_folder_allows_paste_but_never_skips_attached_materials(self):
+        self.uploads.write_bytes(b"unrelated")
+        pasted = {"text": "问：手写？答：私有"}
+        for endpoint in ("/check", "/editor", "/upload"):
+            for name in ("file", "previous_pdf"):
+                body = dict(pasted, **{name: (io.BytesIO(b"Q: X? A: Y"), "missing.txt")})
+                failed = self.client.post(endpoint, data=body)
+                self.assertEqual(failed.status_code, 500)
+                self.assertIn("web/uploads", failed.get_json()["error"])
+                self.assertIn("旧版对照", failed.get_json()["error"])
+                self.assertNotIn(str(self.root), failed.get_json()["error"])
+                self.assertNotIn("私有", failed.get_json()["error"])
+            self.assertFalse(any((self.root / "output").glob("*")))
+            self.assertTrue(self.client.post(endpoint, data=pasted).get_json()["success"])
+        self.assertEqual(self.uploads.read_bytes(), b"unrelated")
+        with patch.dict(app.config, UPLOAD_FOLDER=self.root / "retry"):
+            body = dict(pasted, file=(io.BytesIO(b"Q: X? A: Y"), "extra.txt"))
+            result = self.client.post("/upload", data=body).get_json()
+            self.assertEqual(result["stats"]["notes_generated"], 2)
+
     def test_failed_publication_leaves_previous_downloads_and_can_retry_without_losing_the_reference(self):
         fields = {"text": "问：核对？答：保密\n问：下一题？答：下次", "format": "all", "card_limit": 1}
         before = self.client.post("/upload", data=fields).get_json()

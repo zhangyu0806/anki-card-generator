@@ -11,7 +11,7 @@ import os
 import sys
 import uuid
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime
 from tempfile import TemporaryDirectory
 
@@ -408,12 +408,16 @@ def upload(editing, checking=False, progress=None):
         and any(kind in {'qa', 'concept'} for kind in card_types)
         and request.form.get('bidirectional', '').lower() in {'1', 'true', 'on'}
     )
-    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     previous_index = None
     matched = None
     cloze_changes = set()
     try:
-        with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
+        # 纯粘贴的检查、编辑和导出不需要把材料落盘。
+        temporary = nullcontext()
+        if uploads or references:
+            os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+            temporary = TemporaryDirectory(dir=app.config['UPLOAD_FOLDER'])
+        with temporary as folder:
             documents = save_materials(uploads, folder)
             cards, stats = generate_batch(documents, card_types, text=text,
                                           paste_format=request.form.get('paste_format', 'auto'),
@@ -447,6 +451,9 @@ def upload(editing, checking=False, progress=None):
         if error.pdf_issues:
             details["pdf_issues"] = error.pdf_issues
         return jsonify(error=str(error), **details), 422
+    except OSError:
+        return jsonify(error='无法处理临时材料，请检查剩余空间和 web/uploads 目录权限，确认没有同名文件占用。'
+                       '本批已停止，请保留当前材料和旧版对照，解决后重试。'), 500
 
     if progress:
         progress(stage='prepare')
@@ -583,7 +590,7 @@ def upload(editing, checking=False, progress=None):
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except OSError:
-        return jsonify(error='无法写入导出文件，请检查剩余空间和输出目录权限后重试。如有本次残留文件，请勿导入。'), 500
+        return jsonify(error='无法写入导出文件，请检查剩余空间、系统临时目录和输出目录权限后重试。如有本次残留文件，请勿导入。'), 500
     reference = None
     if 'reference' in output_paths:
         ref = os.path.basename(output_paths.pop('reference'))
