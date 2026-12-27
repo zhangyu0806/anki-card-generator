@@ -723,7 +723,7 @@
                     <div id="pageBatches" hidden>
                         <label class="option-label" for="pageBatch">按补录字数分批</label>
                         <select id="pageBatch" class="option-input" aria-describedby="pageBatchHint"></select>
-                        <small id="pageBatchHint">选一批填入页码，检查后再生成。文本附件和粘贴内容每批都会参与。
+                        <small id="pageBatchHint">选一批填入页码，检查后再生成。其他 PDF 保留原选页，文本附件和粘贴内容每批都会参与。
                             请逐批保存下载和编辑草稿，重导前核对上次已导入的卡包或累计对照。</small>
                     </div>
                 </div>
@@ -1987,7 +1987,9 @@
                 || files.some((file, i) => file !== selectedFiles[i])) return;
             pageBatch.replaceChildren(new Option('原选页：' + (spec || '全部'), spec));
             for (const [i, group] of groups.entries()) {
-                const label = '第 ' + (i + 1) + ' 批 · ' + group.chars + ' 字符 · 第 ' + group.pages + ' 页';
+                const target = group.file ? '第 ' + group.file + ' 份材料 · ' : '';
+                const label = '第 ' + (i + 1) + ' 批 · ' + target + '第 ' + (group.range || group.pages)
+                    + ' 页 · 补录共 ' + group.chars + ' 字符';
                 pageBatch.add(new Option(label, group.pages));
             }
             pageBatches.hidden = false;

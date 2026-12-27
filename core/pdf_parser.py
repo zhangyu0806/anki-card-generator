@@ -45,26 +45,29 @@ def _page_spec(numbers):
     return ",".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
 
 
-class PageTextLimitError(PageRangeError):
+def page_text_batches(selected, sizes, budget):
     """按原选页顺序给出互不重叠的范围。单页都放不下时，不建议跳过该页。"""
+    batches, pages, size = [], [], 0
+    for page in selected:
+        chars = sizes.get(page, 0)
+        if chars is None or chars > budget:
+            return []
+        if size + chars > budget:
+            batches.append({"pages": _page_spec(pages), "chars": size})
+            pages, size = [], 0
+        pages.append(page)
+        size += chars
+    if pages:
+        batches.append({"pages": _page_spec(pages), "chars": size})
+    return batches
 
+
+class PageTextLimitError(PageRangeError):
     def __init__(self, number, used, budget, selected, sizes):
-        self.batches = []
+        self.batches = page_text_batches(selected, sizes, budget)
         super().__init__(
             f"第 {number} 页补录有 {sizes[number]} 个字符，当前还可用 {budget - used} 个。"
             "选中页补录、文本文件和粘贴内容合计最多 10 万字符。请缩小页码范围或减少材料，未选页补录可保留。")
-        pages, size = [], 0
-        for page in selected:
-            chars = sizes.get(page, 0)
-            if chars is None or chars > budget:
-                self.batches = []
-                return
-            if size + chars > budget:
-                self.batches.append({"pages": _page_spec(pages), "chars": size})
-                pages, size = [], 0
-            pages.append(page)
-            size += chars
-        self.batches.append({"pages": _page_spec(pages), "chars": size})
 
 
 class PageExtractionError(ValueError):
@@ -315,6 +318,24 @@ class KeyPoint:
     repeated_pages: List[int] = field(default_factory=list)
 
 
+def _selected_text_sizes(total, page_range, supplied):
+    selected = page_numbers(page_range, total) if page_range else None
+    invalid = [n for n in supplied if n > total]
+    if invalid:
+        raise PageTextRangeError(invalid, total)
+    sizes = {n: len(value) if isinstance(value, str) else value for n, value in supplied.items()
+             if selected is None or n in selected}
+    return selected, sizes
+
+
+def page_text_sizes(path, page_range, supplied):
+    """多份材料分批时只核对原文件总页数、范围及选中补录的长度，不提取正文。"""
+    with pdfplumber.open(path) as pdf:
+        total = len(pdf.pages)
+        selected, sizes = _selected_text_sizes(total, page_range, supplied)
+        return sorted(selected) if selected is not None else range(1, total + 1), sizes
+
+
 class PDFParser:
     """PDF解析器"""
     
@@ -330,14 +351,10 @@ class PDFParser:
         
         with pdfplumber.open(self.pdf_path) as pdf:
             total = len(pdf.pages)
-            selected = page_numbers(page_range, total) if page_range else None
             supplied = page_texts or {}
-            invalid = [n for n in supplied if n > total]
-            if invalid:
-                raise PageTextRangeError(invalid, total)
-            replaced = sorted(n for n in supplied if selected is None or n in selected)
             # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
-            sizes = {n: len(value) if isinstance(value, str) else value for n, value in supplied.items()}
+            selected, sizes = _selected_text_sizes(total, page_range, supplied)
+            replaced = sorted(sizes)
             used = 0
             for number in replaced:
                 if sizes[number] is None:

@@ -466,6 +466,54 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("page_batches", result.get_json())
         self.assertFalse((self.root / "output").exists())
 
+    def test_multiple_pdfs_reserve_other_ranges_and_attachments_before_splitting_one(self):
+        def submit(spec, rows, old=False):
+            pdf = synthetic_pdf([SCAN, QA, SCAN, SCAN])
+            files = [(io.BytesIO(pdf), "同名.pdf"), (io.BytesIO(b"Q: test? A: yes".ljust(18000)), "附件.txt"),
+                     (io.BytesIO(pdf), "同名.pdf")]
+            prefix = "previous_" if old else ""
+            return self.client.post("/check", data={
+                "text": "问：还有？答：题目".ljust(2000, "甲"),
+                "previous_pdf" if old else "file": files, prefix + "pages": spec,
+                prefix + "page_texts": json.dumps(rows)})
+
+        for variable, fixed in ((1, 3), (3, 1)):
+            def spec(group):
+                return group + "|1,3" if variable == 1 else "1,3|" + group
+
+            rows = [dict(file=variable, page=n, text=f"问：第{n}页？答：大稿".ljust(size))
+                    for n, size in [(1, 35000), (3, 35000), (4, 20000)]]
+            rows.extend([dict(file=fixed, page=1, text="问：另一份？答：固定".ljust(10000)),
+                         dict(file=fixed, page=2, text="这页不选".ljust(90000))])
+            result = submit(spec("*"), rows)
+            self.assertEqual(result.status_code, 422)
+            groups = result.get_json()["page_batches"]
+            self.assertEqual(groups, [dict(file=variable, pages=spec("1-3"), range="1-3", chars=80000),
+                                      dict(file=variable, pages=spec("4"), range="4", chars=30000)])
+            self.assertNotIn("这页不选", str(result.get_json()))
+            for group in groups:
+                retry = submit(group["pages"], rows)
+                self.assertEqual(retry.status_code, 200)
+                stats = retry.get_json()["stats"]["files"]
+                self.assertEqual(stats[fixed - 1]["selected_pages"], 2)
+                self.assertEqual(stats[fixed - 1]["page_issues"]["unselected"], [2])
+            old = submit(spec("*"), rows, old=True)
+            self.assertEqual(old.status_code, 422)
+            self.assertNotIn("page_batches", old.get_json())
+            self.assertIn("累计 .ankiref", old.get_json()["error"])
+
+        # 最大的一份只有一页，改拆另一份。若两份都放不下，不推荐会遗漏材料的页码。
+        sizes = [dict(file=1, page=1, chars=60000), dict(file=3, page=1, chars=15000),
+                 dict(file=3, page=3, chars=15000)]
+        result = submit("1|1-3", sizes)
+        self.assertEqual([g["pages"] for g in result.get_json()["page_batches"]], ["1|1-2", "1|3"])
+        sizes[0]["chars"] = 85000
+        result = submit("1|1-3", sizes)
+        self.assertEqual(result.status_code, 422)
+        self.assertNotIn("page_batches", result.get_json())
+        self.assertIn("分别处理", result.get_json()["error"])
+        self.assertFalse((self.root / "output").exists())
+
     def test_misnumbered_transcripts_link_all_affected_files_and_reference_pages(self):
         for previous in (False, True):
             with self.subTest(previous=previous):

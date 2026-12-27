@@ -338,6 +338,51 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_split_one_transcript_across_multiple_pdfs_without_sending_oversized_text(self):
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = {"name": "讲义.pdf", "mimeType": "application/pdf", "buffer": synthetic_pdf([SCAN, QA, SCAN])}
+        txt = {"name": "附件.txt", "mimeType": "text/plain", "buffer": b"Q: Third? A: yes".ljust(15000)}
+        loc("#fileInput").set_input_files([txt, pdf, pdf])
+        for i, numbers in enumerate(((1, 2, 3), (1, 3))):
+            loc("#fileList .page-text-open").nth(i).click()
+            for n in numbers:
+                loc("#pageTextNumber").fill(str(n))
+                text = f"问：第{i}份第{n}页？答：保密{i}-{n}".ljust(10000 if i else 45000, "\u3000")
+                loc("#pageTextValue").fill(text)
+            loc("#applyPageText").click()
+        loc("#pageRange").fill("*|1-2")
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=250000):
+            with page.expect_response("**/check") as result:
+                loc("#checkBtn").click()
+            self.assertEqual(result.value.status, 422)
+            self.assertNotIn("保密".encode(), result.value.request.post_data_buffer)
+            loc("#showPageBatches").click()
+            picker = loc("#pageBatch")
+            self.assertIn("第 2 份材料", picker.inner_text())
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            for n in (1, 2, 3):
+                picker.select_option(f"{n}|1-2")
+                self.assertTrue(loc("#perFilePages").is_checked())
+                fields = loc("#pdfPageOptions .range-groups input")
+                self.assertEqual([field.input_value() for field in fields.all()], [str(n), "1-2"])
+                with page.expect_response("**/check") as response:
+                    loc("#checkBtn").click()
+                body = response.value.request.post_data_buffer
+                self.assertEqual(response.value.status, 200)
+                self.assertEqual(body.count("保密".encode()), 2)
+                self.assertIn(f"保密0-{n}".encode(), body)
+                self.assertIn("保密1-1".encode(), body)
+                self.assertEqual(response.value.json()["stats"]["notes_generated"], 4)
+            picker.select_option("*|1-2")
+            self.assertEqual([field.input_value() for field in fields.all()], ["", "1-2"])
+            fields.first.fill("2")
+            self.assertTrue(picker.is_hidden())
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_request_only_sizes_on_overflow_and_send_complete_unicode_at_exact_limit(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -40,7 +40,7 @@ function selectedTranscripts(body) {
         const text = body.get(field);
         if (!text || text === '[]') continue;
         const sources = body.getAll(key);
-        const large = !prefix && text.length > 100000 && sources.filter(f => /\.pdf$/i.test(f.name)).length === 1;
+        const large = text.length > 100000;
         if (!pages && !large) continue;
         const groups = (pages || '').split(/[|｜]/).map(intervals);
         let pdf = 0;

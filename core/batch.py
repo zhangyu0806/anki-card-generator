@@ -13,7 +13,8 @@ from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .page_checks import symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
-from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError
+from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
+                         page_text_batches, page_text_sizes)
 from .plain_text import has_surrogate, material_text
 from .qa import split_qa
 
@@ -257,6 +258,43 @@ def _pdf_coverage(row, summary, issues, matched, check_pages):
         row["page_issues"] = groups
 
 
+def _check_multi_pdf_budget(sources, ranges, supplied, available, progress):
+    pdfs = [i for i, (_, name) in enumerate(sources) if Path(name).suffix.lower() == ".pdf"]
+    if len(pdfs) < 2 or sum(len(s) if isinstance(s, str) else s or 0
+                            for pages in supplied.values() for s in pages.values()) <= available:
+        return
+    selections, totals = {}, {}
+    for i in pdfs:
+        if progress:
+            progress(stage="reading", file=i + 1, files=len(sources), page=0, through=0)
+        try:
+            pages, sizes = page_text_sizes(sources[i][0], ranges.get(i), supplied.get(i, {}))
+        except (PageRangeError, PdfminerException, OSError):
+            return  # 由正常解析流程定位文件、失败页或待改的补录页。
+        if None in sizes.values():
+            return
+        selections[i] = pages, sizes
+        totals[i] = sum(sizes.values())
+    used = sum(totals.values())
+    if used <= available:
+        return
+    message = (f"多份 PDF 选中页补录共 {used} 个字符，扣除其他文本后可用 {available} 个。"
+               "整批文本合计最多 10 万字符。")
+    # 只拆一份，其他 PDF 仍按原范围参与每批。材料序号包含附件，页码组只包含 PDF。
+    for i in sorted(pdfs, key=totals.get, reverse=True):
+        fixed = used - totals[i]
+        if fixed >= available:
+            continue
+        groups = page_text_batches(*selections[i], available - fixed)
+        if not groups:
+            continue
+        for group in groups:
+            spec = "|".join(group["pages"] if j == i else ranges.get(j) or "*" for j in pdfs)
+            group.update(file=i + 1, range=group["pages"], pages=spec, chars=group["chars"] + fixed)
+        raise BatchReadError(message + f"可将第 {i + 1} 份材料分批，其余文件保留原选页。", page_batches=groups)
+    raise BatchReadError(message + "只拆分一份材料仍会超限，请缩小各份选页或分别处理。", page_batches=[])
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
                    answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
@@ -277,6 +315,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if path is not None and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
                 attachments[i] = _read_text(path, name, remaining)
                 remaining -= len(attachments[i])
+        _check_multi_pdf_budget(sources, ranges, supplied, remaining, progress)
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
@@ -621,6 +660,9 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
                                          page_range=previous_pages, page_texts=previous_page_texts, check_pages=check_pages,
                                          progress=progress)
     except BatchReadError as exc:
+        if exc.page_batches is not None:
+            raise BatchReadError("旧版对照失败。旧版补录与文本合计超过 10 万字符。请使用上次实际导入的完整卡包"
+                                 "或对应的累计 .ankiref，不要将部分旧材料用作完整对照。") from exc
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
         issues = [dict(item, previous=True) for item in exc.pdf_issues or []]
         raise BatchReadError(f"旧版对照失败。{exc}", page_retry=retry, pdf_issues=issues) from exc
