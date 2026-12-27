@@ -50,6 +50,7 @@ function clozeMarkers() {
 function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
+    const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const fill = tools.querySelector('[data-fill]');
@@ -96,6 +97,8 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
         const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
             .replace(/[\uff01-\uff5e]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
+        const reading = measurement && measurement.exec(plain);
+        if (reading) return reading[1] + reading[2];
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 

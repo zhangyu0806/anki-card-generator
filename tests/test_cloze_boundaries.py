@@ -54,6 +54,45 @@ class ClozeBoundaryTests(unittest.TestCase):
         other = "{{c4::New York}} NewYork | New\nYork | New  Yorker | XNew York"
         self.assertEqual(cloze_preview(other), ("［…］ NewYork | New\nYork | New  Yorker | XNew York", ""))
 
+    def test_measurements_match_without_unit_spacing_only_for_the_same_complete_reading(self):
+        raw = "距离{{c3::15 km::１５ｋｍ}}，标牌 15km、１５\u202fkm。功率{{c1::150MW}}，另有 150 mW。"
+        card, note, preview = self.marked_note(raw)
+        self.assertEqual(note.fields[0], raw)
+        self.assertEqual(preview["front"], "距离［…］，标牌 ［…］、［…］。功率［…］，另有 150 mW。")
+        self.assertIn("未挖空", preview["cloze_warning"])
+        self.assertIn("同号", preview["cloze_warning"])
+        cleaned, count = remove_revealing_hints(raw)
+        self.assertEqual(count, 1)
+        fixed, count, skipped = fill_repeated_clozes(cleaned)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertIn("{{c3::15km}}、{{c3::１５\u202fkm}}", fixed)
+        self.assertEqual(reveal_cloze(fixed), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(fixed), "")
+        shared = "{{c2::3.5 kg}} / {{c1::3.5kg}}，另称3.5kg"
+        self.assertIn("不同编号", cloze_warning(shared))
+        self.assertEqual(fill_repeated_clozes(shared), (shared, 0, 1))
+        self.assertIn("相邻文字", cloze_warning("{{c1::50 Hz}} 和 50{{c2::Hz}}"))
+        for other in ("115m", "0.15m", "1,15 m", "-15m", "+15 m", "15m²", "15m3", "15 m/s", "15 m / s",
+                      "15 m·s", "15m^2", "15 mA", "15 M", "15\nm", "A15m"):
+            text = "{{c1::15 m}} / " + other
+            self.assertEqual(cloze_preview(text), ("［…］ / " + other, ""))
+            self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
+
+    def test_standalone_numbers_can_repeat_before_units_but_not_inside_a_different_reading(self):
+        text = "电压{{c2::3::3V}} V，铭牌 ３Ｖ、13V、3.25V、-3V，备用 3 mV。"
+        self.assertEqual(cloze_preview(text)[0], "电压［…］ V，铭牌 ［…］Ｖ、13V、3.25V、-3V，备用 ［…］ mV。")
+        clean, removed = remove_revealing_hints(text)
+        self.assertEqual(removed, 1)
+        fixed = "电压{{c2::3}} V，铭牌 {{c2::３}}Ｖ、13V、3.25V、-3V，备用 {{c2::3}} mV。"
+        self.assertEqual(fill_repeated_clozes(clean), (fixed, 2, 0))
+        self.assertEqual(cloze_warning(fixed), "")
+        disjoint = "{{c1::15::15.25}}、{{c2::25}} 比较 15.25、15,000、0.15、.25、X15V、15mmol。"
+        self.assertEqual(cloze_warning(disjoint), "")
+        self.assertEqual(remove_revealing_hints(disjoint), (disjoint, 0))
+        self.assertEqual(fill_repeated_clozes(disjoint), (disjoint, 0, 0))
+        signed = "{{c3::-2.5}} km 与 -2.5km、2.5km"
+        self.assertEqual(fill_repeated_clozes(signed), ("{{c3::-2.5}} km 与 {{c3::-2.5}}km、2.5km", 1, 0))
+
     def test_width_variants_are_checked_without_rewriting_units_or_word_boundaries(self):
         raw = "式子{{c4::Ｈ２Ｏ::H2O}}，H２o / {{c2::12}} Ａ12Ｂ １２｜{{c7::A}} ａ Ａ"
         expected = "式子［…］，［…］ / ［…］ Ａ12Ｂ ［…］｜［…］ ａ ［…］"

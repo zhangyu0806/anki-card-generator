@@ -97,6 +97,15 @@ def cloze_back(question: str, answer: str) -> str:
 _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 
 
+# 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
+# 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
+_READING = r"[+−-]?[0-9]+(?:[.,][0-9]+)?"
+_UNIT = (r"[kcdmμu]?m[²³23]?|km/h|m/s[²2]?|[kmμu]?g|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
+         r"[kMm]?Pa|dB|[mμu]?s|min|h|°[CF]|℃|℉|%|‰")
+MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
+_NUMBER_START = r"(?<![A-Za-z0-9_+−.-])(?<![0-9],)"
+
+
 # 只折叠全角 ASCII，一对一转换后仍可按相同位置取回原文。避免用 NFKC 合并上标等字符。
 _WIDE = re.compile(r"[\uff01-\uff5e]")
 _NARROW = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
@@ -152,7 +161,17 @@ def _replace_repeats(pattern, text, replace):
 
 def _repeat_key(value):
     # 仅用于查重，不重排下划线题或旧包中已有的编号。
-    return _answer_key(_repeat_text(value))
+    value = _repeat_text(value).strip()
+    if reading := MEASUREMENT.fullmatch(value):
+        return reading[1] + reading[2]
+    return _answer_key(value)
+
+
+def _repeat_forms(value):
+    value = _repeat_text(value).strip()
+    if reading := MEASUREMENT.fullmatch(value):
+        return reading[1] + reading[2], reading[1] + " " + reading[2]
+    return (value,)
 
 
 def _repeat_pattern(value):
@@ -163,12 +182,20 @@ def _repeat_pattern(value):
     right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
     # 在原有空格处匹配，不改变长度，补挖时保留原文。
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
+    if re.fullmatch(_READING, value):
+        # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
+        return _NUMBER_START + literal + rf"(?![.,][0-9]|[²³])(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"
+    if MEASUREMENT.fullmatch(value):
+        # 不从负数、小数或平方单位和复合单位中截取较短的读数。
+        space = f"(?:{_SPACING.pattern})?"
+        return (_NUMBER_START + literal
+                + rf"(?![A-Za-z0-9_²³]|{space}[/·]{space}[A-Za-zμΩ]|{space}\^[0-9])")
     return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
 
 
 def _repeated_pattern(values, visible):
     folded = _repeat_text(visible).casefold()
-    variants = {_repeat_text(v).strip() for v in values}
+    variants = {form for value in values for form in _repeat_forms(value)}
     repeats = [v for v in variants if v and v.casefold() in folded]
     if repeats:
         return re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
@@ -243,17 +270,21 @@ def _crossing_words(parts, blanks, answers):
             length += len(piece)
             edges.append(length)
     full = "".join(chunks)
-    for number, answer in answers:
-        word = _repeat_text(answer).casefold()
+
+    def crosses_edge(word):
         if len(word) < 2:
-            continue
+            return False
         start = 0
         while (pos := full.find(word, start)) != -1:
             edge = edges[bisect_right(edges, pos)]
             if pos + len(word) > edge:
-                yield number, answer
-                break
+                return True
             start = edge - len(word) + 1
+        return False
+
+    for number, answer in answers:
+        if any(crosses_edge(form.casefold()) for form in _repeat_forms(answer)):
+            yield number, answer
 
 
 def _answer_in_another_number(answers, parts, blanks, *, check_context):

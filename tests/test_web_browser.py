@@ -6890,6 +6890,10 @@ class BrowserTests(unittest.TestCase):
                 ("{{c2::Café}} or ", "CAFE\u0301", 2),
                 ("{{c2::Café}} or ", "CAFE\u200b\u0301", 2),
                 ("{{c1::A}} versus ", "a", 2),
+                ("{{c7::15km}} or ", "１５\u00a0km", 7),
+                ("{{c4::150 MW}} or ", "150mW", 1),
+                ("{{c3::36 km/h}} or ", "36km/h", 3),
+                ("{{c1::20kg}} {{c4::20 kg}} and ", "20kg", None),
                 ("{{c1::Paris}} {{c4::PARIS}} and ", "paris", None)]:
             field.fill(prefix + word)
             field.evaluate("(t,w) => t.setSelectionRange(t.value.length-w.length, t.value.length)", word)
