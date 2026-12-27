@@ -1344,6 +1344,44 @@ class BrowserTests(unittest.TestCase):
         summary.filter(has_text="1 行待核对").wait_for()
         self.assertEqual(field.input_value(), raw.replace("A1: April", "Al: April"))
 
+    def test_line_comparison_uses_both_ranges_without_changing_or_executing_page_text(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 510})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        old = "问：批号？答：A1101B20\n相同\n问：书号？\n答：123\n锚点\n相同\n字𠀀形\n末行"
+        new = "问：批号？答：AI101B20\n相同\n问：书号？答：123\n锚点\n相同\n字𠀁形\n末行\n<img src=x>"
+        loc("#pageTextValue").fill(old)
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value=new):
+            loc("#loadOcr").click()
+            loc("#readOcr").click()
+            lines, detail = loc("#candidateLines"), loc("#candidateDifference")
+            lines.wait_for()
+            self.assertEqual(detail.text_content(), "")
+            lines.select_option(label="本页第 1 行 · 新稿第 1 行")
+            self.assertEqual(detail.locator("mark").all_text_contents(), ["1", "I"])
+            lines.select_option(label="本页第 3–4 行 · 新稿第 3 行")
+            self.assertEqual(detail.locator("div").all_text_contents(), ["问：书号？\n答：123", "问：书号？答：123"])
+            lines.select_option(label="本页第 7 行 · 新稿第 6 行")
+            self.assertEqual(detail.locator("mark").all_text_contents(), ["𠀀", "𠀁"])
+            lines.select_option(label="本页无对应行 · 新稿第 8 行")
+            self.assertIn("<img src=x>", detail.inner_text())
+            self.assertEqual(detail.locator("img").count(), 0)
+            self.assertEqual(loc("#pageTextValue").input_value(), old)
+            self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+            loc("#keepPageText").click()
+            self.assertEqual(loc("#pageTextValue").input_value(), old)
+            self.assertEqual(detail.text_content(), "")
+            self.assertEqual(lines.locator("option").count(), 0)
+            loc("#readOcr").click()
+            lines.select_option(index=1)
+            loc("#pageTextNumber").fill("2")
+            self.assertTrue(loc("#ocrCandidate").is_hidden())
+            self.assertEqual(detail.text_content(), "")
+
     def test_resized_ocr_can_be_compared_before_replacing_and_resets_at_next_file(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

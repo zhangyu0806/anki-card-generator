@@ -23,6 +23,7 @@ function createPageTexts(onChange, options) {
     const batch = byId('batchOcr'), layer = byId('loadPageText');
     const batchLayer = byId('batchPageText');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
+    const lineComparison = createPageComparison(byId('candidateLines'), byId('candidateDifference'));
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
     const draftParts = byId('pageDraftParts');
@@ -250,6 +251,7 @@ function createPageTexts(onChange, options) {
         controller?.abort();
         controller = null;
         candidate.hidden = true;
+        lineComparison.reset();
         candidateInfo = null;
         byId('candidateCheck').textContent = '';
         preview.value = '';
@@ -282,6 +284,7 @@ function createPageTexts(onChange, options) {
 
     function showCandidate(value, source, report, fromDraft = false) {
         preview.value = value;
+        lineComparison.show(text.value, preview.value);
         candidateInfo = {source, report, fromDraft};
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);

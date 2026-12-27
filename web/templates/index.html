@@ -556,6 +556,11 @@
         #pageTextList, #pageTextTargets, #pageProblems, #draftDifferences, #ocrLanguage, #ocrSize { max-width: 100%; }
         .pdf-issue-link:not([hidden]) { display: block; margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
+        #candidateLines { max-width: 100%; margin: 6px 0; text-overflow: ellipsis; }
+        #candidateDifference div {
+            white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10em; overflow: auto;
+            background: white; padding: 5px; margin-bottom: 6px;
+        }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
         #pageDraftParts:not([hidden]) { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
@@ -1105,6 +1110,8 @@
                         <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
                         <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>
                         <small id="candidateCheck"></small>
+                        <select id="candidateLines" class="option-input" aria-label="按行对照本页与新稿" hidden></select>
+                        <div id="candidateDifference" aria-live="polite"></div>
                         <div class="editor-row">
                             <button class="editor-button" type="button" id="keepPageText">保留原文</button>
                             <button class="editor-button" type="button" id="useOcr">用识别稿替换</button>
@@ -1300,6 +1307,7 @@
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
     <script src="{{ url_for('static', filename='page-image.js') }}"></script>
+    <script src="{{ url_for('static', filename='page-comparison.js') }}"></script>
     <script src="{{ url_for('static', filename='page-text.js') }}"></script>
     <script src="{{ url_for('static', filename='last-package.js') }}"></script>
     <script src="{{ url_for('static', filename='reference-recovery.js') }}"></script>
