@@ -1,6 +1,7 @@
 """离线混合 PDF，验证页码诊断和制卡结果。"""
 
 import io
+import json
 import sys
 import unittest
 import zlib
@@ -81,7 +82,8 @@ class MixedPDFTests(unittest.TestCase):
     def upload(self, commands, **form):
         data = {"file": (io.BytesIO(synthetic_pdf(commands)), "讲义.pdf"), "all_issues": "1", **form}
         response = self.client.post("/upload", data=data)
-        self.assertFalse(list((self.root / "uploads").iterdir()))
+        response.request.input_stream.close()
+        self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
     def test_scans_with_page_numbers_and_visible_questions_are_counted_separately(self):
@@ -153,3 +155,70 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn(f'{flag} "1,3"', output.getvalue())
             self.assertNotIn("内部错误", output.getvalue())
             self.assertFalse((self.root / "output").exists())
+
+    def test_replacement_is_a_complete_page_with_original_number_and_works_on_broken_pages(self):
+        texts = [{"file": 1, "page": 1, "text": "第一章 练习\n问：第一题？答：保密"},
+                 {"file": 1, "page": 2, "text": "答案{{c1::甲}}与{{c500::乙}}"},
+                 {"file": 1, "page": 3, "text": "问：第一题？答：保密"}]
+        with fail_marked_pages():
+            data = self.upload([QA, BROKEN, SCAN, QA], page_texts=json.dumps(texts),
+                               bidirectional="true", pages="1-3", format="all").get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["replaced_pages"], [1, 2, 3])
+        self.assertNotIn("page_issues", row)
+        self.assertEqual((row["duplicate_notes"], data["stats"]["cards_generated"]), (1, 4))
+        self.assertNotIn("保密", str(data))
+        self.assertNotIn("甲", str(data))
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        self.assertEqual([r["source"] for r in records], ["第1页", "第2页"])
+        self.assertEqual([r["back"] for r in records], ["保密", "答案甲与乙"])
+        self.assertEqual(records[1]["tags"], ["第一章 练习"])
+
+    def test_unselected_page_text_is_reported_but_not_included(self):
+        texts = [{"file": 1, "page": 1, "text": "问：漏选？答：机密"}]
+        data = self.upload([SCAN, QA], pages="2", page_texts=json.dumps(texts)).get_json()
+        row, = data["stats"]["files"]
+        self.assertNotIn("replaced_pages", row)
+        self.assertEqual(row["page_issues"], {"unselected": [1]})
+        self.assertEqual([r["source"] for r in data["preview"]], ["第2页"])
+        self.assertIn("第 1 页，不在选页范围", data["issue_report"])
+        self.assertNotIn("机密", str(data))
+
+    def test_invalid_and_ambiguous_replacements_fail_without_creating_downloads(self):
+        entry = dict(file=1, page=1, text="问：测试？答：隐藏")
+        for rows in [None, {}, [1], [entry, entry], [dict(entry, page=True)], [dict(entry, file=0)],
+                     [dict(entry, text="  ")], [dict(entry, text="a\x00b")], [dict(entry, page=2)],
+                     [dict(entry, text="密" * 100001)], [dict(entry, file=2)], [dict(entry, test="bad")]]:
+            with self.subTest(entry_type=type(rows)):
+                result = self.upload([QA], page_texts=json.dumps(rows))
+                self.assertIn(result.status_code, (400, 422))
+                self.assertNotIn("隐藏", str(result.get_json()))
+        self.assertFalse((self.root / "output").exists())
+
+    def test_web_revision_reuses_previous_pdf_with_different_page_text_and_page_number(self):
+        data = self.upload([QA, SCAN], pages="2", previous_pdf=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"),
+                           page_texts=json.dumps([dict(file=1, page=2, text="问：题目？答：修订")]),
+                           previous_page_texts=json.dumps([dict(file=1, page=1, text="问：题目？答：原答")]),
+                           update_answers="true").get_json()
+        self.assertEqual(data["stats"]["previous_matches"], 1)
+        self.assertEqual(data["stats"]["answers_revised"], 1)
+        self.assertNotIn("原答", str(data))
+        self.assertNotIn("修订", str(data))
+
+    def test_cli_replacement_order_uses_all_materials_and_separate_previous_numbering(self):
+        old, new = self.root / "旧.pdf", self.root / "新.pdf"
+        old.write_bytes(synthetic_pdf([SCAN]))
+        new.write_bytes(synthetic_pdf([SCAN, SCAN]))
+        answer = self.root / "整页.txt"
+        answer.write_text("问：这是哪一题？答：首题", encoding="utf-8-sig")
+        extra = self.root / "附带.txt"
+        extra.write_text("问：另一题？答：另一答案", encoding="utf8")
+        output = io.StringIO()
+        cmd = ["anki_gen.py", str(extra), str(new), "--output-dir", str(self.root / "output"),
+               "--page-text", "2", "2", str(answer), "--previous-file", str(old),
+               "--previous-page-text", "1", "1", str(answer), "--changes-only", "--format", "all"]
+        with patch.object(sys, "argv", cmd), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertIn("旧版对照匹配 1 条", output.getvalue())
+        path, = (self.root / "output").glob("*.json")
+        self.assertEqual([r["front"] for r in json.loads(path.read_text("utf8"))], ["另一题？"])

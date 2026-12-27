@@ -14,6 +14,7 @@ Options:
     --format FORMAT      输出格式 (apkg,quizlet,flashcards,all，默认: apkg)
     --limit NUM          全部文件去重后的笔记数上限 (0 或省略表示不限制)
     --pages PAGES        选择当前 PDF 的原页码，例如 3,5-7
+    --page-text N P TXT  用 UTF-8 文本替换第 N 份材料第 P 页的文字
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照本工具上一版 APKG 或首次导入的材料，复用相同笔记的标识
@@ -86,6 +87,11 @@ def parse_args():
         "--pages", default="", metavar="PAGES",
         help='按 PDF 原页码选取，如 3,5-7。多份 PDF 可依次填写 "2-4|*|7"，* 表示整份'
     )
+    for option, label in (("--page-text", "本次"), ("--previous-page-text", "旧版")):
+        parser.add_argument(
+            option, nargs=3, metavar=("N", "P", "TXT"), action="append", default=[],
+            help=f"用 UTF-8 文本替换{label}第 N 份材料第 P 页的文字，文件号和页码从 1 起算，可重复指定"
+        )
     parser.add_argument(
         "--bidirectional",
         action="store_true",
@@ -124,11 +130,26 @@ def parse_args():
         parser.error("--changes-only 需要 --previous-file 指定旧版卡包或材料")
     if args.previous_pages.strip() and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
         parser.error("--previous-pages 需要用 --previous-file 指定旧版 PDF")
+    if args.previous_page_text and not any(p.suffix.lower() == ".pdf" for p in args.previous_file):
+        parser.error("--previous-page-text 需要用 --previous-file 指定旧版 PDF")
     if args.previous_file and args.format not in ("apkg", "all"):
         parser.error("--previous-file 和 --previous-pdf 仅适用于 apkg 或 all 格式")
     if args.subdecks and args.format not in ("apkg", "all"):
         parser.error("--subdecks 仅适用于 apkg 或 all 格式")
     return args
+
+
+def _read_page_texts(entries):
+    rows = []
+    for number, page, path in entries:
+        if not all(value.isdecimal() and len(value) <= 9 for value in (number, page)):
+            raise BatchReadError("PDF 补录需要文件序号、页码和 UTF-8 文本文件路径，序号与页码从 1 开始。")
+        try:
+            content = Path(path).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            raise BatchReadError(f"无法读取补录文件「{Path(path).name}」，请检查路径和 UTF-8 编码。") from exc
+        rows.append({"file": int(number), "page": int(page), "text": content})
+    return rows
 
 
 def _select_changes(cards, files, matched, updates, limit):
@@ -195,10 +216,13 @@ def main():
         matched = None
         previous_index = None
         cards, stats = generate_batch([(str(path), path.name) for path in paths], card_types,
-                                      full_issues=args.all_issues, answer_updates=updates, page_range=args.pages)
+                                      full_issues=args.all_issues, answer_updates=updates, page_range=args.pages,
+                                      page_texts=_read_page_texts(args.page_text))
         if cards and args.previous_file:
             previous = [(str(path), path.name) for path in args.previous_file]
-            previous_index = load_previous_index(previous, card_types, args.bidirectional, previous_pages=args.previous_pages)
+            previous_index = load_previous_index(previous, card_types, args.bidirectional,
+                                                 previous_pages=args.previous_pages,
+                                                 previous_page_texts=_read_page_texts(args.previous_page_text))
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates)
         if not args.changes_only:
             limit_batch(cards, stats, args.limit, args.bidirectional, matched=matched, updates=updates)
@@ -218,6 +242,8 @@ def main():
             print(f'   核对后可用 {option} "{error.page_retry["pages"]}" 重试。')
         return 1
     for item in stats["files"]:
+        if "replaced_pages" in item:
+            print(f"   {item['name']}  已使用 {len(item['replaced_pages'])} 页补录文字")
         if "selected_pages" in item:
             print(f"   {item['name']}  选中 {item['selected_pages']} / {item['total_pages']} 页（{item['page_range']}）")
         skipped = f"跳过未变 {item['unchanged']} 条，" if "unchanged" in item else ""

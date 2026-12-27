@@ -185,6 +185,15 @@ def upload(editing):
             return jsonify(error=str(error), field='deck_name'), 400
     if references and output_format not in {'apkg', 'all'}:
         return jsonify(error='旧版对照仅适用于 Anki 或全部格式。'), 400
+    try:
+        page_texts = json.loads(request.form.get('page_texts', '[]'))
+        previous_page_texts = json.loads(request.form.get('previous_page_texts', '[]'))
+    except (ValueError, RecursionError):
+        return jsonify(error='无法读取 PDF 补录，请检查格式。'), 400
+    if not isinstance(page_texts, list) or not isinstance(previous_page_texts, list):
+        return jsonify(error='PDF 补录必须使用列表。'), 400
+    if previous_page_texts and (not references or package):
+        return jsonify(error='旧版补录需要添加旧版 PDF。'), 400
     previous_pages = request.form.get('previous_pages', '').strip()
     if previous_pages and not any(file.filename.lower().endswith('.pdf') for file in references):
         return jsonify(error='设置旧版页码前请先添加旧版 PDF。'), 400
@@ -213,11 +222,12 @@ def upload(editing):
             cards, stats = generate_batch(documents, card_types, text=text,
                                           paste_format=request.form.get('paste_format', 'auto'),
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
-                                          answer_updates=updates, page_range=request.form.get('pages', ''))
+                                          answer_updates=updates, page_range=request.form.get('pages', ''),
+                                          page_texts=page_texts)
             if cards and references and (not editing or update_answers):
                 previous = save_materials(references, folder, 'previous-')
                 previous_index = load_previous_index(previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
-                                                     previous_pages=previous_pages)
+                                                     previous_pages=previous_pages, previous_page_texts=previous_page_texts)
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:

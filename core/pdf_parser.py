@@ -121,13 +121,17 @@ class PDFParser:
         self.key_points: List[KeyPoint] = []
         self.issues = []
         
-    def parse(self, page_range="") -> Dict:
+    def parse(self, page_range="", *, page_texts=None) -> Dict:
         """解析PDF，提取结构化内容"""
         print(f"📖 开始解析PDF: {self.pdf_path}")
         
         with pdfplumber.open(self.pdf_path) as pdf:
             total = len(pdf.pages)
             selected = page_numbers(page_range, total) if page_range else None
+            supplied = page_texts or {}
+            if supplied and max(supplied) > total:
+                raise PageRangeError(f"补录的第 {max(supplied)} 页超过文件总页数 {total}。")
+            replaced = sorted(n for n in supplied if selected is None or n in selected)
             last = max(selected) if selected else total
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
@@ -136,6 +140,10 @@ class PDFParser:
             for number, page in enumerate(pdf.pages[:last], 1):
                 included = selected is None or number in selected
                 try:
+                    if included and number in supplied:
+                        # 用户已校对整页。即使原文字层解析失败，也保留该页原有位置和来源。
+                        pages.append(supplied[number])
+                        continue
                     text = page.extract_text() or ""
                     if included:
                         compact = "".join(material_text(text).split())
@@ -158,7 +166,8 @@ class PDFParser:
                 raise PageExtractionError(failed, sorted(selected) if selected else range(1, total + 1))
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total,
-                    pages_without_text=no_text, sparse_image_pages=sparse)
+                    pages_without_text=no_text, sparse_image_pages=sparse, replaced_pages=replaced,
+                    ignored_page_texts=sorted(set(supplied).difference(replaced)))
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:
         """章节、知识点和补充提取共用每页的文本，避免重复解析版面。"""

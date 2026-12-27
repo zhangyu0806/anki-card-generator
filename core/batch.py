@@ -12,6 +12,7 @@ from .card_generator import AnkiCardGenerator
 from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError
+from .plain_text import material_text
 
 
 INPUT_SUFFIXES = {".pdf", ".txt", ".csv", ".tsv"}
@@ -46,7 +47,8 @@ def _read_text(path, name, max_chars):
 
 
 def _page_issues(summary):
-    groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", [])}
+    groups = {**summary.get("pages_without_text", {}), "sparse": summary.get("sparse_image_pages", []),
+              "unselected": summary.get("ignored_page_texts", [])}
     return {kind: pages for kind, pages in groups.items() if pages}
 
 
@@ -56,6 +58,7 @@ def _page_warnings(summary, *, full=False):
         "other": "未提取到文字，请检查原页或改用可复制文字的 PDF。",
         "blank": "未检测到页面内容，可能是空白页。",
         "sparse": "大图覆盖至少半页，只提取到少量文字。请核对图片中的正文，必要时做文字识别（OCR）。",
+        "unselected": "不在选页范围内，本次未使用这些页的补录文字。",
     }
     for kind, pages in _page_issues(summary).items():
         positions = "、".join(map(str, pages if full else pages[:5]))
@@ -153,16 +156,48 @@ def _pdf_ranges(sources, spec):
     return {i: ("" if pages == "*" else pages) for i, pages in zip(positions, groups)}
 
 
+def _page_texts(sources, entries):
+    """文件号、页码都从 1 开始。不同材料可同名，不能按文件名合并。"""
+    if entries is None:
+        return {}
+    if not isinstance(entries, list):
+        raise BatchReadError("请检查 PDF 补录格式。")
+    result = {}
+    for row in entries:
+        if (not isinstance(row, dict) or set(row) != {"file", "page", "text"}
+                or type(row["file"]) is not int or type(row["page"]) is not int
+                or not isinstance(row["text"], str)):
+            raise BatchReadError("请检查 PDF 补录的文件序号、页码和文字。")
+        index, page = row["file"] - 1, row["page"]
+        if not 0 <= index < len(sources) or Path(sources[index][1]).suffix.lower() != ".pdf":
+            raise BatchReadError("补录文件序号应对应一份 PDF，从第 1 份材料开始计数。")
+        if not 1 <= page <= 999999999:
+            raise BatchReadError("补录页码应为从 1 开始的正整数，最多 9 位。")
+        text = material_text(row["text"].removeprefix("\ufeff")).strip()
+        if not text or "\x00" in row["text"]:
+            raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
+        pages = result.setdefault(index, {})
+        if page in pages:
+            raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页重复补录，请只保留一份。")
+        pages[page] = text
+    return result
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
-                   answer_updates=None, page_range=""):
+                   answer_updates=None, page_range="", page_texts=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if paste_format not in ("auto", "text", "csv", "tsv"):
         raise BatchReadError("粘贴格式请选择自动识别、正文、CSV 或 TSV。")
     ranges = _pdf_ranges(sources, page_range.strip())
+    supplied = _page_texts(sources, page_texts)
     if text:
         sources.append((None, "粘贴文本"))
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
+    if remaining is not None and supplied:
+        remaining -= sum(len(value) for pages in supplied.values() for value in pages.values())
+        if remaining < 0:
+            raise BatchReadError("PDF 补录、文本文件与粘贴内容合计最多 10 万个字符，请分批生成。")
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
@@ -199,7 +234,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 summary["total_pages"] = 0
             else:
                 try:
-                    summary = parser.parse(ranges.get(index, ""))
+                    summary = parser.parse(ranges.get(index, ""), page_texts=supplied.get(index))
                 except PageExtractionError as exc:
                     message = f"第 {index + 1} 份材料「{name}」{exc}本次未导出。"
                     retry = None
@@ -229,6 +264,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         }
         if is_pdf and (groups := _page_issues(summary)):
             row["page_issues"] = groups
+        if summary.get("replaced_pages"):
+            row["replaced_pages"] = summary["replaced_pages"]
         if path is None and source_issues:
             # 同一行拆出的多道题可能分别报错。完整报告按原因归组，避免逐行重复长提示。
             located = source_issues if full_issues else source_issues[:5]
@@ -387,15 +424,17 @@ def match_package_edits(cards, indices, matched, index, updates):
 
 
 def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                        previous_pages=""):
+                        previous_pages="", previous_page_texts=None):
     """保留到编辑完成，避免同一条成品因对照方式不同而重复导入。"""
     previous_documents = list(previous_documents)
     index = load_previous_package(previous_documents, previous_pages)
     if index:
+        if previous_page_texts:
+            raise BatchReadError("旧版补录只能与旧版 PDF 一起使用，请勿与 APKG 一起指定。")
         return index
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars,
-                                         page_range=previous_pages)
+                                         page_range=previous_pages, page_texts=previous_page_texts)
     except BatchReadError as exc:
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
         raise BatchReadError(f"旧版对照失败。{exc}", page_retry=retry) from exc
