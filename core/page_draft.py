@@ -15,6 +15,7 @@ from .plain_text import has_surrogate, material_text
 FORMAT = "anki-card-generator/pdf-text-v1"
 PROGRESS_FORMAT = "anki-card-generator/ocr-progress-v1"
 MAX_BYTES = 8 * 1024 * 1024
+_ORIGIN = re.compile(r"(?:[0-9a-f]{32})?(?:\.[0-9a-f]{32})*")
 
 
 def pdf_digest(pdf):
@@ -94,6 +95,17 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
     return paths
 
 
+def _merge_version(prior, current):
+    """原组可补齐局部稿，但两个重存版本不能相互补齐。保留更完整的来源记录。"""
+    if prior == current or (prior or "").startswith((current or "") + "."):
+        return prior
+    if (current or "").startswith((prior or "") + "."):
+        return current
+    if not current or not prior:
+        raise ValueError("同一范围的分份稿不能混用有批次号和无批次号的版本。请核对原稿后重新选择。")
+    raise ValueError("分份补录稿来自不同备份批次，请选用同一批次的分份。")
+
+
 def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
     """校验补录稿后才可继续识别或制卡。与单页 TXT 间的冲突另在生成前检查。"""
     try:
@@ -123,9 +135,16 @@ def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
     if "backup_id" in data and ("backup_pages" not in data or not isinstance(version, str)
                                 or not re.fullmatch("[0-9a-f]{32}", version)):
         raise ValueError(invalid)
+    versions = data.get("backup_origins")
+    if "backup_origins" in data:
+        if not version or not isinstance(versions, list):
+            raise ValueError(invalid)
+        for origin in versions:
+            if origin is not None and (not isinstance(origin, str) or not _ORIGIN.fullmatch(origin)):
+                raise ValueError(invalid)
     if "backup_pages" in data:
         numbers = data["backup_pages"]
-        if (not isinstance(numbers, list) or
+        if (not isinstance(numbers, list) or (versions is not None and len(versions) != len(numbers)) or
                 any(type(n) is not int or not 1 <= n <= 999999999 for n in numbers) or
                 any(a >= b for a, b in zip(numbers, numbers[1:]))):
             raise ValueError(invalid)
@@ -134,13 +153,12 @@ def read_draft(pdf, path, *, digest=None, expected_pages=None, backup_ids=None):
             raise ValueError(invalid)
         if backup_ids is not None:
             # 比对整组覆盖范围，避免新旧分份实际写入的页码恰好互补。不同范围可独立备份。
-            for n in numbers:
-                if n in backup_ids and backup_ids[n] != version:
-                    if not version or not backup_ids[n]:
-                        raise ValueError("同一范围的分份稿不能混用有批次号和无批次号的版本。请核对原稿后重新选择。")
-                    raise ValueError("分份补录稿来自不同备份批次，请选用同一批次的分份。")
-            backup_ids.update(dict.fromkeys(numbers, version))
-            if not version:
+            origins = {}
+            for i, n in enumerate(numbers):
+                origin = version if not versions or versions[i] is None else f"{versions[i]}.{version}"
+                origins[n] = _merge_version(backup_ids[n], origin) if n in backup_ids else origin
+            backup_ids.update(origins)
+            if any(not v or v.startswith(".") for v in origins.values()):
                 print("这份分份补录稿缺少备份批次，请手动核对版本。")
         if expected_pages is not None:
             expected_pages.update(expected)

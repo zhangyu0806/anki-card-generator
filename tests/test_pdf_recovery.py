@@ -1267,6 +1267,29 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(digest.call_count, 2)
         self.assertEqual(len(list(output.glob("*.apkg"))), 1)
 
+    def test_combined_drafts_allow_original_parts_but_not_a_different_resaved_version(self):
+        from core.page_draft import FORMAT, pdf_digest, read_draft
+
+        pdf, draft = self.root / "校订.pdf", self.root / "合并.json"
+        pdf.write_bytes(synthetic_pdf([QA] * 3))
+        data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_pages=[1, 2, 3],
+                    pages=[dict(page=1, text="校订")], backup_id="a" * 32)
+        versions = {}
+
+        def load(**changes):
+            draft.write_text(json.dumps({**data, **changes}), encoding="utf8")
+            return read_draft(pdf, draft, backup_ids=versions)
+
+        origins = ["a" * 32] * 3
+        load(backup_origins=origins, backup_id="b" * 32)
+        load()  # 原稿不能抹掉重存时的批次。
+        with self.assertRaisesRegex(ValueError, "不同备份批次"):
+            load(backup_origins=origins, backup_id="c" * 32)
+        load(backup_origins=[("a" * 32) + "." + ("b" * 32)] * 3, backup_id="d" * 32)
+        for invalid in (None, origins[:2], ["a" * 32, 1, None], ["a" * 32, ".bad", None]):
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                load(backup_origins=invalid)
+
     def test_cli_refuses_to_mix_drafts_if_source_changes_during_read(self):
         from core.page_draft import read_draft, write_draft
 

@@ -640,6 +640,14 @@ function createPageTexts(onChange, options) {
         return [...(missingParts.get(pages) || [])].filter(([n]) => !pages.has(n));
     }
 
+    // 同一份 PDF 可以分章备份。保留每组已读页的批次，直至该组的缺页全部补齐。
+    function openVersions(pages, known = missingParts.get(pages)) {
+        if (!known?.size) return new Map();
+        const open = new Set([...known].filter(([n]) => !pages.has(n)).map(([, id]) => id));
+        if (!open.size) return new Map();
+        return new Map(entries(known).filter(([, id]) => open.has(id)));
+    }
+
     function gaps(pages) {
         return missingEntries(pages).map(([n]) => n);
     }
@@ -687,22 +695,29 @@ function createPageTexts(onChange, options) {
     }
 
     function downloadDraft(digest, omitReview = false, recordPages = gaps(pending).length ? true : undefined,
-                           recordVersion = true) {
+                           recordVersion = true, resplit = false) {
         // 只为中断的批次附带核对页码。未完成页不能写成空的补录，旧版和命令行仍只读 pages。
         const run = active.run;
         const review = !omitReview && run?.pages.some(([n]) => !pending.has(n))
             ? run.pages.map(([n]) => n) : undefined;
         const coverage = recordPages ? [...pending.keys(), ...gaps(pending)].sort((a, b) => a - b) : undefined;
         // 完整分份每次另发批次号。重新保存未读齐的部分时，要能继续读取原来的其余分份。
-        let version;
+        let version, versions;
         if (coverage && recordVersion) {
-            const sources = new Set(missingEntries(pending).map(([, id]) => id));
-            if (!sources.size) {
+            const origins = openVersions(pending);
+            const sources = new Set(origins.values());
+            const [single] = sources;
+            if (!resplit && sources.size === 1 && !single?.includes('.')) {
+                version = single;
+            } else {
                 version = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-            } else if (sources.size === 1) [version] = sources;
+                // 多章未读齐或再次分份时保留各页的来源。null 表示新页，空字符串表示无号旧稿。
+                if (sources.size) versions = coverage.map(n => origins.has(n) ? origins.get(n) ?? '' : null);
+            }
         }
         const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
-            pages, review_pages: review, backup_pages: coverage, backup_id: version})], {type: 'application/json'});
+            pages, review_pages: review, backup_pages: coverage, backup_id: version, backup_origins: versions})],
+            {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
         const save = (pages, suffix = '') => {
             const link = document.createElement('a');
@@ -745,6 +760,9 @@ function createPageTexts(onChange, options) {
         }
         if (groups.length === 1) return save(groups[0]);
         if (recordPages === undefined) return downloadDraft(digest, omitReview, true);
+        if (recordPages && recordVersion && !versions && gaps(pending).length) {
+            return downloadDraft(digest, omitReview, recordPages, true, true);
+        }
         groups.forEach((pages, i) => {
             const button = document.createElement('button');
             button.type = 'button';
@@ -788,6 +806,14 @@ function createPageTexts(onChange, options) {
         return numbers;
     }
 
+    function validVersion(id) {
+        return typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
+    }
+
+    function validOrigin(id) {
+        return typeof id === 'string' && /^(?:[0-9a-f]{32})?(?:\.[0-9a-f]{32})*$/.test(id);
+    }
+
     async function transfer(files = []) {
         if (!active || controller || !candidate.hidden) return;
         if (!files.length && !pending.size) {
@@ -819,7 +845,7 @@ function createPageTexts(onChange, options) {
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
             let review, reviewRanges;
-            const expected = new Map(missingEntries(pending));
+            const expected = openVersions(pending);
             let versionHint = '';
             const decoder = new TextDecoder('utf-8', {fatal: true});
             for (const [i, file] of files.entries()) {
@@ -850,18 +876,28 @@ function createPageTexts(onChange, options) {
                     return;
                 }
                 review = sharedReview(review, data.review_pages);
-                const id = data.backup_id;
-                if (id !== undefined && (data.backup_pages === undefined || typeof id !== 'string'
-                    || !/^[0-9a-f]{32}$/.test(id))) throw new Error();
+                const versions = data.backup_origins;
+                if (data.backup_id !== undefined &&
+                    (data.backup_pages === undefined || !validVersion(data.backup_id))) throw new Error();
+                if (versions !== undefined && (!data.backup_id || !Array.isArray(versions)
+                    || versions.length !== data.backup_pages.length
+                    || versions.some(id => id !== null && !validOrigin(id)))) throw new Error();
                 if (data.backup_pages !== undefined) {
                     const numbers = sharedReview(undefined, data.backup_pages);
                     if (!numbers) throw new Error();
                     const covered = new Set(numbers);
                     if (data.pages.some(row => !covered.has(row?.page))) throw new Error();
-                    if (!id) versionHint = '有分份稿缺少备份批次，请手动核对版本。';
-                    for (const n of numbers) {
+                    for (const [index, n] of numbers.entries()) {
+                        const id = versions?.[index] == null ? data.backup_id : versions[index] + '.' + data.backup_id;
+                        if (!id || id.startsWith('.')) versionHint = '有分份稿缺少备份批次，请手动核对版本。';
                         const prior = expected.get(n);
+                        // 可和原组的剩余分份接续，但从同一组另存的两个版本不能混用。
                         if (expected.has(n) && prior !== id) {
+                            if (prior?.startsWith((id ?? '') + '.')) continue;
+                            if (id?.startsWith((prior ?? '') + '.')) {
+                                expected.set(n, id);
+                                continue;
+                            }
                             const reason = id && prior ? '分份补录稿来自不同备份批次'
                                 : '同一范围的分份稿不能混用有批次号和无批次号的版本';
                             status.textContent = reason + '，本次未合并。请选同一批次的分份，或在空白页面读取另一组。';
@@ -912,8 +948,7 @@ function createPageTexts(onChange, options) {
                 if (!progress && n <= bounds.total && pending.get(n) === value) known.set(n, value);
             }
             backed.set(active.file, known);
-            const missing = [...expected].filter(([n]) => !pending.has(n)).sort(([a], [b]) => a - b);
-            missingParts.set(pending, new Map(missing));
+            missingParts.set(pending, openVersions(pending, expected));
             renderDifferences();
             if (reviewRanges !== undefined) review = progressReview(reviewRanges, bounds.total);
             let resume, reviewHint = '';
@@ -969,10 +1004,14 @@ function createPageTexts(onChange, options) {
         const cached = serialized.get(files);
         if (cached && cached.versions.length === versions.length
             && versions.every((version, i) => version === cached.versions[i])) return cached.data;
-        const data = JSON.stringify(versions.flatMap((pages, i) => [
-            ...entries(pages || []).map(([page, text]) => ({file: i + 1, page, text})),
-            ...missingEntries(pages).map(([page, id]) => ({file: i + 1, page, omitted: true, backup_id: id}))
-        ]));
+        const data = JSON.stringify(versions.flatMap((pages, i) => {
+            const origins = openVersions(pages);
+            return [
+                ...entries(pages || []).map(([page, text]) => ({file: i + 1, page, text,
+                    backup_id: origins.has(page) ? origins.get(page) ?? null : undefined})),
+                ...missingEntries(pages).map(([page, id]) => ({file: i + 1, page, omitted: true, backup_id: id}))
+            ];
+        }));
         serialized.set(files, {versions, data});
         return data;
     }
@@ -983,10 +1022,11 @@ function createPageTexts(onChange, options) {
             const file = files[row.file - 1];
             if (!snapshot.has(file)) snapshot.set(file, new Map());
             const pages = snapshot.get(file);
-            if (row.omitted) {
+            if (row.omitted || row.backup_id !== undefined) {
                 if (!missingParts.has(pages)) missingParts.set(pages, new Map());
-                missingParts.get(pages).set(row.page, row.backup_id);
-            } else pages.set(row.page, row.text);
+                missingParts.get(pages).set(row.page, row.backup_id ?? undefined);
+            }
+            if (!row.omitted) pages.set(row.page, row.text);
         }
         return snapshot;
     }
@@ -1278,7 +1318,7 @@ function createPageTexts(onChange, options) {
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
-            missingParts.set(pending, new Map(missingEntries(saved.get(file))));
+            missingParts.set(pending, openVersions(saved.get(file)));
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
             renderDifferences();

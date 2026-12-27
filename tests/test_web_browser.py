@@ -1934,6 +1934,58 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), "手动修改")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_save_two_incomplete_chapters_and_reopen_with_their_remaining_parts(self):
+        from core.page_draft import FORMAT, pdf_digest, read_draft
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 530})
+        pdf = self.root / "分章.pdf"
+        pdf.write_bytes(synthetic_pdf([QA] * 4))
+
+        def part(n, version):
+            path = self.root / f"{n}-{version}.json"
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), backup_id=version * 32,
+                        backup_pages=[1, 2] if n < 3 else [3, 4],
+                        pages=[dict(page=n, text=f"问：第{n}题？答：原稿{n}")])
+            path.write_text(json.dumps(data), encoding="utf8")
+            return path
+
+        first, second, third, fourth = [part(n, "a" if n < 3 else "b") for n in range(1, 5)]
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1,3")
+        loc(".page-text-open").click()
+        status, upload = loc("#pageTextStatus"), loc("#pageTextFile")
+        upload.set_input_files([third, first])
+        status.filter(has_text="分份稿还缺第 2、4 页").wait_for()
+        loc("#pageTextValue").fill("问：第1题？答：人工修正")
+        loc("#applyPageText").click()
+        with page.expect_response("**/upload") as submission:
+            loc("#generateBtn").click()
+        self.assertEqual(submission.value.status, 200)
+        self.assertNotIn(b"backup_id", submission.value.request.post_data_buffer)
+        loc(".page-text-open").click()
+        with page.expect_download() as backup:
+            loc("#exportPageText").click()
+        copy = self.root / "合并.json"
+        backup.value.save_as(copy)
+        versions = {}
+        pages = [row for path in (fourth, copy, second) for row in read_draft(pdf, path, backup_ids=versions)]
+        self.assertEqual(sorted(r["page"] for r in pages), [1, 2, 3, 4])
+        self.assertIn("人工修正", next(r["text"] for r in pages if r["page"] == 1))
+
+        page.reload()
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        upload.set_input_files([copy, second, part(4, "c")])
+        status.filter(has_text="不同备份批次").wait_for()
+        self.assertFalse(loc("#pageTextValue").input_value())
+        upload.set_input_files([second, copy, fourth])
+        status.filter(has_text="已读取 4 页").wait_for()
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：第1题？答：人工修正")
+        self.assertNotIn("分份稿还缺", loc("#pageBackupHint").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
