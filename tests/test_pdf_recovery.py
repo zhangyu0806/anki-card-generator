@@ -214,6 +214,19 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("page_retry", data)
             self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_cli_check_reports_scans_and_preserves_failure_status_before_export(self):
+        pdf = self.root / "扫描页.pdf"
+        args = ["anki_gen.py", str(pdf), "--output-dir", str(self.root / "output"), "--check", "--all-issues"]
+        for pages, code, message in [([QA, SCAN], 0, "第 2 页，有图片"),
+                                     ([SCAN], 1, "没有生成笔记"), ([QA, BROKEN], 1, '--pages "1"')]:
+            pdf.write_bytes(synthetic_pdf(pages))
+            output = io.StringIO()
+            with patch.object(sys, "argv", args), fail_marked_pages(), redirect_stdout(output):
+                self.assertEqual(main(), code, output.getvalue())
+            self.assertIn(message, output.getvalue())
+            self.assertNotIn("Capital", output.getvalue())
+            self.assertFalse((self.root / "output").exists())
+
     def test_cli_prints_matching_retry_argument_and_never_exports_incomplete_batch(self):
         pdf, text = self.root / "混合.pdf", self.root / "其他.txt"
         pdf.write_bytes(synthetic_pdf([QA, BROKEN, QA]))

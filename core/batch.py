@@ -9,7 +9,6 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
-from .cloze import cloze_numbers
 from .package_index import NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError
@@ -376,8 +375,7 @@ def check_page_text(text, card_types, bidirectional=False):
     """只试算这一页，复用正文的题型和行号规则，不写入任何下载文件。"""
     notes, stats = generate_batch([], card_types, text=text.removeprefix("\ufeff"),
                                   paste_format="text", full_issues=True)
-    counts = sum(len(cloze_numbers(note.front)) if note.card_type == "cloze" else 1 + int(bidirectional)
-                 for note in notes)
+    counts = sum(note.review_count(bidirectional) for note in notes)
     warnings = [warning for row in stats["files"] for warning in row["warnings"]]
     return {"notes": len(notes), "cards": counts, "warnings": warnings,
             "issues": stats.get("paste_issue_reasons", {})}

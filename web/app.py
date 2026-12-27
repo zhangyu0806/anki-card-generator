@@ -25,7 +25,7 @@ from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, generate_batch, limit_batch,
                         load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
-from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
+from core.cloze import cloze_preview, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
 from core.pasted_table import HEADERS
@@ -64,7 +64,7 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
         'front': front if full else front[:100],
         'type': card.card_type,
         'bidirectional': reverse,
-        'card_count': len(cloze_numbers(card.front)) if cloze else (2 if reverse else 1),
+        'card_count': card.review_count(bidirectional),
     }
     if warning:
         note['cloze_warning'] = warning

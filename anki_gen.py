@@ -23,6 +23,7 @@ Options:
     --update-answers     修订新旧版中均唯一的同题问答
     --changes-only       只导出未匹配旧版和明确修订答案的笔记，再应用数量上限
     --all-issues         列出全部跳过位置和提示
+    --check              只检查材料和预计数量，不导出文件
     --help               显示帮助
 """
 
@@ -111,6 +112,9 @@ def parse_args():
     )
     parser.add_argument(
         "--all-issues", action="store_true", help="列出每份材料全部跳过位置和提示，不省略行号或页码"
+    )
+    parser.add_argument(
+        "--check", action="store_true", help="仅检查缺字、跳过项和预计导出数量，不打印题面或写入文件"
     )
     parser.add_argument(
         "--update-answers", action="store_true",
@@ -228,7 +232,7 @@ def main():
     print(f"输出格式: {args.format}")
     print("="*60)
     
-    print("\n📖 [1/2] 解析材料并生成笔记...")
+    print("\n📖 检查材料（不导出文件）..." if args.check else "\n📖 [1/2] 解析材料并生成笔记...")
     try:
         updates = AnswerUpdates() if args.update_answers else None
         matched = None
@@ -293,7 +297,8 @@ def main():
         print("❌ 没有生成笔记，请检查题型和文本格式，或使用可复制文字的 PDF。")
         return 1
 
-    print(f"   ✅ 生成笔记 {len(cards)} 条")
+    if not args.check:
+        print(f"   ✅ 生成笔记 {len(cards)} 条")
     if args.format in ("apkg", "all"):
         warnings = [(i, reason) for i, card in enumerate(cards, 1)
                     if card.card_type == "cloze" and (reason := cloze_warning(card.front))]
@@ -303,6 +308,13 @@ def main():
                 print(f"      第 {i} 条笔记，{reason}")
             if not args.all_issues and len(warnings) > 5:
                 print("      仅列出前 5 条，使用 --all-issues 查看全部。")
+    if args.check:
+        total = f"预计导出 {len(cards)} 条笔记"
+        if args.format in ("apkg", "all"):
+            total += f"，Anki 卡片 {sum(card.review_count(args.bidirectional) for card in cards)} 张"
+        print(f"   {total}。本次仅检查，未写入文件。")
+        return 0
+
     print("\n   📋 题面预览（最多 3 条）")
     for i, card in enumerate(cards[:3], 1):
         front, _ = card.plain_sides()

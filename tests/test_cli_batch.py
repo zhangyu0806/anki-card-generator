@@ -35,6 +35,41 @@ class CliBatchTests(unittest.TestCase):
                 status = exc.code
         return status, buf.getvalue()
 
+    def test_check_counts_before_any_export_and_never_prints_question_or_answer_text(self):
+        path = self.root / "题库.txt"
+        path.write_text("问：原题？答：隐答\n问：原题？答：隐答\n记住{{c1::甲}}与{{c1::乙}}和{{c4::丙}}\n问：缺答案？",
+                        encoding="utf8")
+        with patch("anki_gen.export_cards") as export:
+            code, log = self.run_cli(path, "--check", "--bidirectional", "--format", "all", "--all-issues")
+            self.assertEqual(code, 0, log)
+            self.assertIn("预计导出 2 条笔记，Anki 卡片 4 张", log)
+            self.assertIn("跳过重复 1 条", log)
+            self.assertIn("第 4 行", log)
+            for secret in ("题面预览", "原题", "隐答", "记住", "缺答案？"):
+                self.assertNotIn(secret, log)
+            code, log = self.run_cli(path, "--check", "--format", "flashcards", "--limit", 1)
+            self.assertEqual(code, 0)
+            self.assertIn("预计导出 1 条笔记。", log)
+            self.assertNotIn("Anki 卡片", log)
+            export.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_check_applies_revision_and_incremental_limit_without_touching_existing_exports(self):
+        path = self.root / "改版.txt"
+        path.write_text("问：未改？答：一\n问：订正？答：原值", encoding="utf8")
+        self.assertEqual(self.run_cli(path, "--bidirectional")[0], 0)
+        package, = self.output.glob("*.apkg")
+        before = package.read_bytes(), package.stat().st_mtime_ns
+        args = [path, "--previous-file", package, "--bidirectional", "--changes-only", "--update-answers", "--check"]
+        self.assertIn("没有需要导出", self.run_cli(*args)[1])
+        path.write_text("问：未改？答：一\n问：订正？答：变化\n新增{{c1::甲}}和{{c2::乙}}", encoding="utf8")
+        code, log = self.run_cli(*args, "--limit", 1)
+        self.assertEqual(code, 0, log)
+        self.assertIn("增量收录 1 条，其中修订答案 1 条", log)
+        self.assertIn("预计导出 1 条笔记，Anki 卡片 2 张", log)
+        self.assertEqual(before, (package.read_bytes(), package.stat().st_mtime_ns))
+        self.assertEqual(list(self.output.iterdir()), [package])
+
     def test_suspicious_clozes_report_note_numbers_without_changing_the_deck(self):
         path = self.root / "复习.txt"
         rows = ["问：开头？答：甲"] + [str(i) + "次{{c1::隐答}}和{{c2::隐答}}" for i in range(6)]

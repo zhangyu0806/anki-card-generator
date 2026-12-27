@@ -40,6 +40,12 @@ class AnkiCard:
     def note_key(self):
         return self.front, self.back
 
+    def review_count(self, bidirectional=False):
+        """填空按不同编号出卡；同一编号的多个空一起复习。"""
+        if self.card_type == "cloze":
+            return len(cloze_numbers(self.front))
+        return 2 if bidirectional else 1
+
     def plain_sides(self):
         """不支持 Anki 模板的预览与导出使用纯文本正反面。"""
         if self.card_type != "cloze":
