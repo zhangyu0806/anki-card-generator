@@ -130,6 +130,41 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(self.client.post("/check", headers=headers).status_code, 400)
         self.assertEqual(self.client.post("/batch/progress", headers=headers).get_json(), {})
 
+    def test_stop_in_large_export_stops_the_current_loop_and_skips_later_formats(self):
+        import genanki
+        from core.card_generator import AnkiCard
+
+        headers = {"X-Anki-Batch": "f" * 32}
+        peer = app.test_client()
+        text = "\n".join(f"问：题目{i}？答：本机答案" for i in range(320))
+        for fmt, owner, name in [("all", genanki.Deck, "add_note"), ("all", genanki.Note, "write_to_db"),
+                                 ("all", AnkiCard, "plain_sides"), ("flashcards", AnkiCard, "plain_sides")]:
+            with self.subTest(fmt=fmt, name=name):
+                calls = 0
+                original = getattr(owner, name)
+
+                def stop(*args, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 27:
+                        state = peer.post("/batch/progress", headers=headers).get_json()
+                        self.assertEqual(state["stage"], "export")
+                        self.assertNotIn("本机答案", str(state))
+                        self.assertTrue(peer.post("/batch/stop", headers=headers).get_json()["stopped"])
+                    return original(*args, **kwargs)
+
+                with patch.object(owner, name, stop), patch("core.anki_exporter.publish_files") as publish:
+                    result = self.client.post("/upload", headers=headers, data={"text": text, "format": fmt})
+                    self.assertEqual(result.status_code, 409)
+                    self.assertGreaterEqual(calls, 27)
+                    self.assertLessEqual(calls, 100)
+                    publish.assert_not_called()
+                self.assertFalse(list((self.root / "output").iterdir()))
+                self.assertEqual(peer.post("/batch/progress", headers=headers).get_json(), {})
+        retry = self.client.post("/upload", headers=headers, data={"text": text, "format": "all"}).get_json()
+        self.assertEqual(retry["stats"]["notes_generated"], 320)
+        self.assertEqual(set(retry["files"]), {"apkg", "quizlet", "flashcards"})
+
     def test_stop_between_pages_after_the_pdf_text_has_already_been_read(self):
         from core import pdf_parser
         from test_pdf_recovery import QA, synthetic_pdf

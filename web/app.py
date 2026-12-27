@@ -609,6 +609,7 @@ def upload(editing, checking=False, progress=None):
             anki_stats=anki_stats,
             source_names=[row['name'] for row in stats['files']] if subdecks else None,
             package_scope=scope, previous_index=previous_index, private_reference=True,
+            checkpoint=progress,
             before_publish=(lambda: progress(stage='publishing')) if progress else None,
         )
     except ValueError as error:

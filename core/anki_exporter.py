@@ -16,7 +16,7 @@ from itertools import count
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from time import time
-from typing import List, Dict, Optional
+from typing import Iterable, List, Dict, Optional
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -100,7 +100,19 @@ def source_conflicts(cards, previous, *, indices=None, originals=None):
     return conflicts
 
 
-def assign_note_ids(cards, bidirectional=False, reserved=()):
+def _checked(items, checkpoint):
+    """分批检查本次请求是否停止，不改变遍历顺序或写入的标识。"""
+    if checkpoint is None:
+        yield from items
+        return
+    for i, item in enumerate(items):
+        if i % 100 == 0:
+            checkpoint()
+        yield item
+    checkpoint()
+
+
+def assign_note_ids(cards, bidirectional=False, reserved=(), *, checkpoint=None):
     """在编辑和排除前确定每条笔记的身份，兼容既有牌组的 GUID。"""
     assigned = {}
     used = set(reserved)
@@ -109,7 +121,7 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
     def priority(card):
         return (not getattr(card, "anki_identity", None), card.original_sides is None, card.note_key)
 
-    for card in sorted(cards, key=priority):
+    for card in _checked(sorted(cards, key=priority), checkpoint):
         model_id = CLOZE_MODEL_ID if card.card_type == "cloze" else basic_id
         identity = _identity_fields(card, model_id)
         saved = getattr(card, "anki_identity", None)
@@ -237,12 +249,13 @@ class AnkiModel:
         )
 
 
-def _note_versions(conn, previous, modified):
+def _note_versions(conn, previous, modified, checkpoint):
     """仅处理本次新建的暂存库。实际导出字段和标签均未变时保留笔记时间。"""
     previous = previous if isinstance(previous, PackageIndex) else None
     versions = {}
     unchanged = []
-    for nid, guid, fields, tags in conn.execute("SELECT id, guid, flds, tags FROM notes"):
+    rows = conn.execute("SELECT id, guid, flds, tags FROM notes")
+    for nid, guid, fields, tags in _checked(rows, checkpoint):
         digest = fingerprint([fields, tags])
         # 同页连续编辑可能仍在对照第一版。主动还原也要比中间版新。
         prior = previous and previous.session_versions.get(guid, previous.note_versions.get(guid))
@@ -253,7 +266,7 @@ def _note_versions(conn, previous, modified):
             versions[guid] = prior
         else:
             versions[guid] = [digest, modified]
-    conn.executemany("UPDATE notes SET mod=? WHERE id=?", unchanged)
+    conn.executemany("UPDATE notes SET mod=? WHERE id=?", _checked(unchanged, checkpoint))
     return versions
 
 
@@ -261,7 +274,8 @@ class AnkiExporter:
     """Anki导出器"""
     
     def __init__(self, deck_name: str = "Anki学习卡片", bidirectional: bool = False, *,
-                 source_names: Optional[List[str]] = None):
+                 source_names: Optional[List[str]] = None, checkpoint=None):
+        self._checkpoint = checkpoint
         self.deck_name = normalize_deck_name(deck_name)
         self.bidirectional = bidirectional
         self.model = AnkiModel.get_basic_model(bidirectional)
@@ -287,8 +301,8 @@ class AnkiExporter:
         if self.subdecks and any(not 0 <= c.source_index < len(self.subdecks) for c in pending):
             raise ValueError("笔记来源与子牌组列表不一致。")
         reserved = (n.guid for deck in self._decks() for n in deck.notes)
-        identities = assign_note_ids(pending, self.bidirectional, reserved)
-        for card in pending:
+        identities = assign_note_ids(pending, self.bidirectional, reserved, checkpoint=self._checkpoint)
+        for card in _checked(pending, self._checkpoint):
             model = self.cloze_model if card.card_type == "cloze" else self.model
             # 单独导出与合并导出的同一页使用相同 GUID，文件名只用于展示。
             fields = [card.front, card.back, ", ".join(card.tags), card.display_source]
@@ -332,7 +346,8 @@ class AnkiExporter:
         # 仍由 genanki 创建数据表和记录，文本牌组在受管目录中完成打包。
         with TemporaryDirectory() as folder:
             database = Path(folder) / "collection.anki2"
-            ids = count(int(self.export_timestamp * 1000))
+            # genanki 每写入一条笔记或一张复习卡都会从这里取一次编号。
+            ids = _checked(count(int(self.export_timestamp * 1000)), self._checkpoint)
             try:
                 with closing(sqlite3.connect(database)) as conn:
                     # 仅这份从零创建、关闭后立即打包的临时库。避免逐条建表都等待磁盘同步。
@@ -340,7 +355,7 @@ class AnkiExporter:
                     conn.execute("PRAGMA journal_mode=MEMORY")
                     conn.execute("PRAGMA synchronous=OFF")
                     genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
-                    versions = _note_versions(conn, previous_index, int(self.export_timestamp))
+                    versions = _note_versions(conn, previous_index, int(self.export_timestamp), self._checkpoint)
                     conn.commit()
                 # 只返回对照中已有且本次实际写入的变化。网页状态不参与合并累计对照。
                 self.session_versions = {}
@@ -360,6 +375,8 @@ class AnkiExporter:
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
                             note_versions=versions)
             if reference_path is not None:
+                if self._checkpoint:
+                    self._checkpoint()
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
                     int(self.export_timestamp), concepts, note_versions=versions)
@@ -384,7 +401,7 @@ class QuizletExporter:
     """Quizlet格式导出器"""
     
     @staticmethod
-    def export(cards: List[AnkiCard], output_path: str) -> str:
+    def export(cards: Iterable[AnkiCard], output_path: str) -> str:
         """导出为Quizlet兼容的CSV格式"""
         import csv
         
@@ -402,7 +419,7 @@ class FlashcardsExporter:
     """Flashcards格式导出器"""
     
     @staticmethod
-    def export(cards: List[AnkiCard], output_path: str) -> str:
+    def export(cards: Iterable[AnkiCard], output_path: str) -> str:
         """导出为通用JSON格式"""
         data = []
         for card in cards:
@@ -431,6 +448,7 @@ def export_cards(
     package_scope=(),
     previous_index=None,
     private_reference=False,
+    checkpoint=None,
     before_publish=None,
 ) -> Dict[str, str]:
     """
@@ -448,6 +466,7 @@ def export_cards(
         package_scope: 部分导出的范围，仅作用于 APKG 及其对照文件
         previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
         private_reference: 为网页的对照文件分配独立下载地址
+        checkpoint: 分批写入时检查取消请求，取消时抛出异常并丢弃暂存文件
         before_publish: 从暂存区移出文件前最后一次检查取消请求
     
     Returns:
@@ -468,7 +487,8 @@ def export_cards(
         staged = {}
         if output_format in ("apkg", "all"):
             staged["apkg"] = Path(folder) / f"{stem}.apkg"
-            exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names)
+            exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names,
+                                    checkpoint=checkpoint)
             exporter.add_cards(cards)
             prior = isinstance(previous_index, PackageIndex)
             # 编辑器排除、改选章节或换材料都可能移除旧标识，即使操作名是“整批下载”。
@@ -482,10 +502,10 @@ def export_cards(
                             reference_path=staged.get("reference"), previous_index=previous_index)
         if output_format in ("quizlet", "all"):
             staged["quizlet"] = Path(folder) / f"{stem}_quizlet.csv"
-            QuizletExporter.export(cards, str(staged["quizlet"]))
+            QuizletExporter.export(_checked(cards, checkpoint), str(staged["quizlet"]))
         if output_format in ("flashcards", "all"):
             staged["flashcards"] = Path(folder) / f"{stem}_flashcards.json"
-            FlashcardsExporter.export(cards, str(staged["flashcards"]))
+            FlashcardsExporter.export(_checked(cards, checkpoint), str(staged["flashcards"]))
 
         # 所选格式全部生成成功后才放入下载目录。
         if before_publish:
