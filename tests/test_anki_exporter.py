@@ -24,6 +24,7 @@ class AnkiExportTests(unittest.TestCase):
         with ZipFile(path) as package:
             db = package.extract("collection.anki2", self.folder)
         with closing(sqlite3.connect(db)) as conn:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
             models = json.loads(conn.execute("SELECT models FROM col").fetchone()[0])
             rows = conn.execute(
                 "SELECT mid, flds, tags, ord FROM notes JOIN cards ON notes.id = cards.nid "

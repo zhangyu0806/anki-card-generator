@@ -267,6 +267,10 @@ class AnkiExporter:
             database = Path(folder) / "collection.anki2"
             ids = count(int(self.export_timestamp * 1000))
             with closing(sqlite3.connect(database)) as conn:
+                # 仅这份从零创建、关闭后立即打包的临时库。避免逐条建表都等待磁盘同步。
+                # 失败时整个暂存区会丢弃，不会打开或更改用户的 Anki 库。
+                conn.execute("PRAGMA journal_mode=MEMORY")
+                conn.execute("PRAGMA synchronous=OFF")
                 genanki.Package(self._decks()).write_to_db(conn.cursor(), self.export_timestamp, ids)
                 conn.commit()
             with ZipFile(output_path, "w") as package:
@@ -345,6 +349,7 @@ def export_cards(
     package_scope=(),
     previous_index=None,
     private_reference=False,
+    before_publish=None,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -361,6 +366,7 @@ def export_cards(
         package_scope: 部分导出的范围，仅作用于 APKG 及其对照文件
         previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
         private_reference: 为网页的对照文件分配独立下载地址
+        before_publish: 从暂存区移出文件前最后一次检查取消请求
     
     Returns:
         导出文件路径字典
@@ -399,6 +405,8 @@ def export_cards(
             FlashcardsExporter.export(cards, str(staged["flashcards"]))
 
         # 所选格式全部生成成功后才放入下载目录。
+        if before_publish:
+            before_publish()
         for path in staged.values():
             path.rename(output / path.name)
         if anki_stats is not None and "apkg" in staged:

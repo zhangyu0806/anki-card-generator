@@ -47,6 +47,68 @@ class WebExportTests(unittest.TestCase):
             self.assertIn("attachment", response.headers["Content-Disposition"])
             return response.get_data()
 
+    def test_progress_stop_during_export_removes_staged_files_and_only_affects_that_request(self):
+        from core import AnkiExporter
+
+        headers = {"X-Anki-Batch": "a" * 32}
+        other = {"X-Anki-Batch": "b" * 32}
+        original = AnkiExporter.export
+        before = self.client.post("/upload", data={"text": "问：保留？答：原值"}).get_json()
+        old_file = self.root / "output" / before["files"]["apkg"]
+        old = old_file.read_bytes()
+
+        def stage(exporter, *args, **kwargs):
+            path = original(exporter, *args, **kwargs)
+            self.assertTrue(Path(path).is_file())
+            peer = app.test_client()
+            info = peer.post("/batch/progress", headers=headers)
+            self.assertTrue(info.cache_control.no_store)
+            self.assertEqual(info.get_json()["stage"], "export")
+            self.assertNotIn("保密", str(info.get_json()))
+            self.assertEqual(peer.post("/batch/progress", headers=other).get_json(), {})
+            self.assertFalse(peer.post("/batch/stop", headers=other).get_json()["stopped"])
+            self.assertEqual(peer.post("/upload", headers=headers).status_code, 409)
+            check = peer.post("/check", headers=other, data={"text": "问：同时处理？答：其他值"})
+            self.assertEqual(check.status_code, 200)
+            self.assertTrue(peer.post("/batch/stop", headers=headers).get_json()["stopped"])
+            return path
+
+        with patch.object(AnkiExporter, "export", stage):
+            response = self.client.post("/upload", headers=headers, data={
+                "text": "问：保密？答：不应写出\n问：另一题？答：超限", "format": "all", "card_limit": "1"})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("停止", response.get_json()["error"])
+        self.assertEqual(list(old_file.parent.iterdir()), [old_file])
+        self.assertEqual(old_file.read_bytes(), old)
+        self.assertEqual(self.client.post("/batch/progress", headers=headers).get_json(), {})
+        self.assertFalse(self.client.post("/batch/stop", headers=headers).get_json()["stopped"])
+        self.assertEqual(self.client.post("/check", headers=headers).status_code, 400)
+        self.assertEqual(self.client.post("/batch/progress", headers=headers).get_json(), {})
+
+    def test_previous_pdf_reports_the_correct_page_and_can_stop_before_matching(self):
+        from pdfplumber.page import Page
+
+        headers = {"X-Anki-Batch": "c" * 32}
+        reads = []
+        def read(page):
+            reads.append(page.page_number)
+            if page.page_number == 2:
+                peer = app.test_client()
+                state = peer.post("/batch/progress", headers=headers).get_json()
+                self.assertEqual(state, {"stage": "page", "file": 1, "files": 1, "page": 2,
+                                         "through": 3, "previous": True})
+                self.assertTrue(peer.post("/batch/stop", headers=headers).get_json()["stopped"])
+            return "问：练习？答：原内容"
+
+        with patch.object(Page, "extract_text", read):
+            response = self.client.post("/check", headers=headers, data={
+                "text": "问：练习？答：新内容", "previous_pdf": (io.BytesIO(DEMO.read_bytes()), "旧.pdf"),
+                "previous_pages": "3"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(reads, [1, 2])
+        self.assertFalse(any(self.uploads.iterdir()))
+        self.assertFalse((self.root / "output").exists())
+
     def test_direct_web_start_is_local_without_debugger_or_reloader(self):
         script = Path(__file__).resolve().parents[1] / "web" / "app.py"
         with patch.object(sys, "path", sys.path.copy()), patch("flask.Flask.run") as run, patch("builtins.print"):

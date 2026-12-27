@@ -22,7 +22,8 @@ def open_local_app(page):
     # Windows 可能分配 Chromium 保留端口。按实际拒绝原因释放并重选，不重试应用错误。
     for attempt in range(10):
         with ExitStack() as cleanup:
-            server = make_server("127.0.0.1", 0, app)
+            # 与双击启动时相同，长请求期间仍可查询进度或停止该批次。
+            server = make_server("127.0.0.1", 0, app, threaded=True)
             cleanup.callback(server.server_close)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -105,6 +106,43 @@ class BrowserTests(unittest.TestCase):
             loc("#checkBtn").click()
             loc("#checkResult").filter(has_text="未套用上次编辑").wait_for()
             self.assertEqual(loc("#downloadButtons a").get_attribute("href"), url)
+
+    def test_stop_waiting_interrupts_real_pdf_extraction_and_retries_from_the_same_page_range(self):
+        from pdfplumber.page import Page
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        resume = threading.Event()
+        reads = []
+
+        def slow_read(current):
+            reads.append(current.page_number)
+            if current.page_number == 2:
+                resume.wait(10)
+            return f"问：第{current.page_number}题？答：保密"
+
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("2-4")
+        with patch.object(Page, "extract_text", slow_read):
+            loc("#generateBtn").click()
+            try:
+                loc("#progress .progress-text").filter(has_text="第 2 页，本次读至第 4 页").wait_for()
+                self.assertNotIn("保密", loc("#progress").inner_text())
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+                loc("#stopWaiting").click()
+                loc("#stopStatus").filter(has_text="后台已收到停止请求").wait_for()
+            finally:
+                resume.set()
+            self.assertEqual(loc("#pageRange").input_value(), "2-4")
+            loc("#generateBtn").click()
+            loc("#result").wait_for()
+        self.assertEqual(reads, [1, 2, 1, 2, 3, 4])
+        self.assertEqual(loc("#stopStatus").inner_text(), "")
+        self.assertEqual(loc("#statNotes").inner_text(), "3")
+        self.assertEqual(len(list((self.root / "output").glob("*.apkg"))), 1)
+        self.assertFalse(any((self.root / "uploads").iterdir()))
 
     def test_check_drops_late_results_when_options_change_or_wait_is_cancelled(self):
         page = self.page

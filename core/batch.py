@@ -234,7 +234,7 @@ def _pdf_coverage(row, summary, issues, matched, check_pages):
 
 
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
-                   answer_updates=None, page_range="", page_texts=None, check_pages=False):
+                   answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
     sources = list(documents)
     if paste_format not in ("auto", "text", "csv", "tsv"):
@@ -252,6 +252,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     failures, review = {}, {}
     stats = {"total_pages": 0, "text_lines": 0, "sections": 0, "key_points": 0, "files": []}
     for index, (path, name) in enumerate(sources):
+        if progress:
+            progress(stage="reading", file=index + 1, files=len(sources), page=0, through=0)
         suffix = Path(name).suffix.lower() if path is not None else ".txt"
         is_pdf = suffix == ".pdf"
         if failures and not is_pdf:
@@ -286,7 +288,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             else:
                 try:
                     summary = parser.parse(ranges.get(index, ""), page_texts=supplied.get(index),
-                                           max_page_text_chars=remaining)
+                                           max_page_text_chars=remaining, progress=progress)
                     if remaining is not None:
                         remaining -= summary["replaced_chars"]
                 except PageExtractionError as exc:
@@ -337,7 +339,9 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
         matched_pages = set()
-        for card, point in generated:
+        for pos, (card, point) in enumerate(generated):
+            if progress and pos % 100 == 0:
+                progress(stage="cards")
             if point is not None:
                 row["duplicate_notes"] += point.occurrences - 1
                 if is_pdf:
@@ -513,7 +517,8 @@ def match_package_edits(cards, indices, matched, index, updates):
 
 
 def load_previous_index(previous_documents, card_types, bidirectional=False, *, max_text_chars=None,
-                        previous_pages="", previous_page_texts=None, diagnostics=None, full_issues=False, check_pages=False):
+                        previous_pages="", previous_page_texts=None, diagnostics=None, full_issues=False, check_pages=False,
+                        progress=None):
     """保留到编辑完成，避免同一条成品因对照方式不同而重复导入。"""
     previous_documents = list(previous_documents)
     index = load_previous_package(previous_documents, previous_pages)
@@ -523,7 +528,8 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
         return index
     try:
         previous, stats = generate_batch(previous_documents, card_types, max_text_chars=max_text_chars, full_issues=full_issues,
-                                         page_range=previous_pages, page_texts=previous_page_texts, check_pages=check_pages)
+                                         page_range=previous_pages, page_texts=previous_page_texts, check_pages=check_pages,
+                                         progress=progress)
     except BatchReadError as exc:
         retry = dict(exc.page_retry, previous=True) if exc.page_retry else None
         issues = [dict(item, previous=True) for item in exc.pdf_issues or []]

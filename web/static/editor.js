@@ -146,11 +146,12 @@ function createNoteEditor(showResult) {
         return edited;
     }
 
-    async function send(path, body, signal) {
+    async function send(path, body, signal, onProgress) {
         const options = body instanceof FormData ? {body} : {
             headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         };
-        const response = await fetch(path, { method: 'POST', signal, ...options });
+        const request = path === '/upload' || path === '/editor' ? fetchBatch : fetch;
+        const response = await request(path, { method: 'POST', signal, ...options }, onProgress);
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.success) {
             const failure = new Error(data?.error || '处理失败，请重试。');
@@ -712,10 +713,13 @@ function createNoteEditor(showResult) {
         const controller = new AbortController();
         byId('stopSaving').onclick = () => controller.abort();
         saving.oncancel = event => { event.preventDefault(); controller.abort(); };
+        byId('savingTitle').textContent = '正在更新下载…';
         saving.showModal();
         let data;
         try {
-            data = await send('/upload', body, controller.signal);
+            data = await send('/upload', body, controller.signal, message => {
+                byId('savingTitle').textContent = message;
+            });
         } catch (err) {
             if (!controller.signal.aborted) showEditError(err);
             return;

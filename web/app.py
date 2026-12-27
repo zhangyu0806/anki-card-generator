@@ -31,9 +31,11 @@ from core.note_editor import NoteEditError, apply_edits, editable_note, review_s
 from core import ocr
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
+from web.batch_progress import batch_progress, track_batch
 from web.study import study_side
 
 app = Flask(__name__)
+app.register_blueprint(batch_progress)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB最大上传
 # 批量编辑共用一个 JSON 表单字段，按整次请求限额校验，避免 500 KB 时误报超限。
 app.config['MAX_FORM_MEMORY_SIZE'] = app.config['MAX_CONTENT_LENGTH']
@@ -287,7 +289,8 @@ def upload_too_large(_error):
 @app.post('/check', defaults={'editing': False, 'checking': True})
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
-def upload(editing, checking=False):
+@track_batch
+def upload(editing, checking=False, progress=None):
     """处理上传材料和粘贴文本，返回笔记预览和实际导出数量。"""
     selection = None
     if 'export_indices' in request.form:
@@ -367,13 +370,17 @@ def upload(editing, checking=False):
                                           paste_format=request.form.get('paste_format', 'auto'),
                                           max_text_chars=TEXT_LIMIT, full_issues=request.form.get('all_issues') == '1',
                                           answer_updates=updates, page_range=request.form.get('pages', ''),
-                                          page_texts=page_texts, check_pages=checking)
+                                          page_texts=page_texts, check_pages=checking, progress=progress)
             if cards and references and (not editing or update_answers):
+                if progress:
+                    progress(stage='compare', previous=True)
                 previous = save_materials(references, folder, 'previous-')
                 previous_index = load_previous_index(previous, card_types, bidirectional, max_text_chars=TEXT_LIMIT,
                                                      previous_pages=previous_pages, previous_page_texts=previous_page_texts,
                                                      diagnostics=stats, full_issues=request.form.get('all_issues') == '1',
-                                                     check_pages=checking)
+                                                     check_pages=checking, progress=progress)
+                if progress:
+                    progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
@@ -386,6 +393,8 @@ def upload(editing, checking=False):
             details["pdf_issues"] = error.pdf_issues
         return jsonify(error=str(error), **details), 422
 
+    if progress:
+        progress(stage='prepare')
     report = stats.pop('issue_report', None)
     if not cards:
         messages = ['没有生成笔记。']
@@ -474,6 +483,8 @@ def upload(editing, checking=False):
     scope = ['selection'] if selection is not None else []
     if any(row['limited_notes'] for row in stats['files']):
         scope.append('limited')
+    if progress:
+        progress(stage='export')
     try:
         output_paths = export_cards(
             cards,
@@ -485,6 +496,7 @@ def upload(editing, checking=False):
             anki_stats=anki_stats,
             source_names=[row['name'] for row in stats['files']] if subdecks else None,
             package_scope=scope, previous_index=previous_index, private_reference=True,
+            before_publish=(lambda: progress(stage='publishing')) if progress else None,
         )
     except ValueError as error:
         return jsonify(error=str(error)), 422

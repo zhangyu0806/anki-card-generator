@@ -302,7 +302,7 @@ class PDFParser:
         self.key_points: List[KeyPoint] = []
         self.issues = []
         
-    def parse(self, page_range="", *, page_texts=None, max_page_text_chars=None) -> Dict:
+    def parse(self, page_range="", *, page_texts=None, max_page_text_chars=None, progress=None) -> Dict:
         """解析PDF，提取结构化内容"""
         print(f"📖 开始解析PDF: {self.pdf_path}")
         
@@ -329,6 +329,8 @@ class PDFParser:
             damaged = []
             failed = set()
             for number, page in enumerate(pdf.pages[:last], 1):
+                if progress:
+                    progress(stage="page", page=number, through=last)
                 included = selected is None or number in selected
                 try:
                     if included and number in supplied:
@@ -362,6 +364,8 @@ class PDFParser:
                            ignored_page_texts=sorted(set(supplied).difference(replaced)))
             if failed:
                 raise PageExtractionError(failed, details["page_numbers"], details)
+        if progress:
+            progress(stage="extract")
         print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total, **details)
 

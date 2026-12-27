@@ -855,6 +855,7 @@
                 <button class="btn btn-primary" id="generateBtn" disabled>🚀 生成学习卡片</button>
                 <button class="editor-button" type="button" id="checkBtn" disabled>检查材料（不导出）</button>
             </div>
+            <small id="stopStatus" role="status"></small>
             <section class="paste-area" id="checkResult" aria-label="材料检查结果" aria-live="polite" hidden></section>
             
             <div class="progress" id="progress">
@@ -863,7 +864,7 @@
                 </div>
                 <div class="progress-text" role="status">正在处理材料并生成文件…</div>
                 <div class="file-row">
-                    <small>停止等待后保留原结果。服务器可能仍会完成本次处理。</small>
+                    <small>停止等待会保留原结果，并尝试中止后台处理。已开始保存的文件仍会写出。</small>
                     <button type="button" class="editor-button" id="stopWaiting">停止等待</button>
                 </div>
             </div>
@@ -1199,7 +1200,7 @@
     <dialog class="editor" id="savingNotes" aria-labelledby="savingTitle" aria-describedby="savingHint">
         <div class="editor-body">
             <h2 id="savingTitle">正在更新下载…</h2>
-            <p id="savingHint">停止等待会保留当前草稿和原下载链接。服务器可能仍会完成这次处理。</p>
+            <p id="savingHint">停止等待会保留当前草稿和原下载链接。已开始保存的文件仍会写出。</p>
             <div class="editor-row">
                 <button type="button" class="editor-button" id="stopSaving" autofocus>停止等待，返回编辑</button>
             </div>
@@ -1252,6 +1253,7 @@
     <script src="{{ url_for('static', filename='paste.js') }}"></script>
     <script src="{{ url_for('static', filename='cloze.js') }}"></script>
     <script src="{{ url_for('static', filename='review.js') }}"></script>
+    <script src="{{ url_for('static', filename='batch-progress.js') }}"></script>
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
@@ -1304,6 +1306,8 @@
         let selectedFiles = [];
         let pendingUpload = null;
         let pendingCheck = null;
+        let stoppedBatch = null;
+        const stopStatus = document.getElementById('stopStatus');
         const lastPackage = createLastPackage(file => selectFiles([file], true),
             () => !previousInput.disabled && !references.length && !pendingUpload);
         let lastTitle = '';
@@ -1320,6 +1324,8 @@
 
         function materialsChanged(typing = false) {
             if (!typing) pasteIssues.clear();
+            stoppedBatch = null;
+            stopStatus.textContent = '';
             editor.cancelRead();
             preview.clearSelection();
             error.classList.remove('show');
@@ -1588,6 +1594,8 @@
         matchEdits.onclick = () => generateCards(true);
         document.getElementById('stopWaiting').onclick = () => {
             if (!pendingUpload) return;
+            stoppedBatch = pendingUpload;
+            stopStatus.textContent = '已停止等待，后台可能仍在处理。';
             pendingUpload.abort();
             pendingUpload = null;
             progress.classList.remove('show');
@@ -1614,6 +1622,8 @@
             pasteIssues.clear();
             const controller = new AbortController();
             pendingUpload = controller;
+            stoppedBatch = null;
+            stopStatus.textContent = '';
             pendingCheck = checking ? controller : null;
             checkResult.hidden = true;
             checkResult.replaceChildren();
@@ -1642,10 +1652,16 @@
             const reuse = !matching && editor.prepare(formData);
             
             try {
-                const response = await fetch(checking ? '/check' : matching ? '/editor' : '/upload', {
+                const response = await fetchBatch(checking ? '/check' : matching ? '/editor' : '/upload', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal
+                }, message => {
+                    if (pendingUpload === controller) progress.querySelector('.progress-text').textContent = message;
+                }, accepted => {
+                    if (accepted && stoppedBatch === controller) {
+                        stopStatus.textContent = '后台已收到停止请求，当前步骤结束后将停止处理。';
+                    }
                 });
                 const data = await response.json().catch(() => null);
                 if (controller.signal.aborted) return;
