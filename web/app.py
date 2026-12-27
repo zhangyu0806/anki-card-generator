@@ -124,19 +124,22 @@ def pdf_page(mode):
     number = request.form.get('page', '')
     if not number.isdecimal() or len(number) > 9 or not int(number):
         return jsonify(error='请输入从 1 开始的 PDF 页码，最多 9 位。'), 400
+    rotation = request.form.get('rotation', '0')
+    if rotation not in map(str, ocr.ROTATIONS):
+        return jsonify(error='请选择有效的原页旋转角度。'), 400
     try:
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             [(path, _)] = save_materials(files, folder)
             if mode == 'image':
-                response = Response(ocr.page_preview(path, int(number)), mimetype='image/png')
+                response = Response(ocr.page_preview(path, int(number), int(rotation)), mimetype='image/png')
             else:
                 if mode == 'text':
                     text = read_page_text(path, int(number))
                     if len(text) > TEXT_LIMIT:
                         raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
                 else:
-                    text = ocr.recognize_page(path, int(number), request.form.get('language'))
+                    text = ocr.recognize_page(path, int(number), request.form.get('language'), int(rotation))
                 response = jsonify(text=text, check=_page_check(text)) if 'card_types' in request.form else jsonify(text=text)
     except (ocr.OCRError, PageTextError) as exc:
         return jsonify(error=str(exc)), 422
@@ -156,6 +159,15 @@ def ocr_pages():
     language = request.form.get('language')
     if not pages or not language:
         return jsonify(error='请指定要识别的页码和语言。'), 400
+    try:
+        rotations = json.loads(request.form.get('rotations', '{}'))
+        if not isinstance(rotations, dict) or not all(
+                key.isascii() and key.isdecimal() and len(key) <= 9 and not key.startswith('0')
+                and type(angle) is int and angle in ocr.ROTATIONS for key, angle in rotations.items()):
+            raise ValueError()
+        angles = {int(key): angle for key, angle in rotations.items()}
+    except (ValueError, RecursionError):
+        return jsonify(error='请检查各页旋转角度和页码。'), 400
 
     @stream_with_context
     def results():
@@ -163,7 +175,7 @@ def ocr_pages():
             os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
             with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
                 [(path, _)] = save_materials(files, folder)
-                for item in ocr.recognize_pages(path, pages, language):
+                for item in ocr.recognize_pages(path, pages, language, page_rotations=angles):
                     if "text" in item and "card_types" in request.form:
                         item = dict(item, check=_page_check(item["text"]))
                     yield json.dumps(item, ensure_ascii=False) + '\n'

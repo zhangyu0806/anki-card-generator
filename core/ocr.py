@@ -134,7 +134,7 @@ def recognize_page(path, number, language, rotation=0):
     return text
 
 
-def recognize_pages(path, spec, language, *, completed=(), rotation=0):
+def recognize_pages(path, spec, language, *, completed=(), rotation=0, page_rotations=None):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     import pypdfium2 as pdfium
 
@@ -149,13 +149,16 @@ def recognize_pages(path, spec, language, *, completed=(), rotation=0):
         raise OCRError(str(exc)) from exc
     if completed and max(completed) > total:
         raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
+    angles = page_rotations or {}
+    if angles.keys() - set(numbers):
+        raise OCRError("旋转设置含有本次未识别的页码。")
     if not numbers:
         return
     if language not in languages():
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
     for number in numbers:
         try:
-            text = recognize_page(path, number, language, rotation)
+            text = recognize_page(path, number, language, angles.get(number, rotation))
         except OCRError as exc:
             yield {"page": number, "error": str(exc)}
         else:

@@ -421,9 +421,10 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(read(2).status_code, 422)
 
     def test_ocr_is_request_only_and_cleans_up_on_success_and_failure(self):
-        def recognize(path, page, language):
+        def recognize(path, page, language, rotation):
             self.assertTrue(Path(path).is_file())
             self.assertEqual((page, language), (2, "zh-Hans-CN"))
+            self.assertEqual(rotation, 0)
             return "问：识别稿？答：保密"
 
         def read():
@@ -516,6 +517,31 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual([json.loads(row) for row in result.data.splitlines()], [*rows, {"done": True}])
         self.assertFalse(list((self.root / "uploads").iterdir()))
         self.assertFalse((self.root / "output").exists())
+
+    def test_rotations_are_validated_before_render_or_ocr_and_match_selected_pages(self):
+        def submit(endpoint, **values):
+            return self.client.post(endpoint, data={
+                "file": (io.BytesIO(synthetic_pdf([SCAN, SCAN, SCAN])), "方向.pdf"),
+                "page": "1", "language": "en-US", "pages": "1-2", **values})
+
+        with patch("web.app.ocr.languages", return_value=["en-US"]), \
+                patch("web.app.ocr.recognize_page", return_value="Q: Item? A: OK") as engine:
+            for path in ("/ocr/page", "/pdf/page-image"):
+                self.assertEqual(submit(path, rotation="45").status_code, 400)
+            for angles in ([], {"1": True}, {"0": 90}, {"1": 180.0}, {"01": 90}, {"2": -90}):
+                self.assertEqual(submit("/ocr/pages", rotations=json.dumps(angles)).status_code, 400)
+            with submit("/ocr/pages", rotations='{"3":180}') as response:
+                self.assertIn("未识别的页码", json.loads(response.data)["error"])
+            engine.assert_not_called()
+            with submit("/pdf/page-image", rotation="270") as response:
+                with Image.open(io.BytesIO(response.data)) as preview:
+                    self.assertGreater(preview.width, preview.height)
+            with submit("/ocr/pages", rotations='{"2":90}') as response:
+                self.assertTrue(json.loads(response.data.splitlines()[-1])["done"])
+            self.assertEqual(submit("/ocr/page", rotation="180").status_code, 200)
+            self.assertEqual([call.args[1:] for call in engine.call_args_list],
+                             [(1, "en-US", 0), (2, "en-US", 90), (1, "en-US", 180)])
+        self.assertFalse(any((self.root / "uploads").glob("*")))
 
     def test_batch_ocr_rejects_out_of_bounds_range_before_reading_a_page(self):
         with patch("web.app.ocr.recognize_page") as engine:

@@ -1,5 +1,5 @@
 // 只有补录窗口明确请求才加载一页原图。切换文件或页码后不能显示旧图。
-function createPageImage(dialog, page, currentFile) {
+function createPageImage(dialog, page, currentFile, rotation) {
     const byId = id => document.getElementById(id);
     const toggle = byId('showPageImage'), panel = byId('pageImagePanel');
     const image = byId('pageImage'), zoom = byId('zoomPageImage');
@@ -40,6 +40,7 @@ function createPageImage(dialog, page, currentFile) {
         const body = new FormData();
         body.append('file', currentFile());
         body.append('page', String(page.valueAsNumber));
+        body.append('rotation', rotation.value);
         try {
             const response = await fetch('/pdf/page-image', {
                 method: 'POST', body, signal: current.signal, cache: 'no-store'
@@ -72,5 +73,11 @@ function createPageImage(dialog, page, currentFile) {
             status.textContent = '无法显示原页图像，请重试或打开原 PDF 核对。';
         }
     };
-    return {reset};
+    function rotate() {
+        // 仅在用户已打开或正在载入原页时重绘。撤销旧请求，避免迟到的原图覆盖新方向。
+        if (!controller && !url) return;
+        reset();
+        toggle.click();
+    }
+    return {reset, rotate};
 }

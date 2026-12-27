@@ -19,7 +19,8 @@ function createPageTexts(onChange, options) {
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
     let active, pending, controller, candidateInfo;
-    const original = createPageImage(dialog, page, () => active.file);
+    const rotation = byId('pageRotation');
+    const original = createPageImage(dialog, page, () => active.file, rotation);
 
     function addOptions(body) {
         for (const [name, value] of Object.entries(options())) body.append(name, value);
@@ -95,6 +96,7 @@ function createPageTexts(onChange, options) {
         const busy = !!controller;
         stop.hidden = !busy;
         layer.disabled = busy || !candidate.hidden || !page.validity.valid;
+        rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
         language.hidden = !language.options.length;
         language.disabled = busy || !candidate.hidden;
@@ -180,7 +182,10 @@ function createPageTexts(onChange, options) {
         const body = new FormData();
         body.append('file', active.file);
         body.append('page', String(page.valueAsNumber));
-        if (!fromLayer) body.append('language', language.value);
+        if (!fromLayer) {
+            body.append('language', language.value);
+            body.append('rotation', rotation.value);
+        }
         addOptions(body);
         requestPage(body, fromLayer);
     };
@@ -224,6 +229,8 @@ function createPageTexts(onChange, options) {
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', numbers.join(','));
+        body.append('rotations', JSON.stringify(Object.fromEntries(numbers.filter(n => active.rotations.has(n))
+            .map(n => [n, active.rotations.get(n)]))));
         body.append('language', language.value);
         addOptions(body);
         const current = new AbortController();
@@ -390,7 +397,9 @@ function createPageTexts(onChange, options) {
         active.pages.forEach(([n, reason], i) => {
             const state = needsReview(active.checks.get(n)) ? '待校对'
                 : pending.has(n) ? '已填' : active.errors.has(n) ? '待重试' : reason;
-            targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state;
+            const angle = active.rotations.get(n);
+            const direction = angle ? ' · ' + rotation.querySelector('[value="' + angle + '"]').textContent : '';
+            targets.options[i + 1].textContent = '第 ' + n + ' 页 · ' + state + direction;
         });
         renderCheck();
     }
@@ -400,6 +409,7 @@ function createPageTexts(onChange, options) {
         resetOcr();
         const number = page.valueAsNumber;
         const valid = page.validity.valid;
+        rotation.value = String(active.rotations.get(number) || 0);
         text.disabled = submit.disabled = !valid;
         text.value = valid ? pending.get(number) || '' : '';
         status.textContent = valid ? active.errors.get(number) || '' : '请输入 1 到 9 位的正整数页码。';
@@ -452,7 +462,7 @@ function createPageTexts(onChange, options) {
         open.setAttribute('aria-label', '补录' + label);
         updateLabel(open, file);
         const start = (pages = [], rest = []) => {
-            active = {file, open, previous, pages, rest, errors: new Map(), checks: new Map()};
+            active = {file, open, previous, pages, rest, errors: new Map(), checks: new Map(), rotations: new Map()};
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
@@ -471,6 +481,15 @@ function createPageTexts(onChange, options) {
     }
 
     page.oninput = showPage;
+    rotation.onchange = () => {
+        const n = page.valueAsNumber;
+        const angle = Number(rotation.value);
+        if (angle) active.rotations.set(n, angle);
+        else active.rotations.delete(n);
+        original.rotate();
+        renderList();
+        status.textContent = '已调整本页预览和识别方向。现有文字不会改变。';
+    };
     targets.onchange = list.onchange = event => {
         if (!event.target.value) return;
         page.value = event.target.value;

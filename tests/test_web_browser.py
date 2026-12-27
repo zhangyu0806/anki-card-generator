@@ -368,6 +368,47 @@ class BrowserTests(unittest.TestCase):
         page.locator("#fileList .page-text-open").click()
         self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
 
+    def test_rotating_one_scan_updates_preview_and_ocr_without_turning_other_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-2")
+        with patch("pdfplumber.page.Page.extract_text", return_value=""), \
+                patch("web.app.ocr.languages", return_value=["en-US"]), \
+                patch("web.app.ocr.recognize_page", return_value="Q: Test? A: Yes") as engine:
+            loc("#checkBtn").click()
+            loc("#error .pdf-issue-link").click()
+            rotation = loc("#pageRotation")
+            loc("#pageTextTargets").select_option("2")
+            rotation.select_option("270")
+            self.assertTrue(loc("#pageImagePanel").is_hidden())
+            loc("#showPageImage").click()
+            loc("#pageImagePanel").wait_for()
+            image = loc("#pageImage")
+            width, height = image.evaluate("i => [i.naturalWidth, i.naturalHeight]")
+            rotation.select_option("180")
+            loc("#pageImagePanel").wait_for()
+            self.assertEqual(image.evaluate("i => [i.naturalWidth, i.naturalHeight]"), [height, width])
+            loc("#pageTextTargets").select_option("1")
+            self.assertEqual(rotation.input_value(), "0")
+            loc("#loadOcr").click()
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            loc("#pageTextTargets").select_option("2")
+            self.assertEqual(rotation.input_value(), "180")
+            loc("#readOcr").click()
+            loc("#ocrCandidate").wait_for()
+            self.assertTrue(rotation.is_disabled())
+            loc("#keepPageText").click()
+            self.assertEqual([call.args[1:] for call in engine.call_args_list],
+                             [(1, "en-US", 0), (2, "en-US", 180), (2, "en-US", 180)])
+            loc("#cancelPageText").click()
+            loc("#fileList .page-text-open").click()
+            loc("#pageTextNumber").fill("2")
+            self.assertEqual(rotation.input_value(), "0")
+
     def test_page_image_is_opt_in_zoomable_and_discarded_on_navigation(self):
         page = self.page
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
@@ -568,7 +609,8 @@ class BrowserTests(unittest.TestCase):
         resume = threading.Event()
         requested = []
 
-        def recognize(path, spec, language):
+        def recognize(path, spec, language, *, page_rotations):
+            self.assertEqual(page_rotations, {})
             requested.append((spec, language))
             if len(requested) == 1:
                 yield {"page": 1, "text": "问：第一题？\n答：校订"}
