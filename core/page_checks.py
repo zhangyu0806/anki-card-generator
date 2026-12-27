@@ -3,7 +3,7 @@
 import re
 from unicodedata import normalize
 
-from .qa import ANSWER
+from .qa import ANSWER, symbol_rows
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -35,8 +35,7 @@ def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
     previous = ""
-    for number, raw in enumerate(text.splitlines(), 1):
-        row = normalize("NFKC", raw).strip()
+    for row, number in symbol_rows(normalize("NFKC", raw) for raw in text.splitlines()):
         compact = "".join(row.split())
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。
         marker = ANSWER.search(row)
@@ -59,4 +58,5 @@ def symbol_checks(text):
         if _mixed_identifier(row, previous, marker):
             checks.setdefault("编号中的字母或数字之间出现汉字、竖线或度数符号，请对照原页核对。", []).append(number)
         previous = row
-    return checks
+    # 同一行有多道编号题时，每类提示只列一次行号。
+    return {reason: list(dict.fromkeys(lines)) for reason, lines in checks.items()}

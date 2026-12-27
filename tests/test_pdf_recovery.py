@@ -909,6 +909,33 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("一 18", "470 0", "330 O"):
             self.assertNotIn(value, str(report) + data["issue_report"])
 
+    def test_numbered_ocr_answers_use_only_matching_labels_and_do_not_flag_the_numbers(self):
+        text = ("Q1. 低温是多少？ A1. 一 1 8 ℃\nQ2: 水的化学式？\nA2: H20\n问题３：冷库温度？\n"
+                "【答案３】一 1 50C\nQ4. 电阻是多少？ A4 ： 470 0\nQ5: 型号？\nA5: KO 卜 381\n"
+                "Question 6: Resistance?\nAnswer 6. 330 O\nQ10. 分子式？ A10. H2O")
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (7, 14, {}))
+        self.assertEqual(sorted(report["symbols"].values()), [[1, 5], [3], [5], [6, 10], [8]])
+        for term, rows in (("负号", [1, 5]), ("化学式", [3]), ("°", [5]), ("Ω", [6, 10]), ("编号", [8])):
+            self.assertEqual([lines for reason, lines in report["symbols"].items() if term in reason], [rows])
+        for value in ("一 1 8", "H20", "470 0", "KO 卜", "330 O"):
+            self.assertNotIn(value, str(report))
+
+        clean = ("Q10. 分子式？ A10. H2O\n问题１０．温度？\n【答案１０】20℃\nQ20: 化学式？\n"
+                 "[A20] Fe₂O₃\nQ30: 水的化学式？\nA30：H2O\nQ40. 电阻？\nA40. 470 Ω")
+        separate = ("Q1: 电阻？\nA2: 470 0\nQ3. 型号？\n\nA3: KO 卜 381\nQ5: 温度？ A5: 8°C\n"
+                    "A5: 一 20 ℃\nQ6: 水的化学式？\n\nA6: H20\nQ7: 代号？\nA7:B2")
+        for example in (clean, separate):
+            self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": example}).get_json())
+
+    def test_symbol_checks_split_numbered_questions_but_keep_physical_line_numbers(self):
+        text = ("Q1. 型号？ A1. KO 卜 381 Q2. 冷库温度？ A2. 一 15 。 c\n"
+                "Q3. 分子式？ A3. H20 Q4: 化学式？ A4: C02\nQ5: 水的化学式？\nA5:H20\n"
+                "Q10. 1 mole 化学式？ A10. H2O Q20. 2 mole 化学式？ A20. H2O")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["issues"]), (7, {}))
+        self.assertEqual(sorted(report["symbols"].values()), [[1], [1], [1], [2, 4]])
+
     def test_ordinary_numbers_dates_lists_and_correct_units_do_not_need_ocr_review(self):
         text = ("问：低温？答：−18 ℃\n问：列式？答：5 − 8 = −3\n问：海拔？答：-125 m\n"
                 "问：单位？答：一千米\n问：误差？答：±1.5 mm\n问：时间？答：星期一 8:30\n"

@@ -416,6 +416,30 @@ def _indexed_parts(rows):
         yield line[start:], number, previous
 
 
+def symbol_rows(rows):
+    """用与制卡相同的边界校对编号题，分行答案保留自己的原行号。"""
+    pending = None
+    for part, number, _ in _indexed_parts(rows):
+        if pending and (key := _PAIRED_ANSWER.match(part)):
+            line, index, asked = pending
+            if (number == line + 1 and int(key["number"]) == index
+                    and (asked or not _CELL_RANGE.match(part))):
+                part = "答案：" + part[key.end():]
+        pending = None
+        if prefix := INDEXED_QUESTION.match(part):
+            try:
+                normalized = indexed_pair(part)
+            except ValueError:
+                # 制卡已单独报告错号。避免用错配的题面解释数值。
+                yield "", number
+                continue
+            if normalized == part:
+                pending = number, int(prefix[1]), part.endswith(("?", "？"))
+                normalized = part[prefix.end():]
+            part = normalized
+        yield part, number
+
+
 def single_cloze_prompt(text):
     """编辑器和两列表格不能把多道问答合为同一条填空，否则前一道的答案会进入题面。"""
     if not CLOZE_START.search(text):
