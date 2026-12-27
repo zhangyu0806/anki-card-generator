@@ -2238,6 +2238,68 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("保密", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_resume_filtered_import_chooses_the_exact_package_and_never_assumes_a_download_was_imported(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 535})
+        loc = page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：第一题？答：旧答\n问：第二题？答：保密\n问：第三题？答：未导入")
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        loc("#previousLabel").click()
+        choice, use = loc("#lastPackageChoice"), loc("#useLastPackage")
+        self.assertTrue(choice.is_hidden())
+        full = loc("#downloadButtons a").get_attribute("download")
+        requests = []
+        page.on("request", lambda r: requests.append(r.url) if r.url.endswith((".apkg", ".ankiref")) else None)
+
+        def subset(term, count):
+            loc("#questionSearch").fill(term)
+            loc("#saveSelection").click()
+            link = loc("#selectionReference a")
+            link.filter(has_text=f"{count} 条").wait_for()
+            self.assertTrue(choice.is_visible())
+            self.assertEqual(choice.input_value(), "")
+            self.assertTrue(use.is_disabled())
+            choice.select_option("filtered")
+            self.assertIn(loc("#selectionDownloads a").get_attribute("download"), loc("#lastPackageInfo").inner_text())
+            self.assertIn("已导入筛选包", use.inner_text())
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            return link.get_attribute("download"), link.get_attribute("href")
+
+        first, _ = subset("第一题", 1)
+        second, url = subset("第二题", 1)
+        self.assertNotEqual(first, second)
+        self.assertEqual(requests, [])
+        delayed = []
+        page.route("**/*.ankiref", lambda r: delayed.append(r), times=1)
+        with page.expect_request("**/*.ankiref"):
+            use.click()
+        choice.select_option("batch")
+        delayed.pop().fulfill(body=b"late")
+        self.assertIn(full, loc("#lastPackageInfo").inner_text())
+        self.assertIn("已导入整批", use.inner_text())
+        self.assertTrue(loc("#packageHint").is_hidden())
+        choice.select_option("filtered")
+        use.click()
+        loc("#previousNames").filter(has_text=second).wait_for()
+        self.assertTrue(all(path.endswith(url) for path in requests))
+        self.assertEqual(len(requests), 2)
+        loc("#updateAnswers").check()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 1 条").wait_for()
+        self.assertTrue(choice.is_hidden())
+        third, _ = subset("第一题", 2)
+        use.click()
+        loc("#previousNames").filter(has_text=third).wait_for()
+        self.assertTrue(loc("#updateAnswers").is_checked())
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 2 条").wait_for()
+        loc("#questionSearch").fill("")
+        loc("#previousMatchFilter").select_option("unmatched")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["第三题？"])
+        self.assertNotIn("未导入", loc("#result").inner_text())
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})

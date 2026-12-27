@@ -92,7 +92,8 @@
         .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
         .paste-area small { color: #475569; line-height: 1.6; }
         #previousTools .file-row { flex-wrap: wrap; }
-        #previousNames { overflow-wrap: anywhere; }
+        #previousNames, #lastPackageInfo { overflow-wrap: anywhere; }
+        #lastPackageChoice { max-width: 100%; }
         #previousSummary:not([hidden]) { margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; overflow-wrap: anywhere; }
         #materialChange {
             margin: 0 0 20px;
@@ -825,6 +826,7 @@
             <details class="paste-area" id="previousTools">
                 <summary id="previousLabel">换页或重排后重导 · 对照旧版材料（可选）</summary>
                 <div id="lastPackageArea" hidden>
+                    <select class="option-input" id="lastPackageChoice" aria-label="实际导入的卡包" hidden></select>
                     <small id="lastPackageInfo"></small>
                     <button type="button" class="editor-button" id="useLastPackage">用本页上次卡包对照</button>
                     <button type="button" class="editor-button" id="cancelLastPackage" hidden>取消读取</button>
@@ -1339,7 +1341,7 @@
             event.preventDefault();
             event.returnValue = true;
         });
-        const preview = createQuestionPreview(editor);
+        const preview = createQuestionPreview(editor, lastPackage.rememberSelection);
         const sameMaterials = () => editor.matchesMaterials(selectedFiles, pastedText(), selectedPages(),
             pasteFormat.value, pageTexts.value(selectedFiles));
 

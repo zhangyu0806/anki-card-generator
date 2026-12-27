@@ -25,12 +25,13 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
     const label = (scope || []).map(key => labels[key]).filter(Boolean).join('、');
     let note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
     if (label && !stats.previous_package) note += '未提供旧版对照，累计对照仅含本批已导出的笔记。';
+    const follow = scope?.includes('selection') ? '在「重导对照」选最后一次筛选包，或' : '';
     container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
-        + '下次在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
+        + follow + '在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
 }
 
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
-function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
+function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, rememberSelection) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
@@ -88,6 +89,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
+            rememberSelection(result);
             saveSelection.hidden = true;
         } catch (error) {
             if (signal.aborted) return;
