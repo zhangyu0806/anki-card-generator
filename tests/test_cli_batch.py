@@ -388,6 +388,27 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(db.db.first(review, cid), state)
             self.assertEqual(db.db.all("SELECT * FROM revlog"), history)
 
+    def test_reduced_materials_cannot_erase_an_inherited_identity_from_the_next_comparison(self):
+        path = self.root / "deck.tsv"
+        path.write_text("planet\told answer\nriver\ta flow of water", encoding="utf8")
+        first = self.export_notes("one", path)
+        [old] = self.output.glob("*.apkg")
+        path.write_text("planet\tchanged answer\nriver\ta flow of water", encoding="utf8")
+        self.export_notes("two", path, "--previous-file", old, "--update-answers")
+        [full] = self.output.glob("*.apkg")
+        path.write_text("apple\tfruit", encoding="utf8")
+        self.export_notes("three", path, "--previous-file", full)
+        [small] = self.output.glob("*.apkg")
+        self.assertEqual(PackageIndex(small).scope, ("subset",))
+        self.assertEqual(len(PackageIndex(small).entries), 1)
+        self.assertFalse(PackageIndex(small).guids & PackageIndex(full).guids)
+        path.write_text("planet\tchanged answer\nriver\ta flow of water\napple\tfruit", encoding="utf8")
+        ref = small.with_suffix(".ankiref")
+        self.assertEqual(len(PackageIndex(ref).guids), 3)
+        restored = self.export_notes("four", path, "--previous-file", ref)
+        self.assertEqual(restored["planet"][0], first["planet"][0])
+        self.assertFalse(PackageIndex(next(self.output.glob("*.apkg"))).scope)
+
     def test_future_package_time_only_blocks_exports_that_reuse_its_notes(self):
         path = self.root / "样本.txt"
         path.write_text("问：修改？答：原答", encoding="utf-8")

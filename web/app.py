@@ -508,7 +508,7 @@ def upload(editing, checking=False):
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
         reference=reference,
-        package_scope=scope if 'apkg' in files else [],
+        package_scope=anki_stats.get('package_scope', []),
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
                               manual=card.note_key != originals[index].note_key)

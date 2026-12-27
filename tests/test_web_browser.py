@@ -1661,6 +1661,8 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(match.input_value(), "unmatched")
         self.assertEqual(page.locator("#statCards").inner_text(), "6")
         self.assertIn("匹配 0 条", page.locator("#previousSummary").inner_text())
+        self.assertIn("未覆盖全部旧笔记", page.locator("#batchReference").inner_text())
+        self.assertIn("8 条", page.locator("#batchReference a").inner_text())
         self.assertNotIn("新答", page.locator("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
         with page.expect_download() as download:
@@ -1669,6 +1671,18 @@ class BrowserTests(unittest.TestCase):
         download.value.save_as(str(path))
         records = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([r["front"] for r in records], [f"新题{i}？" for i in range(6)])
+        page.locator("#clearPrevious").click()
+        page.locator("#useLastPackage").click()
+        page.locator("#packageHint").filter(has_text="累计对照").wait_for()
+        page.locator("#generateBtn").click()
+        # 同一批材料保留之前的两条排除决定，恢复勾选后才会全部导出。
+        page.locator("#previousSummary").filter(has_text="与旧版匹配 6 条").wait_for()
+        self.assertIn("累计对照共 8 条", page.locator("#previousSummary").inner_text())
+        page.locator("#openEditor").click()
+        page.locator("#includeAll").click()
+        page.locator("#saveNotes").click()
+        page.locator("#editor").wait_for(state="hidden")
+        page.locator("#previousSummary").filter(has_text="与旧版匹配 8 条").wait_for()
 
     def test_previous_package_is_exclusive_and_explains_what_the_index_can_compare(self):
         page = self.page

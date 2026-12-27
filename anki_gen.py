@@ -357,6 +357,8 @@ def main():
     print(f"\n💡 提示:")
     print(f"   - 将.apkg文件导入到Anki桌面版或AnkiMobile")
     if "reference" in output_paths:
+        if "subset" in anki_stats.get("package_scope", []):
+            print("   - 此卡包未覆盖全部旧笔记，未收录的旧题仍保留在累计对照中。")
         print("   - 确认历次卡包都已导入后，下次用 --previous-file 指定同名 .ankiref 继续对照。"
               "该文件含历史笔记摘要，仅供自己保管，请勿导入或分享。")
     elif scope and "apkg" in output_paths:

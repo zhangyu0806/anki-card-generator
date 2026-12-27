@@ -211,6 +211,9 @@ class AnkiExporter:
     def _decks(self):
         return [deck for deck in self.subdecks if deck.notes] or [self.deck]
 
+    def covers(self, previous):
+        return previous.guids.issubset(row[0] for row in self._index)
+
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
         pending = [c for c in unique_cards(cards) if c.note_key not in self._seen]
@@ -367,6 +370,9 @@ def export_cards(
             exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names)
             exporter.add_cards(cards)
             prior = isinstance(previous_index, PackageIndex)
+            # 编辑器排除、改选章节或换材料都可能移除旧标识，即使操作名是“整批下载”。
+            if prior and not package_scope and not exporter.covers(previous_index):
+                package_scope = ("subset",)
             if (package_scope and (prior or previous_index is None)) or (prior and previous_index.is_reference):
                 token = f"{uuid4().hex}-" if private_reference else ""
                 staged["reference"] = Path(folder) / f"{token}{stem}.ankiref"
@@ -384,6 +390,8 @@ def export_cards(
             path.rename(output / path.name)
         if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
+            if package_scope:
+                anki_stats["package_scope"] = list(package_scope)
             if exporter.reference_count:
                 anki_stats["reference_count"] = exporter.reference_count
         return {kind: str(output / path.name) for kind, path in staged.items()}

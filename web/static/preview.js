@@ -22,7 +22,7 @@ function renderReference(container, {reference, package_scope: scope}) {
     link.download = reference.filename;
     link.textContent = '保存累计对照（' + reference.count + ' 条 · .ankiref）';
     const label = scope?.includes('selection') ? '筛选' : scope?.includes('limited') ? '限量' : '';
-    const note = label ? '这是' + label + '卡包。' : '';
+    const note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
     container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
         + '下次在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
 }
