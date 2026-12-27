@@ -528,7 +528,8 @@
         .editor label.option-label { display: block; margin-top: 16px; }
         .editor textarea { width: 100%; line-height: 1.5; resize: vertical; }
         #pageTextNumber { width: 6em; padding: 7px; }
-        #pageTextList { max-width: 100%; }
+        #pageTextList, #ocrLanguage { max-width: 100%; }
+        #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
@@ -923,6 +924,20 @@
                 <label for="pageTextNumber">原页码</label>
                 <input id="pageTextNumber" class="option-input" type="number" min="1" max="999999999" required>
                 <select id="pageTextList" class="editor-button" aria-label="跳到已补录的页"></select>
+            </div>
+            <div class="editor-row">
+                <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
+                <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
+                <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
+                <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
+            </div>
+            <div id="ocrCandidate" hidden>
+                <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
+                <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>
+                <div class="editor-row">
+                    <button class="editor-button" type="button" id="keepPageText">保留原文</button>
+                    <button class="editor-button" type="button" id="useOcr">用识别稿替换</button>
+                </div>
             </div>
             <label class="option-label" for="pageTextValue">本页完整文字</label>
             <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"

@@ -26,6 +26,7 @@ from core.batch import (INPUT_SUFFIXES, AnswerUpdates, BatchReadError, generate_
                         load_previous_index, match_package_edits, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_numbers, cloze_preview, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
+from core import ocr
 from core.pasted_table import HEADERS
 from web.study import study_side
 
@@ -83,6 +84,38 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
 def index():
     """首页"""
     return render_template('index.html', table_headers=sorted(','.join(h) for h in HEADERS))
+
+
+@app.get('/ocr/languages')
+def ocr_languages():
+    """仅在用户主动选择识别时查询本机语言。"""
+    try:
+        return jsonify(languages=ocr.languages())
+    except ocr.OCRError as exc:
+        return jsonify(error=str(exc)), 422
+
+
+@app.post('/ocr/page')
+def ocr_page():
+    """识别稿只返回校对窗口，不写入下载目录。"""
+    files = request.files.getlist('file')
+    if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
+        return jsonify(error='请选择一份 PDF 进行识别。'), 400
+    number = request.form.get('page', '')
+    if not number.isdecimal() or len(number) > 9 or not int(number):
+        return jsonify(error='请输入从 1 开始的 PDF 页码，最多 9 位。'), 400
+    try:
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
+            [(path, _)] = save_materials(files, folder)
+            text = ocr.recognize_page(path, int(number), request.form.get('language'))
+    except ocr.OCRError as exc:
+        return jsonify(error=str(exc)), 422
+    except OSError:
+        return jsonify(error='无法处理本页临时文件，请检查可用空间或手动补录。'), 422
+    response = jsonify(text=text)
+    response.cache_control.no_store = True
+    return response
 
 
 def edit_error(error):

@@ -176,6 +176,70 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("已补录 1 页", page.locator("#fileList").inner_text())
         self.assertNotIn("已补录", page.locator("#previousNames").inner_text())
 
+    def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 480})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#fileList .page-text-open").click()
+        text = page.locator("#pageTextValue")
+        text.fill("问：一？答：手录")
+        page.route("**/ocr/languages", lambda r: r.fulfill(json={"languages": ["en-US", "zh-Hans-CN"]}))
+        page.locator("#loadOcr").click()
+        read = page.locator("#readOcr")
+        read.wait_for()
+        self.assertEqual(page.locator("#ocrLanguage").input_value(), "zh-Hans-CN")
+        delayed = []
+        page.route("**/ocr/page", lambda r: delayed.append(r))
+        for action in ("type", "switch", "escape", "stop"):
+            with page.expect_request("**/ocr/page"):
+                read.click()
+            page.locator("#stopOcr").wait_for()
+            self.assertTrue(page.locator("#applyPageText").is_disabled())
+            if action == "type":
+                text.fill("刚刚修改")
+            elif action == "switch":
+                page.locator("#pageTextNumber").fill("2")
+            elif action == "escape":
+                page.keyboard.press("Escape")
+            else:
+                page.locator("#stopOcr").click()
+            delayed.pop(0).fulfill(json={"text": "过期识别稿"})
+            read.wait_for()
+            self.assertEqual(text.input_value(), "刚刚修改" if action == "type" else "")
+            self.assertTrue(page.locator("#ocrCandidate").is_hidden())
+        page.unroute("**/ocr/page")
+        page.route("**/ocr/page", lambda r: r.fulfill(json={"text": "问：第几页？答：新识别稿"}))
+        read.click()
+        page.locator("#pageTextStatus").filter(has_text="请核对").wait_for()
+        self.assertEqual(text.input_value(), "问：第几页？答：新识别稿")
+        page.locator("#pageTextNumber").fill("1")
+        read.click()
+        page.locator("#useOcr").wait_for()
+        self.assertEqual(text.input_value(), "刚刚修改")
+        self.assertTrue(page.locator("#applyPageText").is_disabled())
+        page.locator("#keepPageText").click()
+        self.assertEqual(text.input_value(), "刚刚修改")
+        read.click()
+        page.locator("#useOcr").click()
+        self.assertEqual(text.input_value(), "问：第几页？答：新识别稿")
+        page.locator("#applyPageText").click()
+        self.assertIn("已补录 2 页", page.locator("#fileList").inner_text())
+        self.assertNotIn("新识别稿", page.locator("body").inner_text())
+
+    def test_ocr_unavailable_preserves_manual_page_text(self):
+        page = self.page
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        page.locator("#fileList .page-text-open").click()
+        page.locator("#pageTextValue").fill("问：保留？答：手动答案")
+        page.route("**/ocr/languages", lambda r: r.fulfill(status=422, json={"error": "请手动补录"}))
+        page.locator("#loadOcr").click()
+        page.locator("#pageTextStatus").filter(has_text="请手动补录").wait_for()
+        page.locator("#applyPageText").click()
+        page.locator("#fileList .page-text-open").click()
+        self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
+
     def test_reorder_pdfs_before_deduplication_and_limit_with_keyboard(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})

@@ -14,6 +14,7 @@ from pdfplumber.page import Page
 from pdfplumber.utils.exceptions import PdfminerException
 
 from anki_gen import main
+from core.ocr import OCRError
 from web.app import app
 
 
@@ -222,3 +223,39 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("旧版对照匹配 1 条", output.getvalue())
         path, = (self.root / "output").glob("*.json")
         self.assertEqual([r["front"] for r in json.loads(path.read_text("utf8"))], ["另一题？"])
+
+    def test_ocr_is_request_only_and_cleans_up_on_success_and_failure(self):
+        def recognize(path, page, language):
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual((page, language), (2, "zh-Hans-CN"))
+            return "问：识别稿？答：保密"
+
+        def read():
+            return self.client.post("/ocr/page", data={
+                "file": (io.BytesIO(synthetic_pdf([QA, SCAN])), "样本.PDF"), "page": "2", "language": "zh-Hans-CN"})
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]) as available, \
+                patch("web.app.ocr.recognize_page", side_effect=recognize) as engine:
+            self.assertEqual(self.upload([SCAN]).status_code, 422)
+            available.assert_not_called()
+            engine.assert_not_called()
+            self.assertEqual(self.client.get("/ocr/languages").get_json()["languages"], ["zh-Hans-CN"])
+            result = read()
+            self.assertTrue(result.cache_control.no_store)
+            self.assertEqual(result.get_json(), {"text": "问：识别稿？答：保密"})
+            self.assertFalse(any((self.root / "uploads").iterdir()))
+            engine.side_effect = OCRError("本页识别超时")
+            self.assertEqual(read().status_code, 422)
+            self.assertFalse(any((self.root / "uploads").iterdir()))
+            self.assertFalse((self.root / "output").exists())
+
+    def test_ocr_missing_engine_and_invalid_input_do_not_create_files(self):
+        with patch("web.app.ocr.languages", side_effect=OCRError("不可用")):
+            self.assertEqual(self.client.get("/ocr/languages").status_code, 422)
+        with patch("web.app.ocr.recognize_page") as engine:
+            for name, number in [("教材.pdf", "0"), ("教材.pdf", "1.5"), ("教材.pdf", "1-3"), ("教材.txt", "1")]:
+                response = self.client.post("/ocr/page", data={
+                    "file": (io.BytesIO(b"sample"), name), "page": number, "language": "en-US"})
+                self.assertEqual(response.status_code, 400)
+            engine.assert_not_called()
+            self.assertFalse(list(self.root.iterdir()))
