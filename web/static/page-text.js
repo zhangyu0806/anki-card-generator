@@ -85,7 +85,7 @@ function createPageTexts(onChange, options) {
         return {messages, issues, symbols, numbers};
     }
 
-    function renderCheck() {
+    function renderCheck(followLine) {
         const report = active.checks.get(page.valueAsNumber);
         unmarkedAnswer = null;
         fixMark.hidden = true;
@@ -97,6 +97,7 @@ function createPageTexts(onChange, options) {
         byId('pageCheckSummary').textContent = count + (issues.size ? ' · ' + issues.size + ' 行待核对' : '')
             + (symbols.size ? ' · ' + symbols.size + ' 行需核对字符' : '');
         line.replaceChildren(...numbers.map(n => new Option('第 ' + n + ' 行', String(n))));
+        if (issues.has(followLine)) line.value = String(followLine);
         line.hidden = locate.hidden = !messages.size;
         line.onchange = () => {
             const reasons = messages.get(Number(line.value)) || [];
@@ -245,17 +246,18 @@ function createPageTexts(onChange, options) {
             after: '答：', label: '答标', missing: true};
     }
 
-    function changeMark(start, before, after) {
+    function changeMark(start, before, after, followLine) {
         text.setRangeText(after, start, start + before.length, 'select');
         text.dispatchEvent(new Event('input'));
         scrollToPasteLine(text, start);
-        check.click();
+        if (!check.disabled) runChecks(false, followLine);
     }
 
     fixMark.onclick = () => {
         const mark = answerMark();
         if (!mark || result.hidden || fixMark.hidden) return;
-        changeMark(mark.start, mark.before, mark.after);
+        // 同一行的问标和答标都可能读错。修正问标后先完成这一行，撤销仍按默认顺序检查。
+        changeMark(mark.start, mark.before, mark.after, mark.prompt ? mark.number : undefined);
         offerUndo('撤销第 ' + mark.number + ' 行' + mark.label + '修正',
             () => changeMark(mark.start, mark.after, mark.before));
     };
@@ -277,8 +279,10 @@ function createPageTexts(onChange, options) {
         return numbers.filter(n => pending.has(n) && !active.checks.get(n));
     }
 
-    check.onclick = checkPending.onclick = async event => {
-        const multiple = event.currentTarget === checkPending;
+    check.onclick = () => runChecks(false);
+    checkPending.onclick = () => runChecks(true);
+
+    async function runChecks(multiple, followLine) {
         const numbers = multiple ? uncheckedPages() : [page.valueAsNumber];
         const current = new AbortController();
         controller = current;
@@ -316,7 +320,7 @@ function createPageTexts(onChange, options) {
                     if (needsReview(report)) flagged++;
                     checked++;
                 }
-                renderList();
+                renderList(followLine);
             }
             status.textContent = multiple
                 ? '本次检查 ' + checked + ' 页，其中 ' + flagged + ' 页待校对。请核对实际题面和答案。'
@@ -330,7 +334,7 @@ function createPageTexts(onChange, options) {
                 updateActions();
             }
         }
-    };
+    }
 
     function remaining(fromLayer = false) {
         if (!active) return [];
@@ -1379,7 +1383,7 @@ function createPageTexts(onChange, options) {
         if (options.length > rows.length) select.length = rows.length;
     }
 
-    function renderList() {
+    function renderList(followLine) {
         clearParts();
         const index = page.valueAsNumber;
         movePanel.hidden = !pending.has(index);
@@ -1409,7 +1413,7 @@ function createPageTexts(onChange, options) {
         problems.hidden = !unresolved.length || (active.pages.length || pending.size) < 2;
         setPageOptions(problems, [['', '待处理 ' + unresolved.length + ' 页'], ...unresolved]);
         problems.selectedIndex = 0;
-        renderCheck();
+        renderCheck(followLine);
         showBackupHint();
     }
 

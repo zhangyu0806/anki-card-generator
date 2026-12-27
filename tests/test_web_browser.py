@@ -1926,6 +1926,42 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(fix.is_hidden(), start)
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_ocr_double_mark_repair_follows_only_the_selected_unfinished_question(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, line = loc("#pageTextValue"), loc("#pageCheckLine")
+        fix, summary = loc("#fixAnswerMark"), loc("#pageCheckSummary")
+        raw = "问 · 城市？答 · 上海\n\n问 · 一干加一干等于几？答 · 二干\n问题 ． 水果？ · 苹果"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        line.select_option("3")
+        fix.click()
+        fix.filter(has_text="第 3 行「答 ·」").wait_for()
+        self.assertEqual(line.input_value(), "3")
+        first = raw.replace("问 · 一", "问：一")
+        self.assertEqual(field.input_value(), first)
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), first.replace("答 · 二", "答：二"))
+        self.assertEqual(line.input_value(), "1")
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), first)
+        self.assertEqual(line.input_value(), "1")
+        line.select_option("4")
+        fix.click()
+        summary.filter(has_text="3 行待核对").wait_for()
+        self.assertEqual(line.input_value(), "4")
+        self.assertTrue(fix.is_hidden())
+        loc("#gotoPageLine").click()
+        self.assertIn("第 4 行", fix.inner_text())
+        self.assertNotIn("苹果", fix.inner_text())
+
     def test_confirm_a_damaged_prompt_and_locate_residual_answer_mark_before_replacing_it(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
