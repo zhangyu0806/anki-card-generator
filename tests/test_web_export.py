@@ -165,6 +165,57 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(retry["stats"]["notes_generated"], 320)
         self.assertEqual(set(retry["files"]), {"apkg", "quizlet", "flashcards"})
 
+    def assert_stops_in_second_block(self, owner, method, stage, offset, data):
+        headers = {"X-Anki-Batch": "1" * 32}
+        peer = app.test_client()
+        original = getattr(owner, method)
+        count = 0
+
+        def observe(*args, **kwargs):
+            nonlocal count
+            count += 1
+            if count == offset + 127:
+                state = peer.post("/batch/progress", headers=headers).get_json()
+                self.assertEqual((state["stage"], state["item"], state["items"]), (stage, 101, 350))
+                self.assertNotIn("保密答案", str(state))
+                self.assertTrue(peer.post("/batch/stop", headers=headers).get_json()["stopped"])
+            return original(*args, **kwargs)
+
+        with patch.object(owner, method, observe):
+            result = self.client.post("/upload", headers=headers, data=data)
+        self.assertEqual(result.status_code, 409)
+        self.assertLessEqual(count, offset + 200)
+        self.assertEqual(peer.post("/batch/progress", headers=headers).get_json(), {})
+
+    def test_stop_while_filtering_a_batch_with_no_matching_cards(self):
+        from core.card_generator import AnkiCardGenerator
+
+        text = "\n".join(f"问：第{i}道？答：保密答案" for i in range(350))
+        data = {"text": text, "card_types": "cloze"}
+        for stage, offset in (("cards", 0), ("types", 350)):
+            self.assert_stops_in_second_block(AnkiCardGenerator, "generate_from_keypoints", stage, offset, data)
+            self.assertFalse(list((self.root / "output").glob("*")))
+        mismatch = self.client.post("/upload", data=data)
+        self.assertIn("请勾选问答卡", mismatch.get_json()["error"])
+        retry = self.client.post("/upload", data={"text": text, "card_types": "qa"})
+        self.assertEqual(retry.get_json()["stats"]["notes_generated"], 350)
+
+    def test_stop_during_prompt_matching_or_recheck_preserves_old_package(self):
+        from core import batch
+
+        text = "\n".join(f"题{i}？\t保密答案" for i in range(350))
+        raw = "\n".join("问·" + line for line in text.splitlines())
+        data = self.client.post("/upload", data={"text": raw, "paste_format": "tsv"}).get_json()
+        package = self.root / "output" / data["files"]["apkg"]
+        original = package.read_bytes()
+        for stage, offset in (("match", 0), ("verify", 350)):
+            self.assert_stops_in_second_block(batch, "_repaired_prompt_match", stage, offset, {
+                "text": text, "paste_format": "tsv", "edits": "{}", "repair_ocr_prompts": "1",
+                "previous_pdf": (io.BytesIO(original), "上次.apkg")})
+            self.assertFalse(any(self.uploads.iterdir()))
+            self.assertEqual(list(package.parent.iterdir()), [package])
+            self.assertEqual(package.read_bytes(), original)
+
     def test_stop_between_pages_after_the_pdf_text_has_already_been_read(self):
         from core import pdf_parser
         from test_pdf_recovery import QA, synthetic_pdf

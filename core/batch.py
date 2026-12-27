@@ -313,6 +313,18 @@ def _check_multi_pdf_budget(sources, ranges, supplied, available, progress):
     raise BatchReadError(message + "无法按选页顺序自动分批，请缩小各份选页或分别处理。", page_batches=[])
 
 
+def _card_inputs(items, progress, stage="cards"):
+    """按输入而非产出检查停止请求，整批没有符合题型的笔记也能中断。"""
+    if not progress:
+        yield from items
+        return
+    for i, item in enumerate(items):
+        if i % 100 == 0:
+            progress(stage=stage, item=i + 1, items=len(items))
+        yield item
+    progress()
+
+
 def generate_batch(documents, card_types, limit=0, *, text="", paste_format="auto", max_text_chars=None, full_issues=False,
                    answer_updates=None, page_range="", page_texts=None, check_pages=False, progress=None):
     """文件使用 (本地路径, 展示文件名)，粘贴的文本在最后参与去重和限量。"""
@@ -370,7 +382,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if table:
             notes, source_issues = table
             summary = {"total_pages": 0, "sections": 0, "key_points": len({c.note_key for c in notes})}
-            generated = ((card, None) for card in notes if card.card_type in card_types)
+            generated = ((card, None) for card in _card_inputs(notes, progress) if card.card_type in card_types)
         else:
             parser = PDFParser(path)
             if not is_pdf:
@@ -412,7 +424,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                     failures[index] = ("无法读取，请检查 PDF 是否损坏或受到密码保护。", None, None)
                     continue
             source_issues = parser.issues
-            generated = ((card, point) for point in parser.get_key_points()
+            generated = ((card, point) for point in _card_inputs(parser.get_key_points(), progress)
                          for card in generator.generate_from_keypoints([vars(point)], card_types))
         for field in ("total_pages", "sections", "key_points"):
             stats[field] += summary[field]
@@ -439,9 +451,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["selected_pages"] = summary["selected_pages"]
             stats["selected_pages"] = stats.get("selected_pages", 0) + row["selected_pages"]
         matched_pages = set()
-        for pos, (card, point) in enumerate(generated):
-            if progress and pos % 100 == 0:
-                progress(stage="cards")
+        for card, point in generated:
             if point is not None:
                 row["duplicate_notes"] += point.occurrences - 1
                 if is_pdf:
@@ -481,9 +491,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             other_types = [kind for kind in TYPE_NAMES if kind not in card_types]
             available = set()
             if table:
-                available = {note.card_type for note in notes}
+                available = {note.card_type for note in _card_inputs(notes, progress, "types")}
             elif other_types:
-                available = {card.card_type for point in parser.get_key_points()
+                points = _card_inputs(parser.get_key_points(), progress, "types")
+                available = {card.card_type for point in points
                              for card in generator.generate_from_keypoints([vars(point)], other_types)}
             reason = _empty_reason(summary, is_pdf, table, content, available)
             if reason:
@@ -640,7 +651,7 @@ def _repaired_prompt_match(card, index, current):
 
 
 def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None,
-                      prompt_changes=None):
+                      prompt_changes=None, progress=None):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
@@ -651,7 +662,7 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     prompts = Counter(c.front for c in cards if c.card_type != "cloze") if prompt_changes is not None else None
     if updates is not None:
         updates.prepare(cards, range(len(cards)))
-    for i, card in enumerate(cards):
+    for i, card in enumerate(_card_inputs(cards, progress, "match")):
         guid = index.exact(card)
         if not guid and updates is not None:
             guid = updates.match_answer(i, card, index)
@@ -682,7 +693,7 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     return matched
 
 
-def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None):
+def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None, progress=None):
     """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
@@ -698,7 +709,7 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     if prompt_changes:
         # 编辑可能更改答案、增加同题多答，或把另一题改回旧题面。筛选前再次核实完整成品。
         current = Counter(c.front for c in cards if c.card_type != "cloze")
-        for i, card in zip(indices, cards):
+        for card, i in zip(_card_inputs(cards, progress, "verify"), indices):
             if (i in prompt_changes and i in original
                     and _repaired_prompt_match(card, index, current) != card.anki_identity[1]):
                 original.remove(i)

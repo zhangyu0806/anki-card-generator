@@ -34,6 +34,10 @@ def track_batch(view):
             with _lock:
                 if state.get("stopped"):
                     raise _Stopped
+                if "stage" in fields and fields["stage"] != state["stage"]:
+                    # 筛选序号只在本轮有效，不能带进下一份 PDF 或旧版对照。
+                    state.pop("item", None)
+                    state.pop("items", None)
                 state.update(fields)
 
         try:

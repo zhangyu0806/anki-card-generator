@@ -448,7 +448,7 @@ def upload(editing, checking=False, progress=None):
                     progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
                                             cloze_changes=cloze_changes, choice_changes=choice_changes,
-                                            prompt_changes=prompt_changes if repair_prompts else None)
+                                            prompt_changes=prompt_changes if repair_prompts else None, progress=progress)
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -528,7 +528,7 @@ def upload(editing, checking=False, progress=None):
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
-                                              prior_edits=prior_edits, prompt_changes=prompt_changes)
+                                              prior_edits=prior_edits, prompt_changes=prompt_changes, progress=progress)
         except (json.JSONDecodeError, RecursionError):
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:

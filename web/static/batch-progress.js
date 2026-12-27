@@ -1,5 +1,5 @@
 // 每次请求只持有自己的临时编号。短任务不轮询，状态请求失败不影响制卡或下载。
-function batchStatus({stage, previous, file, files, page, through}) {
+function batchStatus({stage, previous, file, files, page, through, item, items}) {
     const source = (previous ? '旧版' : '') + '材料 ' + file + '/' + files;
     switch (stage) {
         case 'page': return source + ' · 正在读取 PDF 第 ' + page + ' 页，本次读至第 ' + through + ' 页';
@@ -8,8 +8,11 @@ function batchStatus({stage, previous, file, files, page, through}) {
         case 'sections': return source + ' · 正在核对 PDF 第 ' + page + ' 页的章节';
         case 'extract': return source + ' · 正在提取 PDF 第 ' + page + ' 页的题目';
         case 'supplement': return source + ' · 正在复查 PDF 第 ' + page + ' 页的段落';
-        case 'cards': return source + ' · 正在整理笔记…';
+        case 'cards': return source + ' · 正在按题型筛选 ' + item + '/' + items;
+        case 'types': return source + ' · 正在检查其他题型 ' + item + '/' + items;
         case 'compare': return '正在匹配旧版笔记…';
+        case 'match': return '正在匹配旧版笔记 ' + item + '/' + items;
+        case 'verify': return '正在复核编辑后的题目 ' + item + '/' + items;
         case 'prepare': return '正在核对编辑和导出数量…';
         case 'export': return '正在生成下载文件…';
         case 'publishing': return '正在保存下载文件…';
