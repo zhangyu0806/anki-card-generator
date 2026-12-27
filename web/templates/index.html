@@ -791,7 +791,7 @@
                 <div id="pasteBackup" hidden>
                     <div class="editor-row">
                         <button type="button" class="editor-button" aria-describedby="backupHint">下载粘贴原文 (.txt)</button>
-                        <small id="backupHint">含全部原文和排除行，仅供自己留存。刷新后需重新粘贴。</small>
+                        <small id="backupHint">含全部原文和排除行，仅供自己留存。重新选入文件后可恢复到粘贴区。</small>
                     </div>
                 </div>
             </details>
@@ -1602,6 +1602,12 @@
                     }
                 }
                 if (/\.pdf$/i.test(file.name)) actions.appendChild(pageTexts.button(file, i, previous));
+                else if (!previous) pasteTracker.offerRestore(actions, file, (value, mode) => {
+                    selectFiles(files.filter((_, index) => i !== index));
+                    replaceSourceText(value, mode, '撤销原文恢复');
+                    pasteArea.open = true;
+                    pasteFormat.focus();
+                }, showError);
                 actions.appendChild(remove);
                 row.append(name, actions);
                 list.appendChild(row);

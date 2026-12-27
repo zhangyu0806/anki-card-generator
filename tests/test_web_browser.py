@@ -418,6 +418,90 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(self.can_leave())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_restore_downloaded_paste_in_place_without_resending_the_backup_or_losing_prior_text(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        posts = []
+        page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+        field, mode = loc("#sourceText"), loc("#pasteFormat")
+        loc("#pasteSummary").click()
+        mode.select_option("csv")
+        text = 'planet,"first\n𠀀' + 'a' * 55000 + '"\nriver,private' + 'b' * 51000 + '\n'
+        field.fill(text)
+        with page.expect_download() as saved:
+            loc("#pasteBackup button").click()
+        name = saved.value.suggested_filename
+        backup = {"name": name, "mimeType": "text/plain", "buffer": saved.value.path().read_bytes()}
+        page.reload()
+        other = dict(backup, name="其他.txt", buffer=b"Q: Capital? A: Rome")
+        loc("#fileInput").set_input_files([backup, other])
+        restore = loc("#fileList button").filter(has_text="恢复到粘贴区")
+        self.assertEqual(restore.count(), 1)
+        self.assertIn("CSV", restore.inner_text())
+        loc("#pasteSummary").click()
+        mode.select_option("tsv")
+        field.fill("old\tanswer")
+        with page.expect_event("dialog") as cancel:
+            restore.click()
+        cancel.value.dismiss()
+        self.assertEqual((field.input_value(), mode.input_value()), ("old\tanswer", "tsv"))
+        self.assertEqual(loc("#fileList .file-row").count(), 2)
+        with page.expect_event("dialog") as confirm:
+            restore.click()
+        confirm.value.accept()
+        restore.wait_for(state="detached")
+        self.assertEqual((field.input_value(), mode.input_value()), (text, "csv"))
+        self.assertEqual(loc("#fileList .file-row").count(), 1)
+        self.assertIn("其他.txt", loc("#fileList").inner_text())
+        self.assertTrue(self.can_leave())
+        loc("#undoPaste").click()
+        self.assertEqual((field.input_value(), mode.input_value()), ("old\tanswer", "tsv"))
+        self.assertFalse(self.can_leave())
+        loc("#clearText").click()
+        loc("#addFiles").set_input_files(dict(backup, name=name[:-4] + " (1).txt"))
+        restore.click()
+        restore.wait_for(state="detached")
+        self.assertFalse(posts)
+        self.assertEqual(field.input_value(), text)
+        loc("#checkBtn").click()
+        loc("#tableBatches select").select_option("0")
+        with page.expect_response("**/check") as checked:
+            loc("#checkBtn").click()
+        self.assertEqual(checked.value.json()["stats"]["notes_generated"], 2)
+        self.assertNotIn(b"private", checked.value.request.post_data_buffer)
+        self.assertEqual(field.input_value(), text)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_paste_backup_checks_encoding_and_does_not_overwrite_edits_during_read(self):
+        page, loc = self.page, self.page.locator
+        f = {"name": "粘贴原文-正文-1798389581427.txt", "mimeType": "text/plain", "buffer": b"\xff"}
+        field = loc("#sourceText")
+        restore = loc("#fileList button").filter(has_text="恢复到粘贴区")
+        for raw, message in ((b"\xff", "UTF-8"), (b" \n", "备份为空"), (b"abc\0", "无效字符")):
+            loc("#fileInput").set_input_files(dict(f, buffer=raw))
+            restore.click()
+            loc("#error").filter(has_text=message).wait_for()
+            self.assertEqual(field.input_value(), "")
+        loc("#fileInput").set_input_files(dict(f, buffer=b"Q: First? A: old"))
+        page.evaluate("""() => {
+            const content = new TextEncoder().encode("backup").buffer;
+            File.prototype.arrayBuffer = function () {
+                return new Promise(resolve => window.finishRead = () => resolve(content));
+            };
+        }""")
+        restore.click()
+        loc("#pasteSummary").click()
+        field.fill("手工输入")
+        page.evaluate("finishRead()")
+        loc("#error").filter(has_text="未恢复原文").wait_for()
+        self.assertEqual(field.input_value(), "手工输入")
+        self.assertTrue(restore.is_enabled())
+        restore.click()
+        loc("#fileList .file-remove").click()
+        page.evaluate("finishRead()")
+        self.assertEqual(field.input_value(), "手工输入")
+        self.assertTrue(loc("#fileInfo").is_hidden())
+
     def test_paste_counter_and_web_check_use_one_character_per_line_break_and_unicode_code_point(self):
         page = self.page
         loc = page.locator

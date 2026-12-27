@@ -123,6 +123,7 @@ function createPasteIssues(area, field) {
 
 // 只在内存里比较最近提交和下载的原文。失败或中止的请求不能解除离开提醒。
 function trackPaste(field, format, backup) {
+    const modes = {auto: '自动识别', text: '正文', csv: 'CSV', tsv: 'TSV'};
     let submitted = '', downloaded = '';
     field.addEventListener('input', () => {
         backup.hidden = !field.value.trim();
@@ -132,7 +133,7 @@ function trackPaste(field, format, backup) {
         if (!value.trim()) return;
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([value], {type: 'text/plain;charset=utf-8'}));
-        const mode = {auto: '自动识别', text: '正文', csv: 'CSV', tsv: 'TSV'}[format.value];
+        const mode = modes[format.value];
         link.download = '粘贴原文-' + mode + '-' + Date.now() + '.txt';
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -140,6 +141,40 @@ function trackPaste(field, format, backup) {
     };
     return {
         processed(value) { submitted = value; },
+        offerRestore(actions, file, restore, report) {
+            // 按下载名提供入口。普通 TXT 和选作旧版的文件仍走原流程。
+            const match = /^粘贴原文-([^-]+)-\d{13}(?: \(\d+\))?\.txt$/i.exec(file.name);
+            const mode = match && Object.keys(modes).find(key => modes[key] === match[1]);
+            if (!mode) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'editor-button';
+            button.textContent = '恢复到粘贴区 · ' + modes[mode];
+            button.onclick = async () => {
+                const previous = field.value, previousMode = format.value;
+                button.disabled = true;
+                let value;
+                try {
+                    const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+                    value = decoder.decode(await file.arrayBuffer()).replace(/\r\n?/g, '\n');
+                } catch {
+                    if (button.isConnected) report('未能读取粘贴原文，请检查文件能否打开且为 UTF-8 文本。');
+                    return;
+                } finally {
+                    button.disabled = false;
+                }
+                // 换文件或换序会重建列表。读完前若用户已开始修改，也不能替换新内容。
+                if (!button.isConnected) return;
+                if (field.value !== previous || format.value !== previousMode) {
+                    return report('粘贴内容或格式已变化，未恢复原文。请确认后重试。');
+                }
+                if (!value.trim() || value.includes('\0')) return report('备份为空或含有无效字符，未恢复原文。');
+                if (previous && previous !== value && !confirm('要替换粘贴区已有的文字吗？请先下载需要保留的原文。')) return;
+                restore(value, mode);
+                downloaded = value;
+            };
+            actions.append(button);
+        },
         pending() {
             const value = field.value;
             return value !== submitted && value !== downloaded && !!value.trim();
