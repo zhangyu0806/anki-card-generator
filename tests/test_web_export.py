@@ -53,6 +53,41 @@ class WebExportTests(unittest.TestCase):
             runpy.run_path(str(script), run_name="__main__")
         run.assert_called_once_with(host="127.0.0.1", port=5000, debug=False, use_reloader=False)
 
+    def test_check_counts_after_matching_edits_and_exclusions_without_answers_or_outputs(self):
+        def fields():
+            return {"text": "问：保留？答：新答案\n问：剔除？答：不显示\n填空{{c2::保密}}{{c2::另一个}}与{{c7::第三个}}",
+                    "format": "all", "bidirectional": "true", "full_preview": "1",
+                    "previous_pdf": (io.BytesIO("问：保留？答：旧值".encode()), "旧版.txt"),
+                    "update_answers": "true", "edits": json.dumps({"1": None})}
+
+        with patch("web.app.export_cards") as export:
+            result = self.client.post("/check", data=fields())
+            self.assertTrue(result.cache_control.no_store)
+            self.assertEqual(result.status_code, 200)
+            data = result.get_json()
+            self.assertEqual(set(data), {"success", "issue_report", "stats"})
+            for word in ("保留？", "保密", "新答案", "旧值", "不显示"):
+                self.assertNotIn(word, str(data))
+            self.assertFalse(any((self.root / "output").glob("*")))
+            self.assertFalse(any(self.uploads.glob("*")))
+            export.assert_not_called()
+        stats = data["stats"]
+        self.assertEqual((stats["notes_generated"], stats["cards_generated"]), (2, 4))
+        self.assertEqual((stats["answers_revised"], stats["previous_matches"]), (1, 1))
+        self.assertEqual(stats["files"][0]["excluded_notes"], 1)
+        exported = self.client.post("/upload", data=fields()).get_json()["stats"]
+        self.assertEqual({k: stats[k] for k in exported}, exported)
+
+    def test_check_for_plain_formats_or_invalid_edits_never_exports(self):
+        body = {"text": "有{{c1::甲}}和{{c2::乙}}\n问：另题？答：保密", "format": "quizlet", "card_limit": "1"}
+        data = self.client.post("/check", data=body).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        self.assertNotIn("cards_generated", data["stats"])
+        self.assertEqual(data["stats"]["files"][0]["limited_notes"], 1)
+        error = self.client.post("/check", data=dict(body, edits='{"0":null}'))
+        self.assertEqual(error.status_code, 400)
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_study_uses_the_exported_package_order_and_only_discloses_one_side(self):
         result = self.client.post("/upload", data={
             "file": [(io.BytesIO(text.encode()), "同名.txt") for text in (

@@ -60,6 +60,66 @@ class BrowserTests(unittest.TestCase):
         self.page.set_default_timeout(6000)
         self.addCleanup(open_local_app(self.page).close)
 
+    def test_check_batch_can_repair_before_export_and_recheck_while_retaining_edits(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-2")
+        loc("#bidirectional").check()
+        with patch("pdfplumber.page.Page.extract_text", lambda p: "问：已有？答：隐答" if p.page_number == 1 else ""):
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="1 条笔记，Anki 卡片 2 张").wait_for()
+            self.assertNotIn("隐答", loc("#checkResult").inner_text())
+            self.assertTrue(loc("#result").is_hidden())
+            loc("#checkResult .pdf-issue-link").click()
+            loc("#pageTextValue").fill("新增{{c1::秘密}}和{{c3::隐藏}}")
+            loc("#applyPageText").click()
+            self.assertTrue(loc("#checkResult").is_hidden())
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="2 条笔记，Anki 卡片 4 张").wait_for()
+            self.assertFalse(any((self.root / "output").glob("*")))
+            loc("#generateBtn").click()
+            loc("#openEditor").click()
+            loc("#editor").wait_for()
+            self.assertTrue(loc("#includeNote").is_checked())
+            loc("#includeNote").uncheck()
+            loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            self.assertEqual(loc("#statNotes").inner_text(), "1")
+            url = loc("#downloadButtons a").get_attribute("href")
+            before = list((self.root / "output").iterdir())
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="1 条笔记，Anki 卡片 2 张").wait_for()
+            self.assertIn("已计入", loc("#checkResult").inner_text())
+            self.assertEqual(loc("#downloadButtons a").get_attribute("href"), url)
+            self.assertEqual(list((self.root / "output").iterdir()), before)
+            self.assertTrue(loc("#result").is_visible())
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            loc("#cardLimit").fill("1")
+            self.assertTrue(loc("#checkResult").is_hidden())
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="未套用上次编辑").wait_for()
+            self.assertEqual(loc("#downloadButtons a").get_attribute("href"), url)
+
+    def test_check_drops_late_results_when_options_change_or_wait_is_cancelled(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：首题？答：不显示")
+        waiting = []
+        page.route("**/check", lambda r: waiting.append(r))
+        for selector in ("#bidirectional", "#stopWaiting"):
+            with page.expect_request("**/check"):
+                page.locator("#checkBtn").click()
+            page.locator(selector).click()
+            waiting.pop().fulfill(status=422, json={"error": "延迟错误"})
+            self.assertTrue(page.locator("#checkResult").is_hidden())
+            self.assertTrue(page.locator("#checkBtn").is_enabled())
+            self.assertTrue(page.locator("#generateBtn").is_enabled())
+            self.assertTrue(page.locator("#error").is_hidden())
+        self.assertFalse(any((self.root / "output").glob("*")))
+
     def test_fill_retry_pages_separately_without_exporting_or_replacing_changed_ranges(self):
         from pdfplumber.utils.exceptions import PdfminerException
 

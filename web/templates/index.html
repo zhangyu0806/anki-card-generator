@@ -157,6 +157,13 @@
             overflow-wrap: anywhere;
         }
         #inputIssues summary { font-weight: 600; cursor: pointer; }
+        .generate-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+        @media (max-width: 440px) {
+            .generate-actions { grid-template-columns: minmax(0, 1fr); }
+        }
+        #checkResult { margin: 14px 0 0; line-height: 1.6; overflow-wrap: anywhere; }
+        #checkResult p { margin-top: 6px; color: #854d0e; }
+        #checkResult .check-counts { color: #3730a3; }
         .issue-download { display: block; margin-top: 10px; }
         .paste-locations:not([hidden]) {
             display: flex;
@@ -819,9 +826,11 @@
                 <small>材料、题型或上限有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
                 <button type="button" class="editor-button" id="matchEdits">按原题匹配并查看答案</button>
             </div>
-            <button class="btn btn-primary" id="generateBtn" disabled>
-                🚀 生成学习卡片
-            </button>
+            <div class="generate-actions">
+                <button class="btn btn-primary" id="generateBtn" disabled>🚀 生成学习卡片</button>
+                <button class="editor-button" type="button" id="checkBtn" disabled>检查材料（不导出）</button>
+            </div>
+            <section class="paste-area" id="checkResult" aria-label="材料检查结果" aria-live="polite" hidden></section>
             
             <div class="progress" id="progress">
                 <div class="progress-bar" aria-hidden="true">
@@ -1170,6 +1179,8 @@
         const pasteArea = document.getElementById('pasteArea');
         const pasteIssues = createPasteIssues(pasteArea, sourceText);
         const generateBtn = document.getElementById('generateBtn');
+        const checkBtn = document.getElementById('checkBtn');
+        const checkResult = document.getElementById('checkResult');
         const matchEdits = document.getElementById('matchEdits');
         const progress = document.getElementById('progress');
         const error = document.getElementById('error');
@@ -1199,6 +1210,7 @@
         
         let selectedFiles = [];
         let pendingUpload = null;
+        let pendingCheck = null;
         const lastPackage = createLastPackage(file => selectFiles([file], true),
             () => !previousInput.disabled && !references.length && !pendingUpload);
         let lastTitle = '';
@@ -1419,6 +1431,17 @@
             updateAction();
         }
         function updateAction() {
+            // 预检只对应点击时的材料和选项。改动后不显示过期的数量和定位链接。
+            if (pendingCheck && pendingCheck === pendingUpload) {
+                pendingCheck.abort();
+                pendingUpload = null;
+                progress.classList.remove('show');
+                result.classList.toggle('show', !!lastTitle);
+                generateBtn.disabled = matchEdits.disabled = false;
+            }
+            checkResult.hidden = true;
+            checkResult.replaceChildren();
+            checkBtn.disabled = !!pendingUpload || (!selectedFiles.length && !pastedText());
             lastPackage.refresh();
             const changed = !!lastTitle && !sameMaterials();
             const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
@@ -1450,6 +1473,7 @@
         
         // 生成按钮
         generateBtn.onclick = () => generateCards(false);
+        checkBtn.onclick = () => generateCards(false, true);
         matchEdits.onclick = () => generateCards(true);
         document.getElementById('stopWaiting').onclick = () => {
             if (!pendingUpload) return;
@@ -1457,13 +1481,13 @@
             pendingUpload = null;
             progress.classList.remove('show');
             result.classList.toggle('show', !!lastTitle);
-            if (lastTitle) lastTitle = '上次生成的结果（已停止等待新结果）';
+            if (lastTitle && !pendingCheck) lastTitle = '上次生成的结果（已停止等待新结果）';
             updateAction();
             generateBtn.disabled = matchEdits.disabled = false;
             generateBtn.focus();
         };
 
-        async function generateCards(matching) {
+        async function generateCards(matching, checking = false) {
             if (lastPackage.reading()) return showError('正在读取上次卡包，请等待读取完成或取消后再生成。');
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
@@ -1479,6 +1503,9 @@
             pasteIssues.clear();
             const controller = new AbortController();
             pendingUpload = controller;
+            pendingCheck = checking ? controller : null;
+            checkResult.hidden = true;
+            checkResult.replaceChildren();
             lastPackage.refresh();
             
             // 如重新导出失败，仍可下载和编辑上一版。
@@ -1486,9 +1513,9 @@
             error.classList.remove('show');
             result.classList.remove('show');
             progress.classList.add('show');
-            progress.querySelector('.progress-text').textContent = matching
+            progress.querySelector('.progress-text').textContent = checking ? '正在检查材料，不生成文件…' : matching
                 ? '正在按原题匹配已应用的编辑…' : '正在处理材料并生成文件…';
-            generateBtn.disabled = matchEdits.disabled = true;
+            checkBtn.disabled = generateBtn.disabled = matchEdits.disabled = true;
             
             // 准备表单数据
             const formData = new FormData();
@@ -1504,7 +1531,7 @@
             const reuse = !matching && editor.prepare(formData);
             
             try {
-                const response = await fetch(matching ? '/editor' : '/upload', {
+                const response = await fetch(checking ? '/check' : matching ? '/editor' : '/upload', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal
@@ -1517,6 +1544,12 @@
                     failure.locations = data;
                     failure.field = data?.field;
                     throw failure;
+                }
+                if (checking) {
+                    progress.classList.remove('show');
+                    result.classList.toggle('show', hadResult);
+                    showCheck(data, formData, reuse);
+                    return;
                 }
                 if (matching) {
                     progress.classList.remove('show');
@@ -1536,7 +1569,7 @@
                 if (controller.signal.aborted) return;
                 progress.classList.remove('show');
                 result.classList.toggle('show', hadResult);
-                if (hadResult) {
+                if (hadResult && !checking) {
                     lastTitle = '上次生成的结果（本次未更新）';
                     updateAction();
                 }
@@ -1557,10 +1590,11 @@
                     deckName.setCustomValidity('');
                 }
             } finally {
+                if (pendingCheck === controller) pendingCheck = null;
                 if (pendingUpload === controller) {
                     pendingUpload = null;
                     lastPackage.refresh();
-                    generateBtn.disabled = matchEdits.disabled = false;
+                    checkBtn.disabled = generateBtn.disabled = matchEdits.disabled = false;
                 }
             }
         }
@@ -1580,6 +1614,63 @@
                 setTimeout(() => URL.revokeObjectURL(link.href), 1000);
             };
             container.appendChild(button);
+        }
+
+        function showCheck(data, source, reuse) {
+            const {stats} = data;
+            const count = stats.cards_generated === undefined ? '' : `，Anki 卡片 ${stats.cards_generated} 张`;
+            const title = document.createElement('strong');
+            title.textContent = `预计导出 ${stats.notes_generated} 条笔记${count}。本次仅检查，未生成文件。`;
+            checkResult.replaceChildren(title);
+            function note(message, warning = false) {
+                const p = document.createElement('p');
+                p.textContent = message;
+                if (!warning) p.className = 'check-counts';
+                checkResult.append(p);
+            }
+            if (editor.hasEdits()) note(reuse ? '已计入应用过的编辑和排除项。'
+                : '材料、题型或上限已变，本次检查未套用上次编辑。', !reuse);
+            if (stats.previous_matches !== undefined) {
+                let info = `匹配旧版 ${stats.previous_matches} 条，未匹配 ${stats.notes_generated - stats.previous_matches} 条。`;
+                if (stats.answers_revised !== undefined) {
+                    info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answers_ambiguous} 条。`;
+                }
+                note(info);
+            }
+            if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);
+            const duplicates = stats.files.reduce((n, file) => n + file.duplicate_notes, 0);
+            const limited = stats.files.reduce((n, file) => n + file.limited_notes, 0);
+            if (duplicates || limited) note(`跳过重复 ${duplicates} 条，超出上限 ${limited} 条。`);
+            if (stats.cloze_warnings?.length) {
+                note(`${stats.cloze_warnings.length} 条填空可能提示答案，请核对第 `
+                    + stats.cloze_warnings.slice(0, 5).join('、') + (stats.cloze_warnings.length > 5 ? ' 等条目。' : ' 条。'), true);
+            }
+            checkResult.hidden = false;
+            const current = () => !checkResult.hidden;
+            describeIssues(checkResult, data, source.getAll('file'), source.getAll('previous_pdf'), current, current);
+        }
+
+        function describeIssues(issues, data, files, previous, validCurrent, validPrevious) {
+            const offerRepair = pageTexts.issueLinks(issues);
+            function describe(row, label, file, valid) {
+                for (const message of [...row.warnings, ...row.issues]) {
+                    const item = document.createElement('p');
+                    item.textContent = label + ' · ' + message;
+                    issues.appendChild(item);
+                }
+                if (row.issue_count > row.issues.length) {
+                    const more = document.createElement('p');
+                    more.textContent = `${label} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
+                    issues.appendChild(more);
+                }
+                offerRepair(file, row.page_issues, valid);
+            }
+            data.stats.files.forEach((row, index) => describe(row, row.name, files[index], validCurrent));
+            for (const row of data.stats.previous_issues || []) {
+                describe(row, `旧版第 ${row.index + 1} 份 ${row.name}`, previous[row.index], validPrevious);
+            }
+            pasteIssues.offer(issues, data.stats);
+            offerIssueReport(issues, data.issue_report);
         }
 
         function showResult(data, edited = false, replacing = false) {
@@ -1628,29 +1719,10 @@
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             const originals = editor.materials();
-            const offerRepair = pageTexts.issueLinks(issues);
             lastPackage.remember(data, originals.bidirectional);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
-            function describe(row, label, file, valid) {
-                for (const message of [...row.warnings, ...row.issues]) {
-                    const item = document.createElement('p');
-                    item.textContent = label + ' · ' + message;
-                    issues.appendChild(item);
-                }
-                if (row.issue_count > row.issues.length) {
-                    const more = document.createElement('p');
-                    more.textContent = `${label} 还有 ${row.issue_count - row.issues.length} 处，详见完整问题清单。`;
-                    issues.appendChild(more);
-                }
-                offerRepair(file, row.page_issues, valid);
-            }
-            batch.forEach((row, index) => describe(row, row.name, originals.files[index], sameMaterials));
-            for (const row of referencesWithIssues) {
-                describe(row, `旧版第 ${row.index + 1} 份 ${row.name}`, originals.previous[row.index], samePrevious);
-            }
-            pasteIssues.offer(issues, data.stats);
-            offerIssueReport(issues, data.issue_report);
+            describeIssues(issues, data, originals.files, originals.previous, sameMaterials, samePrevious);
             const duplicates = batch.reduce((sum, row) => sum + row.duplicate_notes, 0);
             const groups = batch.filter(row => row.subdeck).length;
             const replaced = batch.reduce((sum, row) => sum + (row.replaced_pages?.length || 0), 0);

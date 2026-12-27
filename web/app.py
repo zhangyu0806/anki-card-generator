@@ -25,7 +25,7 @@ from core.anki_exporter import normalize_deck_name
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, generate_batch, limit_batch,
                         load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
-from core.cloze import cloze_preview, fill_repeated_clozes, remove_revealing_hints
+from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
 from core import ocr
 from core.pasted_table import HEADERS
@@ -234,9 +234,10 @@ def upload_too_large(_error):
     return jsonify(error='请减少文件数量，或将文件、粘贴文本和编辑内容合计控制在 50 MB 以内。'), 413
 
 
+@app.post('/check', defaults={'editing': False, 'checking': True})
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
-def upload(editing):
+def upload(editing, checking=False):
     """处理上传材料和粘贴文本，返回笔记预览和实际导出数量。"""
     selection = None
     if 'export_indices' in request.form:
@@ -405,6 +406,16 @@ def upload(editing):
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
         row['notes_generated'] = counts[index]
+    if checking:
+        # 先执行与实际导出相同的校验、去重、旧版对照和编辑流程。此处不生成卡包或预览。
+        stats['notes_generated'] = len(cards)
+        if output_format in {'apkg', 'all'}:
+            stats['cards_generated'] = sum(card.review_count(bidirectional) for card in cards)
+            stats['cloze_warnings'] = [i + 1 for i, card in zip(indices, cards)
+                                       if card.card_type == 'cloze' and cloze_warning(card.front)]
+        response = jsonify(success=True, stats=stats, issue_report=report)
+        response.cache_control.no_store = True
+        return response
     anki_stats = {}
     subdecks = output_format in {'apkg', 'all'} and request.form.get('subdecks', '').lower() in {'1', 'true', 'on'}
     output_paths = export_cards(
