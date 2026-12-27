@@ -39,7 +39,7 @@ function createPageTexts(onChange, options) {
     }
 
     function needsReview(report) {
-        return report && (report.warnings.length || Object.keys(report.issues).length);
+        return report && (report.warnings.length || Object.keys(report.issues).length || Object.keys(report.symbols || {}).length);
     }
 
     function issueState(n) {
@@ -61,19 +61,27 @@ function createPageTexts(onChange, options) {
         result.hidden = !report;
         if (!report) return;
         const messages = new Map();
-        for (const [reason, numbers] of Object.entries(report.issues)) {
-            for (const n of numbers) messages.set(n, [...(messages.get(n) || []), reason]);
+        const issues = new Set(), symbols = new Set();
+        for (const [group, rows] of [[report.issues, issues], [report.symbols || {}, symbols]]) {
+            for (const [reason, numbers] of Object.entries(group)) {
+                for (const n of numbers) {
+                    rows.add(n);
+                    messages.set(n, [...(messages.get(n) || []), reason]);
+                }
+            }
         }
         result.classList.toggle('needs-review', !!needsReview(report));
         const count = report.notes === undefined ? '' : '本页 ' + countText(report);
-        byId('pageCheckSummary').textContent = count + (messages.size ? ' · ' + messages.size + ' 行待核对' : '');
-        line.replaceChildren(...[...messages.keys()].sort((a, b) => a - b)
+        byId('pageCheckSummary').textContent = count + (issues.size ? ' · ' + issues.size + ' 行待核对' : '')
+            + (symbols.size ? ' · ' + symbols.size + ' 行需核对字符' : '');
+        // 先定位会漏题的格式问题，再核对不影响题量的字符。
+        line.replaceChildren(...[...messages.keys()].sort((a, b) => Number(issues.has(b)) - Number(issues.has(a)) || a - b)
             .map(n => new Option('第 ' + n + ' 行', String(n))));
         line.hidden = locate.hidden = !messages.size;
         line.onchange = () => {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
-            const mark = answerMark();
+            const mark = issues.has(Number(line.value)) && answerMark();
             fixMark.hidden = !mark;
             if (mark) fixMark.textContent = '第 ' + mark.number + ' 行「' + mark.before.trim()
                 + '」改为「' + mark.after + '」';

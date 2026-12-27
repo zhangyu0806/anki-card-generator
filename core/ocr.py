@@ -226,8 +226,9 @@ def _report_issues(number, text):
     result = check_page_text(text, list(TYPE_NAMES))
     for warning in result["warnings"]:
         print(f"第 {number} 页，{warning}")
-    for reason, lines in result["issues"].items():
-        print(f"第 {number} 页第 {','.join(map(str, lines))} 行，{reason}")
+    for group in ("issues", "symbols"):
+        for reason, lines in result.get(group, {}).items():
+            print(f"第 {number} 页第 {','.join(map(str, lines))} 行，{reason}")
 
 
 def _batch(args):

@@ -900,6 +900,40 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(page.locator("#pageCheckResult").is_hidden())
         self.assertTrue(page.locator("#checkPageText").is_disabled())
 
+    def test_check_symbol_lines_after_format_issues_without_replacing_the_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 500})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "试卷.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        raw = "问：水的化学式？\n答： H20\n问：地点？\n答，北京\n问：小数？答：2 · 54"
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]), \
+                patch("web.app.ocr.recognize_page", return_value=raw):
+            loc("#loadOcr").click()
+            loc("#readOcr").click()
+            summary.filter(has_text="1 行待核对 · 2 行需核对字符").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        self.assertEqual(loc("#pageCheckLine").input_value(), "3")
+        loc("#fixAnswerMark").click()
+        summary.filter(has_text="3 条笔记 · 3 张 Anki 卡片 · 2 行需核对字符").wait_for()
+        self.assertTrue(loc("#fixAnswerMark").is_hidden())
+        self.assertIn("字母 O", loc("#pageCheckMessage").inner_text())
+        self.assertNotIn("H20", loc("#pageCheckResult").inner_text())
+        loc("#gotoPageLine").click()
+        self.assertEqual(field.evaluate("e=>e.value.slice(e.selectionStart, e.selectionEnd)"), "答： H20")
+        loc("#pageCheckLine").select_option("5")
+        self.assertIn("小数点", loc("#pageCheckMessage").inner_text())
+        self.assertEqual(field.input_value(), raw.replace("答，", "答："))
+        field.fill(field.input_value().replace("H20", "H2O").replace("2 · 54", "2.54"))
+        loc("#checkPageText").click()
+        summary.filter(has_text="3 条笔记").wait_for()
+        self.assertTrue(loc("#pageCheckLine").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_fix_only_selected_ocr_answer_marker_and_undo_without_rewriting_other_lines(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

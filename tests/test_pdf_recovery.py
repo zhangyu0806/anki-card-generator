@@ -709,6 +709,22 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_symbol_checks_locate_suspect_answers_without_changing_counts_or_exposing_them(self):
+        text = ("问：水的化学式？答：H20\r\n问：二氧化碳的分子式？\u2028答： C０2\n"
+                "问：温度？答：10 。 C\n问：小数？答：2 · 54\n问：编号？答：P101\n"
+                "Q: Chemical formula?\nA: Fe₂03")
+        result = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"})
+        self.assertTrue(result.cache_control.no_store)
+        report = result.get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (6, 12, {}))
+        self.assertEqual(sorted(report["symbols"].values()), [[1, 3, 8], [4], [5]])
+        self.assertFalse(any(value in str(report) for value in ("H20", "C０2", "10 。 C", "Fe₂03", "P101")))
+        clean = text.replace("H20", "H2O").replace("C０2", "CO2").replace("Fe₂03", "Fe₂O3")
+        clean = clean.replace("10 。 C", "10°C").replace("2 · 54", "2.54")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+        separate = "问：化学式？\n\n答：H20\n问：编号？答：C02\n问：温度？\n问：型号？答：10C"
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": separate}).get_json())
+
     def test_ocr_checks_only_the_selected_types_and_reports_content_that_needs_review(self):
         with patch("web.app.ocr.recognize_page", return_value="问：题目？答：手录"):
             response = self.client.post("/ocr/page", data={"file": (io.BytesIO(synthetic_pdf([SCAN])), "页.pdf"),

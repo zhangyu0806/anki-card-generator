@@ -11,6 +11,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
+from .page_checks import symbol_checks
 from .pasted_table import TableReadError, parse_pasted_table
 from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError
 from .plain_text import material_text
@@ -430,8 +431,12 @@ def check_page_text(text, card_types, bidirectional=False):
                                   paste_format="text", full_issues=True)
     counts = sum(note.review_count(bidirectional) for note in notes)
     warnings = [warning for row in stats["files"] for warning in row["warnings"]]
-    return {"notes": len(notes), "cards": counts, "warnings": warnings,
-            "issues": stats.get("paste_issue_reasons", {})}
+    report = {"notes": len(notes), "cards": counts, "warnings": warnings,
+              "issues": stats.get("paste_issue_reasons", {})}
+    symbols = symbol_checks(text)
+    if symbols:
+        report["symbols"] = symbols
+    return report
 
 
 def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updates=None):

@@ -15,6 +15,14 @@ from core.page_draft import read_draft, write_draft
 
 
 class OCRTests(unittest.TestCase):
+    def test_review_reports_symbol_positions_even_when_every_question_has_an_answer(self):
+        with redirect_stdout(io.StringIO()) as log:
+            ocr._report_issues(7, "问：化学式？\n答：H20\n问：小数？答：2 ． 54")
+        self.assertIn("第 7 页第 2 行", log.getvalue())
+        self.assertIn("第 7 页第 3 行", log.getvalue())
+        self.assertNotIn("H20", log.getvalue())
+        self.assertNotIn("54", log.getvalue())
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
