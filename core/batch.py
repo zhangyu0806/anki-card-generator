@@ -92,7 +92,10 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
             lengths[i] = len(sample)
             if len(sample) > budget:
                 sample = sample.rpartition("\n")[0]  # 截断的半行不能当表头。
-            if delimiter := DELIMITERS.get(suffix) or header_delimiter(sample):
+            if i == paste_index and suffix == ".txt":
+                # 粘贴区明确请求了逐行问答。第一行不完整时也要指出原文位置。
+                tables[i] = None
+            elif delimiter := DELIMITERS.get(suffix) or header_delimiter(sample):
                 tables[i] = delimiter
             elif lengths[i] > budget:
                 first = next((s for s in StringIO(sample) if s.strip()), "")
@@ -107,6 +110,8 @@ def _suggest_table(sources, parts, ranges, supplied, budget, progress, error, pa
         if available <= 0:
             break
         path, name = sources[i]
+        if i == paste_index and tables[i] is None:
+            name = "粘贴文本"
         if progress:
             progress(stage="table", file=i + 1, files=len(sources), item=1)
         try:
@@ -461,9 +466,10 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     if paste_format not in ("auto", "text", "csv", "tsv"):
         raise BatchReadError("粘贴格式请选择自动识别、正文、CSV 或 TSV。")
     if pasted_table is not None:
-        if text or paste_format not in {"csv", "tsv"}:
-            raise BatchReadError("粘贴表格请选择 CSV 或 TSV，不可同时提交其他粘贴文本。")
-        sources.append((pasted_table, "粘贴表格." + paste_format))
+        if text:
+            raise BatchReadError("不可同时提交其他粘贴文本。")
+        name = "粘贴文本.txt" if paste_format in {"auto", "text"} else "粘贴表格." + paste_format
+        sources.append((pasted_table, name))
     parts = _table_parts(sources, table_parts)
     if answer_updates is not None:
         for part in parts.values():
@@ -475,7 +481,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     supplied = _page_texts(sources, page_texts)
     if text:
         sources.append((None, "粘贴文本"))
-    # 超长粘贴表格按最后一份文件传输，保留普通粘贴的来源、行号和纠错入口。
+    # 分批粘贴材料按最后一份文件传输，保留普通粘贴的来源、行号和纠错入口。
     paste_index = len(sources) - 1 if text or pasted_table is not None else None
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     if remaining is not None and remaining < 0:
@@ -531,8 +537,11 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             try:
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
-                    if part and suffix == ".txt" and not part.get("inactive"):
-                        if part["header"]:
+                    pasted_questions = pasted_table is not None and index == paste_index and suffix == ".txt"
+                    if pasted_questions and part and (part.get("inactive") or part["header"]):
+                        raise BatchReadError("分批粘贴问答的行号无效，请重新检查原文。")
+                    if pasted_questions or (part and suffix == ".txt" and not part.get("inactive")):
+                        if part and part["header"]:
                             delimiter = header_delimiter(content)
                             if not delimiter:
                                 raise BatchReadError("分批 TXT 缺少可识别的两列表头，请重新检查原表。")
@@ -547,8 +556,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             # csv.reader 只在 CR/LF 处换行。普通正文使用 splitlines，也识别换页符等分隔符。
             lines = sum(1 for _ in StringIO(content, newline=None)) if table else len(content.splitlines())
             stats["text_lines"] += lines
-            if index == paste_index and table:
-                name = "粘贴表格"
+            if index == paste_index:
+                name = "粘贴表格" if table else "粘贴文本"
         if table:
             notes, source_issues = table
             if part:

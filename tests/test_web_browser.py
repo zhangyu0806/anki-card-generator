@@ -592,6 +592,44 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#statNotes").inner_text(), "2")
             self.assertEqual(requests.count("upload"), 1)
 
+    def test_paste_questions_repair_and_restore_single_line_batches(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        original = "Q: secret A: bank" + "a" * 55000 + "\n问：第二题 答：河流" + "b" * 54000 + "\n"
+        field.fill(original + "Q: unfinished?")
+        loc("#checkBtn").click()
+        loc("#error .paste-locations button").first.click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"), "Q: unfinished?")
+        text = original + "Q: repaired? A: correct"
+        field.fill(text)
+        loc("#pasteFormat").select_option("text")
+        loc("#checkBtn").click()
+        sel = loc("#tableBatches select")
+        sel.select_option("1")
+        with page.expect_response("**/check") as checked:
+            loc("#checkBtn").click()
+        self.assertNotIn(b"secret", checked.value.request.post_data_buffer)
+        source = checked.value.json()["stats"]["files"][0]
+        self.assertEqual(source["name"], "粘贴文本")
+        self.assertEqual(source["qa_lines"], [2, 3])
+        loc("#checkResult").filter(has_text="原文第 2–3 行").wait_for()
+        self.assertFalse(self.can_leave())
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "第二题")
+        loc("#noteBack").fill("corrected")
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        self.assertEqual(saved.value.json()["package_scope"], ["lines"])
+        loc("#editor").wait_for(state="hidden")
+        sel.select_option("0")
+        loc("#restoreMaterials").click()
+        self.assertEqual(sel.input_value(), "1")
+        self.assertEqual(field.input_value(), text)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_paste_batch_keeps_the_original_text_but_submits_only_the_selected_rows(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

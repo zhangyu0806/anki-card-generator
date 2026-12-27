@@ -364,7 +364,10 @@ def upload(editing, checking=False, progress=None):
     if not text.strip():
         text = ''
     pasted = request.files.getlist('paste_table')
-    if pasted and (text or len(pasted) != 1 or request.form.get('paste_format') not in {'csv', 'tsv'}):
+    if request.form.get('paste_questions') == '1':
+        if text or len(pasted) != 1 or request.form.get('paste_format') not in {'auto', 'text'}:
+            return jsonify(error='分批粘贴问答请选择自动识别或正文，不可同时提交其他粘贴文本。'), 400
+    elif pasted and (text or len(pasted) != 1 or request.form.get('paste_format') not in {'csv', 'tsv'}):
         return jsonify(error='粘贴表格请选择 CSV 或 TSV，不可同时提交其他粘贴文本。'), 400
     if not uploads and not text and not pasted:
         return jsonify(error='请选择文件或粘贴文本。'), 400

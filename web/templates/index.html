@@ -786,7 +786,7 @@
                     <small role="status"></small>
                 </div>
                 <div class="file-row">
-                    <small id="pasteHint">两列表格左题右答。没有表头的逗号分列数据请选择 CSV。每批合计最多 10 万字符，超长表格请选择 CSV 或 TSV 后检查分批。</small>
+                    <small id="pasteHint">两列表格左题右答。没有表头的逗号分列数据请选择 CSV。每批合计最多 10 万字符，超长表格请选择 CSV 或 TSV 后检查分批。超长单行问答请保留问答标记，每行一题。</small>
                     <button type="button" class="file-remove" id="clearText">清空文本</button>
                 </div>
                 <div id="pasteBackup" hidden>
@@ -1772,10 +1772,12 @@
             const previous = previousFiles();
             if (previous.length && recovery.blocked()) return;
             const largePaste = pastedLength(text) > 100000;
-            if (text && (largePaste || selectedFiles.length) && ['csv', 'tsv'].includes(pasteFormat.value)) {
-                tableBatches.preparePaste(text, pasteFormat.value);
+            const tableFormat = ['csv', 'tsv'].includes(pasteFormat.value);
+            const longQuestions = largePaste && !tableFormat && /^\s*(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(text);
+            if (longQuestions || (text && (largePaste || selectedFiles.length) && tableFormat)) {
+                tableBatches.preparePaste(text, longQuestions ? 'txt' : pasteFormat.value);
             } else if (largePaste) {
-                return showError('一次最多粘贴 10 万个字符。两列表格请先选 CSV 或 TSV，再检查材料按记录分批。其他文本请分批生成。');
+                return showError('一次最多粘贴 10 万个字符。两列表格请先选 CSV 或 TSV，再检查材料按记录分批。独立问答请按「问：…答：…」每行一题。其他文本请手动分批。');
             }
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
@@ -1809,6 +1811,7 @@
             if (text) {
                 if (!tableBatches.currentPaste()) formData.append('text', text);
                 formData.append('paste_format', pasteFormat.value);
+                if (longQuestions) formData.append('paste_questions', '1');
             }
             const options = selectedOptions();
             for (const [key, value] of Object.entries(options)) formData.append(key, value);

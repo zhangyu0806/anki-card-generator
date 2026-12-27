@@ -23,11 +23,11 @@ HEADERS = {
 
 
 class TableReadError(ValueError):
-    """引号不完整时无法安全确定下一行的起点。"""
+    """无法安全分批或读取时，保留原始文件的物理行号。"""
 
-    def __init__(self, line):
+    def __init__(self, line, message=None):
         self.line = line
-        super().__init__(f"无法读取表格第 {line} 行，请检查单元格的引号。")
+        super().__init__(message or f"无法读取表格第 {line} 行，请检查单元格的引号。")
 
 
 def _empty_row(row):
@@ -379,6 +379,8 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
             if "\x00" in line:
                 raise ValueError(f"第 {n} 行含有无效字符，请检查文件格式。")
             if chars - before > limit:
+                if delimiter is None:
+                    raise TableReadError(n, f"第 {n} 行超过 {limit} 个字符，请缩短此行或减少其他材料。")
                 raise ValueError(f"第 {first_line} 行开始的单条记录超过 {limit} 个字符，请先缩短这一条。")
             line = material_text(line)
             if first and not first_text and line.strip():
@@ -399,7 +401,7 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
                         continue
                     row = question_line(row)
                     if not row:
-                        raise ValueError(f"第 {line_num} 行不是独立的单行问答，请按完整题目手动分批。")
+                        raise TableReadError(line_num, f"第 {line_num} 行不是独立的单行问答，请核对问答标记或手动分批。")
                 if _empty_row(row):
                     first_text = ""
                     continue

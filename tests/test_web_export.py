@@ -502,6 +502,26 @@ class WebExportTests(unittest.TestCase):
             self.assertIn("文本容量", result["error"])
             self.assertNotIn("table_plan", result)
 
+    def test_paste_questions_require_explicit_format_and_complete_lines(self):
+        def send(raw=b"Q: prompt A: reply", **options):
+            data = {"paste_questions": "1", "paste_format": "auto", **options}
+            if raw is not None:
+                data["paste_table"] = (io.BytesIO(raw), "paste.txt")
+            return self.client.post("/check", data=data)
+
+        self.assertEqual(send(None).status_code, 400)
+        for options in [{"text": "other"}, {"paste_format": "csv"}, {"paste_format": "tsv"}]:
+            self.assertEqual(send(**options).status_code, 400)
+        for raw, line in [(b"Q: missing\nQ: next A: " + b"x" * 100001, 1),
+                          (b"Q: first A: answer\nQ: long A: " + b"y" * 100001, 2)]:
+            response = send(raw)
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.get_json()["paste_issue_lines"], [line])
+        part = dict(file=1, line=3, header=False)
+        self.assertEqual(send(table_parts=json.dumps([part])).status_code, 200)
+        self.assertEqual(send(b"Q: missing", table_parts=json.dumps([part])).status_code, 422)
+        self.assertEqual(send(table_parts=json.dumps([dict(part, header=True)])).status_code, 422)
+
     def test_split_single_line_txt_keeps_question_boundaries_and_original_line_numbers(self):
         from core.package_index import fingerprint
 

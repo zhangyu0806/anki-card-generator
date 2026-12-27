@@ -291,7 +291,8 @@ function createTableBatches(container, selectFiles, changed) {
             const {groups, index} = plan;
             const label = document.createElement('label');
             label.className = 'option-label';
-            const prefix = plan.joint ? '共 ' + plan.members.size + ' 份表格' : file === pasted ? '粘贴表格' : '第 ' + (i + 1) + ' 份';
+            const prefix = plan.joint ? '共 ' + plan.members.size + ' 份表格'
+                : file === pasted ? (plan.questions ? '粘贴文本' : '粘贴表格') : '第 ' + (i + 1) + ' 份';
             const origin = plan.questions ? '原文' : '原表';
             label.textContent = prefix + (plan.questions ? ' · 按问答行分批' : ' · 按表格记录分批');
             const select = document.createElement('select');
@@ -339,7 +340,7 @@ function createTableBatches(container, selectFiles, changed) {
                 if (conflicts === null) detail.textContent += origin + '太大，未完整核对跨批同题多答。请关闭答案修订。';
                 else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
                     + ' 个题面跨批出现多个答案，不会按题面自动合并。';
-                if (plan.companion_answers?.length) detail.textContent += '原表与其他材料有 '
+                if (plan.companion_answers?.length) detail.textContent += origin + '与其他材料有 '
                     + plan.companion_answers.length + ' 个题面存在不同答案，不会按题面自动合并。';
                 container.append(detail);
             }
@@ -347,7 +348,7 @@ function createTableBatches(container, selectFiles, changed) {
         container.hidden = !container.childElementCount;
         if (!container.hidden) {
             const hint = document.createElement('small');
-            const plain = files.some(file => plans.get(file)?.questions);
+            const plain = inputs(files).some(file => plans.get(file)?.questions);
             hint.textContent = (plain ? '每行保留完整问答。' : '保留表头和完整记录。')
                 + '分开提交的材料可能有同题时，请关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
@@ -356,7 +357,7 @@ function createTableBatches(container, selectFiles, changed) {
                 hint.textContent += '请按顺序逐表取题，其他附件和粘贴内容每批都参与。增删或重排文件会切回保留的原表。';
             }
             if (pasted && plans.has(pasted)) {
-                hint.textContent += '文本框保留整表。修改原文会清除分批，离开网页前请先下载粘贴原文。';
+                hint.textContent += '文本框保留' + (plain ? '全文' : '整表') + '。修改原文会清除分批，离开网页前请先下载粘贴原文。';
             }
             container.append(hint);
         }
@@ -370,7 +371,8 @@ function createTableBatches(container, selectFiles, changed) {
         original: file => texts.get(plans.get(file)?.source ?? file),
         preparePaste(text, format) {
             if (pasted) return;
-            pasted = new File([text], '粘贴表格.' + format, {type: 'text/plain'});
+            const name = format === 'txt' ? '粘贴文本.txt' : '粘贴表格.' + format;
+            pasted = new File([text], name, {type: 'text/plain'});
             texts.set(pasted, text);
         },
         resetPaste(files, file = null) {
