@@ -36,11 +36,32 @@ _CHINESE = r"\u3400-\u9fff\uf900-\ufaff，。！？：；、（）【】《》�
 _BETWEEN_CHINESE = re.compile(rf"(?<=[{_CHINESE}]) +(?=[{_CHINESE}])")
 
 
-def _windows_command():
+_WINDOWS_SCRIPT = Path(__file__).resolve().with_name("windows_ocr.ps1")
+
+
+def check_windows_files():
+    """只核对本机文件。直到用户选择识别时才启动 PowerShell 或查询语言。"""
     if os.name != "nt" or not os.environ.get("SystemRoot"):
         raise OCRError("此处需要 Windows 本机文字识别。也可将校对好的文字按页补录。")
+    try:
+        script_text = _WINDOWS_SCRIPT.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        script_text = ""
+    if not script_text.strip() or "\0" in script_text:
+        raise OCRError("项目识别脚本 core/windows_ocr.ps1 缺失或无法读取。"
+                       "请保留原目录，将完整项目重新解压到新目录。也可手动补录。")
     exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    script = Path(__file__).resolve().with_name("windows_ocr.ps1")
+    try:
+        available = exe.is_file()
+    except OSError:
+        available = False
+    if not available:
+        raise OCRError("未找到 Windows PowerShell，无法使用本机识别。可手动补录或读取补录稿。")
+    return exe, _WINDOWS_SCRIPT
+
+
+def _windows_command():
+    exe, script = check_windows_files()
     return [str(exe), "-NoProfile", "-NonInteractive", "-File", str(script)]
 
 

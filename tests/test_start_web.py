@@ -183,6 +183,23 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "web/templates/index.html"):
                 start_web._check_home(test_app)
 
+    def test_windows_ocr_warning_does_not_prevent_manual_entry_or_run_the_engine(self):
+        from core import ocr
+
+        with patch.object(start_web, "_in_project_env", return_value=True), \
+                patch.object(start_web, "_check_packages"), patch.object(start_web, "_serve") as serve, \
+                patch.object(ocr, "check_windows_files", side_effect=ocr.OCRError("脚本缺失")) as files, \
+                patch.object(ocr, "languages") as languages:
+            for platform, args in (("win32", ["--check"]), ("win32", ["--no-browser"]), ("linux", ["--check"])):
+                with patch.object(sys, "platform", platform), patch.object(sys, "argv", ["start_web.py", *args]), \
+                        contextlib.redirect_stderr(io.StringIO()) as log:
+                    self.assertEqual(start_web.main(), 0)
+                    self.assertEqual("脚本缺失" in log.getvalue(), platform == "win32")
+                    self.assertEqual("普通制卡可继续" in log.getvalue(), platform == "win32")
+            self.assertEqual(files.call_count, 2)
+            serve.assert_called_once_with(app, False)
+            languages.assert_not_called()
+
     def test_real_home_and_its_scripts_are_available(self):
         start_web._check_home(app)
 

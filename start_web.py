@@ -191,6 +191,12 @@ def main():
                            "把完整项目重新解压到空目录后启动。首次安装需要可用的软件包来源。") from error
 
     _check_home(app)
+    if sys.platform == "win32":
+        from core import ocr
+        try:
+            ocr.check_windows_files()
+        except ocr.OCRError as error:
+            print(f"可选的 OCR 暂不可用。{error} 普通制卡可继续。", file=sys.stderr)
     if args.check:
         print("本机环境和制卡首页检查通过。")
         return 0

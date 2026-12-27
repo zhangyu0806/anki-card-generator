@@ -17,6 +17,32 @@ from core.page_draft import read_draft, write_draft
 
 
 class OCRTests(unittest.TestCase):
+    def test_windows_ocr_file_diagnostics_distinguish_missing_project_and_system_files(self):
+        from types import SimpleNamespace
+        from web.app import app
+
+        script = self.root / "windows_ocr.ps1"
+        shell = self.root / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        fake = SimpleNamespace(name="nt", environ={"SystemRoot": str(self.root)})
+        with patch.object(ocr, "os", fake), patch.object(ocr, "_WINDOWS_SCRIPT", script), \
+                patch.object(ocr.subprocess, "run") as run, app.test_client() as client:
+            for content in (None, b"  \r\n", b"\xff", b"\x00invalid"):
+                if content is not None:
+                    script.write_bytes(content)
+                response = client.get("/ocr/languages")
+                self.assertEqual(response.status_code, 422)
+                message = response.get_json()["error"]
+                self.assertIn("core/windows_ocr.ps1", message)
+                self.assertIn("手动补录", message)
+                self.assertNotIn(str(self.root), message)
+            script.write_text("# placeholder", encoding="utf8")
+            with self.assertRaisesRegex(ocr.OCRError, "Windows PowerShell"):
+                ocr.languages()
+            shell.parent.mkdir(parents=True)
+            shell.touch()
+            self.assertEqual(ocr.check_windows_files(), (shell, script))
+            run.assert_not_called()
+
     def test_chinese_ocr_language_reminder_omits_source_and_short_or_mixed_content(self):
         english = "Q: Capital 0f Germany? A: BerIin\nQ: Capital of Finland? A: Helsinki"
         mixed = english + "\n问：日本的首都是哪个城市？答：东京"
