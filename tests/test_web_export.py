@@ -429,6 +429,37 @@ class WebExportTests(unittest.TestCase):
             self.assertFalse(list(self.uploads.iterdir()))
             self.assertEqual(len(list((self.root / "output").iterdir())), 3)
 
+    def test_range_in_one_pdf_makes_a_mixed_batch_partial_and_keeps_omitted_notes_out(self):
+        from core.package_index import fingerprint
+
+        def generate(spec, previous=None):
+            options = {"file": [(io.BytesIO(DEMO.read_bytes()), "甲.pdf"), (io.BytesIO(b"x\ty"), "词.tsv"),
+                                (io.BytesIO(DEMO.read_bytes()), "乙.pdf")], "pages": spec}
+            if previous:
+                options["previous_pdf"] = (io.BytesIO(previous[0]), previous[1])
+            return self.client.post("/upload", data=options)
+
+        def extract(page):
+            return f"问：第{page.page_number}题？答：内容"
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            small = generate("1|2").get_json()
+            self.assertEqual(small["package_scope"], ["pages"])
+            self.assertEqual(small["reference"]["count"], 3)
+            with self.client.get(small["reference"]["url"]) as response:
+                ref = response.get_data()
+            self.assertNotIn(fingerprint("第3题？").encode(), ref)
+            failed = generate("*|3", (self.download(small, "apkg"), "small.apkg"))
+            self.assertEqual(failed.status_code, 422)
+            self.assertIn("选页", failed.get_json()["error"])
+            larger = generate("*|3", (ref, "small.ankiref")).get_json()
+            self.assertEqual(larger["package_scope"], ["pages"])
+            self.assertEqual(larger["stats"]["previous_matches"], 3)
+            self.assertEqual(larger["reference"]["count"], 12)
+            full = generate("*|1-11").get_json()
+            self.assertFalse(full["package_scope"])
+            self.assertIsNone(full["reference"])
+
     def test_reference_pages_control_answer_matching_and_validation_independently(self):
         def data(spec):
             return {"text": "问：题目？答：新答案\n问：词汇？答：译文", "previous_pages": spec,

@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import (AnswerUpdates, BatchReadError, generate_batch, limit_batch,
+from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_batch, limit_batch,
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 from core.page_draft import read_draft
@@ -345,9 +345,7 @@ def main():
 
     print(f"\n📦 [2/2] 导出卡片 ({args.format})...")
     anki_stats = {}
-    scope = ["changes"] if args.changes_only else []
-    if any(item["limited_notes"] for item in stats["files"]):
-        scope.append("limited")
+    scope = export_scope(stats, changes_only=args.changes_only)
     try:
         output_paths = export_cards(
             cards,
@@ -379,6 +377,8 @@ def main():
     print(f"\n💡 提示:")
     print(f"   - 将.apkg文件导入到Anki桌面版或AnkiMobile")
     if "reference" in output_paths:
+        if "pages" in scope:
+            print("   - 此为选页卡包。" + ("未提供旧版对照，累计对照仅含本批已导出的笔记。" if previous_index is None else ""))
         if "subset" in anki_stats.get("package_scope", []):
             print("   - 此卡包未覆盖全部旧笔记，未收录的旧题仍保留在累计对照中。")
         print("   - 确认历次卡包都已导入后，下次用 --previous-file 指定同名 .ankiref 继续对照。"

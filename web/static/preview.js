@@ -11,7 +11,7 @@ function renderDownloads(container, data, prefix = '下载 ') {
     }
 }
 
-function renderReference(container, {reference, package_scope: scope}) {
+function renderReference(container, {reference, package_scope: scope, stats}) {
     container.replaceChildren();
     if (!reference) {
         if (scope?.length) container.textContent = '这是部分卡包。旧材料无法确认过去的导出范围，连续重导请从已导入的完整 APKG 开始。';
@@ -21,8 +21,10 @@ function renderReference(container, {reference, package_scope: scope}) {
     link.href = reference.url;
     link.download = reference.filename;
     link.textContent = '保存累计对照（' + reference.count + ' 条 · .ankiref）';
-    const label = scope?.includes('selection') ? '筛选' : scope?.includes('limited') ? '限量' : '';
-    const note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
+    const labels = {selection: '筛选', limited: '限量', pages: '选页'};
+    const label = (scope || []).map(key => labels[key]).filter(Boolean).join('、');
+    let note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
+    if (label && !stats.previous_package) note += '未提供旧版对照，累计对照仅含本批已导出的笔记。';
     container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
         + '下次在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
 }

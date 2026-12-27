@@ -23,8 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import normalize_deck_name
-from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, generate_batch, limit_batch,
-                        load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
+from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
+                        generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
 from core.note_editor import NoteEditError, apply_edits, editable_note, review_side
@@ -517,9 +517,7 @@ def upload(editing, checking=False, progress=None):
         return response
     anki_stats = {}
     subdecks = output_format in {'apkg', 'all'} and request.form.get('subdecks', '').lower() in {'1', 'true', 'on'}
-    scope = ['selection'] if selection is not None else []
-    if any(row['limited_notes'] for row in stats['files']):
-        scope.append('limited')
+    scope = export_scope(stats, selection=selection is not None)
     if progress:
         progress(stage='export')
     try:

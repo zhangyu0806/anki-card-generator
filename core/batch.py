@@ -464,6 +464,21 @@ def _assign_unmatched(cards, matched, bidirectional, reserved):
             card.anki_identity = fresh[card.note_key]
 
 
+def export_scope(stats, *, changes_only=False, selection=False):
+    """标记本批实际裁剪的范围。选中所有页或未达到限量时不影响完整对照。"""
+    scope = []
+    if changes_only:
+        scope.append("changes")
+    if selection:
+        scope.append("selection")
+    rows = stats["files"]
+    if any(row["limited_notes"] for row in rows):
+        scope.append("limited")
+    if any("selected_pages" in row and row["selected_pages"] < row["total_pages"] for row in rows):
+        scope.append("pages")
+    return scope
+
+
 def load_previous_package(previous_documents, previous_pages=""):
     if not any(Path(name).suffix.lower() in (".apkg", ".ankiref") for _, name in previous_documents):
         return None

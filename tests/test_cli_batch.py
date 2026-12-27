@@ -656,6 +656,35 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(matched["重复？"][0], whole["重复？"][0])
             self.assertEqual(matched["重复？"][2], "第3页")
 
+    def test_only_partial_page_ranges_require_a_separate_reference(self):
+        def extract(page):
+            return f"问：第{page.page_number}题？答：内容"
+
+        with patch("pdfplumber.page.Page.extract_text", extract):
+            first = self.export_notes("first", DEMO, "--pages", "1")
+            [package] = self.output.glob("*.apkg")
+            ref = package.with_suffix(".ankiref")
+            self.assertEqual(PackageIndex(package).scope, ("pages",))
+            self.assertEqual(PackageIndex(ref).guids, {first["第1题？"][0]})
+            self.assertNotIn(fingerprint("第2题？"), ref.read_text())
+            self.output = self.root / "bad"
+            status, log = self.run_cli(DEMO, "--previous-file", package)
+            self.assertEqual(status, 1)
+            self.assertIn("选页", log)
+            self.assertFalse(self.output.exists())
+            second = self.export_notes("second", DEMO, "--pages", "1-3", "--previous-file", ref,
+                                       "--changes-only", "--limit", 1)
+            [package] = self.output.glob("*.apkg")
+            self.assertEqual(PackageIndex(package).scope, ("changes", "limited", "pages"))
+            self.assertEqual(list(second), ["第2题？"])
+            ref = package.with_suffix(".ankiref")
+            self.assertEqual(len(PackageIndex(ref).guids), 2)
+            full = self.export_notes("full", DEMO, "--pages", "1-11", "--previous-file", ref)
+            self.assertEqual(len(full), 11)
+            for front, note in {**first, **second}.items():
+                self.assertEqual(full[front], note)
+            self.assertFalse(PackageIndex(next(self.output.glob("*.apkg"))).scope)
+
     def test_independent_ranges_count_only_pdfs_and_match_their_original_selected_pages(self):
         first, second = self.root / "甲.pdf", self.root / "乙.PDF"
         for path in (first, second):

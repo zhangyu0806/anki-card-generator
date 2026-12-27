@@ -1668,17 +1668,26 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#selectionDownloads a").count(), 0)
 
     def test_last_package_can_follow_a_repaired_pdf_without_reuploading_a_saved_file(self):
+        self._check_repaired_pdf_reference("1-11", ".apkg")
+
+    def test_partial_pdf_uses_only_the_cumulative_reference_after_repair(self):
+        self._check_repaired_pdf_reference("1-2", ".ankiref")
+
+    def _check_repaired_pdf_reference(self, pages, suffix):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})
         pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
         layer = lambda p: "" if p.page_number == 1 else "问：已有题？答：隐答"
         downloads = []
-        page.on("request", lambda r: downloads.append(r.url) if r.url.endswith(".apkg") else None)
+        page.on("request", lambda r: downloads.append(r.url) if r.url.endswith((".apkg", ".ankiref")) else None)
         with patch("pdfplumber.page.Page.extract_text", layer):
             page.locator("#fileInput").set_input_files(pdf)
-            page.locator("#pageRange").fill("1-2")
+            page.locator("#pageRange").fill(pages)
             page.locator("#generateBtn").click()
             page.locator("#issuesSummary").click()
+            if suffix == ".ankiref":
+                self.assertIn("选页卡包", page.locator("#batchReference").inner_text())
+                self.assertIn("仅含本批", page.locator("#batchReference").inner_text())
             page.locator("#issuesDetails .pdf-issue-link").click()
             page.locator("#pageTextValue").fill("第一章 补回标题\n问：补录？答：新答案")
             page.locator("#applyPageText").click()
@@ -1688,6 +1697,7 @@ class BrowserTests(unittest.TestCase):
             page.locator("#useLastPackage").click()
             page.locator("#packageHint").wait_for()
             self.assertEqual(len(downloads), 1)
+            self.assertTrue(downloads[0].endswith(suffix))
             self.assertFalse(page.locator("#updateAnswers").is_checked())
             self.assertTrue(page.locator("#useLastPackage").is_hidden())
             page.locator("#generateBtn").click()
