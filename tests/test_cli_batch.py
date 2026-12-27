@@ -479,6 +479,39 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(db.db.first(review, cid), state)
             self.assertEqual(db.db.all("SELECT * FROM revlog"), history)
 
+    def test_omitted_source_id_is_partial_without_guessing_what_was_imported(self):
+        from core.package_index import recover_reference
+
+        old = self.root / "deck.tsv"
+        old.write_text("planet\told answer\nriver\ta flow of water", encoding="utf8")
+        first = self.export_notes("one", old)
+        [original] = self.output.glob("*.apkg")
+        current = self.root / "revised.tsv"
+        current.write_text("river\ta stream", encoding="utf8")
+        self.output = self.root / "two"
+        status, log = self.run_cli(current, "--previous-file", old, "--update-answers")
+        self.assertEqual(status, 0, log)
+        self.assertIn("未生成累计对照", log)
+        [partial] = self.output.glob("*.apkg")
+        self.assertEqual(PackageIndex(partial).scope, ("subset",))
+        self.assertEqual(PackageIndex(partial).guids, {first["river"][0]})
+        self.assertFalse(partial.with_suffix(".ankiref").exists())
+        current.write_text("planet\tnew answer\nriver\ta stream", encoding="utf8")
+        self.output = self.root / "blocked"
+        args = ["--update-answers", "--changes-only"]
+        status, log = self.run_cli(current, "--previous-file", partial, *args)
+        self.assertEqual(status, 1)
+        self.assertIn("恢复对照", log)
+        self.assertFalse(self.output.exists())
+
+        reference = self.root / "history.ankiref"
+        reference.write_bytes(recover_reference([original, partial])[0])
+        delta = self.export_notes("three", current, "--previous-file", reference, *args)
+        self.assertEqual(list(delta), ["planet"])
+        self.assertEqual(delta["planet"][0], first["planet"][0])
+        self.export_notes("full", current, "--previous-file", old, "--update-answers")
+        self.assertFalse(PackageIndex(next(self.output.glob("*.apkg"))).scope)
+
     def test_reduced_materials_cannot_erase_an_inherited_identity_from_the_next_comparison(self):
         path = self.root / "deck.tsv"
         path.write_text("planet\told answer\nriver\ta flow of water", encoding="utf8")

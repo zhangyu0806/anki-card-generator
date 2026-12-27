@@ -578,7 +578,8 @@ def load_previous_package(previous_documents, previous_pages=""):
     if index.scope:
         label = "、".join(SCOPES[s] for s in index.scope)
         raise BatchReadError(f"这份{label}卡包只含本次导出的笔记，不能单独作为完整对照。"
-                             "请确认已导入后改选同名 .ankiref 文件，或使用最近一次导入的完整卡包。")
+                             "请确认已导入后改选同名 .ankiref 文件。若没有，请从已导入的完整卡包或累计对照"
+                             "开始，按导入顺序恢复对照。")
     return index
 
 

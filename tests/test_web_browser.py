@@ -3261,6 +3261,22 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(".apkg", page.locator("#previousNames").inner_text())
         self.assertIn("已选.txt", page.locator("#previousNames").inner_text())
 
+    def test_omitted_old_material_never_offers_the_partial_package_as_next_reference(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：第二题？答：更新")
+        loc("#previousLabel").click()
+        old = "问：第一题？答：未导出\n问：第二题？答：原答"
+        loc("#previousFiles").set_input_files(
+            {"name": "原文.txt", "mimeType": "text/plain", "buffer": old.encode()})
+        loc("#updateAnswers").check()
+        loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="未生成累计对照").wait_for()
+        self.assertIn("从历史卡包恢复对照", loc("#batchReference").inner_text())
+        self.assertEqual(loc("#batchReference a").count(), 0)
+        loc("#clearPrevious").click()
+        self.assertTrue(loc("#useLastPackage").is_hidden())
+
     def test_history_recovery_checks_first_package_and_uses_the_reordered_files_on_mobile(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

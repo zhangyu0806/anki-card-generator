@@ -14,7 +14,8 @@ function renderDownloads(container, data, prefix = '下载 ') {
 function renderReference(container, {reference, package_scope: scope, stats}) {
     container.replaceChildren();
     if (!reference) {
-        if (scope?.length) container.textContent = '这是部分卡包。旧材料无法确认过去的导出范围，连续重导请从已导入的完整 APKG 开始。';
+        if (scope?.length) container.textContent = '这是部分卡包。旧材料无法确认过去的导出范围，未生成累计对照。'
+            + '若已导入，请在「从历史卡包恢复对照」中，从已导入的完整 APKG 或累计对照按顺序补入本包。';
         return;
     }
     const link = document.createElement('a');

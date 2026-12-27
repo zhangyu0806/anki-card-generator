@@ -424,7 +424,8 @@ def export_cards(
             exporter.add_cards(cards)
             prior = isinstance(previous_index, PackageIndex)
             # 编辑器排除、改选章节或换材料都可能移除旧标识，即使操作名是“整批下载”。
-            if prior and not package_scope and not exporter.covers(previous_index):
+            # 旧材料不能证明哪些题已入库，但可以发现本次缺少的旧标识。
+            if previous_index is not None and not package_scope and not exporter.covers(previous_index):
                 package_scope = ("subset",)
             if (package_scope and (prior or previous_index is None)) or (prior and previous_index.is_reference):
                 token = f"{uuid4().hex}-" if private_reference else ""

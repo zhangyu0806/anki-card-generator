@@ -421,8 +421,9 @@ def main():
             print("   - 此卡包未覆盖全部旧笔记，未收录的旧题仍保留在累计对照中。")
         print("   - 确认历次卡包都已导入后，下次用 --previous-file 指定同名 .ankiref 继续对照。"
               "该文件含历史笔记摘要，仅供自己保管，请勿导入或分享。")
-    elif scope and "apkg" in output_paths:
-        print("   - 旧材料无法确认历史导出范围，未生成累计对照。连续增量请从已导入的完整 APKG 开始。")
+    elif anki_stats.get("package_scope") and "apkg" in output_paths:
+        print("   - 此为部分卡包，不能单独作为完整对照。旧材料无法确认历史导出范围，未生成累计对照。"
+              "若已导入，请用 recover_reference.py 从已导入的完整 APKG 或累计对照按顺序补入本包。")
     print(f"   - Quizlet CSV可直接导入到Quizlet网站")
     print(f"   - JSON格式可用于其他记忆卡片应用")
     
