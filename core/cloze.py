@@ -125,7 +125,8 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 # 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
 _READING = r"[+−-]?[0-9]+(?:[.,][0-9]+)?"
-_UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|[kmμu]?g|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
+_UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
+         r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
 MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
@@ -202,20 +203,27 @@ def _number_forms(value):
     return (value,)
 
 
+def _micro_forms(unit):
+    if unit.startswith(("µ", "μ")):
+        return ("µ" + unit[1:], "μ" + unit[1:])
+    return (unit,)
+
+
 def _repeat_forms(value):
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
         unit = reading[2].replace(" ", "")
         # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
-        units = [unit]
         # 只对完整读数枚举等价字形，保留微、毫、兆等前缀的区别。
-        if unit in _TEMPERATURE_FORMS:
-            units.append(_TEMPERATURE_FORMS[unit])
-        elif unit.startswith(("µ", "μ")):
-            units.append(("μ" if unit[0] == "µ" else "µ") + unit[1:])
-        units += ["° " + u[1:] for u in units if u.startswith("°")]
         if "/" in unit:
-            units += [unit.replace("/", sep) for sep in ("/ ", " /", " / ")]
+            first, last = unit.split("/")
+            units = [a + gap + b for a in _micro_forms(first) for b in _micro_forms(last)
+                     for gap in ("/", "/ ", " /", " / ")]
+        elif unit in _TEMPERATURE_FORMS:
+            units = [unit, _TEMPERATURE_FORMS[unit]]
+            units += ["° " + u[1:] for u in units if u.startswith("°")]
+        else:
+            units = list(_micro_forms(unit))
         if unit.endswith(("²", "³")):
             units += [u[:-1] + " " + u[-1] for u in units]
         return tuple(n + gap + variant for n in _number_forms(reading[1]) for gap in ("", " ") for variant in units)

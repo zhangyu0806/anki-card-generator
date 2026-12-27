@@ -98,6 +98,29 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(cloze_warning(other), "")
         self.assertEqual(fill_repeated_clozes(other), (other, 0, 0))
 
+    def test_density_and_concentration_repeats_preserve_scaled_units_and_numbering(self):
+        raw = "密度{{c4::1 g/cm³::1g／cm ³}}，即1g /cm³，另记{{c2::15 µg/μL}}和15μg/ µL。"
+        card, note, preview = self.marked_note(raw)
+        expected = "密度［…］，即［…］，另记［…］和［…］。"
+        self.assertEqual(note.fields[0], raw)
+        self.assertEqual(card.plain_sides(), (expected, reveal_cloze(raw)))
+        self.assertEqual(preview["front"], expected)
+        self.assertEqual(preview["card_count"], 2)
+        self.assertIn("同号", preview["cloze_warning"])
+        self.assertIn("未挖空", preview["cloze_warning"])
+        cleaned, removed = remove_revealing_hints(raw)
+        fixed, filled, skipped = fill_repeated_clozes(cleaned)
+        self.assertEqual((removed, filled, skipped), (1, 2, 0))
+        self.assertIn("{{c4::1g /cm³}}", fixed)
+        self.assertIn("{{c2::15μg/ µL}}", fixed)
+        self.assertEqual(reveal_cloze(fixed), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(fixed), "")
+        self.assertIn("不同编号", cloze_warning("{{c1::1 kg/m3}}或{{c2::1kg / m3}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::15 mg/L}}和15mg / {{c2::L}}"))
+        other = "{{c1::15 mg/L}}和15 Mg/L、15 mg/l、15 mg/mL、15mg/L/h、-15mg/L、115mg/L"
+        self.assertEqual(cloze_warning(other), "")
+        self.assertEqual(fill_repeated_clozes(other), (other, 0, 0))
+
     def test_equivalent_minus_temperature_and_micro_signs_do_not_give_away_a_reading(self):
         pairs = [("−35", "-35"), ("−3.5 V", "-3.5V"), ("−5 ℃", "－５°C"), ("20℉", "20 °F"),
                  ("−5 ℃", "-5 ° C"), ("20℉", "20° F"),

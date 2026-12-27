@@ -7537,6 +7537,26 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#clozeFilter").is_hidden())
         self.assertEqual(loc("#statCards").inner_text(), "1")
 
+    def test_concentration_selection_and_editor_keep_case_sensitive_unit_prefixes(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "样本{{c4::15 mg/L}}和15mg / L，另一组15 Mg/L，重复15mg／L"
+        field.fill(raw)
+        for word, number in (("15mg / L", 4), ("15 Mg/L", 1)):
+            start = raw.index(word)
+            field.evaluate("(el,range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}")
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#statCards").filter(has_text="2").wait_for()
+        self.assertNotIn("15mg", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("15mg／L", "{{c4::15mg／L}}"))
+
     def test_pasted_fullwidth_phrase_reuses_the_number_and_preserves_the_selected_spelling(self):
         page = self.page
         loc = page.locator
