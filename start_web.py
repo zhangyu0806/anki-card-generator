@@ -1,0 +1,126 @@
+"""本机启动入口。只在项目虚拟环境中安装依赖。"""
+
+import argparse
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import webbrowser
+
+
+ROOT = Path(__file__).resolve().parent
+ENV = ROOT / "venv"
+PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _in_project_env():
+    return (sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == ENV.resolve()
+            and (ENV / "pyvenv.cfg").is_file())
+
+
+def _prepare(check):
+    """首次准备独立环境，已有环境不重建。自检不安装或下载任何东西。"""
+    if not PYTHON.is_file():
+        if check:
+            raise RuntimeError("尚未创建项目环境，请先按快速启动指南完成首次准备。")
+        if ENV.exists():
+            raise RuntimeError("已有 venv 目录缺少 Python，已保留原目录。请核对项目路径或在空目录重新解压。")
+        print("首次启动，正在创建项目专用的 Python 环境…", flush=True)
+        if subprocess.call([sys.executable, "-I", "-m", "venv", str(ENV)]):
+            raise RuntimeError("创建环境失败。请确认 Python 包含 venv 和 pip，项目目录可写且空间充足。")
+    if not (ENV / "pyvenv.cfg").is_file():
+        raise RuntimeError("无法确认项目虚拟环境。已停止安装，请核对 venv 目录。")
+    return subprocess.call([str(PYTHON), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def _check_packages(check):
+    from importlib.metadata import PackageNotFoundError, version
+
+    missing = []
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8-sig").splitlines():
+        pin = line.partition("#")[0].strip()
+        if not pin:
+            continue
+        name, _, expected = pin.partition("==")
+        try:
+            if version(name) == expected:
+                continue
+        except PackageNotFoundError:
+            pass
+        missing.append(pin)
+    if not missing:
+        return
+    if check:
+        raise RuntimeError("缺少或版本不符的项目依赖：" + "、".join(missing))
+    print("正在为本项目安装依赖。首次安装需要可用的软件包来源…", flush=True)
+    if subprocess.call([sys.executable, "-I", "-m", "pip", "--disable-pip-version-check", "--require-virtualenv",
+                        "install", "--no-input", "--no-user", "--prefix", sys.prefix,
+                        "-r", str(ROOT / "requirements.txt")]):
+        raise RuntimeError("安装未完成。请检查软件包来源和网络后重新启动。已有材料不会被删除。")
+
+
+def _listener(app, port=5000):
+    from werkzeug.serving import make_server
+
+    # Werkzeug 在端口占用时会退出。不要打开已经占用该端口的其他应用。
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return make_server("127.0.0.1", port, app, threaded=True)
+    except SystemExit as exc:
+        if exc.code != 1:
+            raise
+    print(f"端口 {port} 不可用，正在选择其他本机端口。")
+    return make_server("127.0.0.1", 0, app, threaded=True)
+
+
+def _serve(app, open_browser):
+    with _listener(app) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"制卡页面已就绪，请在浏览器中打开 {url}", flush=True)
+        print("使用时请保留此窗口。退出前请下载卡包和草稿，然后在此窗口按 Ctrl+C。", flush=True)
+        if open_browser:
+            try:
+                if not webbrowser.open(url):
+                    print("请复制上方地址到浏览器。")
+            except (OSError, webbrowser.Error):
+                print("无法自动打开浏览器，请复制上方地址。")
+        server.serve_forever()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="启动本机 Anki 制卡网页。")
+    parser.add_argument("--check", action="store_true", help="仅检查现有环境和首页，不安装、不联网、不启动服务")
+    parser.add_argument("--no-browser", action="store_true", help="启动服务但不自动打开浏览器")
+    args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        raise RuntimeError("请使用 Python 3.11 或更新版本。")
+    if not _in_project_env():
+        if Path(sys.executable).absolute() == PYTHON:
+            raise RuntimeError("无法确认项目虚拟环境。请参考 QUICKSTART.md，检查 venv 目录。")
+        return _prepare(args.check)
+    _check_packages(args.check)
+    sys.path.insert(0, str(ROOT))
+    from web.app import app
+    from PIL import Image  # noqa: F401
+    import pypdfium2  # noqa: F401
+
+    if args.check:
+        with app.test_client() as client:
+            if client.get("/").status_code != 200:
+                raise RuntimeError("首页加载失败，请检查 web/templates 文件是否完整。")
+        print("本机环境和制卡首页检查通过。")
+        return 0
+    _serve(app, not args.no_browser)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)
+    except (ImportError, OSError, RuntimeError) as error:
+        print(f"启动未完成。{error}", file=sys.stderr)
+        sys.exit(1)

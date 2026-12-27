@@ -1,0 +1,104 @@
+"""本机启动入口。测试不安装依赖、打开浏览器或连接外部网络。"""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import socket
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import MagicMock, patch
+from urllib.request import ProxyHandler, build_opener
+
+import start_web
+from web.app import app
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(TemporaryDirectory())) / "试用 (新手) & 入门"
+        self.root.mkdir()
+        self.env = self.root / "venv"
+        self.python = self.env / "Scripts" / "python.exe"
+        stack.enter_context(patch.multiple(start_web, ROOT=self.root, ENV=self.env, PYTHON=self.python))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_check_never_creates_or_installs_and_existing_directories_are_protected(self):
+        with patch.object(start_web.subprocess, "call") as run:
+            with self.assertRaisesRegex(RuntimeError, "尚未创建"):
+                start_web._prepare(True)
+            self.assertFalse(self.env.exists())
+            self.env.mkdir()
+            original = self.env / "原稿.txt"
+            original.write_text("保留", encoding="utf8")
+            with self.assertRaisesRegex(RuntimeError, "保留原目录"):
+                start_web._prepare(False)
+            self.python.parent.mkdir()
+            self.python.touch()
+            with self.assertRaisesRegex(RuntimeError, "无法确认"):
+                start_web._prepare(False)
+            self.assertEqual(original.read_text(encoding="utf8"), "保留")
+            run.assert_not_called()
+
+    def test_existing_environment_must_match_project_before_install(self):
+        self.python.parent.mkdir(parents=True)
+        self.python.touch()
+        (self.env / "pyvenv.cfg").touch()
+        with patch.object(sys, "argv", ["start_web.py", "--no-browser"]), \
+                patch.object(start_web.subprocess, "call", return_value=9) as run:
+            self.assertEqual(start_web.main(), 9)
+            command, = run.call_args.args
+            self.assertEqual(command[0], str(self.python))
+            self.assertIn("-I", command)
+            self.assertEqual(command[-1], "--no-browser")
+            self.assertNotIn("pip", command)
+            with patch.object(sys, "executable", str(self.python)), self.assertRaisesRegex(RuntimeError, "无法确认"):
+                start_web.main()
+            run.assert_called_once()
+
+    def test_check_reports_missing_pins_and_prepared_launch_never_runs_pip(self):
+        (self.root / "requirements.txt").write_text("# 依赖\nexample==2.1\n", encoding="utf8")
+        with patch.object(start_web.subprocess, "call") as run, \
+                patch("importlib.metadata.version", return_value="2.0") as version:
+            with self.assertRaisesRegex(RuntimeError, "example==2.1"):
+                start_web._check_packages(True)
+            version.return_value = "2.1"
+            start_web._check_packages(False)
+            run.assert_not_called()
+
+    def test_busy_port_serves_the_application_only_on_new_loopback_address(self):
+        with socket.socket() as occupied:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            port = occupied.getsockname()[1]
+            with start_web._listener(app, port) as server:
+                self.assertEqual(server.server_address[0], "127.0.0.1")
+                self.assertNotEqual(server.server_port, port)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/health"
+                    with build_opener(ProxyHandler({})).open(url, timeout=5) as response:
+                        self.assertEqual(json.load(response)["status"], "ok")
+                finally:
+                    server.shutdown()
+                    thread.join(5)
+                self.assertFalse(thread.is_alive())
+
+    def test_browser_failure_does_not_stop_the_server_and_no_browser_is_respected(self):
+        server = MagicMock(server_port=6172)
+        server.__enter__.return_value = server
+        with patch.object(start_web, "_listener", return_value=server), \
+                patch.object(start_web.webbrowser, "open", side_effect=OSError) as browser:
+            start_web._serve(app, False)
+            browser.assert_not_called()
+            start_web._serve(app, True)
+            browser.assert_called_once_with("http://127.0.0.1:6172/")
+            self.assertEqual(server.serve_forever.call_count, 2)
+            self.assertEqual(server.__exit__.call_count, 2)
