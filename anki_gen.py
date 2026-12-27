@@ -41,6 +41,7 @@ from core.anki_exporter import normalize_deck_name, source_conflicts
 from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_batch, limit_batch,
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
+from core.console import prepare_console
 from core.page_draft import read_draft
 
 
@@ -400,6 +401,7 @@ def main():
 
 
 if __name__ == "__main__":
+    prepare_console()
     try:
         sys.exit(main())
     except KeyboardInterrupt:

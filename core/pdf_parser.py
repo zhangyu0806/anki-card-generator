@@ -347,8 +347,6 @@ class PDFParser:
         
     def parse(self, page_range="", *, page_texts=None, max_page_text_chars=None, progress=None) -> Dict:
         """解析PDF，提取结构化内容"""
-        print(f"📖 开始解析PDF: {self.pdf_path}")
-        
         with pdfplumber.open(self.pdf_path) as pdf:
             total = len(pdf.pages)
             supplied = page_texts or {}
@@ -409,7 +407,6 @@ class PDFParser:
                 raise PageExtractionError(failed, details["page_numbers"], details)
         if progress:
             progress(stage="extract")
-        print(f"   总页数: {total}")
         return dict(self.parse_pages(pages, selected=selected), total_pages=total, **details)
 
     def parse_pages(self, pages: List[str], *, selected=None) -> Dict:

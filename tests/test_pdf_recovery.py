@@ -92,6 +92,14 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
+    def test_pdf_upload_is_independent_of_server_console_encoding(self):
+        with io.TextIOWrapper(io.BytesIO(), encoding="gbk") as log, redirect_stdout(log):
+            data = self.upload([QA]).get_json()
+            self.assertEqual(data["stats"]["notes_generated"], 1)
+            self.assertEqual(log.errors, "strict")
+            log.flush()
+            self.assertEqual(log.buffer.getvalue(), b"")
+
     def test_scans_with_page_numbers_and_visible_questions_are_counted_separately(self):
         pages = [QA, SCAN + FOOTER, SCAN, b"", LOGO + FOOTER, SCAN + QA, b"20 50 10 10 re f"]
         data = self.upload(pages).get_json()

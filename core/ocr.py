@@ -14,6 +14,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock
 
+from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers
@@ -430,4 +431,5 @@ def main():
 
 
 if __name__ == "__main__":
+    prepare_console()
     raise SystemExit(main())

@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import PDFParser, AnkiCardGenerator, export_cards
+from core.console import prepare_console
 
 
 def print_section(title):
@@ -194,6 +195,7 @@ def main():
 
 
 if __name__ == "__main__":
+    prepare_console()
     try:
         sys.exit(main())
     except KeyboardInterrupt:

@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from core.console import prepare_console
 from core.output_files import write_new_files
 from core.package_index import recover_reference
 
@@ -30,4 +31,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    prepare_console()
     raise SystemExit(main())

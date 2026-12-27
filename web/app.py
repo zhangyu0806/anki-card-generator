@@ -27,6 +27,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
 from core.cloze import cloze_preview, cloze_warning, fill_repeated_clozes, remove_revealing_hints
+from core.console import prepare_console
 from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
 from core.plain_text import normalize_newlines
 from core import ocr
@@ -618,6 +619,7 @@ def health():
 
 
 if __name__ == '__main__':
+    prepare_console()
     print("="*60)
     print("🌐 Anki学习卡片生成器 - Web服务")
     print("="*60)

@@ -2,6 +2,7 @@
 
 import io
 import json
+import runpy
 import sqlite3
 import sys
 import unittest
@@ -36,6 +37,23 @@ class CliBatchTests(unittest.TestCase):
             except SystemExit as exc:
                 status = exc.code
         return status, buf.getvalue()
+
+    def test_gbk_redirect_only_escapes_unprintable_log_characters(self):
+        script = DEMO.parents[1] / "anki_gen.py"
+        source = self.root / "题库𠀀.tsv"
+        source.write_text("planet\t🪐𠀀 圆形\n", encoding="utf-8")
+        argv = [str(script), str(source), "--format", "all", "--output-dir", str(self.output)]
+        with io.TextIOWrapper(io.BytesIO(), encoding="gbk") as log, redirect_stdout(log), \
+                patch.object(sys, "argv", argv), patch.object(sys, "path", sys.path.copy()):
+            with self.assertRaises(SystemExit) as exit_status:
+                runpy.run_path(str(script), run_name="__main__")
+            self.assertEqual(exit_status.exception.code, 0)
+            log.flush()
+            self.assertIn(r"题库\U00020000.tsv", log.buffer.getvalue().decode("gbk"))
+        [path] = self.output.glob("*.json")
+        [note] = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(note["back"], "🪐𠀀 圆形")
+        self.assertIn(source.name, note["source"])
 
     def test_changes_only_moves_old_inline_cloze_extra_once_without_changing_guid(self):
         from core import AnkiCard, AnkiExporter
