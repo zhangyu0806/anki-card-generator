@@ -94,7 +94,10 @@
         #previousTools .file-row { flex-wrap: wrap; }
         #previousNames, #lastPackageInfo { overflow-wrap: anywhere; }
         #lastPackageChoice { max-width: 100%; }
-        #previousSummary:not([hidden]) { margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; overflow-wrap: anywhere; }
+        #previousSummary:not([hidden]), #sourceConflicts:not([hidden]) {
+            margin: 0 0 16px; font-size: 0.94rem; line-height: 1.6; overflow-wrap: anywhere;
+        }
+        #sourceConflicts { color: #854d0e; }
         #materialChange {
             margin: 0 0 20px;
             padding: 14px;
@@ -913,6 +916,7 @@
                     </div>
                 </div>
                 <p id="previousSummary" hidden></p>
+                <p id="sourceConflicts" role="alert" hidden></p>
                 <details id="inputIssues" hidden>
                     <summary id="issuesSummary"></summary>
                     <div id="issuesDetails"></div>
@@ -937,6 +941,7 @@
                             <option value="matched">已匹配旧版</option>
                             <option value="unmatched">未匹配旧版</option>
                             <option value="changes">未匹配或已改动</option>
+                            <option value="conflicts" hidden>需核对旧改动</option>
                         </select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
@@ -1839,6 +1844,7 @@
                     info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answers_ambiguous} 条。`;
                 }
                 note(info);
+                if (stats.source_conflicts) note(sourceConflictWarning(stats), true);
             }
             if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);
             if (stats.total_pages) {
@@ -1899,6 +1905,9 @@
             document.getElementById('statCards').textContent = data.stats.cards_generated;
             const matched = data.stats.previous_matches;
             const summary = document.getElementById('previousSummary');
+            const conflicts = document.getElementById('sourceConflicts');
+            conflicts.hidden = !data.stats.source_conflicts;
+            conflicts.textContent = conflicts.hidden ? '' : sourceConflictWarning(data.stats) + '可按「需核对旧改动」筛选。';
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';

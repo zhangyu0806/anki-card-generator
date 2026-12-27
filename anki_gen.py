@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import export_cards
-from core.anki_exporter import normalize_deck_name
+from core.anki_exporter import normalize_deck_name, source_conflicts
 from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_batch, limit_batch,
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
@@ -283,6 +283,14 @@ def main():
                 cards = _select_changes(cards, stats["files"], matched, updates, args.limit, cloze_changes)
             elif cloze_changes & matched:
                 print(f"   其中 {len(cloze_changes & matched)} 条填空将题面上的答案或解析移至背面")
+            conflicts = source_conflicts(cards, previous_index)
+            if conflicts:
+                print("   ⚠️ 原材料的标识曾用于不同内容。请核对上次的改题和排除项，必要时在网页读取编辑草稿。")
+                for risk, label in (("duplicate", "可能重复新增"), ("overwrite", "可能覆盖旧答案")):
+                    rows = [str(i + 1) for i, value in conflicts.items() if value == risk]
+                    if rows:
+                        print(f"   {label} {len(rows)} 条，本次收录序号 " + "、".join(rows[:10])
+                              + ("…" if len(rows) > 10 else ""))
         wait_for_newer_timestamp(cards, previous_index, updates)
     except BatchReadError as error:
         print(f"❌ {error}")

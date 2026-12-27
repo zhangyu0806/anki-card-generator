@@ -30,6 +30,17 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
         + follow + '在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
 }
 
+function sourceConflictWarning({source_conflicts: conflicts}) {
+    if (!conflicts) return '';
+    const rows = Object.keys(conflicts);
+    const revised = rows.filter(i => conflicts[i] === 'overwrite').length;
+    const risks = [rows.length > revised && (rows.length - revised) + ' 条可能重复新增',
+        revised && revised + ' 条可能覆盖旧答案'].filter(Boolean);
+    const numbers = rows.slice(0, 5).map(i => Number(i) + 1).join('、') + (rows.length > 5 ? '…' : '');
+    return '第 ' + numbers + ' 条的原始标识曾用于不同内容，' + risks.join('，') +
+        '。请核对上次的改题和排除项，必要时先读取编辑草稿。';
+}
+
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
 function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, rememberSelection) {
     const byId = id => document.getElementById(id);
@@ -88,6 +99,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
+            status.textContent += sourceConflictWarning(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
@@ -193,6 +205,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.previous_match !== undefined) {
                 source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
                 if (card.previous_changed && card.answer_status !== 'revised') source.textContent += ' · 内容已改动';
+                const conflict = data.stats.source_conflicts?.[card.index];
+                if (conflict) source.textContent += conflict === 'overwrite' ? ' · 可能覆盖旧答案' : ' · 可能重复新增';
             }
             const edit = document.createElement('button');
             edit.className = 'editor-button';
@@ -233,6 +247,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
+        if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
         return !mode || card.previous_match === (mode === 'matched');
     }
@@ -288,6 +303,10 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             comparison.options[1].text = '已匹配旧版（' + count + ' 条）';
             comparison.options[2].text = '未匹配旧版（' + unmatched + ' 条）';
             comparison.options[3].text = '未匹配或已改动（' + (unmatched + data.stats.matched_changes) + ' 条）';
+            const conflicts = Object.keys(data.stats.source_conflicts || {}).length;
+            const option = comparison.querySelector('[value="conflicts"]');
+            option.text = '需核对旧改动（' + conflicts + ' 条）';
+            option.hidden = !conflicts && comparison.value !== 'conflicts';
         }
         const groups = new Map();
         for (const [position, card] of data.preview.entries()) {

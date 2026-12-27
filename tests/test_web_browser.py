@@ -4850,6 +4850,52 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn(b"matched_edits", request.value.post_data_buffer)
         self.assertNotIn("previous_matches", result["stats"])
 
+    def test_source_conflicts_are_filterable_before_import_and_clear_after_draft_restore(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        draft, package = self.root / "手改.json", self.root / "上次.apkg"
+
+        def paste():
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：第一题？答：原答\n问：普通题？答：不变")
+
+        paste()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("手改答案")
+        loc("#saveNotes").click()
+        for link, path in (("#backupApplied", draft), ("#downloadButtons a", package)):
+            with page.expect_download() as event:
+                loc(link).click()
+            event.value.save_as(path)
+        page.reload()
+        paste()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="1 条可能重复新增").wait_for()
+        loc("#updateAnswers").check()
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="1 条可能覆盖旧答案").wait_for()
+        self.assertNotIn("手改答案", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#previousMatchFilter").select_option(label="需核对旧改动（1 条）")
+        self.assertIn("第一题", loc("#previewCards").inner_text())
+        self.assertNotIn("普通题", loc("#previewCards").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text="1 条可能覆盖旧答案").wait_for()
+        loc("#openEditor").click()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(draft)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(loc("#sourceConflicts").is_hidden())
+        self.assertEqual(loc("#previousMatchFilter").input_value(), "conflicts")
+        self.assertEqual(loc("#previewCards article").count(), 0)
+        self.assertTrue(loc("#saveSelection").is_hidden())
+
     def test_revise_restored_draft_before_saving_and_keep_the_verified_identity(self):
         from zipfile import ZipFile
         from core.package_index import INDEX_FILE

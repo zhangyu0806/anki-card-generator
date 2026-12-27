@@ -205,6 +205,34 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("--subdecks", log)
 
+    def test_reverting_to_source_after_a_revision_warns_only_for_exported_rows(self):
+        path = self.root / "同名.tsv"
+        raw = "水流\t河水\n星球\t旧回答"
+        path.write_text(raw, encoding="utf-8")
+        code, log = self.run_cli(path)
+        self.assertEqual(code, 0, log)
+        [first] = self.output.glob("*.apkg")
+        self.output = self.root / "revised"
+        path.write_text(raw.replace("旧回答", "修订内容"), encoding="utf-8")
+        code, log = self.run_cli(path, "--previous-file", first, "--update-answers", "--changes-only")
+        self.assertEqual(code, 0, log)
+        self.assertNotIn("可能覆盖旧答案", log)
+        [previous] = self.output.glob("*.ankiref")
+        path.write_text(raw, encoding="utf-8")
+        for options, expected in [
+            ([], "可能重复新增 1 条，本次收录序号 2"),
+            (["--update-answers", "--changes-only", "--limit", 1], "可能覆盖旧答案 1 条，本次收录序号 1"),
+            (["--limit", 1], None),
+        ]:
+            code, log = self.run_cli(path, "--previous-file", previous, "--check", *options)
+            self.assertEqual(code, 0, log)
+            if expected:
+                self.assertIn(expected, log)
+            else:
+                self.assertNotIn("原材料的标识", log)
+            self.assertNotIn("旧回答", log)
+            self.assertNotIn("修订内容", log)
+
     def test_package_references_keep_inherited_and_new_ids_through_three_editions(self):
         def build(edition, text, *args):
             self.output = self.root / edition

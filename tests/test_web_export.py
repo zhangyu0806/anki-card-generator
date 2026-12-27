@@ -278,6 +278,31 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_check_and_selection_flag_unrestored_source_content_without_disclosing_answers(self):
+        fields = {"text": "问：甲？答：旧回答\n问：乙？答：原答\n代号{{c2::保密}}\n问：常规？答：相同",
+                  "bidirectional": "true"}
+        edits = json.dumps({"0": dict(front="甲？", back="修订值"), "1": dict(front="更名？", back="手改"),
+                            "2": dict(front="代号{{c2::新代号}}", back="")})
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            first = self.client.post("/upload", data={**fields, "edits": edits}).get_json()
+        previous = self.download(first, "apkg")
+
+        def compare(route="/upload", **options):
+            result = self.client.post(route, data={**fields, "previous_pdf": (io.BytesIO(previous), "上次.apkg"),
+                                                   "update_answers": "true", **options})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            for word in ("旧回答", "修订值", "手改", "新代号", "保密"):
+                self.assertNotIn(word, str(result.get_json()))
+            return result.get_json()["stats"].get("source_conflicts")
+
+        for route in ("/check", "/upload"):
+            self.assertEqual(compare(route), {"0": "overwrite", "1": "duplicate", "2": "duplicate"})
+            self.assertIsNone(compare(route, edits=edits))
+        self.assertEqual(compare(export_indices="[1,3]"), {"1": "duplicate"})
+        self.assertEqual(compare(edits='{"0":null,"1":null}'), {"2": "duplicate"})
+        self.assertEqual(compare(update_answers="", card_limit="1"), {"0": "duplicate"})
+        self.assertIsNone(compare(export_indices="[3]"))
+
     def test_verified_manual_versions_survive_further_edits_but_cannot_claim_another_exact_note(self):
         from core.package_index import INDEX_FILE
 

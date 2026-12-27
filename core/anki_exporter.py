@@ -63,6 +63,34 @@ def _source_decks(parent, names):
         yield genanki.Deck(DECK_ID + index + 1, f"{parent}::{leaf}")
 
 
+def _identity_fields(card, model_id):
+    """生成原材料标识使用的字段，不含后续匹配或编辑继承的标识。"""
+    chapter = card.identity_section or ", ".join(card.tags)
+    fields = [*(card.original_sides or card.note_key), chapter, card.source]
+    if model_id != MODEL_ID:
+        fields.insert(0, str(model_id))
+    return fields
+
+
+def source_conflicts(cards, previous, *, indices=None, originals=None):
+    """原材料的标识曾以其他内容导出。只提示本次可能重复或回退的笔记，不据此推断匹配。"""
+    conflicts = {}
+    if not isinstance(previous, PackageIndex):
+        return conflicts
+    if indices is None:
+        indices = range(len(cards))
+    for i, card in zip(indices, cards):
+        original = originals[i] if originals is not None else card
+        model, guid = card.anki_identity
+        if guid in previous.guids:
+            # 跳过完整匹配、旧填空格式迁移和用户已主动编辑的内容。
+            if card.card_type != "qa" or card.note_key != original.note_key or previous.exact(card):
+                continue
+        if genanki.guid_for(*_identity_fields(original, model)) in previous.guids:
+            conflicts[i] = "overwrite" if guid in previous.guids else "duplicate"
+    return conflicts
+
+
 def assign_note_ids(cards, bidirectional=False, reserved=()):
     """在编辑和排除前确定每条笔记的身份，兼容既有牌组的 GUID。"""
     assigned = {}
@@ -74,10 +102,7 @@ def assign_note_ids(cards, bidirectional=False, reserved=()):
 
     for card in sorted(cards, key=priority):
         model_id = CLOZE_MODEL_ID if card.card_type == "cloze" else basic_id
-        chapter = card.identity_section or ", ".join(card.tags)
-        identity = [*(card.original_sides or card.note_key), chapter, card.source]
-        if model_id != MODEL_ID:
-            identity.insert(0, str(model_id))
+        identity = _identity_fields(card, model_id)
         saved = getattr(card, "anki_identity", None)
         if saved and saved[0] == model_id:
             guid = saved[1]

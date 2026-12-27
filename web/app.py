@@ -22,7 +22,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
-from core.anki_exporter import normalize_deck_name
+from core.anki_exporter import normalize_deck_name, source_conflicts
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
@@ -510,6 +510,9 @@ def upload(editing, checking=False, progress=None):
                 for i, card in zip(indices, cards))
         if package:
             stats['previous_package'] = True
+            conflicts = source_conflicts(cards, previous_index, indices=indices, originals=originals)
+            if conflicts:
+                stats['source_conflicts'] = conflicts
             if previous_index.is_reference:
                 stats['previous_reference_count'] = len(previous_index.guids)
         if previous_pages:
