@@ -3302,6 +3302,74 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#pageRange").input_value(), "1|2")
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_unfinished_page_fill_and_comparison_resume_their_own_ranges_and_settings(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 560})
+        loc = self.page.locator
+        pdf, draft = self.root / "扫描.pdf", self.root / "稿.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 7))
+        write_draft(pdf, draft, [dict(page=n, text=f"原稿{n}") for n in (5, 6, 7)])
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("1-2")
+        open_pdf = loc("#fileList .page-text-open")
+        open_pdf.click()
+        loc("#pageTextFile").set_input_files(draft)
+        status = loc("#pageTextStatus")
+        status.filter(has_text="已读取 3 页").wait_for()
+        loc("#reviewPages summary").click()
+        calls = []
+
+        def recognize(path, spec, language, **options):
+            calls.append((spec, language, options["max_edge"]))
+            for n in map(int, spec.split(",")):
+                if len(calls) < 3 and n in (3, 4, 7):
+                    yield dict(page=n, error="请重试")
+                else:
+                    yield dict(page=n, text=f"新稿{n}")
+
+        def show(spec):
+            loc("#reviewRange").fill(spec)
+            loc("#setReviewRange").click()
+            status.filter(has_text="已列出").wait_for()
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN", "en-US"]), \
+                patch("web.app.ocr.recognize_pages", recognize):
+            show("1-4")
+            loc("#loadOcr").click()
+            loc("#ocrSize").select_option("1600")
+            loc("#batchOcr").click()
+            status.filter(has_text="未识别第 3、4 页").wait_for()
+            show("5-7")
+            loc("#ocrLanguage").select_option("en-US")
+            loc("#ocrSize").select_option("900")
+            loc("#compareOcr").click()
+            status.filter(has_text="未对照第 7 页").wait_for()
+            loc("#applyPageText").click()
+            open_pdf.click()
+            switch = loc("#resumeReview")
+            self.assertEqual(loc("#reviewRange").input_value(), "1-4")
+            self.assertTrue(loc("#compareOcr").is_hidden())
+            switch.filter(has_text="回到上次对照 · 剩 1 页").click()
+            self.assertEqual(loc("#reviewRange").input_value(), "5-7")
+            with self.page.expect_download() as backup:
+                loc("#exportPageText").click()
+            data = json.loads(backup.value.path().read_bytes())
+            self.assertEqual(data["review_pages"], [1, 2, 3, 4])
+            self.assertEqual([item["text"] for item in data["pages"]], ["新稿1", "新稿2", "原稿5", "原稿6", "原稿7"])
+            switch.filter(has_text="回到上批补录 · 剩 2 页").click()
+            self.assertEqual(len(calls), 2)
+            loc("#batchOcr").click()
+            status.filter(has_text="已填入 2 页").wait_for()
+            switch.click()
+            loc("#compareOcr").filter(has_text="对照 1 页").click()
+            status.filter(has_text="已对照 1 页").wait_for()
+        self.assertEqual(calls[2:], [("3,4", "zh-Hans-CN", 1600), ("7", "en-US", 900)])
+        self.assertTrue(switch.is_hidden())
+        self.assertEqual(loc("#pageRange").input_value(), "1-2")
+        self.assertEqual(loc("#draftDifferences option").count(), 4)
+
     def test_batch_ocr_comparison_keeps_text_and_retries_only_unfinished_pages(self):
         from core.page_draft import read_draft, write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

@@ -19,6 +19,7 @@ function createPageTexts(onChange, options) {
     const movePanel = byId('movePageText'), moveTo = byId('moveToPage'), move = byId('movePage');
     const reviewPages = byId('reviewPages'), range = byId('reviewRange');
     const setRange = byId('setReviewRange'), resetRange = byId('resetReviewRange');
+    const resumeReview = byId('resumeReview');
     const status = byId('pageTextStatus');
     const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
@@ -372,6 +373,9 @@ function createPageTexts(onChange, options) {
         read.textContent = excerpt ? '继续从识别稿补题' : '识别此页';
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
+        const next = otherReview();
+        resumeReview.hidden = !next || busy || !candidate.hidden;
+        if (next) resumeReview.textContent = next.label;
         const count = remaining().length;
         batch.hidden = read.hidden || !count || active.pages.length < 2;
         batch.disabled = read.disabled || range.value.trim() !== (active?.listedRange || '');
@@ -380,7 +384,9 @@ function createPageTexts(onChange, options) {
         const filled = comparisonPages().length;
         compareOcr.hidden = byId('compareOcrHint').hidden = read.hidden || !filled;
         compareOcr.disabled = batch.disabled;
-        compareOcr.textContent = '重新识别并对照 ' + filled + ' 页';
+        const restarting = next && next.target === active.comparison;
+        compareOcr.textContent = restarting ? '改为对照 ' + filled + ' 页（当前列表）'
+            : '重新识别并对照 ' + filled + ' 页';
         const nativeCount = remaining(true).length;
         batchLayer.hidden = byId('batchPageHint').hidden = !nativeCount || active.pages.length < 2;
         batchLayer.disabled = layer.disabled || batch.disabled;
@@ -632,6 +638,8 @@ function createPageTexts(onChange, options) {
             const requested = new Set(numbers);
             active.run = active.listedRange ? {pages: active.pages, spec: active.listedRange}
                 : {pages: active.pages.filter(([n]) => requested.has(n)), spec: pageSpec(numbers)};
+            if (fromLayer) active.run.layout = columns.value;
+            else active.run.settings = recognitionSettings();
         }
         const body = new FormData();
         body.append('file', active.file);
@@ -1170,8 +1178,10 @@ function createPageTexts(onChange, options) {
                     reviewHint += '请确认各份已读齐，再核对识别设置。';
                 }
             }
-            if (resume) showRun(resume);
-            else showPage();
+            if (resume) {
+                active.run = resume;
+                showRun(resume);
+            } else showPage();
             outside.sort((a, b) => a - b);
             const warning = outside.length
                 ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
@@ -1303,8 +1313,12 @@ function createPageTexts(onChange, options) {
             active.differences.set(n, same ? entry : {...entry, check: undefined});
         }
         for (const [n, angle] of last.rotations) active.rotations.set(n, angle);
-        const [lang, edge, layout, join] = last.pass.settings.split('|');
-        language.value = lang;
+    }
+
+    function applySettings(settings) {
+        if (!settings) return;
+        const [lang, edge, layout, join] = settings.split('|');
+        if (lang) language.value = lang;
         size.value = edge;
         columns.value = layout;
         joinLines.checked = join === 'true';
@@ -1415,8 +1429,33 @@ function createPageTexts(onChange, options) {
         showPage();
     }
 
+    // 待补和待对照可能来自两批不同的页。切换只还原列表与参数，不会启动识别。
+    function otherReview() {
+        const pass = active?.comparison, run = active?.run;
+        if (!pass) return;
+        const elsewhere = job => (job.pages !== active.pages && job.spec !== active.listedRange)
+            || (job.layout && job.layout !== columns.value)
+            || (job.settings && job.settings !== recognitionSettings());
+        if (elsewhere(pass)) {
+            const count = comparisonPages(pass.pages, pass.settings).length;
+            if (count) return {target: pass, label: '回到上次对照 · 剩 ' + count + ' 页'};
+        }
+        if (run && elsewhere(run)) {
+            const count = run.pages.filter(([n]) => !pending.has(n)).length;
+            if (count) return {target: run, label: '回到上批补录 · 剩 ' + count + ' 页'};
+        }
+    }
+
+    resumeReview.onclick = () => {
+        const next = otherReview();
+        if (!next) return;
+        showRun(next.target);
+        status.textContent = '已切换核对列表，未开始识别。' + status.textContent;
+    };
+
     function showRun(run) {
-        active.run = run;
+        if (run.layout) columns.value = run.layout;
+        else applySettings(run.settings);
         reviewPages.open = true;
         range.value = run.spec;
         resetRange.hidden = false;
@@ -1574,19 +1613,16 @@ function createPageTexts(onChange, options) {
             if (resume) {
                 showRun(resume);
                 status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
-                    + (status.textContent || '请核对识别设置后继续。');
+                    + (status.textContent ? status.textContent + ' ' : '请核对识别设置后继续。');
             } else if (review && !pages.length) {
-                reviewPages.open = true;
-                range.value = review.pass.spec;
-                resetRange.hidden = false;
-                showTargets(review.pass.pages, review.pass.spec);
+                showRun(active.comparison);
             } else {
                 reviewPages.open = false;
                 range.value = '';
                 resetRange.hidden = true;
                 showTargets(pages);
             }
-            if (review) status.textContent += '已恢复上次识别对照。待选稿只在当前网页保留，不参与制卡或备份。';
+            if (review) status.textContent += '上次识别对照已保留。待选稿只在当前网页保留，不参与制卡或备份。';
             dialog.showModal();
             page.select();
         };
