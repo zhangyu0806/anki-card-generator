@@ -1419,6 +1419,27 @@ class MixedPDFTests(unittest.TestCase):
                  "Q: Current user? A: I am\nQ: Current? A: 105 mA\n问：速度？答：1 000 m/s")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_power_volume_and_compound_unit_readings_are_flagged_without_guessing_a_value(self):
+        samples = [("密度", "1 50 g/cm 3"), ("功率", "1 50 kW"), ("容量", "1 50 mL"), ("体积", "1 50 L"),
+                   ("截面积", "1 50 dm2"), ("速度", "1 50 km/h"), ("加速度", "1 50 cm/s²"),
+                   ("总功率", "巧 0 w"), ("水的体积", "巧 0 L"), ("频率", "巧 0 kHz"), ("功率", "150 Mw")]
+        text = "\n".join(f"问：{q}？答：{a}" for q, a in samples) + "\nQ: Laser power?\nA: 150 mw"
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 12)
+        for reason, lines in [("分开的数字", list(range(1, 8))), ("形似数字", [8, 9, 10]), ("大小写", [11, 13])]:
+            self.assertEqual([ns for k, ns in report["symbols"].items() if reason in k], [lines])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        self.assertEqual([r["back"] for r in records], [a for _, a in samples] + ["150 mw"])
+        for answer in ("150 mw", "1 50 g/cm 3", "巧 0 kHz"):
+            self.assertNotIn(answer, str(report) + data["issue_report"])
+        clean = ("Q: Laser power? A: 150 mW\n问：总功率？答：1 000 MW\n问：功率？答：150 W\n"
+                 "问：速度？答：150 km/h\n问：密度？答：1 000 kg/m³\n问：横截面积？答：12 345 dm²\n"
+                 "问：功率型号？答：150 mw\nQ: Model power? A: 150 mw\n问：容量？答：150 mL\n"
+                 "问：频率？答：150 kHz\n问：英文缩写？答：150 mw\nQ: Power? A: IV")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_missing_unit_exponents_are_flagged_only_for_the_matching_quantity(self):
         text = ("问：正方形面积是多少？答：16 cm\n问：房间面积？答：30 m\nQ1. 水的密度？\nA1. 1 g/cm\n"
                 "Q2: 物体的密度？ A2: 950 kg/m\n问：加速度约为多少？答：4 m/s\n问：体积？答：\n0 · 3 m\n"

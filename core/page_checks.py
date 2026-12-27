@@ -28,7 +28,9 @@ _KILO_ANSWER = re.compile(r"(?:^|答(?:案)?[:·])" + _NUMERAL + r"干[。.]*$")
 _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
-    r"(?:%|°\s*[CF]|[kcmμ]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz|(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
+    r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
+    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|[mμ]?L|k?Hz|"
+    r"(?:[千干]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 # NFKC 会把正确的 10³ 也压成 103。仅在校对用的副本中保留上标边界。
 _TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])")
@@ -44,12 +46,13 @@ _UNIT_POWERS = (
 )
 # 扫描件中 10 km 可变成 IO km，150 mg 可变成「巧 0 mg」。只检查询问物理量的短读数。
 _QUANTITY = re.compile(
-    r"密度|长度|高度|宽度|深度|距离|面积|体积|容积|速度|质量|重量|功率|电流|电压|多长|多高|多宽|多深|多重"
+    r"密度|长度|高度|宽度|深度|距离|面积|体积|容积|速度|质量|重量|功率|电流|电压|容量|频率|多长|多高|多宽|多深|多重"
     r"|\b(?:density|length|height|width|depth|distance|area|volume|speed|acceleration|mass|weight|power|"
-    r"current|voltage|how (?:far|long|high|wide|deep|heavy))\b", re.I)
+    r"current|voltage|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
 _READING = re.compile(
     r"[+±−-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
-    r"(?:[kcdmμu]?m[23]?|[kc]?m/s2?|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVW]|[千厘毫]?[米克])[。.]*")
+    r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[mμ]?L|k?Hz|"
+    r"[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
 _RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
@@ -203,6 +206,9 @@ def _measurement_issue(row, previous, marker):
         return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
     if len(answer) <= 64 and _QUANTITY.search(question) and not _CODE_CONTEXT.search(question):
         compact = "".join(answer.split())
+        if (re.search(r"功率|\bpower\b", question, re.I)
+                and re.fullmatch(r"[+±−-]?\d+(?:[.,]\d+)?[mM]w[。.]*", compact)):
+            return "功率单位大小写可能有误，请对照原页核对 mW（毫瓦）或 MW（兆瓦）。"
         reading = _READING.fullmatch(compact)
         if reading and re.search(r"[IO巧]|\dS\d", reading["number"]):
             # 全是字母时要求数值和米、克类单位之间有间隔，避免把公式 IV 或缩写 Ig 当作读数。
