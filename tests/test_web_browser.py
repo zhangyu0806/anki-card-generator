@@ -200,6 +200,44 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("匹配 1 条", page.locator("#previousSummary").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_oversized_transcripts_offer_page_batches_until_material_or_manual_range_changes(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        for number in (1, 3, 4):
+            loc("#pageTextNumber").fill(str(number))
+            loc("#pageTextValue").fill(f"问：第{number}题？答：原稿".ljust(34000))
+        loc("#applyPageText").click()
+        loc("#pageRange").fill("1,3-4")
+        loc("#checkBtn").click()
+        loc("#showPageBatches").click()
+        picker = loc("#pageBatch")
+        self.assertTrue(picker.evaluate("s => document.activeElement === s"))
+        self.assertEqual(picker.locator("option").count(), 3)
+        self.assertEqual(loc("#pageRange").input_value(), "1,3-4")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        for spec, count in [("1,3", 2), ("4", 1)]:
+            picker.select_option(spec)
+            self.assertEqual(loc("#pageRange").input_value(), spec)
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text=f"预计导出 {count} 条笔记").wait_for()
+        self.assertFalse(any((self.root / "output").glob("*")))
+        picker.select_option("1,3-4")
+        loc("#pageRange").fill("1")
+        self.assertTrue(picker.is_hidden())
+        loc("#pageRange").fill("1,3-4")
+        loc("#generateBtn").click()
+        picker.wait_for()
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextNumber").fill("3")
+        self.assertTrue(loc("#pageTextValue").input_value().startswith("问：第3题？"))
+        loc("#pageTextValue").fill("问：修改？答：确认")
+        loc("#applyPageText").click()
+        self.assertTrue(picker.is_hidden())
+
     def test_unselected_transcript_words_stay_local_until_selected_in_current_and_previous_pdfs(self):
         page = self.page
         loc = page.locator

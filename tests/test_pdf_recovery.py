@@ -451,6 +451,32 @@ class MixedPDFTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.get_json()["stats"]["notes_generated"], 4)
 
+    def test_text_budget_reserves_attachments_and_suggests_only_complete_batches_for_current_pdf(self):
+        for index in (0, 1):
+            def check(spec, *, old=False, size=31000):
+                files = [(io.BytesIO("问：独立？答：不变".ljust(18000).encode()), "附件.txt")]
+                files.insert(index, (io.BytesIO(synthetic_pdf([SCAN, SCAN, SCAN, SCAN, QA])), "课堂.pdf"))
+                entries = [dict(file=index + 1, page=n, text=f"问：第{n}题？答：隐私".ljust(size))
+                           for n in (1, 3, 4)]
+                prefix = "previous_" if old else ""
+                return self.client.post("/check", data={
+                    "previous_pdf" if old else "file": files, "text": "问：粘贴？答：保留",
+                    prefix + "pages": spec, prefix + "page_texts": json.dumps(entries)})
+
+            result = check("5,3-4,1,4")
+            self.assertEqual(result.status_code, 422)
+            self.assertNotIn("隐私", str(result.get_json()))
+            groups = result.get_json()["page_batches"]
+            self.assertEqual(groups, [{"pages": "1,3", "chars": 62000}, {"pages": "4-5", "chars": 31000}])
+            for group in groups:
+                retry = check(group["pages"])
+                self.assertEqual(retry.status_code, 200)
+                self.assertEqual(retry.get_json()["stats"]["notes_generated"], 4)
+            for error in [check("1,3-5", old=True), check("1", size=90000)]:
+                self.assertEqual(error.status_code, 422)
+                self.assertNotIn("page_batches", error.get_json())
+        self.assertFalse((self.root / "output").exists())
+
     def test_invalid_and_ambiguous_replacements_fail_without_creating_downloads(self):
         entry = dict(file=1, page=1, text="问：测试？答：隐藏")
         for rows in [None, {}, [1], [entry, entry], [dict(entry, page=True)], [dict(entry, file=0)],

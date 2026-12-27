@@ -105,6 +105,7 @@
         #materialChange .file-row { flex-wrap: wrap; margin-top: 8px; }
         .page-options { margin-top: 14px; }
         .page-options input { max-width: 100%; }
+        #pageBatch { width: 100%; min-width: 0; }
         .page-options .range-toggle:not([hidden]) { display: block; margin: 6px 0 10px; }
         .range-groups { max-height: 245px; overflow: auto; }
         .range-groups label { display: block; margin-top: 8px; overflow-wrap: anywhere; line-height: 1.5; }
@@ -715,6 +716,12 @@
                         placeholder="例如 3,5-7，留空选全部" autocomplete="off" disabled>
                     <div class="range-groups" hidden></div>
                     <small id="pageHint">从文件第 1 页起算，按原页序制卡。留空选全部。旧版页码可在对照区单独设置。</small>
+                    <div id="pageBatches" hidden>
+                        <label class="option-label" for="pageBatch">按补录字数分批</label>
+                        <select id="pageBatch" class="option-input" aria-describedby="pageBatchHint"></select>
+                        <small id="pageBatchHint">选一批填入页码，检查后再生成。文本附件和粘贴内容每批都会参与。
+                            请逐批保存下载和编辑草稿，重导前核对上次已导入的卡包或累计对照。</small>
+                    </div>
                 </div>
             </div>
 
@@ -1297,7 +1304,12 @@
         let references = [];
         const previousFiles = () => previousInput.disabled ? [] : references;
         const cardLimit = document.getElementById('cardLimit');
-        const ranges = createPageRanges('pageRange', 'perFilePages', updateAction);
+        const pageBatches = document.getElementById('pageBatches');
+        const pageBatch = document.getElementById('pageBatch');
+        const ranges = createPageRanges('pageRange', 'perFilePages', () => {
+            clearPageBatches();
+            updateAction();
+        });
         const previousRanges = createPageRanges('previousPages', 'perPreviousPages', updateAction);
         const pageTexts = createPageTexts(previous => {
             if (previous) {
@@ -1331,6 +1343,7 @@
             pasteFormat.value, pageTexts.value(selectedFiles));
 
         function materialsChanged(typing = false) {
+            clearPageBatches();
             if (!typing) pasteIssues.clear();
             stoppedBatch = null;
             stopStatus.textContent = '';
@@ -1713,6 +1726,7 @@
                 showError(err.message, err.report, err.locations);
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
                 if (err.locations?.page_retry) offerPageRetry(err.locations.page_retry, formData);
+                if (err.locations?.page_batches) offerPageBatches(err.locations.page_batches, formData);
                 const offerRepair = pageTexts.issueLinks(error);
                 for (const item of err.locations?.pdf_issues || []) {
                     const key = item.previous ? 'previous_pdf' : 'file';
@@ -1906,6 +1920,38 @@
             generateBtn.disabled = !selectedFiles.length && !sourceText.value.trim();
         }
         
+        function clearPageBatches() {
+            if (!pageBatches.hidden) document.getElementById('showPageBatches')?.remove();
+            pageBatches.hidden = true;
+            pageBatch.replaceChildren();
+            pageBatch.onchange = null;
+        }
+
+        function offerPageBatches(groups, request) {
+            const spec = request.get('pages');
+            const files = request.getAll('file');
+            if (spec !== selectedPages() || files.length !== selectedFiles.length
+                || files.some((file, i) => file !== selectedFiles[i])) return;
+            pageBatch.replaceChildren(new Option('原选页：' + (spec || '全部'), spec));
+            for (const [i, group] of groups.entries()) {
+                const label = '第 ' + (i + 1) + ' 批 · ' + group.chars + ' 字符 · 第 ' + group.pages + ' 页';
+                pageBatch.add(new Option(label, group.pages));
+            }
+            pageBatches.hidden = false;
+            pageBatch.onchange = () => {
+                ranges.setFiles(selectedFiles, pageBatch.value);
+                error.classList.remove('show');
+                updateAction();
+            };
+            const button = document.createElement('button');
+            button.id = 'showPageBatches';
+            button.type = 'button';
+            button.className = 'editor-button';
+            button.textContent = '查看建议的 ' + groups.length + ' 批页码';
+            button.onclick = () => pageBatch.focus();
+            error.append(document.createElement('br'), button);
+        }
+
         function offerPageRetry({previous, pages}, request) {
             const control = previous ? previousRanges : ranges;
             const original = request.getAll(previous ? 'previous_pdf' : 'file');
@@ -1920,6 +1966,7 @@
             button.textContent = previous ? '填入排除失败页后的旧版页码' : '填入排除失败页后的页码';
             button.onclick = () => {
                 if (!valid()) return showError('文件或页码已经改变，请按当前选择重新生成。');
+                if (!previous) clearPageBatches();
                 control.setFiles(files(), pages);
                 if (previous) document.getElementById('previousTools').open = true;
                 error.replaceChildren();

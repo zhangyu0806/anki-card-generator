@@ -45,6 +45,28 @@ def _page_spec(numbers):
     return ",".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
 
 
+class PageTextLimitError(PageRangeError):
+    """按原选页顺序给出互不重叠的范围。单页都放不下时，不建议跳过该页。"""
+
+    def __init__(self, number, used, budget, selected, supplied):
+        self.batches = []
+        super().__init__(
+            f"第 {number} 页补录有 {len(supplied[number])} 个字符，当前还可用 {budget - used} 个。"
+            "选中页补录、文本文件和粘贴内容合计最多 10 万字符。请缩小页码范围或减少材料，未选页补录可保留。")
+        pages, size = [], 0
+        for page in selected:
+            text = supplied.get(page, "")
+            if text is None or len(text) > budget:
+                self.batches = []
+                return
+            if size + len(text) > budget:
+                self.batches.append({"pages": _page_spec(pages), "chars": size})
+                pages, size = [], 0
+            pages.append(page)
+            size += len(text)
+        self.batches.append({"pages": _page_spec(pages), "chars": size})
+
+
 class PageExtractionError(ValueError):
     """选中的部分页面无法取文，交由调用方确认是否缩小页码范围。"""
 
@@ -320,9 +342,8 @@ class PDFParser:
                 if supplied[number] is None:
                     raise PageRangeError(f"第 {number} 页已选中但缺少补录文字，请核对页码后重新提交。")
                 if max_page_text_chars is not None and used + len(supplied[number]) > max_page_text_chars:
-                    raise PageRangeError(
-                        f"第 {number} 页补录有 {len(supplied[number])} 个字符，当前还可用 {max_page_text_chars - used} 个。"
-                        "选中页补录、文本文件和粘贴内容合计最多 10 万字符。请缩小页码范围或减少材料，未选页补录可保留。")
+                    numbers = sorted(selected) if selected is not None else range(1, total + 1)
+                    raise PageTextLimitError(number, used, max_page_text_chars, numbers, supplied)
                 used += len(supplied[number])
             last = max(selected) if selected else total
             pages = []

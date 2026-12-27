@@ -419,6 +419,8 @@ def upload(editing, checking=False, progress=None):
         details = {}
         if error.page_retry:
             details["page_retry"] = error.page_retry
+        if error.page_batches:
+            details["page_batches"] = error.page_batches
         if error.pdf_issues:
             details["pdf_issues"] = error.pdf_issues
         return jsonify(error=str(error), **details), 422

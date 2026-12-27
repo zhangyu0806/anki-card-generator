@@ -12,7 +12,7 @@ from .card_generator import AnkiCardGenerator
 from .cloze import cloze_back, cloze_numbers, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, fingerprint, index_entry
 from .pasted_table import TableReadError, parse_pasted_table
-from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextRangeError
+from .pdf_parser import PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError
 from .plain_text import material_text
 from .qa import split_qa
 
@@ -25,11 +25,12 @@ TYPE_NAMES = {"qa": "问答卡", "cloze": "填空卡", "concept": "概念卡"}
 class BatchReadError(ValueError):
     """读取某份文件失败，不能将不完整的批次当作成功。"""
 
-    def __init__(self, message, *, paste_table_line=None, page_retry=None, pdf_issues=None):
+    def __init__(self, message, *, paste_table_line=None, page_retry=None, pdf_issues=None, page_batches=None):
         super().__init__(message)
         self.paste_table_line = paste_table_line
         self.page_retry = page_retry
         self.pdf_issues = pdf_issues
+        self.page_batches = page_batches
 
 
 class PDFReadError(BatchReadError):
@@ -249,6 +250,13 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
     remaining = max_text_chars - len(text) if max_text_chars is not None else None
     if remaining is not None and remaining < 0:
         raise BatchReadError("粘贴内容最多 10 万个字符，请分批生成。")
+    # 附件在每批都会参与。先预留其实际字符数，保留原列表的解析、去重和导出顺序。
+    attachments = {}
+    if supplied and remaining is not None:
+        for i, (path, name) in enumerate(sources):
+            if path is not None and Path(name).suffix.lower() in {".txt", ".csv", ".tsv"}:
+                attachments[i] = _read_text(path, name, remaining)
+                remaining -= len(attachments[i])
     generator = AnkiCardGenerator()
     cards, seen = [], {}
     report = []
@@ -265,9 +273,12 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if not is_pdf:
             if suffix not in INPUT_SUFFIXES:
                 raise BatchReadError(f"「{name}」格式不支持，请选择 PDF、TXT、CSV 或 TSV。")
-            content = text if path is None else _read_text(path, name, remaining)
-            if remaining is not None and path is not None:
-                remaining -= len(content)
+            if index in attachments:
+                content = attachments[index]
+            else:
+                content = text if path is None else _read_text(path, name, remaining)
+                if remaining is not None and path is not None:
+                    remaining -= len(content)
             try:
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
@@ -308,7 +319,12 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                     continue
                 except PageRangeError as exc:
                     if not failures:
-                        raise BatchReadError(f"「{name}」{exc}") from exc
+                        # 多份 PDF 共用预算，单独缩小这一份的范围不一定能解决超限。
+                        batches = None
+                        if isinstance(exc, PageTextLimitError) and sum(
+                                Path(n).suffix.lower() == ".pdf" for _, n in sources) == 1:
+                            batches = exc.batches
+                        raise BatchReadError(f"「{name}」{exc}", page_batches=batches) from exc
                     failures[index] = (str(exc), None, None)
                     continue
                 except (PdfminerException, OSError):
