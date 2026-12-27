@@ -17,6 +17,7 @@ function createPageTexts(onChange) {
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
     let active, pending, controller;
+    const original = createPageImage(dialog, page, () => active.file);
 
     function remaining() {
         return active ? active.pages.map(([n]) => n).filter(n => !pending.has(n)) : [];
@@ -305,6 +306,7 @@ function createPageTexts(onChange) {
     }
 
     function showPage() {
+        original.reset();
         resetOcr();
         const number = page.valueAsNumber;
         const valid = page.validity.valid;
@@ -385,6 +387,7 @@ function createPageTexts(onChange) {
     }
 
     function close() {
+        original.reset();
         resetOcr();
         text.value = '';
         list.replaceChildren();

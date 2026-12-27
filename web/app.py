@@ -96,9 +96,10 @@ def ocr_languages():
         return jsonify(error=str(exc)), 422
 
 
-@app.post('/ocr/page')
-def ocr_page():
-    """识别稿只返回校对窗口，不写入下载目录。"""
+@app.post('/pdf/page-image', defaults={'preview': True})
+@app.post('/ocr/page', defaults={'preview': False})
+def ocr_page(preview):
+    """仅在补录窗口主动获取原图或识别稿，不写入下载目录。"""
     files = request.files.getlist('file')
     if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
         return jsonify(error='请选择一份 PDF 进行识别。'), 400
@@ -109,12 +110,14 @@ def ocr_page():
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         with TemporaryDirectory(dir=app.config['UPLOAD_FOLDER']) as folder:
             [(path, _)] = save_materials(files, folder)
-            text = ocr.recognize_page(path, int(number), request.form.get('language'))
+            if preview:
+                response = Response(ocr.page_preview(path, int(number)), mimetype='image/png')
+            else:
+                response = jsonify(text=ocr.recognize_page(path, int(number), request.form.get('language')))
     except ocr.OCRError as exc:
         return jsonify(error=str(exc)), 422
     except OSError:
         return jsonify(error='无法处理本页临时文件，请检查可用空间或手动补录。'), 422
-    response = jsonify(text=text)
     response.cache_control.no_store = True
     return response
 

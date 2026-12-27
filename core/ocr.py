@@ -1,7 +1,8 @@
 """调用本机已有的 OCR 引擎。只有显式选择的单页才会被渲染和识别。"""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
+from io import BytesIO
 import math
 import os
 from pathlib import Path
@@ -79,9 +80,12 @@ def _save_regions(image, target):
         return files
 
 
-def _render(path, number, target):
+@contextmanager
+def _page_image(path, number, max_edge):
     import pypdfium2 as pdfium
 
+    if type(number) is not int or not 1 <= number <= 999999999:
+        raise OCRError("请输入从 1 开始的 PDF 页码，最多 9 位。")
     try:
         with _render_lock, closing(pdfium.PdfDocument(path)) as doc:
             if number > len(doc):
@@ -90,18 +94,28 @@ def _render(path, number, target):
                 width, height = page.get_size()
                 if not all(math.isfinite(n) and n > 0 for n in (width, height)):
                     raise OCRError("页面尺寸无效，请检查原文件。")
-                scale = min(3, 3000 / max(width, height))
+                scale = min(3, max_edge / max(width, height))
                 with closing(page.render(scale=scale)) as bitmap, bitmap.to_pil() as image:
-                    return _save_regions(image, target)
+                    yield image
     except OCRError:
         raise
     except (pdfium.PdfiumError, OSError, IndexError, ValueError, OverflowError) as exc:
         raise OCRError("无法读取此页图像，请检查文件、页码或密码保护。") from exc
 
 
+def page_preview(path, number):
+    """保留整页排版供人工比对。预览不启动识别进程，不写入导出目录。"""
+    with _page_image(path, number, 2000) as image, BytesIO() as output:
+        image.save(output, format="PNG")
+        return output.getvalue()
+
+
+def _render(path, number, target):
+    with _page_image(path, number, 3000) as image:
+        return _save_regions(image, target)
+
+
 def recognize_page(path, number, language):
-    if type(number) is not int or not 1 <= number <= 999999999:
-        raise OCRError("请输入从 1 开始的 PDF 页码，最多 9 位。")
     if not isinstance(language, str) or not _LANGUAGE.fullmatch(language):
         raise OCRError("请选择有效的识别语言。")
     with TemporaryDirectory() as folder:

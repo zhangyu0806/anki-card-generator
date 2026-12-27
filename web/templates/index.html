@@ -533,6 +533,19 @@
         #ocrCandidate { background: #f5f6ff; padding: 10px; border-radius: 8px; margin-top: 10px; }
         #pageTextStatus { color: #92400e; max-height: 15vh; overflow: auto; flex-shrink: 0; }
         #pageTextStatus:empty { display: none; }
+        #pageImageStatus:empty { display: none; }
+        #pageImagePanel, #pageTextFields { min-width: 0; }
+        #pageImageViewport {
+            overflow: auto; max-height: 40vh; max-height: 40dvh; margin-top: 8px;
+            border: 1px solid #cbd5e1; background: white; overscroll-behavior: contain;
+        }
+        #pageImage { display: block; width: 100%; }
+        #pageImage.expanded { width: auto; min-width: 180%; }
+        @media (min-width: 820px) {
+            #pageTextDialog.with-image { width: min(1100px, 94vw); }
+            .with-image #pageTextContent { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+            #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
+        }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
         #oldAnswer, #originalNote .original-text {
             white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto;
@@ -926,33 +939,49 @@
                 <input id="pageTextNumber" class="option-input" type="number" min="1" max="999999999" required>
                 <select id="pageTextTargets" class="editor-button" aria-label="跳到待核对页" hidden></select>
                 <select id="pageTextList" class="editor-button" aria-label="跳到已补录的页"></select>
+                <button type="button" id="showPageImage" class="editor-button" aria-expanded="false"
+                    aria-controls="pageImagePanel">查看原页</button>
             </div>
-            <div class="editor-row">
-                <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
-                <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
-                <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
-                <button class="editor-button" type="button" id="batchOcr" hidden></button>
-                <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
-            </div>
-            <small id="batchOcrHint" hidden>批量识别只处理待核对列表中尚未补录的页。已填入的页可逐一校对，应用时将替换对应页的全部文字。</small>
-            <div id="ocrCandidate" hidden>
-                <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
-                <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>
-                <div class="editor-row">
-                    <button class="editor-button" type="button" id="keepPageText">保留原文</button>
-                    <button class="editor-button" type="button" id="useOcr">用识别稿替换</button>
+            <small role="status" id="pageImageStatus"></small>
+            <div id="pageTextContent">
+                <div id="pageImagePanel" hidden>
+                    <div class="editor-row">
+                        <strong>原页对照</strong>
+                        <button type="button" id="zoomPageImage" class="editor-button" aria-pressed="false">放大</button>
+                    </div>
+                    <div id="pageImageViewport" tabindex="0" role="region" aria-label="原页图像，可滚动查看">
+                        <img id="pageImage" alt="">
+                    </div>
                 </div>
-            </div>
-            <label class="option-label" for="pageTextValue">本页完整文字</label>
-            <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"
-                placeholder="问：离太阳最近的行星？&#10;答：水星"></textarea>
-            <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。可切换页码连续填写，再一次应用。刷新前请备份补录稿。</small>
-            <div class="editor-row">
-                <button class="editor-button" type="button" id="exportPageText">下载补录稿</button>
-                <button class="editor-button" type="button" id="importPageText">读取补录稿</button>
-                <input type="file" id="pageTextFile" accept=".json" hidden>
-            </div>
-            <small>仅保存这份 PDF 的补录文字，可能包含答案。读取时核对原文件，不覆盖本页及其他页已有的补录。</small>
+                <div id="pageTextFields">
+                    <div class="editor-row">
+                        <button class="editor-button" type="button" id="loadOcr">本机文字识别（OCR）</button>
+                        <select id="ocrLanguage" class="editor-button" aria-label="本机识别语言" hidden></select>
+                        <button class="editor-button" type="button" id="readOcr" hidden>识别此页</button>
+                        <button class="editor-button" type="button" id="batchOcr" hidden></button>
+                        <button class="editor-button" type="button" id="stopOcr" hidden>停止等待</button>
+                    </div>
+                    <small id="batchOcrHint" hidden>批量识别只处理待核对列表中尚未补录的页。已填入的页可逐一校对，应用时将替换对应页的全部文字。</small>
+                    <div id="ocrCandidate" hidden>
+                        <label for="ocrPreview">新识别稿，尚未替换本页文字</label>
+                        <textarea id="ocrPreview" class="option-input" rows="4" readonly></textarea>
+                        <div class="editor-row">
+                            <button class="editor-button" type="button" id="keepPageText">保留原文</button>
+                            <button class="editor-button" type="button" id="useOcr">用识别稿替换</button>
+                        </div>
+                    </div>
+                    <label class="option-label" for="pageTextValue">本页完整文字</label>
+                    <textarea id="pageTextValue" class="option-input" rows="7" aria-describedby="pageTextHint"
+                        placeholder="问：离太阳最近的行星？&#10;答：水星"></textarea>
+                    <small id="pageTextHint">补录将替换整页文字，留空可恢复原页。可切换页码连续填写，再一次应用。刷新前请备份补录稿。</small>
+                    <div class="editor-row">
+                        <button class="editor-button" type="button" id="exportPageText">下载补录稿</button>
+                        <button class="editor-button" type="button" id="importPageText">读取补录稿</button>
+                        <input type="file" id="pageTextFile" accept=".json" hidden>
+                    </div>
+                    <small>仅保存这份 PDF 的补录文字，可能包含答案。读取时核对原文件，不覆盖本页及其他页已有的补录。</small>
+                    </div>
+                </div>
         </div>
         <small role="status" id="pageTextStatus"></small>
         <div class="editor-row editor-actions">
@@ -1100,6 +1129,7 @@
     <script src="{{ url_for('static', filename='editor.js') }}"></script>
     <script src="{{ url_for('static', filename='preview.js') }}"></script>
     <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
+    <script src="{{ url_for('static', filename='page-image.js') }}"></script>
     <script src="{{ url_for('static', filename='page-text.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from pdfplumber.page import Page
 from pdfplumber.utils.exceptions import PdfminerException
+from PIL import Image
 
 from anki_gen import main
 from core.ocr import OCRError
@@ -264,6 +265,26 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
             engine.assert_not_called()
             self.assertFalse(list(self.root.iterdir()))
+
+    def test_page_image_is_original_page_without_ocr_cache_or_persistent_artifacts(self):
+        content = synthetic_pdf([b"", SCAN], (1, 1, b"\x30"))
+
+        def get(number):
+            return self.client.post("/pdf/page-image", data={
+                "file": (io.BytesIO(content), "需校对.pdf"), "page": str(number)})
+
+        with patch("web.app.ocr._windows") as engine:
+            result = get(2)
+            self.assertEqual((result.status_code, result.mimetype), (200, "image/png"))
+            self.assertTrue(result.cache_control.no_store)
+            with Image.open(io.BytesIO(result.data)) as image:
+                self.assertEqual(image.size, (1500, 2000))
+                self.assertEqual(image.getpixel((750, 1000)), (48, 48, 48))
+            self.assertEqual(get(0).status_code, 400)
+            self.assertEqual(get(3).status_code, 422)
+            engine.assert_not_called()
+        self.assertFalse(list((self.root / "uploads").iterdir()))
+        self.assertFalse((self.root / "output").exists())
 
     def test_batch_ocr_stream_releases_the_upload_on_disconnect_and_includes_failed_pages(self):
         def read():

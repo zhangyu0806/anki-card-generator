@@ -240,6 +240,43 @@ class BrowserTests(unittest.TestCase):
         page.locator("#fileList .page-text-open").click()
         self.assertEqual(page.locator("#pageTextValue").input_value(), "问：保留？答：手动答案")
 
+    def test_page_image_is_opt_in_zoomable_and_discarded_on_navigation(self):
+        page = self.page
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        page.locator("#fileInput").set_input_files(pdf)
+        seen = []
+        page.on("request", lambda req: seen.append(req.url) if req.url.endswith("/pdf/page-image") else None)
+        page.locator("#fileList .page-text-open").click()
+        page.locator("#pageTextValue").fill("问：手录？答：保密")
+        self.assertEqual(seen, [])
+        toggle, image = page.locator("#showPageImage"), page.locator("#pageImage")
+        page.set_viewport_size({"width": 1100, "height": 760})
+        toggle.click()
+        image.wait_for()
+        self.assertEqual(len(seen), 1)
+        self.assertLess(image.bounding_box()["x"], page.locator("#pageTextValue").bounding_box()["x"])
+        page.set_viewport_size({"width": 320, "height": 480})
+        page.locator("#zoomPageImage").click()
+        self.assertTrue(page.locator("#pageImageViewport").evaluate("el => el.scrollWidth > el.clientWidth"))
+        self.assertTrue(page.locator("#pageTextDialog").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        page.locator("#pageTextNumber").fill("2")
+        self.assertTrue(image.is_hidden())
+        self.assertIsNone(image.get_attribute("src"))
+        delayed = []
+        page.route("**/pdf/page-image", lambda r: delayed.append(r))
+        with page.expect_request("**/pdf/page-image"):
+            toggle.click()
+        page.locator("#pageTextNumber").fill("1")
+        delayed.pop().fulfill(status=422, json={"error": "过期错误"})
+        self.assertEqual(page.locator("#pageTextValue").input_value(), "问：手录？答：保密")
+        self.assertEqual(page.locator("#pageImageStatus").text_content(), "")
+        self.assertTrue(image.is_hidden())
+        page.unroute("**/pdf/page-image")
+        toggle.click()
+        image.wait_for()
+        page.locator("#applyPageText").click()
+        self.assertIsNone(image.get_attribute("src"))
+
     def test_page_text_backup_matches_pdf_bytes_and_merges_only_empty_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})
