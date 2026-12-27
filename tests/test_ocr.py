@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from core import ocr
-from core.page_draft import read_draft
+from core.page_draft import read_draft, write_draft
 
 
 class OCRTests(unittest.TestCase):
@@ -121,6 +121,74 @@ class OCRTests(unittest.TestCase):
             with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
                 self.assertEqual(ocr.main(), 130)
             self.assertEqual(read_draft(self.path, target), [{"page": 1, "text": "First"}])
+
+    def test_resume_preserves_reviewed_pages_without_recognizing_or_overwriting_them(self):
+        old, new = self.root / "人工校对.json", self.root / "续录.json"
+        reviewed = {"page": 2, "text": "问：修正？答：保密  \n"}
+        write_draft(self.path, old, [reviewed])
+        saved = old.read_bytes()
+        argv = ["core.ocr", str(self.path), "--pages", "1-2,1", "--resume-from", str(old),
+                "--language", "en-US", "-o", str(new)]
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", return_value="Q: New? A: Private") as engine:
+            self.assertEqual(ocr.main(), 0)
+            engine.assert_called_once_with(self.path, 1, "en-US")
+        self.assertEqual(read_draft(self.path, new), [{"page": 1, "text": "Q: New? A: Private"}, reviewed])
+        self.assertEqual(old.read_bytes(), saved)
+        self.assertNotIn("保密", log.getvalue())
+        self.assertNotIn("Private", log.getvalue())
+        argv[5] = str(new)
+        argv[-1] = str(self.root / "无变化.json")
+        with patch.object(sys, "argv", argv), redirect_stdout(log), patch.object(ocr, "languages") as languages:
+            self.assertEqual(ocr.main(), 0)
+            languages.assert_not_called()
+        self.assertFalse(Path(argv[-1]).exists())
+        self.assertIn("没有新增", log.getvalue())
+
+    def test_resume_validates_draft_and_source_before_ocr_and_keeps_original_on_failures(self):
+        old, new = self.root / "原稿.json", self.root / "合并.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1", "--resume-from", str(old),
+                "--language", "en-US", "-o", str(new)]
+        row = {"page": 2, "text": "需保留"}
+        different = self.root / "另一份.pdf"
+        different.write_bytes(b"another")
+        with patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), \
+                patch.object(ocr, "languages", return_value=["en-US"]) as languages, \
+                patch.object(ocr, "recognize_page", side_effect=[KeyboardInterrupt, ocr.OCRError("识别失败")]) as engine:
+            for i, (pdf, rows) in enumerate([(different, [row]), (self.path, [row, row]),
+                                             (self.path, [dict(row, page=3)]), (self.path, [dict(row, text=" ")]),
+                                             (self.path, [dict(row, page=True)])]):
+                bad = self.root / f"错误{i}.json"
+                write_draft(pdf, bad, rows)
+                argv[5] = str(bad)
+                with self.assertRaises(SystemExit):
+                    ocr.main()
+            languages.assert_not_called()
+            engine.assert_not_called()
+            write_draft(self.path, old, [row])
+            argv[5] = str(old)
+            self.assertEqual(ocr.main(), 130)
+            self.assertEqual(ocr.main(), 1)
+            self.assertFalse(new.exists())
+            self.assertEqual(read_draft(self.path, old), [row])
+
+    def test_batch_does_not_bind_results_to_a_changed_pdf(self):
+        new = self.root / "续录.json"
+        argv = ["core.ocr", str(self.path), "--pages", "1", "--language", "en-US", "-o", str(new)]
+
+        def replace(*args):
+            self.path.write_bytes(b"changed")
+            return "Q: Test? A: Hidden"
+
+        log = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(log), redirect_stderr(log), \
+                patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", replace), self.assertRaises(SystemExit):
+            ocr.main()
+        self.assertIn("原 PDF 发生变更", log.getvalue())
+        self.assertNotIn("Hidden", log.getvalue())
+        self.assertFalse(new.exists())
 
     def test_cli_no_success_does_not_create_a_draft(self):
         target = self.root / "全部失败.json"

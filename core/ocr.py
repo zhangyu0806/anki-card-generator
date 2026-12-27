@@ -11,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from .page_draft import write_draft
+from .page_draft import pdf_digest, read_draft, write_draft
 from .pdf_parser import PageRangeError, page_numbers
 
 
@@ -131,7 +131,7 @@ def recognize_page(path, number, language):
     return text
 
 
-def recognize_pages(path, spec, language):
+def recognize_pages(path, spec, language, *, completed=()):
     """先核对整个范围，再逐页返回。单页无文字或读取失败不影响后续页。"""
     import pypdfium2 as pdfium
 
@@ -141,9 +141,13 @@ def recognize_pages(path, spec, language):
     except (pdfium.PdfiumError, OSError, ValueError) as exc:
         raise OCRError("无法读取 PDF，请检查文件或密码保护。") from exc
     try:
-        numbers = sorted(page_numbers(spec, total))
+        numbers = sorted(page_numbers(spec, total).difference(completed))
     except PageRangeError as exc:
         raise OCRError(str(exc)) from exc
+    if completed and max(completed) > total:
+        raise OCRError(f"补录稿第 {max(completed)} 页超过文件总页数 {total}。")
+    if not numbers:
+        return
     if language not in languages():
         raise OCRError("本机没有可用的所选识别语言，请重新选择或手动补录。")
     for number in numbers:
@@ -166,10 +170,18 @@ def _report_issues(number, text):
 
 
 def _batch(args):
-    rows, failed = [], []
+    try:
+        digest = pdf_digest(args.pdf)
+    except OSError as exc:
+        raise OCRError("无法核对 PDF，请检查原文件。") from exc
+    rows = read_draft(args.pdf, args.resume_from, digest=digest) if args.resume_from else []
+    completed = {row["page"] for row in rows}
+    if completed:
+        print(f"保留原稿 {len(completed)} 页，只识别所选范围内尚未补录的页。")
+    failed = []
     stopped = False
     try:
-        for item in recognize_pages(args.pdf, args.pages, args.language):
+        for item in recognize_pages(args.pdf, args.pages, args.language, completed=completed):
             if "error" in item:
                 failed.append(item["page"])
                 print(f"第 {item['page']} 页，{item['error']}", flush=True)
@@ -180,9 +192,12 @@ def _batch(args):
     except KeyboardInterrupt:
         stopped = True
         print("已停止识别。")
-    if rows:
-        write_draft(args.pdf, args.output, rows)
+    if len(rows) > len(completed):
+        rows.sort(key=lambda row: row["page"])
+        write_draft(args.pdf, args.output, rows, expected_digest=digest)
         print(f"已保存 {len(rows)} 页补录稿到 {args.output}，请在网页读取或核对后用 --page-draft 制卡。")
+    elif completed:
+        print("没有新增识别结果，未写入新稿。请继续使用原补录稿。")
     else:
         print("没有识别出可用文字，未写入补录稿。")
     if failed:
@@ -195,13 +210,16 @@ def main():
     parser.add_argument("pdf", nargs="?", type=Path, help="扫描件路径")
     parser.add_argument("page", nargs="?", type=int, help="原页码，从 1 开始")
     parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
+    parser.add_argument("--resume-from", type=Path, help="保留原 JSON 补录稿的所有页，只识别 --pages 中缺少的页")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
     if args.languages:
-        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output)):
+        if any(value is not None for value in (args.pdf, args.page, args.pages, args.language, args.output, args.resume_from)):
             parser.error("--languages 请单独使用。")
+    elif args.resume_from and args.pages is None:
+        parser.error("--resume-from 只能与 --pages 一起使用。")
     elif args.pdf is None or (args.page is None) == (args.pages is None) or not args.language or not args.output:
         parser.error("请提供 PDF、页码、--language 和 --output，或用 --languages 查看本机语言。")
     elif args.pages is not None and args.output.suffix.lower() != ".json":
