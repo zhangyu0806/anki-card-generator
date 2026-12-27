@@ -3,6 +3,7 @@
 import re
 from unicodedata import normalize
 
+from .equations import continues_equation
 from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXPLANATION,
                       QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
@@ -902,6 +903,29 @@ def _stacked_answers(lines, index, prefix):
     return 0
 
 
+def _answer_fragment(line):
+    return (line and not is_exercise(line) and not ANSWER.match(line) and not option_line(line)
+            and not EXPLANATION.match(line) and not _UNFINISHED.search(line) and not re.search(r"[?？]", line)
+            and (not _BOUNDARY.match(line) or _decimal_value(line)))
+
+
+def _calculation_end(lines, i, pending):
+    """只越过与前面空答标同数的独立答案，不跨空行、章节或新题。"""
+    line = lines[i]
+    separate = line.endswith(("?", "？")) and i + 1 < len(lines) and ANSWER.match(lines[i + 1])
+    start = i + (2 if separate else 1)
+    end = start + pending
+    if end >= len(lines) or "=" not in lines[end] or QUESTION.match(lines[end]):
+        return
+    if separate:
+        line += "\n" + lines[i + 1]
+    if CLOZE_START.search(line) or BLANK.search(line):
+        return
+    pair = split_qa(label_question(line, bool(separate)))
+    if pair and continues_equation(pair[1], lines[end]) and all(_answer_fragment(v) for v in lines[start:end]):
+        return end + 1
+
+
 def _detached_answers(lines):
     """识别连续空答标后另成一列的答案，不把第一条接给最后一题。"""
     groups = {}
@@ -925,17 +949,23 @@ def _detached_answers(lines):
             count += 1
             i += width
             continue
+        # 部分识别稿把 5−8=−3 拆成 5 和「一 8 = 一 3」，中间还可能夹着前面几题的答案。
+        if end := _calculation_end(lines, i, count):
+            groups[start if count else i] = (
+                end, "算式可能拆到了后面的行。请对照原页补全答案，扫描稿可试「按行合并识别片段」。")
+            i = end
+            count = 0
+            continue
         # 保留最后一题唯一的续答、逗号续行及紧随其后的独立练习。
         if count >= 2:
             end = i
             for candidate in lines[i:i + count]:
-                if (not candidate or is_exercise(candidate) or ANSWER.match(candidate) or option_line(candidate)
-                        or EXPLANATION.match(candidate) or _UNFINISHED.search(candidate) or re.search(r"[?？]", candidate)
-                        or (_BOUNDARY.match(candidate) and not _decimal_value(candidate))):
+                if not _answer_fragment(candidate):
                     break
                 end += 1
             if end - i >= 2:
-                groups[start] = end
+                groups[start] = (
+                    end, "连续题目的答标为空，答案可能集中在后面。请逐题配对，扫描稿可试「按行合并识别片段」。")
         count = 0
         i += 1
     return groups
@@ -970,11 +1000,12 @@ def numbered_rows(rows, report=None, *, with_previous=False):
     i = 0
     while i < len(lines):
         if i in detached:
+            end, reason = detached[i]
             if report:
                 # 编号问答可能已把独占下一行的 A2: 并到题面，仍须标出原来的两行。
-                for n in range(numbers[i], numbers[detached[i] - 1] + 1):
-                    report(n, "连续题目的答标为空，答案可能集中在后面。请逐题配对，扫描稿可试「按行合并识别片段」。")
-            i = detached[i]
+                for n in range(numbers[i], numbers[end - 1] + 1):
+                    report(n, reason)
+            i = end
             continue
         line = lines[i]
         original = previous.get(i, "")

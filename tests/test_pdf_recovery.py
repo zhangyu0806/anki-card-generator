@@ -1408,6 +1408,47 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((report["notes"], report["issues"]), (7, {}))
         self.assertEqual(sorted(report["symbols"].values()), [[1], [1], [1], [2, 4]])
 
+    def test_split_calculation_never_exports_the_first_number_as_a_complete_answer(self):
+        for block in ("问：差值？答：5\n一 8 = 一 3", "Q1. Product? A1: 7\n×6=42",
+                      "Q: Sum?\nA: 11\n+ 6 = 17",
+                      "问：面积？答：\n问：容积？答：\n问：差值？答： 5\n9 m2\n1 2 cm3\n一 8 = 一 3"):
+            text = block + "\n问：保留？答：完整"
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertEqual((report["notes"], report["cards"]), (1, 1), report)
+            lines = [ns for k, ns in report["issues"].items() if "算式" in k]
+            self.assertEqual(lines, [list(range(1, len(block.splitlines()) + 1))])
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+            self.assertIn("按行合并", data["issue_report"])
+            records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+            self.assertEqual([r["back"] for r in records], ["完整"])
+
+        for tail in ("-8=-8", "×6=99", "÷3=1.67", "\n−8=−3", "问：差？答：5−8=−3"):
+            text = "问：数量？答：5\n" + tail
+            report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+            self.assertNotIn("算式", str(report["issues"]))
+            self.assertGreaterEqual(report["notes"], 1)
+
+    def test_arithmetic_ocr_checks_do_not_change_answers_or_disclose_them_in_reports(self):
+        text = ("Q: Quotient? A: 56+7=8\n问：乘积？答：50=15\nQ3: Total?\nA3: １．２＋３＝５\n"
+                "问：差？答：\n5−8=3\n问：值？答：1÷0=3\n问：结果？答：7x6=40")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (6, 6))
+        self.assertEqual([ns for k, ns in report["symbols"].items() if "等式" in k], [[1, 2, 4, 6, 7, 8]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        data = self.upload([SCAN], page_texts=pages, format="all").get_json()
+        self.assertIn("运算符", data["issue_report"])
+        records = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for i, value in enumerate(("56+7=8", "50=15", "１．２＋３＝５", "5−8=3", "1÷0=3", "7x6=40")):
+            self.assertEqual(records[i]["back"], value)
+            self.assertNotIn(value, str(report) + data["issue_report"])
+
+        clean = ("问：商？答：56÷7=8\n问：差？答：5−8=−3\n问：和？答：0.1+0.2=0.3\n问：积？答：7×6=42\n"
+                 "问：值？答：2²+3²=13\n问：近似值？答：1.9+2.2=4\n问：商？答：1/3=0.33\n"
+                 "Q: Rounded? A: 2.5+3=6\nQ: False example? A: 1+2=6\nQ: Value? A: x+2=5\n"
+                 "问：判断题？答：2+3=4\n问：编号？答：2=4\nQ: Binary? A: 1+1=10\n1+1=10")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_measurement_checks_cover_split_digits_and_leading_dots_without_rewriting(self):
         text = ("问：电压？答：1 2 V\nQ2. 温度？\nA2. 1 00 ℃\n问：气温？答：· 15 ℃\n问：容积？答：\n"
                 "1 2 cm³\nQ3. 强度？ A3. ＋ １　２ mA Q4. 误差？ A4. ± 1 6.8％")

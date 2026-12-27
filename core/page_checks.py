@@ -4,6 +4,7 @@ import re
 from unicodedata import normalize
 
 from .choices import QUESTION
+from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START
 from .qa import ANSWER, INDEXED_QUESTION, indexed_pair, split_qa, symbol_rows
 
@@ -174,7 +175,8 @@ def _missing_unit_power(question, answer):
     return False
 
 
-def _measurement_issue(row, previous, marker):
+def _measurement_issue(row, previous, marker, raw):
+    explicit = True
     if marker:
         answer = row[marker.end():]
         question = row[:marker.start()] or previous
@@ -182,6 +184,7 @@ def _measurement_issue(row, previous, marker):
           and label.end() == len(previous)):
         answer, question = row, previous[:label.start()]
     elif "=" in row:
+        explicit = False
         answer, question = row, row
     else:
         return
@@ -189,6 +192,8 @@ def _measurement_issue(row, previous, marker):
         return "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
     if _IDENTIFIER.search(question):
         return
+    if explicit and "=" in answer and _equation_issue(answer, question, raw):
+        return "等式可能有误，请对照原页核对运算符、等号和数字。"
     # WinRT 可能把十的负指数读成方框或部首「囗」，不把汉字「口」当作占位符。
     if re.search(r"(?<![A-Za-z\d])1\s*0\s*[囗□]", answer):
         return "数字 10 后出现方框形字符，请对照原页核对指数和负号。"
@@ -218,6 +223,18 @@ def _measurement_issue(row, previous, marker):
             return "单位中的 m 可能被读成连续的字母或数字，请对照原页核对单位。"
     if _missing_unit_power(question, answer):
         return "单位中的上标可能漏读或识别有误，请对照原页核对单位和指数。"
+
+
+_SKIP_EQUATION = re.compile(
+    r"约|近似|估算|保留|取整|舍入|进制|判断|错误|错例|反例|错的|不成立|"
+    r"\b(?:round\w*|approx\w*|estimate\w*|integer|incorrect|wrong|false|invalid|binary)\b", re.I)
+
+
+def _equation_issue(answer, question, raw):
+    # 归一化会把 2² 变成 22，不能用归一化后的指数或下标直接验算。
+    if len(answer) > 80 or _SKIP_EQUATION.search(question) or re.search(r"[⁰¹²³⁴⁵⁶⁷⁸⁹₀-₉]", raw):
+        return False
+    return equation_matches("".join(answer.split())) is False
 
 
 def _mixed_identifier(row, previous, marker) -> bool:
@@ -267,7 +284,8 @@ def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
     previous = ""
-    rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in text.rstrip().splitlines()]
+    raw_rows = text.rstrip().splitlines()
+    rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in raw_rows]
     _label_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())
@@ -291,7 +309,7 @@ def symbol_checks(text):
                 checks.setdefault("数字旁的「一」可能是负号或减号，请核对原页。", []).append(number)
             if _DECIMAL_COMMA.fullmatch(value):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
-        if issue := _measurement_issue(row, previous, marker):
+        if issue := _measurement_issue(row, previous, marker, raw_rows[number - 1]):
             checks.setdefault(issue, []).append(number)
         if (marker or "?" in row) and _word_with_digit(row, context):
             checks.setdefault("英文单词中间出现 0 或 1，请对照原页核对字母和空格。", []).append(number)
