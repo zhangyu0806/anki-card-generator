@@ -330,6 +330,30 @@ class CliBatchTests(unittest.TestCase):
             self.assertNotIn("旧回答", log)
             self.assertNotIn("修订内容", log)
 
+    def test_cloze_reversion_uses_actual_positions_after_changes_only_and_limit(self):
+        path = self.root / "班车.txt"
+        raw = "问：首题？答：原答\n班车从{{c2::北站::起点}}开往{{c5::南站::终点}}"
+        path.write_text(raw, encoding="utf-8")
+        code, log = self.run_cli(path)
+        self.assertEqual(code, 0, log)
+        [first] = self.output.glob("*.apkg")
+        self.output = self.root / "revised"
+        path.write_text(raw.replace("北站", "东站"), encoding="utf-8")
+        code, log = self.run_cli(path, "--previous-file", first, "--update-cloze-answers", "--changes-only")
+        self.assertEqual(code, 0, log)
+        self.assertNotIn("可能覆盖旧答案", log)
+        [previous] = self.output.glob("*.ankiref")
+        path.write_text(raw, encoding="utf-8")
+        for args, position in [([], 2), (["--limit", 1], None), (["--changes-only", "--limit", 1], 1)]:
+            code, log = self.run_cli(path, "--previous-file", previous, "--update-cloze-answers", "--check", *args)
+            self.assertEqual(code, 0, log)
+            if position:
+                self.assertIn(f"可能覆盖旧答案 1 条，本次收录序号 {position}", log)
+            else:
+                self.assertNotIn("原材料的标识", log)
+            for word in ("北站", "东站", "起点"):
+                self.assertNotIn(word, log)
+
     def test_package_references_keep_inherited_and_new_ids_through_three_editions(self):
         def build(edition, text, *args):
             self.output = self.root / edition

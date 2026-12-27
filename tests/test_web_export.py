@@ -892,6 +892,31 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(compare(card_limit="1")["stats"]["metadata_only"], 1)
         self.assertNotIn("metadata_only", compare(export_indices="[1,3]")["stats"])
 
+    def test_unrestored_cloze_answers_and_extra_are_overwrite_risks_only_when_selected(self):
+        text = "问：首题？答：保留\n班车从{{c2::北站::起点}}开往{{c5::南站::终点}}\n换乘{{c3::高铁}}到站"
+        edits = {"1": dict(front="班车从{{c2::东站::起点}}开往{{c5::西站::终点}}", back=""),
+                 "2": dict(front="换乘{{c3::高铁}}到站", back="专用备注")}
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            first = self.client.post("/upload", data={"text": text, "edits": json.dumps(edits)}).get_json()
+        previous = self.download(first, "apkg")
+
+        def compare(route="/upload", **options):
+            data = dict(text=text, previous_pdf=(io.BytesIO(previous), "上次.apkg"),
+                        update_cloze_answers="true", full_preview="1")
+            result = self.client.post(route, data={**data, **options})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            for word in ("北站", "东站", "专用备注", "起点"):
+                self.assertNotIn(word, str(result.get_json()))
+            return result.get_json()["stats"].get("source_conflicts")
+
+        for route in ("/check", "/upload"):
+            self.assertEqual(compare(route), {"1": "overwrite", "2": "overwrite"})
+            self.assertIsNone(compare(route, edits=json.dumps(edits)))
+        self.assertEqual(compare(export_indices="[2]"), {"2": "overwrite"})
+        self.assertEqual(compare(card_limit="2"), {"1": "overwrite"})
+        self.assertEqual(compare(update_cloze_answers=""), {"1": "duplicate", "2": "duplicate"})
+        self.assertIsNone(compare(edits=json.dumps({"1": None, "2": edits["2"]})))
+
     def test_check_and_selection_flag_unrestored_source_content_without_disclosing_answers(self):
         fields = {"text": "问：甲？答：旧回答\n问：乙？答：原答\n代号{{c2::保密}}\n问：常规？答：相同",
                   "bidirectional": "true"}

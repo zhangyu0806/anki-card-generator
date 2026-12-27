@@ -92,8 +92,13 @@ def source_conflicts(cards, previous, *, indices=None, originals=None):
         model, guid = card.anki_identity
         if guid in previous.guids:
             # 跳过完整匹配、旧填空格式迁移和用户已主动编辑的内容。
-            if (card.card_type != "qa" or card.note_key != original.note_key or previous.exact(card)
-                    or previous.prefilled_choice(card) == guid):
+            if card.note_key != original.note_key or previous.exact(card):
+                continue
+            if card.card_type == "cloze":
+                # 同空位修订可能把上次改过的答案或背面说明退回原稿。整理旧填空格式不属于这种修订。
+                if previous.by_cloze.get(cloze_prompt(card.front)) != guid:
+                    continue
+            elif card.card_type != "qa" or previous.prefilled_choice(card) == guid:
                 continue
         if genanki.guid_for(*_identity_fields(original, model)) in previous.guids:
             conflicts[i] = "overwrite" if guid in previous.guids else "duplicate"
