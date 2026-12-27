@@ -552,6 +552,24 @@ _BOUNDARY = re.compile(r"^(?:第[一二三四五六七八九十百零\d]+[章节
                        r"[一二三四五六七八九十\d]+[、.．)]|(?:单|多)?(?:选|选择)题?\s*[:：])", re.IGNORECASE)
 
 
+def contains_study_content(line, previous):
+    """筛掉可能包含答案的章、节候选行，包括续行及同一行的其他知识点。"""
+    if ANSWER.search(line) or INDEXED_QUESTION.search(line):
+        return True
+    if previous and not _BOUNDARY.match(line):
+        if (_UNFINISHED.search(previous) or
+                any(m.end() == len(previous) for m in ANSWER.finditer(previous)) or
+                any(m.end() == len(previous) for m in _INDEXED_ANSWER.finditer(previous))):
+            return True
+    for part in re.split(r"[。；]", line):
+        part = part.strip()
+        if (DEFINITION.match(part) or list_statement(part) or labelled_definition(part)
+                or study_relation(part) or named_formula(part)
+                or re.search(r"是指|包括|分为|的(?:作用|特点|优点|缺点)是|定义[：:]", part)):
+            return True
+    return False
+
+
 def _answer_continuation(line, pair, lines, index):
     """只接在明确的答标或未完的并列答案之后，不跨题、空行或章节。"""
     if not pair:

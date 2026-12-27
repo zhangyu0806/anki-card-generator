@@ -16,8 +16,8 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .cloze import BLANK, CLOZE_START
 from .choices import choice_block
 from .plain_text import material_text
-from .qa import (ANSWER, DEFINITION, QUESTION, is_exercise, is_judgment, labelled_definition,
-                 list_statement, named_formula, numbered_entries, study_relation)
+from .qa import (ANSWER, DEFINITION, QUESTION, contains_study_content, is_exercise, is_judgment,
+                 labelled_definition, list_statement, named_formula, numbered_entries, study_relation)
 
 CHAPTER = re.compile(r'^(?:第[一二三四五六七八九十百零\d]+[章讲课]|Chapter\s+\d+|\d+\s+|总结$)')
 
@@ -288,9 +288,9 @@ def _non_heading(line, lines, index):
         re.fullmatch(r"[\d\s/／\-–—]+", line)
         or re.search(r"[.．·…]\s*[.．·…]\s*\d+$", line)
         or re.search(r"[?？]|[（(]\s*[)）]", line)
-        or (re.match(r"^\d+\s+", line) and DEFINITION.match(line)) or list_statement(line)
+        or contains_study_content(line, lines[index - 1].strip() if index else "")
         or (index + 1 < len(lines) and ANSWER.match(lines[index + 1].strip()))
-        or ANSWER.search(line) or is_judgment(line) or choice_block(lines, index)
+        or is_judgment(line) or choice_block(lines, index)
     )
 
 

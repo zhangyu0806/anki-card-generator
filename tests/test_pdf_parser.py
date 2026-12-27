@@ -73,6 +73,22 @@ class ParserTests(unittest.TestCase):
             current.add_cards(cards)
             self.assertEqual([n.guid for n in current.deck.notes], [n.guid for n in prior.deck.notes])
 
+    def test_numbered_study_content_does_not_label_following_pages(self):
+        for private in (
+            "1 术语的定义是内部知识", "1.2 术语是内部使用的名称", "第一节 术语包括甲和乙",
+            "Chapter 3 术语由甲和乙组成", "一、术语指的是内部知识", "1.3 加法公式：a=b+c",
+            "2 例子。词组是指内部知识", "问：顺序？答：\n1 内部知识", "问：顺序？答：甲、\n1 内部知识",
+        ):
+            with self.subTest(private=private):
+                pages = ["第一章 地理\n1.1 概述", private, "问：公开问题？答：公开答案"]
+                parser = PDFParser("")
+                parser.parse_pages(pages, selected={3})
+                self.assertEqual([s.title for s in parser.sections], ["第一章 地理", "1.1 概述"])
+                [point] = parser.get_key_points()
+                self.assertEqual((point.section, point.subsection), ("第一章 地理", "1.1 概述"))
+                if private.startswith("1 "):
+                    self.assertEqual(point.identity_section, private)
+
     def test_questions_footers_and_continued_contents_cannot_become_tags(self):
         parser = PDFParser("")
         parser.parse_pages([
