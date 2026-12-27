@@ -123,6 +123,16 @@ def _mixed_identifier(row, previous, marker) -> bool:
             and len(re.findall(r"[\u3400-\u9fff]", value)) <= 2)
 
 
+def ocr_language_warning(text, language):
+    """中文引擎可能读出像英文的错词，即使问答数量正确。只在识别后提醒核对。"""
+    if not language or language.split("-")[0].lower() != "zh":
+        return
+    words = re.findall(r"[a-zA-Z]{2,}", text)
+    letters = sum(map(len, words))
+    if len(words) >= 6 and letters >= 32 and letters >= sum(c.isalpha() for c in text) * 0.85:
+        return "当前使用中文识别，结果以拉丁字母为主。若原页是英文且本机有英语（如 en-US），可切换后重新识别并对照原稿。"
+
+
 def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}

@@ -345,11 +345,11 @@ def _recognize_selection(path, selection, language, *, completed=(), redo_select
                 yield {"page": number, "text": text}
 
 
-def _report_issues(number, text):
+def _report_issues(number, text, language=None):
     from .batch import TYPE_NAMES, check_page_text
     from .plain_text import transcript_text
 
-    result = check_page_text(transcript_text(text), list(TYPE_NAMES))
+    result = check_page_text(transcript_text(text), list(TYPE_NAMES), ocr_language=language)
     for warning in result["warnings"]:
         print(f"第 {number} 页，{warning}")
     for group in ("issues", "symbols"):
@@ -415,7 +415,7 @@ def _recognize_batch(args, digest, completed, recovered, record, selection):
                     updated[number] = item
                     record(item)
                 print(f"已识别第 {number} 页", flush=True)
-                _report_issues(number, item["text"])
+                _report_issues(number, item["text"], args.language)
     except KeyboardInterrupt:
         stopped = True
         print("已停止识别。")
@@ -496,7 +496,7 @@ def main():
         parser.error("无法写入校对稿，请检查输出目录权限和剩余空间。若有分份残留请勿使用。"
                      "若已保存 .ocr-progress，请用 --resume-from 和新输出名续录。")
     print(f"已保存第 {args.page} 页识别稿到 {args.output}，请核对题面和答案后再制卡。")
-    _report_issues(args.page, text)
+    _report_issues(args.page, text, args.language)
     return 0
 
 

@@ -17,6 +17,21 @@ from core.page_draft import read_draft, write_draft
 
 
 class OCRTests(unittest.TestCase):
+    def test_chinese_ocr_language_reminder_omits_source_and_short_or_mixed_content(self):
+        english = "Q: Capital 0f Germany? A: BerIin\nQ: Capital of Finland? A: Helsinki"
+        mixed = english + "\n问：日本的首都是哪个城市？答：东京"
+        for lang, text, needed in [("zh-Hans-CN", english, True), ("zh-Hant-TW", english, True),
+                                   ("en-US", english, False), (None, english, False), ("zh-Hans-CN", mixed, False),
+                                   ("zh-Hans-CN", "Q: Resistance? A: 15 kΩ", False)]:
+            with self.subTest(lang=lang, text=text), redirect_stdout(io.StringIO()) as log:
+                ocr._report_issues(5, text, lang)
+                self.assertEqual("使用中文识别" in log.getvalue(), needed)
+                if needed:
+                    self.assertIn("第 5 页", log.getvalue())
+                    self.assertIn("en-US", log.getvalue())
+                self.assertNotIn("BerIin", log.getvalue())
+                self.assertNotIn("Helsinki", log.getvalue())
+
     def test_review_reports_symbol_positions_even_when_every_question_has_an_answer(self):
         with redirect_stdout(io.StringIO()) as log:
             ocr._report_issues(7, "问：化学式？\n答：H20\n问：小数？答：2 ． 54")

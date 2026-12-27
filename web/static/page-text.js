@@ -370,7 +370,7 @@ function createPageTexts(onChange, options) {
         candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
         const count = countText(report);
         byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
-            needsReview(report) && '有待核对的内容'].filter(Boolean).join(' · ');
+            needsReview(report) && '有待核对的内容', report?.warnings?.join(' ')].filter(Boolean).join(' · ');
         byId('useOcr').textContent = '用' + source + '替换';
         candidate.hidden = false;
         status.textContent = append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'

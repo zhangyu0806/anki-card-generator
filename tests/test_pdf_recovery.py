@@ -1137,6 +1137,29 @@ class MixedPDFTests(unittest.TestCase):
                     "问：编号？\n\n答：X|012\n问：翻译？答：AB一23\n问：型号A1一3？答：正确")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": ordinary}).get_json())
 
+    def test_ocr_language_warning_only_for_recognition_not_native_or_manual_checks(self):
+        text = "Q: Capital 0f Germany? A: BerIin\nQ: Capital of Finland? A: Helsinki"
+        pdf = synthetic_pdf([SCAN, SCAN])
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN", "en-US"]), \
+                patch("web.app.ocr.recognize_page", return_value=text), \
+                patch("web.app.read_page_text", return_value=text):
+            for route, warn in [("/ocr/page", True), ("/ocr/pages", True), ("/pdf/page-text", False),
+                                ("/pdf/check-text", False)]:
+                fields = {"language": "zh-Hans-CN", "page": "1", "pages": "1", "card_types": "qa"}
+                if route == "/pdf/check-text":
+                    fields["text"] = text
+                else:
+                    fields["file"] = (io.BytesIO(pdf), "地理.pdf")
+                with self.subTest(route=route), self.client.post(route, data=fields) as response:
+                    self.assertEqual(response.status_code, 200)
+                    row = json.loads(response.data.splitlines()[0])
+                    report = row.get("check", row)
+                    self.assertEqual(report["notes"], 2)
+                    self.assertEqual("en-US" in str(report["warnings"]), warn)
+                    self.assertNotIn("BerIin", str(report))
+                    if route != "/pdf/check-text":
+                        self.assertEqual(row["text"], text)
+
     def test_ocr_checks_only_the_selected_types_and_reports_content_that_needs_review(self):
         with patch("web.app.ocr.recognize_page", return_value="问：题目？答：手录"):
             response = self.client.post("/ocr/page", data={"file": (io.BytesIO(synthetic_pdf([SCAN])), "页.pdf"),

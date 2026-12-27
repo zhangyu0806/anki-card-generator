@@ -116,13 +116,13 @@ def _recognition_options(limit, columns):
     return options
 
 
-def _page_check(text):
+def _page_check(text, *, ocr_language=None):
     types = request.form.get("card_types", "qa,cloze,concept").split(",")
     if not set(types) <= TYPE_NAMES.keys():
         return {"warnings": ["请先选择有效的题型。"], "issues": {}}
     if not text.strip() or len(text) > TEXT_LIMIT:
         return {"warnings": ["请填写 1 至 10 万字符的本页文字。"], "issues": {}}
-    return check_page_text(text, types, request.form.get("bidirectional") == "true")
+    return check_page_text(text, types, request.form.get("bidirectional") == "true", ocr_language=ocr_language)
 
 
 @app.post('/pdf/check-text')
@@ -183,7 +183,11 @@ def pdf_page(mode):
                 normalized = transcript_text(text)
                 if mode == 'text' and len(normalized) > TEXT_LIMIT:
                     raise PageTextError("本页文字超过 10 万字符，请按需手动补录。")
-                response = jsonify(text=text, check=_page_check(normalized)) if 'card_types' in request.form else jsonify(text=text)
+                data = {"text": text}
+                if 'card_types' in request.form:
+                    language = request.form.get("language") if mode == "ocr" else None
+                    data["check"] = _page_check(normalized, ocr_language=language)
+                response = jsonify(data)
     except (ocr.OCRError, PageTextError) as exc:
         return jsonify(error=str(exc)), 422
     except OSError:
@@ -241,7 +245,7 @@ def ocr_pages(from_layer):
                         if normalized is not None and len(normalized) > TEXT_LIMIT:
                             item = dict(page=item["page"], error="本页文字超过 10 万字符，请按需手动补录。")
                         elif normalized is not None and "card_types" in request.form:
-                            item = dict(item, check=_page_check(normalized))
+                            item = dict(item, check=_page_check(normalized, ocr_language=None if from_layer else language))
                         yield json.dumps(item, ensure_ascii=False) + '\n'
             yield '{"done":true}\n'
         except (ocr.OCRError, PageTextError) as exc:
