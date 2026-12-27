@@ -774,6 +774,20 @@ class MixedPDFTests(unittest.TestCase):
         separate = "问：化学式？\n\n答：H20\n问：编号？答：C02\n问：温度？\n问：型号？答：10C"
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": separate}).get_json())
 
+    def test_mixed_identifier_checks_only_short_explicit_code_answers(self):
+        text = ("问：编号是多少？答：P10 丨 50 创\n问：合同编号？答：XT-12 一 405\n"
+                "问：产品代码？答：B ℃ 12A05\n问：序列号？\n答：SOOI 凵 50\n"
+                "Q: Model number?\nAnswer: X|012")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (5, 5, {}))
+        self.assertEqual(list(report["symbols"].values()), [[1, 2, 3, 5, 7]])
+        self.assertIn("编号", str(report["symbols"]))
+        self.assertNotIn("12A05", str(report))
+        ordinary = ("问：编号？答：京A12345\n问：编号？答：A1B-10\n问：序列号？答：P10I500l\n"
+                    "问：型号？答：华夏一号\n问：编号？答：C02\n问：编号？答：第1组第2题\n"
+                    "问：编号？\n\n答：X|012\n问：翻译？答：AB一23\n问：型号A1一3？答：正确")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": ordinary}).get_json())
+
     def test_ocr_checks_only_the_selected_types_and_reports_content_that_needs_review(self):
         with patch("web.app.ocr.recognize_page", return_value="问：题目？答：手录"):
             response = self.client.post("/ocr/page", data={"file": (io.BytesIO(synthetic_pdf([SCAN])), "页.pdf"),
