@@ -77,6 +77,7 @@ class ParserTests(unittest.TestCase):
         for private in (
             "1 术语的定义是内部知识", "1.2 术语是内部使用的名称", "第一节 术语包括甲和乙",
             "Chapter 3 术语由甲和乙组成", "一、术语指的是内部知识", "1.3 加法公式：a=b+c",
+            "Q1. 质量？ A1.\n5 kg", "Q1. 速度？\nA1.\n4.2 磅/秒", "问：质量？\n答 ·\n5 kg",
             "2 例子。词组是指内部知识", "问：顺序？答：\n1 内部知识", "问：顺序？答：甲、\n1 内部知识",
         ):
             with self.subTest(private=private):
@@ -206,6 +207,26 @@ class ParserTests(unittest.TestCase):
             ("大小？", "小、中、大。"), ("［…］是首都？", "北京是首都？\n补充说明，第二部分。")])
         self.assertEqual(cards[0].original_sides, ("四季？", "春、夏、"))
         self.assertEqual(cards[1].original_sides, ("Colours?", "Red, green,"))
+
+    def test_decimal_answers_are_not_list_numbers_or_the_next_chapter(self):
+        for stem in ("问：读数？答：", "Q: Reading?\nA:", "Q1: Reading?\nA1:", "Q1. Reading? A1:"):
+            for value in ("3.14159", "2.5 kg", "１．５ ㎏", "10.5 m/s²", "1.2 × 10³", "23.5℃", "2.5 kg、\n3.4 kg"):
+                with self.subTest(stem=stem, value=value):
+                    parser = PDFParser("")
+                    pages = [f"第一章 物理\n1.1 测量\n{stem}\n{value}", "问：其他？答：公开"]
+                    parser.parse_pages(pages)
+                    self.assertFalse(parser.issues)
+                    cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+                    self.assertEqual([c.back for c in cards], [value.replace("\n", ""), "公开"])
+                    parser.parse_pages(pages, selected={2})
+                    [point] = parser.get_key_points()
+                    self.assertEqual((point.section, point.subsection), ("第一章 物理", "1.1 测量"))
+
+        parser = PDFParser("")
+        parser.parse_pages(["第一章 物理\n1.1 测量\n问：读数？答：\n1.2 单位不详\n问：公开？答：正常\n"
+                            "1.3 交流电\n问：下一题？答：下一节"])
+        self.assertEqual([(r["page"], r["line"]) for r in parser.issues], [(1, 3)])
+        self.assertEqual([p.subsection for p in parser.get_key_points()], ["1.1 测量", "1.3 交流电"])
 
     def test_answer_continuations_never_cross_pages_or_consume_another_entry(self):
         for following in ("问：后一题？答：乙", "单选题：哪项？\nA. 甲\nB. 乙\n答案：B",

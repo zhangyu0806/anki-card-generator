@@ -1789,24 +1789,28 @@ class WebExportTests(unittest.TestCase):
         self.assertFalse((self.root / "output").exists())
 
     def test_omitted_numbered_answers_stay_out_of_exported_headings_and_tags(self):
-        for private in ("1 私有词的定义是内部知识", "问：顺序？答：\n1 内部知识"):
+        for private, secret in (
+            ("1 私有词的定义是内部知识", "内部知识"),
+            ("问：顺序？答：\n1 内部知识", "内部知识"),
+            ("问：质量？答：\n2.543 kg", "2.543"),
+        ):
             data = {"text": f"第一章 公开\n{private}\n问：公开问题？答：公开答案",
                     "format": "all", "card_types": "qa", "full_preview": "1"}
             omitted, kept = self.client.post("/editor", data=data).get_json()["notes"]
-            self.assertIn("内部知识", omitted["back"])
+            self.assertIn(secret, omitted["back"])
             self.assertEqual(kept["headings"], ["第一章 公开"])
             for selection in ({"edits": '{"0":null}'}, {"export_indices": "[1]"}):
                 with self.subTest(private=private, selection=selection):
                     result = self.client.post("/upload", data={**data, **selection}).get_json()
                     self.assertEqual(result["stats"]["notes_generated"], 1)
-                    self.assertNotIn("内部知识", str(result))
+                    self.assertNotIn(secret, str(result))
                     [record] = json.loads(self.download(result, "flashcards"))
                     self.assertEqual(record["tags"], ["第一章 公开"])
                     self.assertEqual(record["back"], "公开答案")
-                    self.assertNotIn("内部知识".encode(), self.download(result, "quizlet"))
+                    self.assertNotIn(secret.encode(), self.download(result, "quizlet"))
                     with ZipFile(io.BytesIO(self.download(result, "apkg"))) as package:
                         for name in package.namelist():
-                            self.assertNotIn("内部知识".encode(), package.read(name))
+                            self.assertNotIn(secret.encode(), package.read(name))
 
     def test_section_title_that_names_a_cloze_answer_is_only_shown_in_the_editor(self):
         data = {"text": "第一章 城市\n第一节 北京\n首都为{{c1::北京}}", "full_preview": "1"}

@@ -1,6 +1,7 @@
 """从页面文本区分完整问答和普通教材段落。"""
 
 import re
+from unicodedata import normalize
 
 from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, ENGLISH_ANSWER, EXPLANATION, QUESTION,
                       QUESTION_LABEL, choice_block, option_line)
@@ -43,6 +44,9 @@ _ANSWER_PREFIX = (
 _INDEXED_ANSWER = re.compile(_ANSWER_PREFIX + r"(?(wrapped)[ \t]*[:：]?|[:：])[ \t]*", re.I)
 # 只在编号问答里扩展答标，普通填空后面的 A4. 仍可能表示纸张大小。
 _PAIRED_ANSWER = re.compile(_ANSWER_PREFIX + r"(?(wrapped)[ \t]*[:：]?|" + _INDEX_SEPARATOR + r")[ \t]*", re.I)
+# 独占一行或紧接问号的残缺答标只用于保护后面的内容，不据此拼接答案。
+_EMPTY_MARK = re.compile(r"(?:^|[?？])\s*(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,]?|"
+                         + _ANSWER_PREFIX + r"[.．])$", re.I)
 _CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
@@ -518,6 +522,9 @@ def _indexed_rows(rows, report):
         original = label_question(part)
         if i < len(parts) and not _indexed_key(visible, 0):
             following = parts[i][0]
+            if (report and part.endswith(("?", "？")) and parts[i][1] == number + 1
+                    and _EMPTY_MARK.fullmatch(following) and not CLOZE_START.search(part)):
+                report(number, "下一行只有疑似答标，请核对编号，把答案和答标写在同一行。")
             end = i
             while end < len(parts) and option_line(parts[end][0]):
                 end += 1
@@ -658,14 +665,25 @@ def previous_cloze_sides(text, question, back):
 _UNFINISHED = re.compile(r"[、，,]$|}}\s*(?:和|与|或|及|and|or)$", re.IGNORECASE)
 _BOUNDARY = re.compile(r"^(?:第[一二三四五六七八九十百零\d]+[章节讲]|Chapter\s+\d+|"
                        r"[一二三四五六七八九十\d]+[、.．)]|(?:单|多)?(?:选|选择)题?\s*[:：])", re.IGNORECASE)
+# 允许「答：」后单独一行的 2.5 kg，保留「1.2 交流电」等标题边界。
+_DECIMAL_VALUE = re.compile(
+    r"\d+\.\d+(?:\s*(?:[eE]|[×x]\s*10\^?)[+−-]?\d+)?"
+    r"(?:\s*(?:%|‰|°\s*[CF]?|[kcmμn]?m[23]?|km/h|m/s2?|[kμm]?[gAVΩ]|[kM]?Hz|"
+    r"m?[Ls]|[kM]?(?:Wh?|J|N)|[kM]?Pa|[km]?g/(?:m?L|m3)|"
+    r"千克|公斤|克|毫克|千米|公里|米|厘米|毫米|升|毫升|秒|伏特?|安培?|欧姆|摄氏度))?[。.,、]?")
+
+
+def _decimal_value(line):
+    return len(line) <= 64 and _DECIMAL_VALUE.fullmatch(normalize("NFKC", line)) is not None
 
 
 def contains_study_content(line, previous):
     """筛掉可能包含答案的章、节候选行，包括续行及同一行的其他知识点。"""
-    if ANSWER.search(line) or INDEXED_QUESTION.search(line):
+    if ANSWER.search(line) or INDEXED_QUESTION.search(line) or _decimal_value(line):
         return True
-    if previous and not _BOUNDARY.match(line):
-        if (_UNFINISHED.search(previous) or
+    # 未知单位也可能是续答。避免把未配对的疑似小数行传播到其他题的章节字段。
+    if previous and (not _BOUNDARY.match(line) or re.match(r"\d+[.．]\d", line)):
+        if (_UNFINISHED.search(previous) or _EMPTY_MARK.search(previous) or
                 any(m.end() == len(previous) for m in ANSWER.finditer(previous)) or
                 any(m.end() == len(previous) for m in _INDEXED_ANSWER.finditer(previous))):
             return True
@@ -691,7 +709,7 @@ def _answer_continuation(line, pair, lines, index):
             return None, index
         following = lines[index]
         if (not following or QUESTION.match(following) or ANSWER.match(following) or EXPLANATION.match(following)
-                or _BOUNDARY.match(following) or is_judgment(following)
+                or (_BOUNDARY.match(following) and not _decimal_value(following)) or is_judgment(following)
                 or (BLANK.search(following) and (_blank_divider(following)
                     or (index + 1 < len(lines) and ANSWER.match(lines[index + 1]))))
                 or re.search(r"[?？]", outside_cloze(following)) or choice_block(lines, index)

@@ -864,6 +864,15 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(report["notes"], 1)
         self.assertEqual(report["issues"], {})
 
+    def test_empty_dotted_answer_label_after_numbered_question_requires_review(self):
+        text = "Q1. 质量？\nA1.\n5 kg\nQ2. 单位？\n答 ·\n千克\nQ3. 城市？\nA3. 北京"
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual(report["notes"], 1)
+        self.assertEqual(list(report["issues"].values()), [[1, 4]])
+        self.assertIn("答标", str(report["issues"]))
+        self.assertNotIn("5 kg", str(report))
+        self.assertNotIn("千克", str(report))
+
     def test_damaged_prompt_is_flagged_even_when_a_pair_was_generated(self):
         text = ("问 · 左列 1 城市？答：北京\n问 · 左列 2 城市？ · 上海\n\n问题．右列水果？答苹果\n"
                 "问 ，型号？\n答：机密编号\n问 · 水果？答 · 西瓜")
