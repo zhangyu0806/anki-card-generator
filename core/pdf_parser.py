@@ -480,6 +480,9 @@ class PDFParser:
                 
                 chapter = CHAPTER.match(line)
                 if chapter:
+                    # OCR 将 Q: 读成「0 」时，改正问句不能改变同页及后续笔记的导入标识。
+                    if chapter[0].strip() in ("0", "０") and re.search(r"[?？]", line):
+                        continue
                     legacy_chapter = line
                     if first_chapter:
                         self._legacy_chapters[i] = line

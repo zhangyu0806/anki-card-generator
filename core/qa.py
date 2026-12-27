@@ -28,6 +28,8 @@ _INDEX_SEPARATOR = r"(?:[:：]|[.．](?=[ \ta-z\u3400-\u9fff]|__|\{\{|\}\}))"
 INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*"
                               + _INDEX_SEPARATOR + r"[ \t]*", re.I)
 _SUSPECT_ANSWER = re.compile(r"(?:" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*\S")
+_LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
+_LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
 _SUSPECT_INLINE = re.compile(r"[?？]\s*" + _SUSPECT_ANSWER.pattern)
 # OCR 丢了「答」或识错冒号，后面的另一条答案不能再把这段文字挤进题面。
 # 保留程序片段中的半角连写 ?:，例如 (?:abc) 和 x?:y。
@@ -816,6 +818,20 @@ def numbered_entries(text, report=None, *, with_previous=False):
     yield from numbered_rows(text.splitlines(), report, with_previous=with_previous)
 
 
+def _damaged_letter_pair(question, following):
+    """选择题已先处理。其余疑似 Q/A 题不能把「A. …」当成独立定义。"""
+    if not _LETTER_PROMPT.match(question) or CLOZE_START.search(question):
+        return 0
+    stop = re.search(r"[?？]\s*", question)
+    if not stop or ANSWER.search(question[:stop.start()]):
+        return 0
+    tail = question[stop.end():]
+    answer = tail or following
+    if _LETTER_ANSWER.match(answer) and not CLOZE_START.search(answer):
+        return 1 if tail else 2
+    return 0
+
+
 def _suspect_pair(question, following):
     """只提示紧邻的问答标记，不据此认定题意、编号或答案。"""
     if not question.endswith(("?", "？")) or CLOZE_START.search(question):
@@ -874,6 +890,12 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             continue
         i += 1
         number = numbers[i - 1]
+        following = lines[i] if i < len(lines) and numbers[i] == number + 1 else ""
+        if span := _damaged_letter_pair(line, following):
+            if report:
+                report(number, "问答标点可能识别有误。请核对 Q: 和 A:，如为选择题请补齐选项和正确答案。")
+            i += span - 1
+            continue
         if BLANK.search(line) and not CLOZE_START.search(line):
             if i < len(lines) and ANSWER.match(lines[i]) and not _blank_divider(line):
                 line += "\n" + lines[i]

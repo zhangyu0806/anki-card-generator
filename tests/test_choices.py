@@ -150,6 +150,23 @@ class ChoiceTests(unittest.TestCase):
             self.assertEqual([c.note_key for c in cards], [("下一题？", "正常")])
             self.assertEqual(stats["files"][0]["issue_count"], 1)
 
+    def test_damaged_english_answer_marker_cannot_hide_a_skipped_pair_or_become_a_definition(self):
+        raw = ("Q. Capital of Italy? A. Rome\n0 Capital of Spain? A. Madrid\n"
+               "Q CapitaI Of Japan? A 、 Tokyo\nQ. 首都是哪里？ A. 北京是中国的首都。\n"
+               "Q: 首都在哪里？\nA. 巴黎是法国的首都。\n问：保留？答：正确")
+        cards, stats = generate_batch([], TYPES, text=raw, full_issues=True)
+        self.assertEqual([card.note_key for card in cards], [("保留？", "正确")])
+        self.assertEqual(stats["paste_issue_lines"], [1, 2, 3, 4, 5])
+        self.assertIn("Q:", stats["issue_report"])
+        for hidden in ("Rome", "Madrid", "Tokyo", "北京", "巴黎"):
+            self.assertNotIn(hidden, str(stats))
+
+        # 保留明确作答的选择题及独立标出的填空。
+        raw = "Q. Capital? A. Tokyo B. Rome Answer: B\nQ: Another?\nA. {{c1::Paris}}"
+        cards, stats = generate_batch([], TYPES, text=raw)
+        self.assertEqual([card.back for card in cards], ["B. Rome", "A. Paris"])
+        self.assertEqual(stats["paste_issue_lines"], [2])
+
     def test_initials_in_names_do_not_count_as_options_in_english_answers_or_stems(self):
         text = ("Q: Who developed relativity?\nA: A. Einstein.\nQ: Author? A: C. S. Lewis.\n"
                 "Q: Where was A. Einstein born? A: Ulm\n"

@@ -73,6 +73,25 @@ class ParserTests(unittest.TestCase):
             current.add_cards(cards)
             self.assertEqual([n.guid for n in current.deck.notes], [n.guid for n in prior.deck.notes])
 
+    def test_correcting_a_zero_instead_of_q_keeps_unrelated_notes_on_their_original_ids(self):
+        def ids(prompt):
+            parser = PDFParser("")
+            parser.parse_pages(["0 Introduction\n问：序言？答：甲", prompt + "\n问：保留？答：乙",
+                                "问：下页？答：丙"])
+            points = parser.get_key_points()
+            self.assertTrue(all(p.identity_section == "0 Introduction" for p in points))
+            cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in points], ["qa"])
+            exporter = AnkiExporter()
+            exporter.add_cards(cards)
+            return {c.front: note.guid for c, note in zip(cards, exporter.deck.notes)}
+
+        prior = ids("0 Capital of Italy? A. Rome")
+        self.assertEqual(set(prior), {"序言？", "保留？", "下页？"})
+        self.assertEqual(prior, ids("０ Capital of Italy?\nA. Rome"))
+        revised = ids("Q: Capital of Italy? A: Rome")
+        self.assertEqual(len(revised), 4)
+        self.assertTrue(prior.items() <= revised.items())
+
     def test_numbered_study_content_does_not_label_following_pages(self):
         for private in (
             "1 术语的定义是内部知识", "1.2 术语是内部使用的名称", "第一节 术语包括甲和乙",
