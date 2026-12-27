@@ -13,6 +13,7 @@ function createPageTexts(onChange, options) {
     const status = byId('pageTextStatus');
     const submit = byId('applyPageText'), advance = byId('nextPageText');
     const language = byId('ocrLanguage');
+    const size = byId('ocrSize');
     const load = byId('loadOcr'), read = byId('readOcr'), stop = byId('stopOcr');
     const batch = byId('batchOcr'), layer = byId('loadPageText');
     const candidate = byId('ocrCandidate'), preview = byId('ocrPreview');
@@ -32,6 +33,10 @@ function createPageTexts(onChange, options) {
         return report && (report.warnings.length || Object.keys(report.issues).length);
     }
 
+    function countText(report) {
+        return report?.notes === undefined ? '' : report.notes + ' 条笔记 · ' + report.cards + ' 张 Anki 卡片';
+    }
+
     function renderCheck() {
         const report = active.checks.get(page.valueAsNumber);
         result.hidden = !report;
@@ -41,7 +46,7 @@ function createPageTexts(onChange, options) {
             for (const n of numbers) messages.set(n, [...(messages.get(n) || []), reason]);
         }
         result.classList.toggle('needs-review', !!needsReview(report));
-        const count = report.notes === undefined ? '' : `本页 ${report.notes} 条笔记 · ${report.cards} 张 Anki 卡片`;
+        const count = report.notes === undefined ? '' : '本页 ' + countText(report);
         byId('pageCheckSummary').textContent = count + (messages.size ? ' · ' + messages.size + ' 行待核对' : '');
         line.replaceChildren(...[...messages.keys()].sort((a, b) => a - b)
             .map(n => new Option('第 ' + n + ' 行', String(n))));
@@ -101,8 +106,8 @@ function createPageTexts(onChange, options) {
         range.disabled = setRange.disabled = resetRange.disabled = busy || !candidate.hidden;
         rotation.disabled = layer.disabled;
         load.hidden = language.options.length > 0 || busy || !candidate.hidden;
-        language.hidden = !language.options.length;
-        language.disabled = busy || !candidate.hidden;
+        size.hidden = byId('ocrSizeHint').hidden = language.hidden = !language.options.length;
+        size.disabled = language.disabled = busy || !candidate.hidden;
         read.hidden = language.hidden || busy || !candidate.hidden;
         read.disabled = !page.validity.valid;
         const count = remaining().length;
@@ -120,6 +125,7 @@ function createPageTexts(onChange, options) {
         controller = null;
         candidate.hidden = true;
         candidateInfo = null;
+        byId('candidateCheck').textContent = '';
         preview.value = '';
         updateActions();
     }
@@ -161,6 +167,9 @@ function createPageTexts(onChange, options) {
                 preview.value = data.text;
                 candidateInfo = {source, report: data.check};
                 candidate.querySelector('label').textContent = source + '，尚未替换本页文字';
+                const count = countText(data.check);
+                byId('candidateCheck').textContent = [count && '新稿试算 ' + count,
+                    needsReview(data.check) && '有待核对的内容'].filter(Boolean).join(' · ');
                 byId('useOcr').textContent = '用' + source + '替换';
                 candidate.hidden = false;
                 status.textContent = '本页已有文字，请选择保留原文或用' + source + '替换。';
@@ -187,6 +196,7 @@ function createPageTexts(onChange, options) {
         body.append('page', String(page.valueAsNumber));
         if (!fromLayer) {
             body.append('language', language.value);
+            body.append('max_edge', size.value);
             body.append('rotation', rotation.value);
         }
         addOptions(body);
@@ -235,6 +245,7 @@ function createPageTexts(onChange, options) {
         body.append('rotations', JSON.stringify(Object.fromEntries(numbers.filter(n => active.rotations.has(n))
             .map(n => [n, active.rotations.get(n)]))));
         body.append('language', language.value);
+        body.append('max_edge', size.value);
         addOptions(body);
         const current = new AbortController();
         controller = current;
@@ -553,6 +564,7 @@ function createPageTexts(onChange, options) {
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
             byId('pageTextSource').textContent = label;
+            size.selectedIndex = 0;
             reviewPages.open = false;
             range.value = '';
             resetRange.hidden = true;
