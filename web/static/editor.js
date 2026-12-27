@@ -74,6 +74,7 @@ function createNoteEditor(showResult) {
 
     function materials() {
         return {files: source.getAll('file'), previous: source.getAll('previous_pdf'),
+            bidirectional: source.get('bidirectional') === 'true',
             text: source.get('text') || '', pages: source.get('pages') || '',
             pageTexts: source.get('page_texts') || '[]', pasteFormat: source.get('paste_format') || 'auto'};
     }

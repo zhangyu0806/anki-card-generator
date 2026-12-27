@@ -783,6 +783,71 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["修订？", "补充？"])
         self.assertEqual(page.locator("#selectionDownloads a").count(), 0)
 
+    def test_last_package_can_follow_a_repaired_pdf_without_reuploading_a_saved_file(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        layer = lambda p: "" if p.page_number == 1 else "问：已有题？答：隐答"
+        downloads = []
+        page.on("request", lambda r: downloads.append(r.url) if r.url.endswith(".apkg") else None)
+        with patch("pdfplumber.page.Page.extract_text", layer):
+            page.locator("#fileInput").set_input_files(pdf)
+            page.locator("#pageRange").fill("1-2")
+            page.locator("#generateBtn").click()
+            page.locator("#issuesSummary").click()
+            page.locator("#issuesDetails .pdf-issue-link").click()
+            page.locator("#pageTextValue").fill("第一章 补回标题\n问：补录？答：新答案")
+            page.locator("#applyPageText").click()
+            page.locator("#previousLabel").click()
+            self.assertIn("1 条笔记", page.locator("#lastPackageInfo").inner_text())
+            self.assertEqual(downloads, [])
+            page.locator("#useLastPackage").click()
+            page.locator("#packageHint").wait_for()
+            self.assertEqual(len(downloads), 1)
+            self.assertFalse(page.locator("#updateAnswers").is_checked())
+            self.assertTrue(page.locator("#useLastPackage").is_hidden())
+            page.locator("#generateBtn").click()
+            page.locator("#previousSummary").filter(has_text="与旧版匹配 1 条").wait_for()
+            self.assertEqual(page.locator("#statNotes").inner_text(), "2")
+            self.assertNotIn("隐答", page.locator("#result").inner_text())
+            page.locator("#clearPrevious").click()
+            self.assertIn("2 条笔记", page.locator("#lastPackageInfo").inner_text())
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            page.reload()
+            page.locator("#previousLabel").click()
+            self.assertTrue(page.locator("#useLastPackage").is_hidden())
+
+    def test_cancelled_or_failed_last_package_does_not_override_manual_reference(self):
+        page = self.page
+        page.locator("#pasteSummary").click()
+        page.locator("#sourceText").fill("问：保留题？答：隐答")
+        page.locator("#generateBtn").click()
+        page.locator("#result").wait_for()
+        page.locator("#previousLabel").click()
+        use = page.locator("#useLastPackage")
+        delayed = []
+        page.route("**/*.apkg", lambda r: delayed.append(r))
+        for action in ("error", "cancel", "manual"):
+            with page.expect_request("**/*.apkg"):
+                use.click()
+            page.locator("#cancelLastPackage").wait_for()
+            if action == "error":
+                delayed.pop().fulfill(status=404)
+                page.locator("#lastPackageStatus").filter(has_text="添加旧版文件").wait_for()
+            else:
+                if action == "manual":
+                    page.locator("#previousFiles").set_input_files(
+                        {"name": "已选.txt", "mimeType": "text/plain", "buffer": b"Q: Test? A: Yes"})
+                else:
+                    page.locator("#generateBtn").click()
+                    page.locator("#error").filter(has_text="正在读取上次卡包").wait_for()
+                    page.locator("#cancelLastPackage").click()
+                delayed.pop().fulfill(body=b"late")
+            page.locator("#cancelLastPackage").wait_for(state="hidden")
+            self.assertTrue(page.locator("#packageHint").is_hidden())
+            self.assertNotIn(".apkg", page.locator("#previousNames").inner_text())
+        self.assertIn("已选.txt", page.locator("#previousNames").inner_text())
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})

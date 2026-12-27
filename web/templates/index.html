@@ -783,6 +783,12 @@
             
             <details class="paste-area" id="previousTools">
                 <summary id="previousLabel">换页或重排后重导 · 对照旧版材料（可选）</summary>
+                <div id="lastPackageArea" hidden>
+                    <small id="lastPackageInfo"></small>
+                    <button type="button" class="editor-button" id="useLastPackage">用本页上次卡包对照</button>
+                    <button type="button" class="editor-button" id="cancelLastPackage" hidden>取消读取</button>
+                    <small id="lastPackageStatus" role="status"></small>
+                </div>
                 <small>单独选择本工具上次导出的带索引 APKG，或按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
                 <div class="file-row">
                     <input id="previousFiles" type="file" accept=".apkg,.pdf,.txt,.csv,.tsv" multiple hidden>
@@ -1146,6 +1152,7 @@
     <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
     <script src="{{ url_for('static', filename='page-image.js') }}"></script>
     <script src="{{ url_for('static', filename='page-text.js') }}"></script>
+    <script src="{{ url_for('static', filename='last-package.js') }}"></script>
     <script>
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
@@ -1189,6 +1196,8 @@
         
         let selectedFiles = [];
         let pendingUpload = null;
+        const lastPackage = createLastPackage(file => selectFiles([file], true),
+            () => !previousInput.disabled && !references.length && !pendingUpload);
         let lastTitle = '';
         const editor = createNoteEditor(showResult);
         const preview = createQuestionPreview(editor);
@@ -1407,6 +1416,7 @@
             updateAction();
         }
         function updateAction() {
+            lastPackage.refresh();
             const changed = !!lastTitle && !sameMaterials();
             const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
             document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
@@ -1451,6 +1461,7 @@
         };
 
         async function generateCards(matching) {
+            if (lastPackage.reading()) return showError('正在读取上次卡包，请等待读取完成或取消后再生成。');
             const text = pastedText();
             if (!selectedFiles.length && !text) return;
             const previous = previousFiles();
@@ -1465,6 +1476,7 @@
             pasteIssues.clear();
             const controller = new AbortController();
             pendingUpload = controller;
+            lastPackage.refresh();
             
             // 如重新导出失败，仍可下载和编辑上一版。
             const hadResult = result.classList.contains('show');
@@ -1543,6 +1555,7 @@
             } finally {
                 if (pendingUpload === controller) {
                     pendingUpload = null;
+                    lastPackage.refresh();
                     generateBtn.disabled = matchEdits.disabled = false;
                 }
             }
@@ -1611,6 +1624,7 @@
             const issues = document.getElementById('issuesDetails');
             issues.replaceChildren();
             const originals = editor.materials();
+            lastPackage.remember(data, originals.bidirectional);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
             function describe(row, label, file, valid) {
