@@ -98,6 +98,16 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(cloze_warning(other), "")
         self.assertEqual(fill_repeated_clozes(other), (other, 0, 0))
 
+    def test_grouped_repeat_patterns_keep_longest_matches_and_independent_boundaries(self):
+        raw = ("{{c3::3}}、{{c5::3 kg}}、{{c7::3 kg/m³}}、{{c9::3.5 kg}}、{{c8::13}}。"
+               "另有3kg/m³、3.5kg、3kg、3、13、3.05kg、13.5、-3kg和A3。")
+        fixed, count, skipped = fill_repeated_clozes(raw)
+        self.assertEqual((count, skipped), (5, 0))
+        self.assertEqual(fixed.split("另有")[1],
+                         "{{c7::3kg/m³}}、{{c9::3.5kg}}、{{c5::3kg}}、{{c3::3}}、{{c8::13}}、3.05kg、13.5、-3kg和A3。")
+        self.assertEqual(reveal_cloze(fixed), reveal_cloze(raw))
+        self.assertEqual(cloze_preview(raw)[0].count("［…］"), 10)
+
     def test_density_and_concentration_repeats_preserve_scaled_units_and_numbering(self):
         raw = "密度{{c4::1 g/cm³::1g／cm ³}}，即1g /cm³，另记{{c2::15 µg/μL}}和15μg/ µL。"
         card, note, preview = self.marked_note(raw)

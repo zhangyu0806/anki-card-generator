@@ -1,6 +1,7 @@
 """单层 Anki 填空标记，支持同号多空和可选提示。"""
 
 from bisect import bisect_right
+from itertools import groupby
 import re
 from unicodedata import normalize
 
@@ -240,22 +241,28 @@ def _repeat_pattern(value):
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
     if re.fullmatch(_READING, value):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
-        return _NUMBER_START + literal + rf"(?![.,][0-9]|[²³])(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"
+        return (_NUMBER_START, rf"(?![.,][0-9]|[²³])(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
     if MEASUREMENT.fullmatch(value):
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
         space = f"(?:{_SPACING.pattern})?"
-        return (_NUMBER_START + literal
-                + rf"(?![A-Za-z0-9_]|{space}(?:[²³]|[/·]{space}[A-Za-zμΩ]|\^[0-9]))")
-    return left + (f"(?i:{literal})" if len(value) > 1 else literal) + right
+        return (_NUMBER_START, rf"(?![A-Za-z0-9_]|{space}(?:[²³]|[/·]{space}[A-Za-zμΩ]|\^[0-9]))"), literal
+    return (left, right), (f"(?i:{literal})" if len(value) > 1 else literal)
 
 
 def _repeated_pattern(values, visible):
-    folded = _repeat_text(visible).casefold()
+    plain = _repeat_text(visible)
+    folded = plain.casefold()
     variants = {form for value in values for form in _repeat_forms(value)}
-    repeats = [v for v in variants if v and v.casefold() in folded]
-    if repeats:
-        return re.compile("|".join(_repeat_pattern(v) for v in sorted(repeats, key=len, reverse=True)))
-    return None
+    repeats = [v for v in variants if v and v.casefold() in folded and (v in plain or not MEASUREMENT.fullmatch(v))]
+    if not repeats:
+        return None
+    # 先按长度匹配。仅合并相邻且边界相同的候选，避免为每个读数重复编译同一份单位规则。
+    parts = []
+    patterns = map(_repeat_pattern, sorted(repeats, key=len, reverse=True))
+    for (left, right), group in groupby(patterns, key=lambda item: item[0]):
+        choices = "|".join(literal for _, literal in group)
+        parts.append(left + "(?:" + choices + ")" + right)
+    return re.compile("|".join(parts))
 
 
 def _cloze_parts(text):
