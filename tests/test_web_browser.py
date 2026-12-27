@@ -788,6 +788,58 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_page_batches_confirm_before_carrying_answer_updates_to_a_subset(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        loc("#fileInput").set_input_files({"name": "词义.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN, SCAN])})
+        loc("#fileList .page-text-open").click()
+        for number, meaning in enumerate(("河岸", "银行"), 1):
+            loc("#pageTextNumber").fill(str(number))
+            loc("#pageTextValue").fill(f"Q: bank A: {meaning}".ljust(51000))
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.tsv", "mimeType": "text/plain",
+                                               "buffer": "bank\t银行".encode()})
+        revise = loc("#updateAnswers")
+        revise.check()
+        loc("#previousLabel").click()
+        loc("#checkBtn").click()
+        picker = loc("#pageBatch")
+        prompts = []
+
+        def cancel(dialog):
+            prompts.append(dialog.message)
+            dialog.dismiss()
+
+        page.once("dialog", cancel)
+        picker.select_option("1")
+        self.assertIn("同一张旧卡", prompts[0])
+        self.assertEqual((picker.input_value(), loc("#pageRange").input_value()), ("", ""))
+        self.assertTrue(revise.evaluate("s => s.checked && s === document.activeElement"))
+        revise.uncheck()
+        picker.select_option("1")
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        self.assertEqual(result.value.json()["stats"].get("answers_revised", 0), 0)
+        self.assertNotIn("A: 银行".encode(), result.value.request.post_data_buffer)
+        revise.check()
+        page.once("dialog", cancel)
+        picker.select_option("2")
+        self.assertEqual((picker.input_value(), loc("#pageRange").input_value()), ("1", "1"))
+        page.once("dialog", lambda dialog: dialog.accept())
+        picker.select_option("2")
+        self.assertEqual(loc("#pageRange").input_value(), "2")
+        self.assertTrue(revise.is_checked())
+        page.once("dialog", lambda dialog: dialog.accept())
+        picker.select_option("1")
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        self.assertEqual(result.value.json()["stats"]["answers_revised"], 1)
+        picker.select_option("")
+        self.assertEqual(loc("#pageRange").input_value(), "")
+
     def test_joint_page_batches_send_only_matching_pages_of_each_pdf(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -746,7 +746,8 @@
                         <label class="option-label" for="pageBatch">按补录字数分批</label>
                         <select id="pageBatch" class="option-input" aria-describedby="pageBatchHint"></select>
                         <small id="pageBatchHint">选一批填入页码，检查后再生成。多份页码按 PDF 顺序用 | 分隔，文本附件和粘贴内容每批都会参与。
-                            请逐批保存下载和编辑草稿，重导前核对上次已导入的卡包或累计对照。</small>
+                            请逐批保存下载和编辑草稿，重导前核对上次已导入的卡包或累计对照。
+                            其他批次可能有同题多答时，请关闭答案修订和问标修正。</small>
                     </div>
                 </div>
             </div>
@@ -2115,7 +2116,19 @@
                 pageBatch.add(new Option(label, group.pages));
             }
             pageBatches.hidden = false;
+            let applied = 0;
             pageBatch.onchange = () => {
+                // 分批只提交本批的补录，无法核对其他批次中的同题多答。
+                const revision = [updateAnswers, repairPrompts].find(option => option.checked && !option.disabled);
+                if (pageBatch.selectedIndex > 0 && revision && !confirm(
+                    '只会核对当前批次的选页。其他批次有相同题目时，可能把不同答案覆盖到同一张旧卡。'
+                    + '已核对其他批次，确定继续修订旧卡吗？取消可保留原选页，关闭修订后再选批次。')) {
+                    pageBatch.selectedIndex = applied;
+                    document.getElementById('previousTools').open = true;
+                    revision.focus();
+                    return;
+                }
+                applied = pageBatch.selectedIndex;
                 ranges.setFiles(selectedFiles, pageBatch.value);
                 error.classList.remove('show');
                 updateAction();
