@@ -12,15 +12,39 @@ function selectedTranscripts(body) {
         return spans;
     }
 
+    // 超限稿只请求拆分建议。和后端 material_text 一样，按 NFC 规范化后的 Unicode 码点计数。
+    function measure(rows) {
+        const sizes = [];
+        let total = 0;
+        for (const row of rows) {
+            if (row.omitted) continue;
+            const value = row.text.replace(/^\ufeff/, '').replace(/[\x00-\x08\x0e-\x1f\x7f]/g, ' ').normalize('NFC');
+            if (!value.trim() || row.text.includes('\0')) return false;
+            let chars = 0;
+            for (const _ of value) chars++;
+            sizes.push([row, chars]);
+            total += chars;
+        }
+        if (total <= 100000) return false;
+        for (const [row, chars] of sizes) {
+            delete row.text;
+            row.chars = chars;
+        }
+        return true;
+    }
+
     let copy;
     for (const [prefix, key] of [['', 'file'], ['previous_', 'previous_pdf']]) {
         const pages = body.get(prefix + 'pages');
         const field = prefix + 'page_texts';
         const text = body.get(field);
-        if (!pages || !text || text === '[]') continue;
-        const groups = pages.split(/[|｜]/).map(intervals);
+        if (!text || text === '[]') continue;
+        const sources = body.getAll(key);
+        const large = !prefix && text.length > 100000 && sources.filter(f => /\.pdf$/i.test(f.name)).length === 1;
+        if (!pages && !large) continue;
+        const groups = (pages || '').split(/[|｜]/).map(intervals);
         let pdf = 0;
-        const files = body.getAll(key).map(file =>
+        const files = sources.map(file =>
             /\.pdf$/i.test(file.name) ? groups[groups.length === 1 ? 0 : pdf++] : null);
         const rows = JSON.parse(text);
         let changed = false;
@@ -32,7 +56,7 @@ function selectedTranscripts(body) {
                 changed = true;
             }
         }
-        if (changed) {
+        if ((large && measure(rows)) || changed) {
             if (!copy) {
                 copy = new FormData();
                 for (const [name, value] of body) copy.append(name, value);

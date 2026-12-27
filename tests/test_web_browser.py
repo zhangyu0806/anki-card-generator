@@ -238,6 +238,39 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_request_only_sizes_on_overflow_and_send_complete_unicode_at_exact_limit(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "讲义.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN] * 3)})
+        loc("#fileList .page-text-open").click()
+        for n in (1, 2, 3):
+            loc("#pageTextNumber").fill(str(n))
+            text = f"问：题目{n}？答：保密📖é".ljust(50000, "\u3000")
+            loc("#pageTextValue").fill("\ufeff" + text.replace("é", "e\u0301"))
+        loc("#applyPageText").click()
+        with patch.dict(app.config, MAX_CONTENT_LENGTH=350000):
+            for action, url in (("#checkBtn", "**/check"), ("#generateBtn", "**/upload")):
+                with page.expect_response(url) as result:
+                    loc(action).click()
+                response = result.value
+                self.assertEqual(response.status, 422)
+                self.assertNotIn("保密".encode(), response.request.post_data_buffer)
+                self.assertLess(len(response.request.post_data_buffer), 10000)
+                self.assertEqual(response.json()["page_batches"], [
+                    {"pages": "1-2", "chars": 100000}, {"pages": "3", "chars": 50000}])
+            self.assertFalse(any((self.root / "output").glob("*")))
+            loc("#pageBatch").select_option("1-2")
+            with page.expect_response("**/upload") as result:
+                loc("#generateBtn").click()
+            response = result.value
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.request.post_data_buffer.count("保密📖e\u0301".encode()), 2)
+            self.assertEqual(response.json()["stats"]["notes_generated"], 2)
+            self.assertNotIn("保密", loc("#result").inner_text())
+
     def test_unselected_transcript_words_stay_local_until_selected_in_current_and_previous_pdfs(self):
         page = self.page
         loc = page.locator

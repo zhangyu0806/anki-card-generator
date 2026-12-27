@@ -417,6 +417,22 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn(reason, response.get_json()["error"])
             self.assertNotIn("秘密", str(response.get_json()))
 
+    def test_transcript_sizes_can_only_request_batch_advice_and_never_replace_material(self):
+        rows = [{"file": 1, "page": n, "chars": 42000} for n in (1, 2, 4)]
+        files = [(io.BytesIO(synthetic_pdf([QA] * 4)), "讲义.pdf"),
+                 (io.BytesIO("题目\t答案".ljust(18000).encode()), "词汇表.tsv")]
+        result = self.upload([], file=files, page_texts=json.dumps(rows))
+        self.assertEqual(result.status_code, 422)
+        self.assertEqual(result.get_json()["page_batches"], [
+            {"pages": "1", "chars": 42000}, {"pages": "2-3", "chars": 42000}, {"pages": "4", "chars": 42000}])
+        for entry in (rows[0], dict(rows[0], chars=True), dict(rows[0], chars=-1),
+                      dict(rows[0], chars=0), dict(rows[0], text="正文"), dict(rows[0], omitted=True)):
+            for spec in ("1", "2"):
+                result = self.upload([QA, QA], pages=spec, page_texts=json.dumps([entry]))
+                self.assertEqual(result.status_code, 422)
+                self.assertNotIn("page_batches", result.get_json())
+        self.assertFalse((self.root / "output").exists())
+
     def test_misnumbered_transcripts_link_all_affected_files_and_reference_pages(self):
         for previous in (False, True):
             with self.subTest(previous=previous):

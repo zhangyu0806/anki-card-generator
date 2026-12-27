@@ -203,17 +203,23 @@ def _page_texts(sources, entries):
     for row in entries:
         # 未选补录只传页码，仍要检查文件归属、越界和重复。解析 PDF 时再次确认该页未被选中。
         omitted = isinstance(row, dict) and set(row) == {"file", "page", "omitted"} and row["omitted"] is True
+        # 仅供超限时估算分批范围。PDFParser 核对选页后必须报错，不允许用字数代替正文制卡。
+        measured = (isinstance(row, dict) and set(row) == {"file", "page", "chars"}
+                    and type(row["chars"]) is int and 0 < row["chars"] <= 999999999)
         if (not isinstance(row, dict) or type(row.get("file")) is not int or type(row.get("page")) is not int
-                or not omitted and (set(row) != {"file", "page", "text"} or not isinstance(row["text"], str))):
+                or not (omitted or measured) and (set(row) != {"file", "page", "text"} or not isinstance(row["text"], str))):
             raise BatchReadError("请检查 PDF 补录的文件序号、页码和文字。")
         index, page = row["file"] - 1, row["page"]
         if not 0 <= index < len(sources) or Path(sources[index][1]).suffix.lower() != ".pdf":
             raise BatchReadError("补录文件序号应对应一份 PDF，从第 1 份材料开始计数。")
         if not 1 <= page <= 999999999:
             raise BatchReadError("补录页码应为从 1 开始的正整数，最多 9 位。")
-        text = None if omitted else material_text(row["text"].removeprefix("\ufeff"))
-        if text is not None and (not text.strip() or "\x00" in row["text"]):
-            raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
+        if omitted or measured:
+            text = row.get("chars")
+        else:
+            text = material_text(row["text"].removeprefix("\ufeff"))
+            if not text.strip() or "\x00" in row["text"]:
+                raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
         pages = result.setdefault(index, {})
         if page in pages:
             raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页重复补录，请只保留一份。")

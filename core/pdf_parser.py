@@ -48,22 +48,22 @@ def _page_spec(numbers):
 class PageTextLimitError(PageRangeError):
     """按原选页顺序给出互不重叠的范围。单页都放不下时，不建议跳过该页。"""
 
-    def __init__(self, number, used, budget, selected, supplied):
+    def __init__(self, number, used, budget, selected, sizes):
         self.batches = []
         super().__init__(
-            f"第 {number} 页补录有 {len(supplied[number])} 个字符，当前还可用 {budget - used} 个。"
+            f"第 {number} 页补录有 {sizes[number]} 个字符，当前还可用 {budget - used} 个。"
             "选中页补录、文本文件和粘贴内容合计最多 10 万字符。请缩小页码范围或减少材料，未选页补录可保留。")
         pages, size = [], 0
         for page in selected:
-            text = supplied.get(page, "")
-            if text is None or len(text) > budget:
+            chars = sizes.get(page, 0)
+            if chars is None or chars > budget:
                 self.batches = []
                 return
-            if size + len(text) > budget:
+            if size + chars > budget:
                 self.batches.append({"pages": _page_spec(pages), "chars": size})
                 pages, size = [], 0
             pages.append(page)
-            size += len(text)
+            size += chars
         self.batches.append({"pages": _page_spec(pages), "chars": size})
 
 
@@ -337,14 +337,17 @@ class PDFParser:
                 raise PageTextRangeError(invalid, total)
             replaced = sorted(n for n in supplied if selected is None or n in selected)
             # 先校验所有页码，再按原页序计算本批用到的文字。未选补录可以留到下一批。
+            sizes = {n: len(value) if isinstance(value, str) else value for n, value in supplied.items()}
             used = 0
             for number in replaced:
-                if supplied[number] is None:
+                if sizes[number] is None:
                     raise PageRangeError(f"第 {number} 页已选中但缺少补录文字，请核对页码后重新提交。")
-                if max_page_text_chars is not None and used + len(supplied[number]) > max_page_text_chars:
+                if max_page_text_chars is not None and used + sizes[number] > max_page_text_chars:
                     numbers = sorted(selected) if selected is not None else range(1, total + 1)
-                    raise PageTextLimitError(number, used, max_page_text_chars, numbers, supplied)
-                used += len(supplied[number])
+                    raise PageTextLimitError(number, used, max_page_text_chars, numbers, sizes)
+                used += sizes[number]
+            if any(type(value) is int for value in supplied.values()):
+                raise PageRangeError("补录字数只能用于估算分批范围，请选择一批并携带补录文字重新提交。")
             last = max(selected) if selected else total
             pages = []
             no_text = {"images": [], "blank": [], "other": []}
