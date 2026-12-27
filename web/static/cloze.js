@@ -7,7 +7,9 @@ function pasteClozeScope(text, start, end, headers, format) {
         .map(s => s.trim().replace(/^"+|"+$/g, '').toLowerCase()).join(','));
     if (format === 'auto') {
         const questionFirst = /^(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(first.trim()) && !first.includes('\t');
-        if (!first.includes('\t') && isHeader(first, ',')) format = 'csv';
+        // CSV 表头前可能有只含分隔符、空白和引号的行，跨行单元格仍要共用填空编号。
+        const csvFirst = lines.find(row => /[^\s",]/.test(row)) || '';
+        if (!csvFirst.includes('\t') && isHeader(csvFirst, ',')) format = 'csv';
         else if (first.trim().includes('\t') || (text.includes('\t') && (first.startsWith('"') || questionFirst
             || lines.some(row => row.includes('\t') && isHeader(row, '\t'))))) format = 'tsv';
     }

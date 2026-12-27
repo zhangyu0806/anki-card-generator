@@ -3,6 +3,7 @@
 import csv
 import re
 from io import StringIO
+from itertools import chain
 
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block, tabbed_options
@@ -27,13 +28,37 @@ class TableReadError(ValueError):
         super().__init__(f"无法读取表格第 {line} 行，请检查单元格的引号。")
 
 
+def _empty_row(row):
+    return not any(cell.strip() for cell in row)
+
+
+def _first_line(text, delimiter):
+    """找第一个有内容的记录。表格导出时空行也可能带分隔符、引号甚至换行。"""
+    lines = StringIO(text, newline=None)
+    for raw in lines:
+        if not raw.strip():
+            continue
+        line = raw.rstrip("\n")
+        if line.lstrip().startswith(('"', ',')):
+            if delimiter is None:
+                delimiter = "\t" if "\t" in line or _quoted_tsv(text) else ","
+            try:
+                reader = csv.reader(chain([raw], lines), delimiter=delimiter, strict=True)
+                if _empty_row(next(reader)):
+                    continue
+            except csv.Error:
+                pass  # 由实际读取步骤报告原始行号。
+        return line
+    return ""
+
+
 def _quoted_tsv(text):
     """复制的第一格可能有换行，列间的制表符要到引号结束后才出现。"""
     if "\t" not in text:
         return False
     reader = csv.reader(StringIO(text, newline=None), delimiter="\t", strict=True)
     try:
-        row = next((r for r in reader if r and (len(r) > 1 or r[0].strip())), [])
+        row = next((r for r in reader if not _empty_row(r)), [])
     except csv.Error:
         return False
     return len(row) > 1
@@ -287,7 +312,8 @@ def table_batches(path, delimiter, limit, progress=None):
                 row = next(reader, None)
                 if row is None:
                     break
-                if not row or (len(row) == 1 and not row[0].strip()):
+                if _empty_row(row):
+                    first_text = ""
                     continue
                 if first:
                     first = False
@@ -313,7 +339,7 @@ def table_batches(path, delimiter, limit, progress=None):
 def parse_pasted_table(text, *, delimiter=None, headerless=False):
     """明确指定 CSV / TSV 时允许省略表头，粘贴文本仍需先判断是否为表格。"""
     text = material_text(text).lstrip("\ufeff")
-    first = next((line.rstrip("\n") for line in StringIO(text, newline=None) if line.strip()), "")
+    first = _first_line(text, delimiter)
     detect = delimiter is None
     quoted = detect and first.startswith('"') and "\t" not in first and _quoted_tsv(text)
     notes, issues = [], []
@@ -371,7 +397,7 @@ def parse_pasted_table(text, *, delimiter=None, headerless=False):
                 old_choices.clear()
             if row is None:
                 break
-            if not row or (len(row) == 1 and not row[0].strip()):
+            if _empty_row(row):
                 continue
             if header:
                 table_header = tuple(s.strip() for s in row)

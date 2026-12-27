@@ -418,6 +418,27 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_blank_table_records_do_not_displace_headers_or_hide_missing_cells(self):
+        for sep in ("\t", ","):
+            with self.subTest(sep=sep):
+                text = ('"\n"|""\nTerm|Definition\nplanet|world\n|\nTerm|Definition\n|one\nbad|\n'
+                        'river|"water\n\nflow"\n').replace("|", sep)
+                result = self.client.post("/upload", data={"text": text, "format": "all"}).get_json()
+                [row] = result["stats"]["files"]
+                self.assertEqual(row["issue_count"], 2)
+                self.assertIn("第 7 行", row["issues"][0])
+                self.assertIn("第 8 行", row["issues"][1])
+                notes = json.loads(self.download(result, "flashcards"))
+                self.assertEqual([(n["front"], n["back"]) for n in notes],
+                                 [("planet", "world"), ("river", "water\n\nflow")])
+
+    def test_large_table_starts_at_first_populated_row_after_blank_cells(self):
+        raw = ('\ufeff\t\r\n""\t""\r\n题面\t答案\r\nplanet\t' + 'x' * 99980
+               + '\r\n\t\r\n题面\t答案\r\nriver\tstream\r\n').encode()
+        plan = self.upload(endpoint="/check", file=(io.BytesIO(raw), "表.tsv")).get_json()["table_plan"]
+        self.assertEqual(raw[slice(*plan["header"])].decode(), "题面\t答案\r\n")
+        self.assertEqual([(g["line"], g["through"]) for g in plan["groups"]], [(4, 4), (7, 7)])
+
     def test_large_table_slices_keep_complete_records_and_only_export_selected_notes(self):
         from core.package_index import PackageIndex
 

@@ -404,6 +404,13 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM notes").fetchone()[0], 4)
             self.assertEqual(conn.execute("SELECT count(*) FROM cards").fetchone()[0], 9)
 
+    def test_blank_cells_before_table_headers_do_not_create_header_cards(self):
+        csv, tsv = self.root / "问题.csv", self.root / "词汇.tsv"
+        csv.write_text(',""\nTerm,Definition\nplanet,world\n,\nTerm,Definition\n', encoding="utf-8-sig")
+        tsv.write_text('\t\n题面\t答案\nriver\tstream\n""\t""\n题面\t答案\n', encoding="utf-8")
+        notes = self.export_notes("empty", csv, tsv)
+        self.assertEqual({k: v[1] for k, v in notes.items()}, {"planet": "world", "river": "stream"})
+
     def test_headerless_csv_and_headered_tsv_preserve_first_data_row(self):
         csv, tsv = self.root / "问题.csv", self.root / "词汇.tsv"
         csv.write_text('第一题,"第一行\n第二行"\n', encoding="utf-8")
