@@ -308,9 +308,9 @@ def upload(editing, checking=False):
         return jsonify(error='请选择文件或粘贴文本。'), 400
     if len(text) > TEXT_LIMIT:
         return jsonify(error='一次最多粘贴 10 万个字符，请分批生成。'), 400
-    package = any(os.path.splitext(file.filename)[1].lower() == '.apkg' for file in references)
+    package = any(os.path.splitext(file.filename)[1].lower() in {'.apkg', '.ankiref'} for file in references)
     if package and len(references) != 1:
-        return jsonify(error='请单独选择一份旧 APKG 对照，先移除其他旧版文件。'), 400
+        return jsonify(error='请单独选择一份旧 APKG 或 .ankiref 对照，先移除其他旧版文件。'), 400
     materials = uploads if package else uploads + references
     if any(os.path.splitext(file.filename)[1].lower() not in INPUT_SUFFIXES for file in materials):
         return jsonify(error='请选择 PDF、TXT、CSV 或 TSV 文件。'), 400
@@ -443,6 +443,8 @@ def upload(editing, checking=False):
         stats['matched_changes'] = len(changed.intersection(indices))
         if package:
             stats['previous_package'] = True
+            if previous_index.is_reference:
+                stats['previous_reference_count'] = len(previous_index.guids)
         if previous_pages:
             stats['previous_pages'] = previous_pages
         if updates is not None:
@@ -469,16 +471,30 @@ def upload(editing, checking=False):
         return response
     anki_stats = {}
     subdecks = output_format in {'apkg', 'all'} and request.form.get('subdecks', '').lower() in {'1', 'true', 'on'}
-    output_paths = export_cards(
-        cards,
-        deck_name=deck_name,
-        output_format=output_format,
-        output_dir=app.config['OUTPUT_FOLDER'],
-        bidirectional=bidirectional,
-        filename_prefix=f"anki-{uuid.uuid4().hex}",
-        anki_stats=anki_stats,
-        source_names=[row['name'] for row in stats['files']] if subdecks else None,
-    )
+    scope = ['selection'] if selection is not None else []
+    if any(row['limited_notes'] for row in stats['files']):
+        scope.append('limited')
+    try:
+        output_paths = export_cards(
+            cards,
+            deck_name=deck_name,
+            output_format=output_format,
+            output_dir=app.config['OUTPUT_FOLDER'],
+            bidirectional=bidirectional,
+            filename_prefix=f"anki-{uuid.uuid4().hex}",
+            anki_stats=anki_stats,
+            source_names=[row['name'] for row in stats['files']] if subdecks else None,
+            package_scope=scope, previous_index=previous_index, private_reference=True,
+        )
+    except ValueError as error:
+        return jsonify(error=str(error)), 422
+    except OSError:
+        return jsonify(error='无法写入导出文件，请检查剩余空间和输出目录权限后重试。'), 500
+    reference = None
+    if 'reference' in output_paths:
+        ref = os.path.basename(output_paths.pop('reference'))
+        reference = dict(url=url_for('download', filename=ref), filename=ref.partition('-')[2],
+                         count=anki_stats['reference_count'])
     for index, name in anki_stats.get('subdecks', {}).items():
         stats['files'][index]['subdeck'] = name
     files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
@@ -491,6 +507,8 @@ def upload(editing, checking=False):
         stats=dict(stats, notes_generated=anki_stats.get('note_count', len(cards)),
                    cards_generated=anki_stats.get('card_count', len(cards))),
         files=files,
+        reference=reference,
+        package_scope=scope if 'apkg' in files else [],
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
                               manual=card.note_key != originals[index].note_key)
@@ -501,9 +519,13 @@ def upload(editing, checking=False):
 @app.route('/download/<filename>')
 def download(filename):
     """下载当前输出目录中的文件。"""
-    return send_from_directory(
-        os.path.abspath(app.config['OUTPUT_FOLDER']), filename, as_attachment=True
-    )
+    private = filename.endswith('.ankiref')
+    response = send_from_directory(
+        os.path.abspath(app.config['OUTPUT_FOLDER']), filename, as_attachment=True,
+        download_name=filename.partition('-')[2] if private else filename)
+    if private:
+        response.cache_control.no_store = True
+    return response
 
 
 @app.route('/health')

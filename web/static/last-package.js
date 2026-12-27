@@ -20,18 +20,27 @@ function createLastPackage(attach, available) {
     function refresh() {
         area.hidden = !latest || !available();
         if (area.hidden) stop();
-        if (available()) label.textContent = latest ? '重导对照 · 可使用本页上次卡包' : initialLabel;
+        if (available()) label.textContent = latest ? '重导对照 · 可使用本页上次' + (latest.reference ? '累计对照' : '卡包') : initialLabel;
     }
 
     function remember(data, direction) {
         if (!data.files.apkg) return;
         stop();
+        if (data.package_scope?.length && !data.reference) {
+            latest = null;
+            refresh();
+            return;
+        }
         const {notes_generated: notes, cards_generated: cards} = data.stats;
         const time = new Date().toLocaleTimeString('zh-CN', {hour12: false});
         const mode = direction ? '双向' : '单向';
-        latest = {url: data.download_urls.apkg, name: '本页 ' + time.replaceAll(':', '-') + ' · ' + notes + ' 条.apkg'};
+        latest = data.reference
+            ? {url: data.reference.url, name: data.reference.filename, reference: true}
+            : {url: data.download_urls.apkg, name: '本页 ' + time.replaceAll(':', '-') + ' · ' + notes + ' 条.apkg'};
+        use.textContent = data.reference ? '用本页上次累计对照' : '用本页上次卡包对照';
         info.textContent = time + ' 生成 · ' + notes + ' 条笔记 · ' + cards + ' 张卡 · ' + mode
-            + '。请确认是上次导入的版本，只对照实际导出的笔记。';
+            + (data.reference ? '。累计对照 ' + data.reference.count + ' 条，请确认历次对应卡包都已导入。'
+                : '。请确认是上次导入的版本，只对照实际导出的笔记。');
         refresh();
     }
 
@@ -57,7 +66,8 @@ function createLastPackage(attach, available) {
         } catch {
             if (controller !== current) return;
             stop();
-            message.textContent = '无法读取上次卡包。可重试或点「添加旧版文件」选择已下载的 APKG。';
+            message.textContent = '读取失败。可重试或点「添加旧版文件」选择已下载的 '
+                + (latest.reference ? '.ankiref。' : 'APKG。');
         }
     };
 

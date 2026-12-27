@@ -61,6 +61,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     merged.update((row[0], row) for row in entries)
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts)
     Path(path).write_bytes(content)
+    return len(merged)
 
 
 def _read_index(path):

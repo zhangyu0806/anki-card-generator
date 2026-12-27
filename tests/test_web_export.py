@@ -191,6 +191,59 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["files"][0]["excluded_notes"]),
                          (2, 3, 1))
 
+    def test_selection_reference_continues_only_importable_edits_without_disclosing_other_notes(self):
+        from core.package_index import INDEX_FILE, fingerprint
+
+        def export(text, previous=None, **options):
+            data = {"text": text, **options}
+            if previous:
+                data["previous_pdf"] = (io.BytesIO(previous[0]), previous[1])
+                data["update_answers"] = "true"
+            response = self.client.post("/upload", data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        before = "问：私有旧题？答：旧值\n问：保留？答：不变"
+        current = before.replace("旧值", "新值") + "\n问：公开？答：初稿\n问：私有排除？答：机密\n问：超限？答：其它"
+        old = self.download(export(before), "apkg")
+        edits = {"2": {"front": "公开？", "back": "修正"}, "3": None}
+        with patch("core.anki_exporter.time", return_value=1750000002):
+            data = export(current, (old, "v1.apkg"), export_indices="[2]", card_limit=4, edits=json.dumps(edits))
+        self.assertEqual(data["package_scope"], ["selection", "limited"])
+        self.assertEqual(list(data["files"]), ["apkg"])
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        self.assertEqual(data["stats"]["answers_revised"], 0)
+        small = self.download(data, "apkg")
+        with ZipFile(io.BytesIO(small)) as archive:
+            index = json.loads(archive.read(INDEX_FILE))
+            self.assertEqual(index["scope"], data["package_scope"])
+            self.assertEqual(len(index["notes"]), 1)
+            for member in archive.namelist():
+                for value in ("旧值", "新值", "机密", "私有", "超限", fingerprint("私有旧题？")):
+                    self.assertNotIn(value.encode(), archive.read(member))
+        ref = data["reference"]
+        self.assertEqual(ref["count"], 3)
+        self.assertEqual(data["files"]["apkg"][:-5] + ".ankiref", ref["filename"])
+        guessed = data["download_urls"]["apkg"][:-5] + ".ankiref"
+        self.assertEqual(self.client.get(guessed).status_code, 404)
+        with self.client.get(ref["url"]) as response:
+            self.assertTrue(response.cache_control.no_store)
+            self.assertIn(ref["filename"], response.headers["Content-Disposition"])
+            reference = response.get_data()
+        self.assertEqual(len(json.loads(reference)["notes"]), 3)
+        for term in ("初稿", "修正", "私有", "新值", fingerprint("私有排除？"), fingerprint("超限？")):
+            self.assertNotIn(term.encode(), reference)
+        for endpoint in ("/upload", "/check"):
+            failure = self.client.post(endpoint, data={"text": current, "previous_pdf": (io.BytesIO(small), "v2.apkg")})
+            self.assertEqual(failure.status_code, 422)
+            self.assertIn(".ankiref", failure.get_json()["error"])
+        later = export(current.replace("初稿", "修正"), (reference, "v2.ANKIREF"), full_preview="1")
+        self.assertEqual(later["stats"]["previous_reference_count"], 3)
+        self.assertEqual([r["previous_match"] for r in later["preview"]], [True, True, True, False, False])
+        self.assertEqual(later["stats"]["answers_revised"], 1)
+        self.assertEqual(later["reference"]["count"], 5)
+        self.assertFalse(any(self.uploads.iterdir()))
+
     def test_limit_uses_full_batch_ids_but_never_shows_old_answers_or_matches_past_the_limit(self):
         from core.package_index import INDEX_FILE
 

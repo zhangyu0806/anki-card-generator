@@ -1587,6 +1587,50 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(".apkg", page.locator("#previousNames").inner_text())
         self.assertIn("已选.txt", page.locator("#previousNames").inner_text())
 
+    def test_selection_reference_keeps_only_downloaded_new_notes_after_reloading(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 550})
+        loc = page.locator
+        original = "问：保留？答：旧内容"
+        more = original + "\n问：新增？答：隐藏答案\n问：下次？答：稍后处理"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(more)
+        loc("#cardLimit").fill("1")
+        loc("#generateBtn").click()
+        loc("#batchReference a").filter(has_text="1 条").wait_for()
+        loc("#previousLabel").click()
+        self.assertIn("累计对照", loc("#useLastPackage").inner_text())
+        loc("#useLastPackage").click()
+        loc("#packageHint").filter(has_text="历次").wait_for()
+        loc("#cardLimit").fill("")
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="累计对照共 1 条").wait_for()
+        loc("#questionSearch").fill("新增")
+        loc("#saveSelection").click()
+        loc("#selectionReference a").filter(has_text="2 条").wait_for()
+        self.assertIn("3 条", loc("#batchReference").inner_text())
+        self.assertNotIn("隐藏答案", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        with page.expect_download() as package:
+            loc("#selectionDownloads a").click()
+        with page.expect_download() as reference:
+            loc("#selectionReference a").click()
+        self.assertEqual(Path(package.value.suggested_filename).with_suffix(".ankiref").name,
+                         reference.value.suggested_filename)
+        saved = self.root / reference.value.suggested_filename
+        reference.value.save_as(saved)
+        loc("#questionSearch").fill("保留")
+        self.assertEqual(loc("#selectionReference a").count(), 0)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(more)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(saved)
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="与旧版匹配 2 条").wait_for()
+        loc("#previousMatchFilter").select_option("unmatched")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["下次？"])
+
     def test_previous_package_filter_can_export_just_unmatched_notes_across_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 550})

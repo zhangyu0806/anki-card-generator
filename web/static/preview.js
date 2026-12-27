@@ -11,6 +11,22 @@ function renderDownloads(container, data, prefix = '下载 ') {
     }
 }
 
+function renderReference(container, {reference, package_scope: scope}) {
+    container.replaceChildren();
+    if (!reference) {
+        if (scope?.length) container.textContent = '这是部分卡包。旧材料无法确认过去的导出范围，连续重导请从已导入的完整 APKG 开始。';
+        return;
+    }
+    const link = document.createElement('a');
+    link.href = reference.url;
+    link.download = reference.filename;
+    link.textContent = '保存累计对照（' + reference.count + ' 条 · .ankiref）';
+    const label = scope?.includes('selection') ? '筛选' : scope?.includes('limited') ? '限量' : '';
+    const note = label ? '这是' + label + '卡包。' : '';
+    container.append(link, document.createElement('br'), note + '只把 APKG 导入 Anki。确认历次导入成功后，'
+        + '下次在「添加旧版文件」选择同名 .ankiref。它含历史摘要，请勿分享。');
+}
+
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
 function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
     const byId = id => document.getElementById(id);
@@ -29,6 +45,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
     const saveSelection = byId('saveSelection');
     const status = byId('selectionStatus');
     const links = byId('selectionDownloads');
+    const reference = byId('selectionReference');
     const list = byId('previewCards');
     const previous = byId('prevPage');
     const next = byId('nextPage');
@@ -42,6 +59,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
         pending = null;
         status.textContent = '';
         links.replaceChildren();
+        reference.replaceChildren();
         saveSelection.textContent = '另存筛选结果';
         saveSelection.hidden = batchEdit.hidden;
     }
@@ -59,6 +77,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}) {
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
             renderDownloads(links, result, '下载筛选结果 · ');
+            renderReference(reference, result);
             saveSelection.hidden = true;
         } catch (error) {
             if (signal.aborted) return;

@@ -402,6 +402,14 @@
             background: #14532d;
             transform: translateY(-2px);
         }
+
+        .reference-info:not(:empty) {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+        }
+        .reference-info a { display: inline-block; padding: 8px 0; font-weight: 600; }
         
         .preview {
             margin-top: 20px;
@@ -815,9 +823,9 @@
                     <button type="button" class="editor-button" id="cancelLastPackage" hidden>取消读取</button>
                     <small id="lastPackageStatus" role="status"></small>
                 </div>
-                <small>单独选择本工具上次导出的带索引 APKG，或按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
+                <small>单独选择已导入的完整 APKG 或累计对照文件 .ankiref，也可按首次制卡的顺序添加旧版 PDF、TXT、CSV 或 TSV。请保持原题型和复习方向。</small>
                 <div class="file-row">
-                    <input id="previousFiles" type="file" accept=".apkg,.pdf,.txt,.csv,.tsv" multiple hidden>
+                    <input id="previousFiles" type="file" accept=".apkg,.ankiref,.pdf,.txt,.csv,.tsv" multiple hidden>
                     <button type="button" class="editor-button" id="pickPrevious">添加旧版文件</button>
                     <button type="button" class="file-remove" id="clearPrevious" hidden>移除旧版对照</button>
                 </div>
@@ -892,6 +900,7 @@
                     <div id="batchDetails"></div>
                 </details>
                 <div class="download-buttons" id="downloadButtons"></div>
+                <div id="batchReference" class="reference-info"></div>
                 <section class="preview" id="preview" aria-labelledby="previewTitle">
                     <div class="preview-title" id="previewTitle" aria-live="polite">题面预览</div>
                     <div class="preview-filters">
@@ -937,6 +946,7 @@
                     </div>
                     <div id="selectionStatus" role="status"></div>
                     <div id="selectionDownloads" class="download-buttons"></div>
+                    <div id="selectionReference" class="reference-info"></div>
                     <div class="preview-cards" id="previewCards"></div>
                     <div id="previewPages" hidden>
                         <button type="button" class="editor-button" id="prevPage">上一页</button>
@@ -1381,9 +1391,9 @@
         
         // 选择文件
         function selectFiles(files, previous = false, snapshot) {
-            const packageSelected = previous && files.some(file => /\.apkg$/i.test(file.name));
+            const packageSelected = previous && files.some(file => /\.(apkg|ankiref)$/i.test(file.name));
             if (packageSelected && files.length !== 1) {
-                return showError('请单独选择一份旧 APKG 对照，先移除其他旧版文件。');
+                return showError('请单独选择一份旧 APKG 或 .ankiref 对照，先移除其他旧版文件。');
             }
             if (!packageSelected && files.some(file => !/\.(pdf|txt|csv|tsv)$/i.test(file.name))) {
                 return showError('请选择 PDF、TXT、CSV 或 TSV 文件。');
@@ -1407,9 +1417,14 @@
             const prefix = previous ? '旧版' : '';
             if (previous) {
                 references = files;
-                document.getElementById('packageHint').hidden = !packageSelected;
+                const cumulative = packageSelected && /\.ankiref$/i.test(files[0].name);
+                const hint = document.getElementById('packageHint');
+                hint.hidden = !packageSelected;
+                hint.textContent = cumulative
+                    ? '请先确认历次对应卡包都已成功导入。累计对照只含已导出笔记的标识和摘要，无法读取个人库或旧答案。'
+                    : '请使用自己保存的完整卡包。索引不含旧答案。若上次手改过答案，可恢复相同修改后再更新下载。';
                 document.getElementById('previousLabel').textContent = files.length
-                    ? (packageSelected ? '重导时对照上一版卡包' : '重导时对照 ' + files.length + ' 份旧版材料')
+                    ? (cumulative ? '重导时使用累计对照' : packageSelected ? '重导时对照上一版卡包' : '重导时对照 ' + files.length + ' 份旧版材料')
                     : '换页或重排后重导 · 对照旧版材料（可选）';
                 document.getElementById('clearPrevious').hidden = !files.length;
                 if (!files.length) updateAnswers.checked = false;
@@ -1794,7 +1809,8 @@
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
-            if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
+            if (data.stats.previous_reference_count) summary.textContent += '累计对照共 ' + data.stats.previous_reference_count + ' 条。';
+            else if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
             const changed = data.stats.matched_changes - (data.stats.answers_revised || 0);
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
@@ -1852,6 +1868,7 @@
             });
 
             renderDownloads(document.getElementById('downloadButtons'), data);
+            renderReference(document.getElementById('batchReference'), data);
 
             preview.update(data, edited && !replacing);
             

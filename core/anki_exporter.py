@@ -204,6 +204,7 @@ class AnkiExporter:
         self.subdecks = list(_source_decks(self.deck_name, source_names or []))
         self._seen = set()
         self._index = []
+        self.reference_count = 0
         self._concept_prompts = set()
         self.export_timestamp = None
         
@@ -257,8 +258,9 @@ class AnkiExporter:
                 write_index(package, self._index, self.bidirectional, int(self.export_timestamp),
                             self._concept_prompts, scope)
             if reference_path is not None:
-                write_reference(reference_path, previous_index, self._index, self.bidirectional,
-                                int(self.export_timestamp), self._concept_prompts)
+                self.reference_count = write_reference(
+                    reference_path, previous_index, self._index, self.bidirectional,
+                    int(self.export_timestamp), self._concept_prompts)
         return output_path
     
     def get_stats(self) -> Dict:
@@ -326,6 +328,7 @@ def export_cards(
     source_names: Optional[List[str]] = None,
     package_scope=(),
     previous_index=None,
+    private_reference=False,
 ) -> Dict[str, str]:
     """
     导出卡片
@@ -341,6 +344,7 @@ def export_cards(
         source_names: 如提供，按原始材料顺序为有笔记的来源创建 Anki 子牌组
         package_scope: 部分导出的范围，仅作用于 APKG 及其对照文件
         previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
+        private_reference: 为网页的对照文件分配独立下载地址
     
     Returns:
         导出文件路径字典
@@ -364,7 +368,8 @@ def export_cards(
             exporter.add_cards(cards)
             prior = isinstance(previous_index, PackageIndex)
             if (package_scope and (prior or previous_index is None)) or (prior and previous_index.is_reference):
-                staged["reference"] = Path(folder) / f"{stem}.ankiref"
+                token = f"{uuid4().hex}-" if private_reference else ""
+                staged["reference"] = Path(folder) / f"{token}{stem}.ankiref"
             exporter.export(str(staged["apkg"]), scope=package_scope,
                             reference_path=staged.get("reference"), previous_index=previous_index)
         if output_format in ("quizlet", "all"):
@@ -379,6 +384,8 @@ def export_cards(
             path.rename(output / path.name)
         if anki_stats is not None and "apkg" in staged:
             anki_stats.update(exporter.get_stats())
+            if exporter.reference_count:
+                anki_stats["reference_count"] = exporter.reference_count
         return {kind: str(output / path.name) for kind, path in staged.items()}
 
 
