@@ -89,6 +89,7 @@
             padding: 12px 16px;
         }
         .paste-area summary { color: #4338ca; font-weight: 500; cursor: pointer; }
+        #pasteUndoHint:not(:empty) { display: inline-block; margin-left: .5em; font-size: .875em; }
         .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
         .paste-area small { color: #475569; line-height: 1.6; }
         #previousTools .file-row { flex-wrap: wrap; }
@@ -741,7 +742,7 @@
             </div>
 
             <details class="paste-area" id="pasteArea">
-                <summary id="pasteSummary">粘贴文本制卡</summary>
+                <summary id="pasteSummary"><span id="pasteCount">粘贴文本制卡</span><span id="pasteUndoHint"></span></summary>
                 <label class="editor-row">粘贴格式
                     <select id="pasteFormat" class="editor-button">
                         <option value="auto">自动识别</option>
@@ -1324,7 +1325,8 @@
         const fileRemove = document.getElementById('fileRemove');
         const sourceText = document.getElementById('sourceText');
         const pasteFormat = document.getElementById('pasteFormat');
-        attachBatchPaste(sourceText, document.getElementById('undoPaste'));
+        const replaceSourceText = attachBatchPaste(sourceText, document.getElementById('undoPaste'),
+            pasteFormat, document.getElementById('pasteUndoHint'));
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
         function pastedLength(value) {
@@ -1419,12 +1421,11 @@
         sourceText.addEventListener('input', () => {
             materialsChanged(true);
             const length = pastedLength(pastedText());
-            document.getElementById('pasteSummary').textContent = length
+            document.getElementById('pasteCount').textContent = length
                 ? `已添加文本 · ${length} 字符` : '粘贴文本制卡';
         });
         document.getElementById('clearText').onclick = () => {
-            sourceText.value = '';
-            sourceText.dispatchEvent(new Event('input'));
+            if (sourceText.value) replaceSourceText('', pasteFormat.value, '撤销清空');
             sourceText.focus();
         };
         document.getElementById('restoreMaterials').onclick = () => {
@@ -1487,9 +1488,7 @@
             if (snapshot) {
                 ranges.setFiles(files, snapshot.pages);
                 pageTexts.restore(files, snapshot.pageTexts);
-                pasteFormat.value = snapshot.pasteFormat;
-                sourceText.value = snapshot.text;
-                sourceText.dispatchEvent(new Event('input'));
+                replaceSourceText(snapshot.text, snapshot.pasteFormat, '找回替换前文本');
                 pasteArea.open = false;
             }
             const list = document.getElementById(previous ? 'previousNames' : 'fileList');

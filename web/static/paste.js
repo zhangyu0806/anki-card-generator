@@ -121,13 +121,17 @@ function createPasteIssues(area, field) {
     return {offer, clear};
 }
 
-// Chromium 在文本框逐行插入数千行时可能长时间卡住。仅接管可取消的大段纯文本输入。
-function attachBatchPaste(field, undo) {
-    field.addEventListener('input', () => {
+// 批量粘贴、清空和恢复材料都会绕过文本框的原生撤销记录。仅在本页保留最近一次替换。
+function attachBatchPaste(field, undo, format, hint) {
+    function reset() {
         undo.hidden = true;
         undo.onclick = null;
-    });
+        hint.textContent = '';
+    }
+    field.addEventListener('input', reset);
+    format.addEventListener('change', reset);
 
+    // Chromium 逐行插入数千行时可能长时间卡住。仅接管可取消的大段纯文本输入。
     field.addEventListener('beforeinput', event => {
         if (!event.cancelable || event.defaultPrevented || event.isComposing) return;
         if (!['insertFromPaste', 'insertText'].includes(event.inputType)) return;
@@ -144,7 +148,7 @@ function attachBatchPaste(field, undo) {
         field.setRangeText(text, start, end, 'end');
         field.dispatchEvent(new Event('input', {bubbles: true}));
 
-        // setRangeText 不会生成浏览器的撤销记录。只保留最近一次替换的选区。
+        undo.textContent = '撤销批量粘贴';
         undo.hidden = false;
         undo.onclick = () => {
             field.focus();
@@ -161,4 +165,25 @@ function attachBatchPaste(field, undo) {
             undo.click();
         }
     });
+
+    return function replaceText(value, mode, label) {
+        const previous = field.value, priorMode = format.value;
+        const start = field.selectionStart, end = field.selectionEnd;
+        const direction = field.selectionDirection, top = field.scrollTop;
+        format.value = mode;
+        field.value = value;
+        field.dispatchEvent(new Event('input'));
+        if (!previous || (value === previous && priorMode === mode)) return;
+        undo.textContent = label;
+        undo.hidden = false;
+        hint.textContent = '可' + label;
+        undo.onclick = () => {
+            format.value = priorMode;
+            field.value = previous;
+            field.dispatchEvent(new Event('input'));
+            field.focus();
+            field.setSelectionRange(start, end, direction);
+            field.scrollTop = top;
+        };
+    };
 }

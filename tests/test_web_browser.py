@@ -5113,6 +5113,50 @@ class BrowserTests(unittest.TestCase):
             tools.locator("[data-undo]").click()
             self.assertEqual(field.input_value(), prefix + word)
 
+    def test_clear_and_restore_pasted_materials_keep_one_local_text_undo(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 525})
+        field, undo, mode = loc("#sourceText"), loc("#undoPaste"), loc("#pasteFormat")
+        loc("#pasteSummary").click()
+        original = "问：行星？答：蓝色"
+        field.fill(original)
+        field.evaluate("e => e.setSelectionRange(2, 4, 'backward')")
+        loc("#clearText").click()
+        self.assertTrue(loc("#generateBtn").is_disabled())
+        self.assertEqual(undo.inner_text(), "撤销清空")
+        field.press("Control+z")
+        self.assertEqual(field.input_value(), original)
+        selection = "e => [e.selectionStart, e.selectionEnd, e.selectionDirection]"
+        self.assertEqual(field.evaluate(selection), [2, 4, "backward"])
+        self.assertTrue(undo.is_hidden())
+
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").fill("蓝绿")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#pasteSummary").click()
+        replacement = 'question,answer\n"apple,red",fruit\nplanet,blue'
+        mode.select_option("csv")
+        field.fill(replacement)
+        loc("#restoreMaterials").click()
+        self.assertIn("找回替换前文本", loc("#pasteSummary").inner_text())
+        self.assertNotIn("fruit", loc("#pasteSummary").inner_text())
+        self.assertEqual((field.input_value(), mode.input_value()), (original, "auto"))
+        loc("#pasteSummary").click()
+        undo.click()
+        self.assertEqual((field.input_value(), mode.input_value()), (replacement, "csv"))
+        self.assertTrue(loc("#restoreMaterials").is_visible())
+        self.assertTrue(undo.is_hidden())
+        self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length"), 0)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#clearText").click()
+        field.fill("新输入")
+        self.assertTrue(undo.is_hidden())
+        loc("#clearText").click()
+        mode.select_option("text")
+        self.assertTrue(undo.is_hidden())
+
     def test_large_multiline_input_replaces_only_selection_and_can_be_undone_once(self):
         page = self.page
         page.locator("#pasteSummary").click()
