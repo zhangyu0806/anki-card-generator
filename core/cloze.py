@@ -1,5 +1,6 @@
 """单层 Anki 填空标记，支持同号多空和可选提示。"""
 
+from bisect import bisect_right
 import re
 
 from .plain_text import field_text
@@ -166,7 +167,37 @@ def remove_revealing_hints(text):
     return updated, len(positions)
 
 
-def _answer_in_another_number(answers):
+def _crossing_words(parts, blanks, answers):
+    """快速筛选跨过空前或空后边界的词。最终仍按原题大小写、词界和编号检查。"""
+    chunks, edges = [], []
+    length = 0
+    for part, blank in zip(parts, [*blanks, ""]):
+        for raw in (part, blank):
+            piece = _SPACING.sub(" ", raw).casefold()
+            if not piece:
+                continue
+            if chunks and chunks[-1].endswith(" "):
+                piece = piece.removeprefix(" ")
+                if not piece:
+                    continue
+            chunks.append(piece)
+            length += len(piece)
+            edges.append(length)
+    full = "".join(chunks)
+    for number, answer in answers:
+        word = _SPACING.sub(" ", answer).casefold()
+        if len(word) < 2:
+            continue
+        start = 0
+        while (pos := full.find(word, start)) != -1:
+            edge = edges[bisect_right(edges, pos)]
+            if pos + len(word) > edge:
+                yield number, answer
+                break
+            start = edge - len(word) + 1
+
+
+def _answer_in_another_number(answers, parts, blanks, *, check_context):
     # 不同编号复习时其他答案可见。同号的多处答案不会互相提示。
     by_number = {}
     for number, value in answers:
@@ -176,6 +207,20 @@ def _answer_in_another_number(answers):
     groups = {number: "\0".join(values) for number, values in by_number.items()}
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
+        pattern = _repeated_pattern(values, visible)
+        if pattern and pattern.search(visible):
+            return True
+    if not check_context:
+        return False
+
+    # 「New {{c2::York City}}」会在复习 c1 时显示 New York。同号则一起遮住。
+    words = [m[2].partition("::")[0] for m in blanks]
+    candidates = {}
+    for number, value in _crossing_words(parts, words, answers):
+        candidates.setdefault(number, []).append(value)
+    for number, values in candidates.items():
+        visible = "".join(part + ("\0" if m[1] == number else word)
+                          for part, word, m in zip(parts, words, blanks)) + parts[-1]
         pattern = _repeated_pattern(values, visible)
         if pattern and pattern.search(visible):
             return True
@@ -193,14 +238,15 @@ def cloze_preview(text: str):
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
     answers = {(number, _repeat_key(value)) for number, value in raw_answers}
+    unmarked = pattern and any(pattern.search(part) for part in parts)
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")
-    elif _answer_in_another_number(raw_answers):
-        warnings.append("其他编号的内容中也出现了填空答案，请检查是否会互相提示。")
+    elif _answer_in_another_number(raw_answers, parts, blanks, check_context=not unmarked):
+        warnings.append("显示其他编号时能读到填空答案，请逐张试看并核对相邻文字。")
     if next(_revealing_hints(blanks), None) is not None:
         warnings.append("提示与同号的填空答案有重合，请核对或移除泄题提示。")
-    if pattern and any(pattern.search(part) for part in parts):
+    if unmarked:
         warnings.append("题干中另有未挖空的相同答案，Anki 会直接显示。")
     return _mask_parts(parts, pattern), "".join(warnings)
 

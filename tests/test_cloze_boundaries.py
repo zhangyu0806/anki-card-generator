@@ -65,6 +65,26 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertNotIn("paris", message.lower())
         self.assertNotIn("首都", message)
 
+    def test_another_number_can_reveal_an_answer_across_a_blank_boundary(self):
+        for text, leaked in [
+            ("{{c1::New York}} in NEW\u00a0{{c2::York City}}", "NEW\u00a0York"),
+            ("{{c1::苹果}}在苹{{c7::果园}}中", "苹果"),
+            ("{{c1::宏观经济}}与{{c2::微观宏观}}经济", "宏观经济"),
+            ("{{c1::Apple}} in {{c2::Green Ap}}{{c3::ple juice}}", "Apple"),
+        ]:
+            with self.subTest(text=text):
+                card, note, preview = self.marked_note(text)
+                self.assertIn("其他编号", preview["cloze_warning"])
+                self.assertNotIn(leaked, str(preview))
+                self.assertEqual(note.fields[0], text)
+                self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
+                side = review_side(dict(type="cloze", original_front=text, edit={"front": card.front, "back": ""}))
+                self.assertIn(leaked, side["question"])
+        for text in ("{{c1::cat}} and c{{c2::ategory}}", "{{c1::苹果}}在苹{{c1::果园}}和{{c3::城市}}",
+                     "{{c1::Paris}} from Pa{{c3::risotto}}", "{{c1::甲乙}}和甲{{c2::其他::乙}}"):
+            self.assertEqual(cloze_warning(text), "")
+        self.assertNotIn("其他编号", cloze_warning("{{c1::苹果}}和{{c2::梨}}都是水果，如苹果"))
+
     def test_hints_only_reveal_answers_hidden_on_the_same_card(self):
         original = "{{c2::Paris::city: PARIS}}和{{c2::Claire::Paris, France}} / {{c4::Berlin::Paris}}"
         clean = "{{c2::Paris}}和{{c2::Claire}} / {{c4::Berlin::Paris}}"
