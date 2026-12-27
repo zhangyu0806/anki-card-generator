@@ -302,16 +302,19 @@ function createTableBatches(container, selectFiles, changed) {
             label.append(select);
             container.append(label);
             if (index >= 0) {
-                const {line, through, chars} = groups[index];
+                const {line, through, chars, multiple_answers: conflicts} = groups[index];
                 const detail = document.createElement('small');
                 detail.textContent = '已选原表第 ' + line + '–' + through + ' 行，共 ' + chars + ' 字符。';
+                if (conflicts === null) detail.textContent += '原表太大，未完整核对跨批同题多答。请关闭答案修订。';
+                else if (conflicts?.length) detail.textContent += '本批有 ' + conflicts.length
+                    + ' 个题面在原表跨批出现多个答案，不会按题面自动合并。';
                 container.append(detail);
             }
         });
         container.hidden = !container.childElementCount;
         if (!container.hidden) {
             const hint = document.createElement('small');
-            hint.textContent = '保留表头和完整记录。不同批有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
+            hint.textContent = '保留表头和完整记录。不同材料可能有同题时，请先关闭答案修订。逐批保存卡包和累计对照，'
                 + '确认导入成功再用这份对照继续。'
                 + '变更其他材料后，请切回原表重新检查。';
             if (pasted && plans.has(pasted)) {
@@ -356,7 +359,8 @@ function createTableBatches(container, selectFiles, changed) {
             inputs(files).forEach((file, i) => {
                 const plan = plans.get(file);
                 if (plan && plan.index >= 0) {
-                    parts.push({file: i + 1, line: plan.groups[plan.index].line, header: !!plan.header});
+                    const {line, multiple_answers} = plan.groups[plan.index];
+                    parts.push({file: i + 1, line, header: !!plan.header, multiple_answers});
                 }
             });
             if (parts.length) body.set('table_parts', JSON.stringify(parts));

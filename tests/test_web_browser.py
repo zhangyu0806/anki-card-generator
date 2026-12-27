@@ -637,6 +637,34 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#tableBatches").is_hidden())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_pasted_table_keeps_cross_batch_answers_separate_when_revisions_are_enabled(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        text = "bank\t银行\none\t" + "x" * 55000 + "\ntwo\t" + "y" * 55000 + "\nbank\t河岸"
+        loc("#pasteSummary").click()
+        loc("#pasteFormat").select_option("tsv")
+        loc("#sourceText").fill(text)
+        loc("#checkBtn").click()
+        batch = loc("#tableBatches select")
+        batch.select_option("0")
+        self.assertIn("1 个题面", loc("#tableBatches").inner_text())
+        loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="表格分批").wait_for()
+        batch.select_option("1")
+        loc("#previousLabel").click()
+        loc("#useLastPackage").click()
+        loc("#previousNames").filter(has_text=".ankiref").wait_for()
+        loc("#updateAnswers").check()
+        with page.expect_response("**/upload") as finished:
+            loc("#generateBtn").click()
+        self.assertNotIn("银行".encode(), finished.value.request.post_data_buffer)
+        data = finished.value.json()
+        self.assertEqual(data["stats"]["answers_revised"], 0)
+        self.assertEqual(data["stats"]["answers_ambiguous"], 1)
+        self.assertEqual(data["reference"]["count"], 4)
+        self.assertIn("同题多答未合并", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_table_suggestion_tracks_the_file_after_reordering_and_keeps_pasted_questions(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

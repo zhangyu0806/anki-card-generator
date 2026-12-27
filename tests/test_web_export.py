@@ -541,6 +541,54 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(blocked.status_code, 422)
         self.assertIn("表格分批", blocked.get_json()["error"])
 
+    def test_multi_answer_prompts_are_protected_across_table_batches_including_after_edits(self):
+        from core.package_index import fingerprint
+
+        header = b"Front,Back\r\n"
+        first = '问：bank,答：银行\r\ncity,新城\r\n旧词,"旧义\n两行"\r\none,' + "x" * 54000 + "\r\n"
+        second = "two," + "y" * 52000 + "\nbank,河岸\ncity,新城\n"
+        raw = header + (first + second).encode()
+        prior = "bank,银行\ncity,旧城".encode()
+        plan = self.upload(endpoint="/check", file=(io.BytesIO(raw), "词表.csv")).get_json()["table_plan"]
+        a, b = plan["groups"]
+        self.assertEqual([g["multiple_answers"] for g in (a, b)], [[fingerprint("bank")]] * 2)
+        self.assertNotIn("银行", str(plan))
+
+        def check(g, **options):
+            selected = header + raw[g["start"]:g["end"]]
+            meta = dict(file=1, line=g["line"], header=True, multiple_answers=g["multiple_answers"])
+            return self.upload(file=(io.BytesIO(selected), "词表.csv"), update_answers="true",
+                               previous_pdf=(io.BytesIO(prior), "旧.csv"), table_parts=json.dumps([meta]),
+                               **options).get_json()
+
+        initial = check(a)
+        self.assertEqual(initial["stats"]["previous_matches"], 2)
+        self.assertEqual(initial["stats"]["answers_ambiguous"], 0)  # 完全一致仍沿用。
+        for options in ({}, {"edits": json.dumps({"0": None, "1": {"front": "bank", "back": "河边"}})}):
+            data = check(b, **options)
+            self.assertEqual(data["stats"]["answers_ambiguous"], 1)
+            self.assertEqual(data["stats"]["answers_revised"], 1)
+            self.assertEqual(data["stats"]["previous_matches"], 1)
+            self.assertEqual([n.get("answer_status") for n in data["preview"][-2:]], ["ambiguous", "revised"])
+
+    def test_unverified_or_invalid_cross_batch_checks_cannot_authorize_answer_updates(self):
+        from core.pasted_table import table_batches
+
+        with patch("core.pasted_table._MAX_REVIEW_ROWS", 1):
+            plan = table_batches(io.BytesIO(b"bank\tone\nbank\ttwo"), "\t", 10)
+        self.assertEqual([g["multiple_answers"] for g in plan["groups"]], [None, None])
+
+        def check(meta, enabled):
+            return self.upload(endpoint="/check", file=(io.BytesIO(b"bank\ttwo"), "表.tsv"),
+                               table_parts=json.dumps([dict(file=1, line=2, header=False, **meta)]),
+                               previous_pdf=(io.BytesIO(b"bank\tone"), "旧.tsv"), update_answers=enabled)
+
+        for meta in ({}, {"multiple_answers": None}):
+            self.assertEqual(check(meta, "false").status_code, 200)
+            self.assertIn("关闭答案修订", check(meta, "true").get_json()["error"])
+        for malformed in (1, True, "", ["bank"], [None], ["g" * 64]):
+            self.assertEqual(check({"multiple_answers": malformed}, "true").status_code, 422)
+
     def test_headerless_table_keeps_header_like_data_and_original_multiline_error_positions(self):
         raw = ("planet\t" + "x" * 99990 + "\nFront\tBack\nthin\t\"乙\n丙\"\n三列\t无效\tX\n").encode()
         info = self.upload(file=(io.BytesIO(raw), "表.tsv")).get_json()["table_plan"]

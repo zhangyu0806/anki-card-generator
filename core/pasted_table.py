@@ -9,6 +9,7 @@ from itertools import chain
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
+from .package_index import fingerprint
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text, normalize_newlines
 from .qa import (ANSWER, QUESTION, blank_sides, has_extra_answer, indexed_columns, is_exercise, numbered_cloze_key,
@@ -294,6 +295,38 @@ def open_text_input(path, *, encoding="utf-8-sig", newline=None):
         stream.detach()  # 请求流由网页请求统一关闭。
 
 
+# 限制分批试算期间的额外内存。超过此数仍可正常分批和精确匹配。
+_MAX_REVIEW_ROWS = 250_000
+_LITERAL_HEADERS = {("term", "definition"), ("术语", "定义")}
+
+
+def _track_answers(questions, row, literal, group):
+    """记录每个问答题面在哪些批次出现，以及答案是否一致。只留摘要和批号。"""
+    if len(row) != 2:
+        return
+    front, back = (field_text(value).strip() for value in row)
+    # 普通词表无需重复构造卡片。带题标、选项或填空的单元格必须按最终题面核对。
+    if not re.fullmatch(r"[\w -]+", front) or "___" in front or CLOZE_START.search(back):
+        try:
+            card = _note(front, back, literal=literal)
+        except ValueError:
+            return  # 无法成题的行仍由对应批次报告。
+        if card.card_type != "qa":
+            return
+        front, back = card.note_key
+    elif not back:
+        return
+    prompt, answer = fingerprint(front), fingerprint(back)
+    if prompt not in questions:
+        questions[prompt] = (answer, [group])
+        return
+    previous, batches = questions[prompt]
+    if batches[-1] != group:
+        batches.append(group)
+    if previous is not None and answer != previous:
+        questions[prompt] = (None, batches)
+
+
 def table_batches(path, delimiter, limit, progress=None):
     """按完整 CSV 记录划分原文件字节范围。只返回位置，浏览器从原文件取出选定的一批。"""
     end = chars = 0
@@ -303,6 +336,9 @@ def table_batches(path, delimiter, limit, progress=None):
     titles = None
     first_text = ""
     groups = []
+    questions = {}
+    records = 0
+    literal = False
 
     def lines(stream):
         nonlocal end, chars, first_text
@@ -336,7 +372,9 @@ def table_batches(path, delimiter, limit, progress=None):
                     continue
                 if first:
                     first = False
-                    if first_line == reader.line_num and _columns(first_text, delimiter) in HEADERS:
+                    columns = _columns(first_text, delimiter) if first_line == reader.line_num else ()
+                    if columns in HEADERS:
+                        literal = columns in _LITERAL_HEADERS
                         header = (start, end)
                         header_chars = chars - before
                         titles = [s.strip() for s in row]
@@ -353,8 +391,23 @@ def table_batches(path, delimiter, limit, progress=None):
                     group = {"start": start, "line": first_line}
                     groups.append(group)
                 group.update(end=end, through=reader.line_num, chars=chars - base + header_chars)
+                records += 1
+                if records <= _MAX_REVIEW_ROWS:
+                    _track_answers(questions, row, literal, len(groups) - 1)
+                elif questions is not None:
+                    questions = None
     except csv.Error as error:
         raise TableReadError(first_line) from error
+    if questions is None:
+        for group in groups:
+            group["multiple_answers"] = None  # 未查完整。不能把此前没见过的题面当作唯一。
+    else:
+        for group in groups:
+            group["multiple_answers"] = []
+        for prompt, (answer, batches) in questions.items():
+            if answer is None and len(batches) > 1:
+                for batch in batches:
+                    groups[batch]["multiple_answers"].append(prompt)
     return {"header": header, "groups": groups}
 
 
@@ -384,7 +437,7 @@ def parse_pasted_table(text, *, delimiter=None, headerless=False):
     first_pair = not offset
     aligned = detect and not header and delimiter == "\t"
     was_text = aligned and not question_first and bool(QUESTION.match(first.strip()))
-    literal = columns in {("term", "definition"), ("术语", "定义")}
+    literal = columns in _LITERAL_HEADERS
 
     rows = physical[offset:] if question_first else StringIO(text, newline=None)
     reader = csv.reader(rows, delimiter=delimiter, strict=True)

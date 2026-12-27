@@ -1,5 +1,6 @@
 """按输入顺序合并 PDF、文本和两列表格，共用去重规则与笔记上限。"""
 
+import re
 from collections import Counter
 from io import StringIO
 from pathlib import Path
@@ -189,6 +190,7 @@ class AnswerUpdates:
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
+        self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
@@ -204,7 +206,7 @@ class AnswerUpdates:
         if key not in index.by_question:
             return None
         guid = index.by_question[key]
-        if not guid or self.current[card.front] != 1 or guid in claimed:
+        if not guid or key in self.multiple_answers or self.current[card.front] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
         self.revised[i] = index.originals.get(guid)
@@ -283,6 +285,10 @@ def _table_parts(sources, table_parts):
         if (type(number) is not int or not 1 <= number <= len(sources) or number - 1 in parts
                 or Path(sources[number - 1][1]).suffix.lower() not in DELIMITERS
                 or type(header) is not bool or type(start) is not int or not 1 + int(header) <= start <= 999999999):
+            raise BatchReadError(invalid)
+        prompts = part.get("multiple_answers")
+        if prompts is not None and (not isinstance(prompts, list) or any(
+                not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) for key in prompts)):
             raise BatchReadError(invalid)
         parts[number - 1] = part
     return parts
@@ -417,6 +423,12 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             raise BatchReadError("粘贴表格请选择 CSV 或 TSV，不可同时提交其他粘贴文本。")
         sources.append((pasted_table, "粘贴表格." + paste_format))
     parts = _table_parts(sources, table_parts)
+    if answer_updates is not None:
+        for part in parts.values():
+            prompts = part.get("multiple_answers")
+            if prompts is None:
+                raise BatchReadError("未能完整核对跨批同题多答。请重新检查原表分批，或关闭答案修订后重试。")
+            answer_updates.multiple_answers.update(prompts)
     ranges = _pdf_ranges(sources, page_range.strip())
     supplied = _page_texts(sources, page_texts)
     if text:
