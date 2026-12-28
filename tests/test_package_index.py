@@ -266,6 +266,44 @@ class PackageIndexTests(unittest.TestCase):
                          set(range(len(cases))))
         self.assertEqual(updates.reassigned_clozes, {i for i, row in enumerate(cases) if row[3]})
 
+    def test_same_number_pairs_can_move_together_while_other_answers_are_replaced(self):
+        from core.package_index import cloze_neighbors, cloze_subsets, recover_reference
+
+        cases = []
+        for count in (4, 8, 9, 12, 28):
+            tail = [f"Z{i:02d}" for i in range(count - 4)]
+            before = ["Alpha", "Bravo", "Charlie", "Delta"] + tail
+            numbers = [2, 2, 5, 5] + list(range(6, count + 2))
+            for head, moved in ((["Echo", "Foxtrot", "Alpha", "Bravo"], True),
+                                (["Delta", "Charlie", "Echo", "Foxtrot"], True),
+                                (["Bravo", "Alpha", "Echo", "Foxtrot"], False)):
+                cases.append((numbers, before, head + tail, moved))
+
+        def lines(version):
+            return "\n".join(f"组合{i} " + "、".join("{{c%d::%s}}" % p for p in zip(row[0], row[version]))
+                             for i, row in enumerate(cases))
+
+        single = "同号 {{c2::A}} 和 {{c2::B}} 与 {{c2::C}}"
+        self.assertFalse(cloze_subsets(single, "one"))
+        self.assertFalse(cloze_neighbors(single + "".join("{{c2::%s}}" % c for c in "DEFGHI"), "one"))
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=lines(1) + "\n" + single)[0])
+        exporter.export(str(self.path))
+        ref = self.path.with_suffix(".ankiref")
+        ref.write_bytes(recover_reference([self.path], compact=True)[0])
+        for path in (self.path, ref):
+            prior = PackageIndex(path)
+            self.assertEqual(len(prior.cloze_assignments), len(cases))
+            self.assertEqual(len(prior.cloze_pairs), len(cases))
+            self.assertEqual(max(map(len, prior.cloze_pairs.values())), 28)
+            self.assertEqual(min(map(len, prior.cloze_pairs.values())), 6)
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text=lines(2), answer_updates=updates)
+            self.assertEqual(reuse_previous_ids(cards, [(path, path.name)], self.types, answer_updates=updates),
+                             set(range(len(cases))))
+            self.assertEqual(updates.reassigned_clozes, {i for i, row in enumerate(cases) if row[3]})
+        self.assertNotIn(b"Alpha", ref.read_bytes())
+
     def test_long_repeat_checks_keep_uncertain_when_the_search_budget_is_used_up(self):
         from unittest.mock import patch
         from core import package_index

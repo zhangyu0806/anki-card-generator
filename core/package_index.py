@@ -51,8 +51,8 @@ def _assignment_labels(items, guid):
 
 
 def _assignment_pair(items, guid):
-    """只比较至少两种答案、两个编号的组合。编号数不变且归属改变才可确认换号。"""
-    if len(items) < 2 or len({n for _, labels in items for n in labels}) < 2:
+    """至少两种答案才能核对。多编号题中同号的两种答案也可能一起被移到另一张卡。"""
+    if len(items) < 2:
         return None
     return [_assignment_key(items, guid), _assignment_labels(items, guid)]
 
@@ -108,13 +108,21 @@ def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
     return False
 
 
+def _assignment_groups(front, literal=False):
+    groups = cloze_answer_groups(front, literal=literal)
+    # 整题只有一个编号时不需要换号检查，也不为它写入任何分组摘要。
+    if len({n for labels in groups.values() for n in labels}) < 2:
+        return {}
+    return groups
+
+
 def cloze_assignment(front, guid, *, literal=False):
-    return _assignment_pair(sorted(cloze_answer_groups(front, literal=literal).items()), guid)
+    return _assignment_pair(sorted(_assignment_groups(front, literal).items()), guid)
 
 
 def cloze_subsets(front, guid, *, literal=False):
     """每次略去一种答案。其余答案若仍能整组核对，可识别换号与改答同时发生的情况。"""
-    groups = cloze_answer_groups(front, literal=literal)
+    groups = _assignment_groups(front, literal)
     if not 3 <= len(groups) <= 8:
         return {}
     items = sorted(groups.items())
@@ -124,7 +132,7 @@ def cloze_subsets(front, guid, *, literal=False):
 
 def cloze_pairs(front, guid, *, literal=False):
     """同时修改多空时，剩下任意两种答案也可核对。三种答案的两两组合已在 cloze_subsets。"""
-    groups = cloze_answer_groups(front, literal=literal)
+    groups = _assignment_groups(front, literal)
     if not 4 <= len(groups) <= 8:
         return {}
     return dict(pair for items in combinations(sorted(groups.items()), 2)
@@ -141,7 +149,7 @@ def _neighbors(groups, *, checking=False):
 
 def cloze_neighbors(front, guid):
     """长题沿用最多 28 对的索引。每种答案与左右邻居核对，无需保存所有两两组合。"""
-    groups = cloze_answer_groups(front)
+    groups = _assignment_groups(front)
     if not 9 <= len(groups) <= 28:
         return {}
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
@@ -218,7 +226,7 @@ def compare_legacy_readings(front, guid, checks, *, neighbors=None):
 
 def compare_cloze_pairs(front, guid, checks, *, literal=False):
     """返回已证实的换号、已排除的换号或证据不足（None）。不能用组合推断笔记身份。"""
-    groups = cloze_answer_groups(front, literal=literal)
+    groups = _assignment_groups(front, literal)
     if not 2 <= len(groups) <= 28:
         return None
     candidates = (combinations(sorted(groups.items()), 2) if len(groups) <= 8
