@@ -4,7 +4,7 @@ import unittest
 
 from core import AnkiCard, AnkiCardGenerator, AnkiExporter
 from core.batch import generate_batch
-from core.cloze import (cloze_preview, cloze_warning, fill_repeated_clozes,
+from core.cloze import (cloze_answer_variants, cloze_preview, cloze_warning, fill_repeated_clozes,
                         remove_revealing_hints, reveal_cloze)
 from core.note_editor import NoteEditError, apply_edits, review_side
 from core.pasted_table import parse_pasted_table
@@ -12,6 +12,20 @@ from web.app import preview_note
 
 
 class ClozeBoundaryTests(unittest.TestCase):
+    def test_readings_compare_one_blank_one_number_or_all_exact_copies_without_permutations(self):
+        pattern = "15 {{c2::%s::15}} {{c5::%s}} {{c2::%s::hint}} {{c5::%s}} {{c2::%s}}"
+        raw = pattern % ("15", "15", "15", "15", "16")
+        variants = list(cloze_answer_variants(raw, lambda v: ["-" + v]))
+        expected = set()
+        for group in ((0,), (1,), (2,), (3,), (4,), (0, 2), (1, 3), (0, 1, 2, 3)):
+            fields = ["15", "15", "15", "15", "16"]
+            for i in group:
+                fields[i] = "-" + fields[i]
+            expected.add(pattern % tuple(fields))
+        self.assertCountEqual(variants, expected)
+        repeated = " ".join(["{{c7::15}}"] * 60)
+        self.assertEqual(sum(1 for _ in cloze_answer_variants(repeated, lambda v: ["-15", "+15"])), 122)
+
     def test_plain_front_masks_unmarked_repeats_without_changing_the_anki_note(self):
         cases = [
             ("{{c1::巴黎}}是法国首都，巴黎位于塞纳河畔", "［…］是法国首都，［…］位于塞纳河畔"),

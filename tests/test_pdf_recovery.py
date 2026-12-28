@@ -1163,6 +1163,41 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_repeated_cloze_readings_recheck_sign_power_decimal_and_unit_only_against_whole_old_notes(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        samples = [("-1.28 V", "-128V"), ("−18 ℃", "18 ℃"), ("4.7 kΩ", "47 kQ"),
+                   ("5.0 × 10⁻³ V /m", "5.0 x 1003 V/m"), ("-125 m", "125 m"),
+                   ("12 pF", "16 pF"), ("20°C", "22°C"), ("-11.5 V", "115V")]
+
+        def prompt(i, a, b):
+            return f"Probe {i}: " + "{{c2::" + a + "::value}} and {{c2::" + b + "::again}}."
+
+        old = [prompt(i, a, a) for i, (a, _) in enumerate(samples)]
+        old.append("Extra {{c2::-15 m}} and {{c5::15 m}} plus {{c2::-15 m}}.")
+        new = [prompt(i, b, b) for i, (_, b) in enumerate(samples)]
+        new.append("Extra {{c2::15 m}} and {{c5::15 m}} plus {{c2::15 m}}.")
+
+        def export(rows, **extra):
+            data = self.upload([SCAN], full_preview="1", **extra,
+                               page_texts=json.dumps([dict(file=1, page=1, text="\n".join(rows))]))
+            self.assertEqual(data.status_code, 200, data.get_json())
+            return data.get_json()
+
+        output = self.root / "output"
+        package = output / export(old)["files"]["apkg"]
+        ref = self.root / "恢复.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for path in (package, ref):
+            result = export(new, previous_pdf=(io.BytesIO(path.read_bytes()), path.name), update_cloze_answers="true")
+            stats = result["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["answers_revised"]), (9, 10, 9))
+            self.assertEqual((stats["decimal_revisions"], stats["unit_revisions"], stats["power_revisions"]), (1, 1, 1))
+            self.assertEqual([n["index"] for n in result["preview"] if n.get("review_revision")], [0, 1, 2, 3, 4, 8])
+            self.assertEqual(PackageIndex(output / result["files"]["apkg"]).guids, PackageIndex(package).guids)
+            for value in ("1.28", "128V", "1003", "47 kQ"):
+                self.assertNotIn(value, str(result["preview"]))
+
     def test_transcribed_manual_changes_check_only_the_final_retained_identity(self):
         from core.package_index import PackageIndex, recover_reference
 

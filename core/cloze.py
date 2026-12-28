@@ -169,12 +169,31 @@ def cloze_contexts(text):
 
 
 def cloze_answer_variants(text, alternatives):
-    """一次只对照一个空。保留提示、编号、其他空和原句，避免给同题的其他答案误报。"""
+    """逐空核对，也检查同一读数在重复空中一起误读的情况。不同候选不做组合。"""
+    groups = {}
     for match in _CLOZE.finditer(text):
         answer = match[2].partition("::")[0]
-        start = match.start(2)
+        groups.setdefault(answer, []).append((match[1], match.start(2)))
+
+    for answer, positions in groups.items():
+        # 只动答案本身，保留编号、提示、可见文字与其他读数。每种候选最多多查每个重复编号及整组各一次。
+        offsets = [start for _, start in positions]
+        repeated = []
+        if len(offsets) > 1:
+            by_number = {}
+            for number, start in positions:
+                by_number.setdefault(number, []).append(start)
+            batches = [offsets]
+            if len(by_number) > 1:
+                batches.extend(starts for starts in by_number.values() if len(starts) > 1)
+            for starts in batches:
+                left = [0] + [start + len(answer) for start in starts]
+                repeated.append([text[a:b] for a, b in zip(left, [*starts, len(text)])])
         for value in alternatives(answer):
-            yield text[:start] + value + text[start + len(answer):]
+            for start in offsets:
+                yield text[:start] + value + text[start + len(answer):]
+            for parts in repeated:
+                yield value.join(parts)
 
 
 def cloze_layout(text):
