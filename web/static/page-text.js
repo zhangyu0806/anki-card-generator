@@ -961,7 +961,7 @@ function createPageTexts(onChange, options, firstPage) {
     async function readProgress(file, digest, current) {
         const decoder = new TextDecoder('utf-8', {fatal: true});
         const additions = new Map(), changed = new Set();
-        let prior, reviewRanges, rotations, tail = new Uint8Array();
+        let prior, reviewRanges, rotations, settings, tail = new Uint8Array();
         const block = 512 * 1024;
         for (let offset = 0; offset < file.size; offset += block) {
             const bytes = new Uint8Array(await file.slice(offset, offset + block).arrayBuffer());
@@ -980,6 +980,11 @@ function createPageTexts(onChange, options, firstPage) {
                     prior = row.prior;
                     reviewRanges = row.review_ranges;
                     rotations = sharedRotations(undefined, row.review_rotations);
+                    if ('review_rotation' in row) {
+                        rotations = !('review_rotations' in row) && [90, 180, 270].includes(row.review_rotation)
+                            ? row.review_rotation : null;
+                    }
+                    settings = readSettings(row.review_settings);
                     continue;
                 }
                 // 一次重识别可替换原稿中的同一页，原稿或新增页内部不能有重复。
@@ -994,8 +999,8 @@ function createPageTexts(onChange, options, firstPage) {
         }
         if (!changed.size) return {error: '进度中没有完整的新增页，请使用原稿。'};
         // 首行先于逐页识别写入，已经完成的页不再恢复旋转设置。
-        if (rotations) rotations = rotations.filter(([n]) => !additions.has(n));
-        return {additions, reviewRanges, rotations, incomplete: !!tail.length};
+        if (Array.isArray(rotations)) rotations = rotations.filter(([n]) => !additions.has(n));
+        return {additions, reviewRanges, rotations, settings, incomplete: !!tail.length};
     }
 
     function renderDifferences() {
@@ -1350,6 +1355,7 @@ function createPageTexts(onChange, options, firstPage) {
                     additions = result.additions;
                     reviewRanges = result.reviewRanges;
                     rotations = result.rotations;
+                    settings = result.settings;
                     progressHint = (result.incomplete ? '已忽略末尾未写完的一页。' : '') +
                         '请核对缺页和重做页，下载补录稿保存进度。';
                     continue;
@@ -1459,6 +1465,8 @@ function createPageTexts(onChange, options, firstPage) {
                     resume = {pages: review.map(n => [n, '上批核对', 'manual']), spec: pageSpec(review)};
                     reviewHint = '已恢复上批核对列表，还有 ' + missing.length + ' 页待补。';
                     const targets = new Set(missing);
+                    // 先与原 PDF 页数比对，再将整批统一角度展开到尚未补录的页。
+                    if (typeof rotations === 'number') rotations = missing.map(n => [n, rotations]);
                     if (rotations === null || rotations?.some(([n]) => !targets.has(n))) {
                         reviewHint += '稿内旋转方向无效或各份不一致，请逐页核对。';
                     } else if (rotations?.length) {

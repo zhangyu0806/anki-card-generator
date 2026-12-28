@@ -635,12 +635,33 @@ def _batch(args):
         print("已停止核对页码，尚未开始识别。请继续使用原文件。")
         return 130
     review, rotations = prior.merge(*selection, completed)
+    selected = set(selection[1])
+    directions = dict(rotations)
+    if args.rotate is not None:
+        for n in selected - completed.keys():
+            directions[n] = args.rotate
+    settings = dict(language=args.language, max_edge=args.max_edge or EDGE_LIMITS[0],
+                    columns=args.columns or 1, join_lines=args.join_lines)
+
+    def reminders():
+        # 进度首行在识别前确定范围，正式稿以本次实际剩下的页为准。
+        missing = set(review) - completed.keys()
+        options = settings
+        if missing - selected:
+            options = prior.settings
+            if missing & selected and settings != options:
+                options = None  # 不把本次版式套用到其他批次的待补页
+        return dict(review_settings=options if missing else None,
+                    review_rotations=[[n, directions[n]] for n in review if n in missing and directions.get(n)])
+
+    recognize = partial(_recognize_selection, args.pdf, selection, completed=completed,
+                        redo_selected=args.redo_selected, rotation=args.rotate or 0, **settings)
     with save_progress(args.output, digest, completed, args.pdf, original,
-                       review_ranges=page_ranges(review), review_rotations=rotations) as record:
-        return _recognize_batch(args, digest, completed, recovered, record, selection, review, rotations)
+                       review_ranges=page_ranges(review), **reminders()) as record:
+        return _recognize_batch(args, digest, completed, recovered, record, recognize, review, reminders)
 
 
-def _recognize_batch(args, digest, completed, recovered, record, selection, review, rotations):
+def _recognize_batch(args, digest, completed, recovered, record, recognize, review, reminders):
     if args.redo_selected:
         print("重新识别所选页，失败或未处理的页沿用原稿。仅写入新文件，请核对原有手工修改。")
     elif completed:
@@ -649,10 +670,7 @@ def _recognize_batch(args, digest, completed, recovered, record, selection, revi
     updated = {}
     stopped = False
     try:
-        for item in _recognize_selection(args.pdf, selection, args.language, completed=completed,
-                                         redo_selected=args.redo_selected,
-                                         rotation=args.rotate or 0, max_edge=args.max_edge or EDGE_LIMITS[0],
-                                         columns=args.columns or 1, join_lines=args.join_lines):
+        for item in recognize():
             number = item["page"]
             if "error" in item:
                 failed.append(number)
@@ -673,11 +691,13 @@ def _recognize_batch(args, digest, completed, recovered, record, selection, revi
         rows = [completed[n] for n in sorted(completed)]
         # 旧稿中的页仍保留手工文字，重做失败不能把它们列为待补的空白页。
         missing = [n for n in review if n not in completed]
+        hints = reminders()
         paths = write_draft(args.pdf, args.output, rows, expected_digest=digest, split=True,
-                            review_pages=review if missing else (),
-                            review_rotations=[pair for pair in rotations if pair[0] not in completed])
+                            review_pages=review if missing else (), **hints)
         if missing:
             print(f"核对列表还有 {len(missing)} 页待补，从第 {missing[0]} 页开始。")
+            if not hints["review_settings"]:
+                print("其他批次的待补页没有统一的识别设置，请分批核对。")
         if replaced:
             print("新稿中已更新第 " + "、".join(map(str, replaced)) + " 页。")
         if len(paths) == 1:

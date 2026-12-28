@@ -3984,6 +3984,53 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(data["review_rotations"], [[2, 90], [4, 270]])
         self.assertEqual(data["review_pages"], [1, 2, 3, 4])
 
+    def test_cli_progress_can_resume_rotated_columns_and_reject_invalid_hints_without_losing_text(self):
+        from core.page_draft import PROGRESS_FORMAT, pdf_digest
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf, progress = self.root / "双栏.pdf", self.root / "意外退出.ocr-progress"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        options = dict(language="en-US", max_edge=900, columns=2, join_lines=True)
+        header = dict(format=PROGRESS_FORMAT, pdf_sha256=pdf_digest(pdf), prior=0, review_ranges=[[1, 3]],
+                      review_rotation=90, review_settings=options)
+
+        def restore(values):
+            rows = [values, dict(page=1, text="人工页")]
+            progress.write_bytes(b"".join(json.dumps(r).encode() + b"\n" for r in rows))
+            loc("#fileInput").set_input_files(pdf)
+            loc(".page-text-open").click()
+            loc("#pageTextFile").set_input_files(progress)
+            loc("#pageTextStatus").filter(has_text="还有 2 页待补").wait_for()
+
+        pages = [dict(page=2, text="补二"), dict(page=3, text="补三")]
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN", "en-US"]) as langs, \
+                patch("web.app.ocr.recognize_pages", return_value=pages) as recognize:
+            restore(header)
+            self.assertEqual((langs.call_count, recognize.call_count), (0, 0))
+            self.assertEqual(loc("#pageRotation").input_value(), "90")
+            loc("#loadOcr").click()
+            loc("#pageTextStatus").filter(has_text="已恢复上批语言 en-US").wait_for()
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            self.assertEqual(recognize.call_args.args[1:], ("2,3", "en-US"))
+            self.assertEqual(recognize.call_args.kwargs, dict(max_edge=900, columns=2, join_lines=True,
+                                                              page_rotations={2: 90, 3: 90}))
+            with self.page.expect_download() as backup:
+                loc("#exportPageText").click()
+            data = json.loads(backup.value.path().read_bytes())
+            self.assertEqual(data["pages"], [dict(page=1, text="人工页"), *pages])
+            self.assertFalse(any(k.startswith("review_") for k in data))
+
+            self.page.reload()
+            restore(dict(header, review_rotations=[[2, 90]], review_settings=dict(options, columns=True)))
+            status = loc("#pageTextStatus").inner_text()
+            self.assertIn("旋转方向无效", status)
+            self.assertIn("稿内设置无效", status)
+            self.assertEqual(loc("#pageRotation").input_value(), "0")
+            self.assertEqual(loc("#ocrColumns").input_value(), "1")
+            self.assertEqual(recognize.call_count, 1)
+
     def test_interrupted_cli_progress_can_be_compared_and_backed_up_without_ocr(self):
         from core.page_draft import pdf_digest, read_draft, save_progress
         from test_pdf_recovery import SCAN, synthetic_pdf

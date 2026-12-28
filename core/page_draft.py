@@ -5,6 +5,7 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from itertools import zip_longest
 from pathlib import Path
 from uuid import uuid4
 
@@ -54,16 +55,41 @@ def _groups(pages, base, split):
     yield group
 
 
+def _review_settings(value):
+    """与网页 readSettings 一致，只转存约定的补录选项。"""
+    if not isinstance(value, dict) or type(value.get("columns")) is not int or value["columns"] not in (1, 2):
+        return None
+    if len(value) == 1:
+        return value
+    if (len(value) == 4 and type(value.get("max_edge")) is int and value["max_edge"] in (900, 1600, 3000)
+            and type(value.get("join_lines")) is bool and isinstance(value.get("language"), str)
+            and re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}", value["language"])):
+        return value
+    return None
+
+
 class PendingReview:
-    """续录只继承待核对范围，不改变命令行实际选页和识别方向。"""
+    """保留给网页核对的范围和设置，不改变命令行本次实际识别参数。"""
 
     def __init__(self):
         self.sources = []
+        self.settings = None
 
     def include(self, data, *, progress=False):
         key = "review_ranges" if progress else "review_pages"
         if key in data:
-            self.sources.append((data[key], data.get("review_rotations", []), progress))
+            settings = _review_settings(data.get("review_settings"))
+            if not self.sources:
+                self.settings = settings
+            elif self.settings != settings:
+                self.settings = None
+            pairs = data.get("review_rotations", [])
+            angle = None
+            if progress and "review_rotation" in data:
+                angle = data["review_rotation"]
+                if "review_rotations" in data or type(angle) is not int or angle not in (90, 180, 270):
+                    pairs = angle = None
+            self.sources.append((data[key], pairs, angle, progress))
 
     @staticmethod
     def _numbers(rows, progress, total):
@@ -103,12 +129,12 @@ class PendingReview:
 
     def merge(self, total, selection, completed):
         pages = rotations = None
-        for rows, pairs, progress in self.sources:
+        for rows, pairs, angle, progress in self.sources:
             numbers = self._numbers(rows, progress, total)
             if numbers is None or (pages is not None and pages != numbers):
                 print("上次核对列表无效或各份不一致，请手动核对待补页。本次只记录指定范围。")
                 return selection, []
-            directions = self._rotations(pairs, numbers)
+            directions = [[n, angle] for n in numbers] if angle else self._rotations(pairs, numbers)
             if pages is None:
                 pages, rotations = numbers, directions
             elif rotations != directions:
@@ -122,7 +148,8 @@ class PendingReview:
         return sorted(set(selection).union(pages)), pending
 
 
-def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=(), review_rotations=()):
+def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=(), review_rotations=(),
+                review_settings=None):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
     pages = _checked_pages(list(pages), "每条补录需要页码和整页文字。")
     if not pages:
@@ -135,6 +162,8 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
         data["review_pages"] = review_pages
         if review_rotations:
             data["review_rotations"] = review_rotations
+        if review_settings:
+            data["review_settings"] = review_settings
     # 先保正文和防止漏份、混版的标记。待核对范围和方向仅作提醒。
     marked = False
     while True:
@@ -147,7 +176,9 @@ def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_p
             data["backup_id"] = uuid4().hex
             marked = True
         except ValueError:
-            if data.pop("review_rotations", None):
+            if data.pop("review_settings", None):
+                print("补录稿已接近 8 MB，未附识别设置，请手动核对。")
+            elif data.pop("review_rotations", None):
                 print("补录稿已接近 8 MB，未附旋转方向，请手动核对。")
             elif data.pop("review_pages", None):
                 print("补录稿已接近 8 MB，未附核对列表，请手动指定核对页码。")
@@ -254,8 +285,37 @@ def _checked_pages(rows, invalid):
     return rows
 
 
+def _progress_review(header, ranges, rotations, settings, completed):
+    """保留旧版 1 KB 首行限制。仅当所有待补页方向完全相同时才可合写。"""
+    if not ranges:
+        return
+    header["review_ranges"] = ranges
+    if rotations:
+        header["review_rotations"] = rotations
+        full = dict(header, review_settings=settings) if settings else header
+        if len(_encode(full)) + 1 > 1024:
+            angle = rotations[0][1]
+            expected = ([n, angle] for first, last in ranges for n in range(first, last + 1) if n not in completed)
+            if all(pair == wanted for pair, wanted in zip_longest(rotations, expected)):
+                del header["review_rotations"]
+                header["review_rotation"] = angle
+        if len(_encode(header)) + 1 > 1024:
+            header.pop("review_rotations", None)
+            header.pop("review_rotation", None)
+            print("旋转设置过多，进度文件未附旋转方向，请手动核对。")
+    if len(_encode(header)) + 1 > 1024:
+        del header["review_ranges"]
+        print("选页范围过于零散，进度文件未附核对列表，请记下原页码。")
+    elif settings:
+        header["review_settings"] = settings
+        if len(_encode(header)) + 1 > 1024:
+            del header["review_settings"]
+            print("进度文件首行已满，未附识别设置，请手动核对。")
+
+
 @contextmanager
-def save_progress(output, digest, completed, pdf, original, *, review_ranges=(), review_rotations=()):
+def save_progress(output, digest, completed, pdf, original, *, review_ranges=(), review_rotations=(),
+                  review_settings=None):
     """收到新增页才新建恢复文件。追加完整行，避免每页重写数 MB 的已识别文字。"""
     path = output.with_suffix(".ocr-progress")
     if path.exists() or path.is_symlink():
@@ -273,16 +333,7 @@ def save_progress(output, digest, completed, pdf, original, *, review_ranges=(),
             identity = os.fstat(stream.fileno())
             print(f"正在保存识别进度到 {path}。如意外退出，可用 --resume-from 续录。", flush=True)
             header = {"format": PROGRESS_FORMAT, "pdf_sha256": digest, "prior": len(completed)}
-            if review_ranges:
-                header["review_ranges"] = review_ranges
-                if review_rotations:
-                    header["review_rotations"] = review_rotations
-                    if len(_encode(header)) + 1 > 1024:
-                        del header["review_rotations"]
-                        print("旋转设置过多，进度文件未附旋转方向，请手动核对。")
-                if len(_encode(header)) + 1 > 1024:  # 兼容旧版首行长度限制
-                    del header["review_ranges"]
-                    print("选页范围过于零散，进度文件未附核对列表，请记下原页码。")
+            _progress_review(header, review_ranges, review_rotations, review_settings, completed)
             stream.write(_encode(header) + b"\n")
             for prior in completed.values():
                 stream.write(_encode(prior) + b"\n")
