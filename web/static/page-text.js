@@ -81,7 +81,8 @@ function createPageTexts(onChange, options, firstPage) {
         const valid = group => dictionary(group) && Object.entries(group).every(([label, rows]) => label.trim() && lines(rows));
         if (!valid(issues) || !valid(symbols) || !dictionary(gaps)
             || !Object.entries(gaps).every(([n, end]) => line(Number(n)) && line(end) && end > Number(n))
-            || ![report.choice_marks, report.blank_marks].every(rows => rows === undefined || lines(rows))) return false;
+            || ![report.choice_marks, report.blank_marks, report.word_marks].every(rows => rows === undefined || lines(rows))
+            || report.word_marks?.some(n => n >= total)) return false;
         // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
         if (notes === undefined && cards === undefined) return report.warnings.length > 0;
         return Number.isSafeInteger(notes) && notes >= 0 && Number.isSafeInteger(cards)
@@ -155,6 +156,11 @@ function createPageTexts(onChange, options, firstPage) {
             if (mark?.gap) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，确认两行属于同一题，谨防串栏。';
                 fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 2) + ' 行是同一题，去掉空行';
+                return;
+            }
+            if (mark?.word) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，先核对单词和标点。';
+                fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 1) + ' 行是同一题，给下一行补「答：」';
                 return;
             }
             if (mark?.insert) {
@@ -295,6 +301,14 @@ function createPageTexts(onChange, options, firstPage) {
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
         const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
         if (end) return scoreGap(rows, n, offset, end);
+        if (active.checks.get(page.valueAsNumber)?.word_marks?.includes(n)) {
+            // 只在试算通过且原行仍是英文问句和短中文词义时，允许定位后手动补标。
+            if (!/^[A-Za-z][A-Za-z'’ \t-]+[?？]$/.test(question.trim())
+                || !/^[\u3400-\u9fff]{1,16}$/.test(following.trim())) return;
+            const next = offset + question.length + 1;
+            return {number: n, start: next + following.length - following.trimStart().length,
+                before: '', after: '答：', label: '答标', insert: true, word: true, selectionEnd: next + following.length};
+        }
         if (active.checks.get(page.valueAsNumber)?.blank_marks?.includes(n)) {
             // 只在试算通过后提示确认冒号，数字、单位和其余符号一律留给原页核对。
             const key = /((?:参考|正确|标准)?答案|答) *· */.exec(question);
@@ -377,7 +391,7 @@ function createPageTexts(onChange, options, firstPage) {
         if (!mark || result.hidden || fixMark.hidden) return;
         // 同一行的问标和答标都可能读错。修正问标后先完成这一行，撤销仍按默认顺序检查。
         changeMark(mark.start, mark.before, mark.after, mark.prompt || mark.gap ? mark.number : undefined);
-        offerUndo('撤销第 ' + mark.number + ' 行' + mark.label + '修正',
+        offerUndo('撤销第 ' + (mark.word ? mark.number + 1 : mark.number) + ' 行' + mark.label + '修正',
             () => changeMark(mark.start, mark.after, mark.before));
     };
 

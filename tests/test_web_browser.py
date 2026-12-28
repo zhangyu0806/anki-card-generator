@@ -3001,6 +3001,44 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_unmarked_word_gloss_requires_locating_both_lines_before_fix_and_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "词表.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix, locate = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#gotoPageLine")
+        summary = loc("#pageCheckSummary")
+        original = "问：𠀀首题？答：原答\n bank?  \n  河岸\nNew York？\n纽约\n02 / 02"
+        field.fill(original)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("定位原文", loc("#pageCheckMessage").inner_text())
+        locate.click()
+        selected = field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)")
+        self.assertEqual(selected, " bank?  \n  河岸")
+        self.assertIn("确认第 2、3 行", fix.inner_text())
+        self.assertNotIn("河岸", fix.inner_text())
+        self.assertEqual(field.input_value(), original)
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertEqual(field.input_value(), original.replace("  河岸", "  答：河岸"))
+        self.assertIn("第 3 行", loc("#undoAnswerMark").inner_text())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original)
+        self.assertTrue(fix.is_hidden())
+        field.fill("CO 《 or ？\n颜色\n01 / 02")
+        loc("#checkPageText").click()
+        loc("#pageCheckMessage").filter(has_text="核对单词").wait_for()
+        locate.click()
+        self.assertTrue(fix.is_hidden())
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_unmarked_inline_answer_requires_location_and_confirmation_before_insertion(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

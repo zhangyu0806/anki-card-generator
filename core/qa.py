@@ -1087,6 +1087,41 @@ def _suspect_pair(question, following):
     return None
 
 
+WORD_GLOSS_ISSUE = "英文问句下一行可能是词义，缺少答标。请对照原页确认这两行是否属于同一题。"
+_WORD_QUESTION = re.compile(r"[A-Za-z][A-Za-z'’-]+(?:[ \t]+[A-Za-z][A-Za-z'’-]*){0,3}[ \t]*[?？]")
+_SHORT_GLOSS = re.compile(r"(?!答|问|参考|正确|标准|解析|说明|选项|请|练习|附录|讨论|目录|第)[\u3400-\u9fff]{1,16}")
+
+
+def _word_gloss_issue(lines, i):
+    """词表扫描可能同时丢掉问标和答标。只提示检查，不把未标记的两行当作题答。"""
+    question = lines[i]
+    if (len(question) > 64 or not question.endswith(("?", "？")) or not _SHORT_GLOSS.fullmatch(lines[i + 1])
+            or (i and lines[i - 1].endswith(("?", "？")))):
+        return None
+    after = lines[i + 2] if i + 2 < len(lines) else ""
+    if after and not (QUESTION.match(after) or _WORD_QUESTION.fullmatch(after)
+                      or re.fullmatch(r"\d{1,4}\s*/\s*\d{1,4}", after)):
+        return None
+    if _WORD_QUESTION.fullmatch(question):
+        if split_qa(label_question(question, True) + "\n答：" + lines[i + 1]) == (question, lines[i + 1]):
+            return WORD_GLOSS_ISSUE
+    elif re.fullmatch(r"[A-Za-z0-9 ]*[《》|][A-Za-z0-9 ]+[?？]", question) and re.search(r"[A-Za-z]", question):
+        return "英文题面可能含识别错的括号或竖线，下一行可能是词义。请先对照原页核对单词和答标。"
+    return None
+
+
+def repairable_word_marks(text, candidates):
+    # 解析时按段落分组。允许补标前再核对物理行和跨段的相邻题答，避免隔行还有另一份答案。
+    numbers, lines = [], []
+    for n, line in enumerate(text.splitlines(), 1):
+        if value := line.strip():
+            numbers.append(n)
+            lines.append(value)
+    wanted = set(candidates)
+    return [n for i, n in enumerate(numbers[:-1]) if n in wanted and numbers[i + 1] == n + 1
+            and _word_gloss_issue(lines, i) == WORD_GLOSS_ISSUE]
+
+
 def _missing_answer(line):
     if not line or ANSWER.match(line) or EXPLANATION.match(line) or CLOZE_START.search(line):
         return False
@@ -1342,6 +1377,8 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     report(number, suspect)
                 i += 1
                 continue
+            if report and (missing := _word_gloss_issue(lines, i - 1)):
+                report(number, missing)
         if report and not pair and not next_answer:
             if _SUSPECT_INLINE.search(line) and not CLOZE_START.search(line):
                 warning = "同一行问号后的答标可能识别有误，请对照原页核对冒号。"

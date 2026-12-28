@@ -1516,6 +1516,37 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(data["stats"]["review_revisions"], expected)
             self.assertTrue(data["preview"][0]["review_revision"])
 
+    def test_unmarked_scanned_glosses_warn_on_mixed_pages_without_pairing_or_disclosing_them(self):
+        first = "问：课次？答：第七课\n"
+        text = first + "  bank?  \n  河岸\nNew York？\n纽约\n02 / 02"
+        report = self.client.post("/pdf/check-text", data={"text": text, "bidirectional": "true"}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (1, 2))
+        self.assertEqual(report["word_marks"], [2, 4])
+        self.assertNotIn("河岸", str(report))
+        self.assertNotIn("纽约", str(report))
+        damaged = first + "CO 《 or ？\n颜色\n01 / 02"
+        report = self.client.post("/pdf/check-text", data={"text": damaged}).get_json()
+        self.assertEqual(list(report["issues"].values()), [[2]])
+        self.assertIn("单词", str(report))
+        self.assertNotIn("word_marks", report)
+        rows = [dict(file=1, page=i, text=t) for i, t in enumerate((damaged, text), 1)]
+        data = self.upload([SCAN, SCAN], page_texts=json.dumps(rows)).get_json()
+        row, = data["stats"]["files"]
+        self.assertEqual(row["page_issues"]["questions"], [1, 2])
+        self.assertEqual(row["issue_count"], 3)
+        self.assertEqual(data["stats"]["notes_generated"], 1)
+        self.assertNotIn("河岸", str(data))
+        self.assertNotIn("颜色", str(data))
+
+    def test_no_word_repair_for_separate_lines_choices_measurements_or_other_answers(self):
+        for section in ("bank?\n\n河岸", "bank?\n答：河岸", "bank?\n河岸\n答：银行", "Which?\n甲\n乙",
+                        "问：首题？\nbank?\n河岸", "Which?\n选项甲", "Value?\n4.7 kΩ", "Grade?\n第二章",
+                        "Which?\n讨论题", "bank?\n{{c1::河岸}}", "bank?\n河岸\n\nA: test"):
+            with self.subTest(section=section):
+                text = "问：课次？答：第七课\n" + section
+                report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+                self.assertNotIn("word_marks", report)
+
     def test_check_units_after_blanks_and_keep_the_answer_line_for_each_measurement(self):
         text = ("问：电压 ___ V。答：1 5\n问：长度 ___ 厘米。\n答：2O\n"
                 "问：质量 ___ g。答：1 200\n海拔{{c1::3OO}}米\n功率为{{c1::150 mw}}\n"

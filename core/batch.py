@@ -22,8 +22,9 @@ from .pasted_table import (TableLimitError, TableReadError, check_digit_separato
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text, would_join_digits
-from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, group_split_scores, indexed_pair,
-                 inline_questions, page_entries, repairable_blank_key, split_qa)
+from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, WORD_GLOSS_ISSUE,
+                 group_split_scores, indexed_pair, inline_questions, page_entries, repairable_blank_key,
+                 repairable_word_marks, split_qa)
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -955,6 +956,9 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
         report["score_gaps"] = gaps
     if repairs := report["issues"].get(CHOICE_KEY_ISSUE):
         report["choice_marks"] = repairs
+    if not columns and "qa" in card_types and (rows := report["issues"].get(WORD_GLOSS_ISSUE)):
+        if repairs := repairable_word_marks(text, rows):
+            report["word_marks"] = repairs
     if rows := report["issues"].get(BLANK_KEY_ISSUE):
         lines = text.splitlines()
         repairs = []
