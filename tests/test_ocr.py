@@ -316,6 +316,70 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             page.save(target)
         self.assertNotIn("___", ocr._join_fragments(raw, target))
 
+    def test_multiple_underlines_need_one_stroke_per_answer_and_explicit_pairing(self):
+        from core.batch import TYPE_NAMES, check_page_text
+
+        target = self.root / "line-pair.png"
+        raw = "10,10,106,50\tProbe A:\n200,10,250,50\tand\n344,10,590,50\t. A: 12; 14"
+        separate = "Probe A:\n\nand\n\n. A: 12; 14"
+        for strokes in ((), ((120, 51, 184, 54),), ((264, 51, 328, 54),),
+                        ((120, 51, 184, 54), (264, 24, 328, 27)),
+                        ((120, 51, 184, 54), (264, 51, 294, 54), (299, 51, 328, 54))):
+            with Image.new("L", (600, 90), 255) as page:
+                for bounds in strokes:
+                    page.paste(0, bounds)
+                page.save(target)
+            self.assertEqual(ocr._join_fragments(raw, target), separate)
+        report = check_page_text(separate + "\nQ: Enough? A: Yes", list(TYPE_NAMES))
+        self.assertEqual((report["notes"], report["cards"]), (1, 1))
+        self.assertEqual(list(report["issues"].values()), [[5]])
+        self.assertNotIn("12; 14", str(report))
+        missing = check_page_text("Probe B:\n\nand\n\n• —40 OF; —20 OF", list(TYPE_NAMES))
+        self.assertEqual(list(missing["issues"].values()), [[5]])
+        self.assertNotIn("40", str(missing))
+        self.assertFalse(check_page_text("Summary\n\nand\n\n• 40; 20", list(TYPE_NAMES))["issues"])
+
+        with Image.new("L", (600, 90), 255) as page:
+            page.paste(0, (120, 51, 184, 54))
+            page.paste(0, (264, 51, 328, 54))
+            page.save(target)
+        for header, connector, ending in (("Probe A:", "and", ". A: 12; 14"),
+                                           ("Q: Length", "or", "cm. Answer: 12; 14"),
+                                           ("问：两个值", "和", "。答：甲、乙")):
+            sample = raw.replace("Probe A:", header).replace("and", connector).replace(". A: 12; 14", ending)
+            text = ocr._join_fragments(sample, target)
+            self.assertEqual(text.count("___"), 2)
+            report = check_page_text(text, list(TYPE_NAMES))
+            self.assertEqual((report["notes"], report["cards"]), (1, 2))
+            self.assertFalse(report["issues"])
+        self.assertEqual(ocr._join_fragments(raw, target), "Probe A: ___ and ___. A: 12; 14")
+        for previous, different in (("Probe A:", "Unmarked"), ("Probe A:", "Q: Value? A: 12"),
+                                    ("Probe A:", "Q: Already ___"), ("and", "Q: Other"),
+                                    ("and", "B. option"), ("12; 14", "12"), ("12; 14", "12; 14; 16"),
+                                    (". A: 12; 14", "Q: Next? A: 12; 14"), ("12; 14", "12; 14 A: 16"),
+                                    ("250,50", "250,29")):
+            with self.subTest(different=different):
+                text = ocr._join_fragments(raw.replace(previous, different), target)
+                self.assertEqual(text.count("___"), different.count("___"))
+
+    def test_multi_blank_limit_is_applied_to_the_whole_row(self):
+        from core.batch import TYPE_NAMES, check_page_text
+
+        target = self.root / "row.png"
+        for count in (3, 4, 5):
+            fragments = ["10,10,106,50\tQ: Values"]
+            with Image.new("L", (1100, 90), 255) as page:
+                for i in range(count):
+                    x = 106 + 144 * i
+                    page.paste(0, (x + 14, 51, x + 78, 54))
+                    text = "and" if i + 1 < count else ". A: " + "; ".join(str(n) for n in range(count))
+                    fragments.append(f"{x+94},10,{x+144},50\t{text}")
+                page.save(target)
+            result = ocr._join_fragments("\n".join(fragments), target)
+            expected = count if count <= 4 else 0
+            self.assertEqual(result.count("___"), expected)
+            self.assertEqual(check_page_text(result, list(TYPE_NAMES))["cards"], expected)
+
     def test_underline_check_maps_engine_boxes_back_to_the_scanned_page(self):
         target = self.root / "angle.png"
         separate = "10,1010,106,1050\tQ: Length\n200,1010,440,1050\tcm. A: 15"

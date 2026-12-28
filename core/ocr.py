@@ -20,8 +20,9 @@ from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, sa
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
 from .plain_text import transcript_text
 from .choices import QUESTION, QUESTION_LABEL, choice_block, scored_choice_row
-from .cloze import BLANK
-from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions, repairable_blank_key
+from .cloze import BLANK, CLOZE_START
+from .qa import (ANSWER, BLANK_HEADING, BLANK_JOINER, INDEXED_QUESTION, blank_sides, join_page_regions,
+                 repairable_blank_key)
 
 
 class OCRError(ValueError):
@@ -323,6 +324,11 @@ def _printed_blank(get_image, angle, start, stop, center, height, before, after)
             return False
     elif not repairable_blank_key(candidate):
         return False
+    return _underline(get_image, angle, start, stop, center, height, after)
+
+
+def _underline(get_image, angle, start, stop, center, height, after):
+    """校验一处间隙的原图，单空和多空使用同样的笔画与位置要求。"""
     image = get_image()
     if image is None:
         return False
@@ -356,6 +362,36 @@ def _printed_blank(get_image, angle, start, stop, center, height, before, after)
             if depth <= max(1, 0.15 * height) and ink.histogram()[255] >= 0.85 * width * depth:
                 return all(ink.getprojection()[0][left:right])
             return _sloped_line(ink, bounds, height, angle)
+
+
+def _multiple_blanks(get_image, angle, gaps, groups):
+    """只尝试同一行由短连接词分隔的 2 至 4 处空。须有完整答标且每一处都有横线。"""
+    if not 2 <= len(gaps) <= 4 or len(groups) != len(gaps) + 1 or abs(angle) > math.radians(5):
+        return None
+    if any(not 1.1 * height < stop - start <= 8 * height for start, stop, _, height in gaps):
+        return None
+    parts = [_BETWEEN_CHINESE.sub("", group.strip()) for group in groups]
+    if not all(BLANK_JOINER.fullmatch(mid) for mid in parts[1:-1]):
+        return None
+    first = parts[0]
+    prompt = QUESTION.match(first)
+    # 除显式问答外，只允许 Probe A: 这类带字母的题名。
+    if not prompt and not BLANK_HEADING.fullmatch(first):
+        return None
+    rest = " ".join([first[prompt.end():] if prompt else first, *parts[1:]])
+    if (BLANK.search(rest) or CLOZE_START.search(rest) or re.search(QUESTION_LABEL, rest, re.I)
+            or INDEXED_QUESTION.search(rest) or len(ANSWER.findall(parts[-1])) != 1):
+        return None
+    candidate = first + "".join((" ___" if part.startswith(tuple(".。?？,，、")) else " ___ ") + part
+                                for part in parts[1:])
+    try:
+        if not blank_sides(candidate) or choice_block([candidate]):
+            return None
+    except ValueError:
+        return None
+    if all(_underline(get_image, angle, *bounds, after) for bounds, after in zip(gaps, parts[1:])):
+        return candidate
+    return None
 
 
 def _join_fragments(raw, image_path=None):
@@ -474,7 +510,7 @@ def _merge_fragments(raw, get_image):
         parts.sort()
         groups = []
         fragments = []
-        possible = None
+        gaps = []
         for left, right, height, text in parts:
             if fragments:
                 gap = left - last_right
@@ -482,7 +518,7 @@ def _merge_fragments(raw, get_image):
                 if larger > 2 * min(height, last_height) or not -0.15 * larger <= gap <= 1.1 * larger:
                     # 相距太远或明显重叠的内容不当作同一句。留空行，防止跨列匹配问答。
                     if min(height, last_height) >= larger * 0.65:
-                        possible = (last_right, left, center, larger)
+                        gaps.append((last_right, left, center, larger))
                     groups.append(" ".join(fragments))
                     fragments = []
             fragments.append(text)
@@ -490,8 +526,10 @@ def _merge_fragments(raw, get_image):
         groups.append(" ".join(fragments))
         if len(groups) > 1 and _split_choice(bands, index, parts):
             groups = [" ".join(groups)]
-        elif len(groups) == 2 and possible and _printed_blank(get_image, angle, *possible, *groups):
+        elif len(groups) == 2 and gaps and _printed_blank(get_image, angle, *gaps[0], *groups):
             groups = [" ___ ".join(groups)]
+        elif len(groups) > 2 and (line := _multiple_blanks(get_image, angle, gaps, groups)):
+            groups = [line]
         rows.append(groups)
 
     _join_numeric_options(bands, rows)

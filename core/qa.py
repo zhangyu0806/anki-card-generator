@@ -50,6 +50,8 @@ _BLANK_KEY_ISSUE = re.compile(
 _UNPAIRED_QUESTION = "请补全问答，答案应标在同一行或紧接的下一行。"
 _INCOMPLETE_CHOICE = "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。"
 BLANK_KEY_ISSUE = "下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。"
+BLANK_JOINER = re.compile(r"and|or|to|[、,，和与及或至]", re.I)
+BLANK_HEADING = re.compile(r"[^\W\d_]{2,} +[A-HＡ-Ｈ][:：]")
 _BLANK_DOT = re.compile(r"(?<![回解作问抢简应对])(" + ANSWER_KEYWORD + r"|答) *· *(?=[0-9０-９A-Za-z\u3400-\u9fff])")
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
@@ -1420,11 +1422,17 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                     report(number, warning or _UNPAIRED_QUESTION)
                 continue
             entries = [line]
-        elif ANSWER.match(line) and not CLOZE_START.search(line):
+        # 扫描引擎可能把画线后的「. A: 12; 14」单独拆成一行。仅提示，不跨行猜题干。
+        elif ANSWER.match(line.lstrip(".．。• \t")) and not CLOZE_START.search(line):
             if report:
                 report(number, "这行答案缺少与之配对的问题。请检查上一行，填空题在空位补上 ___，问答题在开头加「问：」。")
             continue
         else:
+            # 按行合并会用空行隔开同高的宽间隙片段。答标也可能只剩圆点。
+            if (report and i >= 5 and not lines[i - 4] and not lines[i - 2]
+                    and BLANK_HEADING.fullmatch(lines[i - 5]) and BLANK_JOINER.fullmatch(lines[i - 3])
+                    and re.match(r"^[.．。•] *[+−–—-]? *\d[^;；、\n]{0,48}[;；、] *[+−–—-]? *\d", line)):
+                report(number, "题名、连接词和读数可能被拆成多行，请对照原页检查下划线和答标。")
             if i < len(lines) and _continues_definition(line, lines[i]):
                 line += lines[i]
                 i += 1
