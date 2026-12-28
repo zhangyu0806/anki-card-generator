@@ -63,15 +63,45 @@ async function checkBatchSize(body) {
 function completeBatch(path, data, body) {
     if (path === '/editor') {
         return !!data.batch_key && Array.isArray(data.notes) && data.notes.length > 0
+            && data.notes.length === data.note_count
             && data.notes.every(note => typeof note?.front === 'string' && typeof note.back === 'string');
     }
     if (path !== '/check' && path !== '/upload') return true;
-    const count = data.stats?.notes_generated;
-    if (!Number.isInteger(count) || count < 1 || !Array.isArray(data.stats.files)) return false;
+    const count = data.stats?.notes_generated, rows = data.stats?.files;
+    if (!Number.isSafeInteger(count) || count < 1 || !Array.isArray(rows)
+        || !rows.every(row => Number.isSafeInteger(row?.notes_generated) && row.notes_generated >= 0)
+        || rows.reduce((total, row) => total + row.notes_generated, 0) !== count) return false;
+    const format = body.get('format') || 'apkg';
+    const anki = format === 'apkg' || format === 'all';
+    if (anki && (!Number.isSafeInteger(data.stats.cards_generated) || data.stats.cards_generated < count)) return false;
     if (path === '/check') return true;
-    const formats = Object.keys(data.files || {});
-    return formats.length > 0 && formats.every(key => data.download_urls?.[key])
-        && Array.isArray(data.preview) && data.preview.length === (body.has('full_preview') ? count : Math.min(count, 5));
+
+    const expected = format === 'all' ? ['apkg', 'flashcards', 'quizlet'] : [format];
+    const named = value => typeof value === 'string' && value.trim().length > 0;
+    if (Object.keys(data.files || {}).length !== expected.length
+        || !expected.every(key => named(data.files[key]) && named(data.download_urls?.[key]))) return false;
+
+    // 旧版原材料不能证明导入范围，允许该类部分包明确返回空对照。
+    const {package_scope: scope, reference, preview} = data;
+    if (!Array.isArray(scope)) return false;
+    if (reference === null) {
+        if (data.stats.reference_count || (anki && scope.length
+            && (!body.has('previous_pdf') || data.stats.previous_package))) return false;
+    } else if (!named(reference?.url) || !named(reference.filename)
+        || !Number.isSafeInteger(reference.count) || reference.count < count
+        || reference.count !== data.stats.reference_count) return false;
+
+    if (!Array.isArray(preview) || preview.length !== (body.has('full_preview') ? count : Math.min(count, 5))) return false;
+    const seen = new Set();
+    let cards = 0;
+    for (const row of preview) {
+        if (!Number.isSafeInteger(row?.index) || row.index < 0 || seen.has(row.index)
+            || typeof row.front !== 'string' || !Number.isSafeInteger(row.card_count) || row.card_count < 1) return false;
+        seen.add(row.index);
+        cards += row.card_count;
+    }
+    // 另存筛选包只返回前几条预览，JSON、CSV 则按笔记而非复习卡计数。
+    return !anki || preview.length !== count || cards === data.stats.cards_generated;
 }
 
 async function requestCardData(path, options, onProgress, onStopped) {

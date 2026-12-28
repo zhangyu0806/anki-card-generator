@@ -534,7 +534,7 @@ def upload(editing, checking=False, progress=None):
         # 单份 PDF 的来源只显示页码。用文件名和整批原题核对草稿，避免写入未修改的答案与章名。
         batch = [[row['name'] for row in stats['files']], notes]
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
-        data = {'success': True, 'notes': notes, 'batch_key': hashlib.sha256(raw).hexdigest()}
+        data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
         # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
         for i, fronts in alternatives.items():
             notes[i]['blank_fronts'] = fronts
@@ -701,6 +701,7 @@ def upload(editing, checking=False, progress=None):
     reference = None
     if 'reference' in output_paths:
         ref = os.path.basename(output_paths.pop('reference'))
+        stats['reference_count'] = anki_stats['reference_count']
         reference = dict(url=url_for('download', filename=ref), filename=ref.partition('-')[2],
                          count=anki_stats['reference_count'])
     for index, name in anki_stats.get('subdecks', {}).items():

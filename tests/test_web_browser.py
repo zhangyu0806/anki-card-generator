@@ -6719,6 +6719,77 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual([n["back"] for n in json.loads(event.value.path().read_bytes())], ["已改"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_incomplete_download_sets_references_and_counts_keep_the_previous_batch_until_retry(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：保留哪题？答：旧答案")
+        loc("#generateBtn").click()
+        link = loc("#downloadButtons a[download$='.apkg']")
+        previous = link.get_attribute("href")
+        loc("#pasteSummary").click()
+        material = "问：颜色？答：蓝色\n词义 {{c2::alpha}} 和 {{c5::beta}}\n问：第三题？答：原文"
+        loc("#sourceText").fill(material)
+        loc("#cardLimit").fill("2")
+        loc("#outputFormat").select_option("all")
+        upload = app.view_functions["upload"]
+        requests = []
+
+        def incomplete(damage):
+            def send(**kwargs):
+                response = upload(**kwargs)
+                data = response.get_json()
+                damage(data)
+                response.set_data(json.dumps(data))
+                requests.append(kwargs)
+                return response
+
+            return patch.dict(app.view_functions, upload=send)
+
+        for change in (lambda d: d.pop("reference"), lambda d: d["reference"].pop("url"),
+                       lambda d: d["files"].pop("quizlet"), lambda d: d["preview"][1].update(card_count=1),
+                       lambda d: d["preview"][1].update(index=0), lambda d: d["stats"]["files"].clear()):
+            with incomplete(change), page.expect_response("**/upload"):
+                loc("#generateBtn").click()
+            loc("#error").filter(has_text="未收到完整结果").wait_for()
+            self.assertEqual(link.get_attribute("href"), previous)
+            self.assertEqual(loc("#sourceText").input_value(), material)
+            self.assertNotIn("alpha", loc("#result").inner_text())
+        self.assertEqual(len(requests), 6)
+        loc("#checkBtn").click()
+        edit = loc("#checkResult button").filter(has_text="查看答案")
+        edit.wait_for()
+        with incomplete(lambda d: d["notes"].pop()), page.expect_response("**/editor"):
+            edit.click()
+        loc("#error").filter(has_text="未收到完整结果").wait_for()
+        self.assertTrue(loc("#editor").is_hidden())
+        self.assertEqual(link.get_attribute("href"), previous)
+        loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="保存累计对照（2 条").wait_for()
+        self.assertNotEqual(link.get_attribute("href"), previous)
+        self.assertEqual(loc("#downloadButtons a").count(), 3)
+        self.assertIn("2 张卡", loc(".preview-card-type").last.inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        # 累计对照续做完整包时，即使没有限量或筛选，仍需返回新的对照。
+        limited = link.get_attribute("href")
+        with page.expect_download() as event:
+            loc("#batchReference a").click()
+        previous_file = self.root / "累计.ankiref"
+        event.value.save_as(previous_file)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(previous_file)
+        loc("#cardLimit").fill("")
+        with incomplete(lambda d: d.update(reference=None)), page.expect_response("**/upload") as event:
+            loc("#generateBtn").click()
+        self.assertEqual(event.value.json()["stats"]["reference_count"], 3)
+        self.assertEqual(event.value.json()["package_scope"], [])
+        loc("#error").filter(has_text="未收到完整结果").wait_for()
+        self.assertEqual(link.get_attribute("href"), limited)
+        loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="保存累计对照（3 条").wait_for()
+        self.assertNotEqual(link.get_attribute("href"), limited)
+
     def test_incomplete_batch_result_cannot_replace_materials_or_applied_edits(self):
         page = self.page
         loc = page.locator
