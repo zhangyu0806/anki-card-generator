@@ -50,6 +50,7 @@ function clozeMarkers() {
 function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
+    const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const same = tools.querySelector('[data-same]');
@@ -98,6 +99,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
         const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
             .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
             .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
+            .replace(/[\u3380-\u33ff]/g, c => printedUnits[c] || c)
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
         if (reading || unit?.test(plain)) {

@@ -67,19 +67,23 @@ def fill_blanks(prompt, key, *, previous=False):
     return front, extra or reveal_cloze(front)
 
 
-def previous_blank_front(front, *, normalized=False):
-    """从下划线题还原旧分组，兼容仅忽略大小写和已识别基础单位的两个版本。"""
+def previous_blank_fronts(front):
+    """还原下划线题的历史分组，供旧包逐条核对题面和背面。"""
     if front.count("{{c") < 2:
-        return None
-    numbers = {}
+        return
 
     def prior(match):
-        key = _repeat_key(match[2], legacy=True) if normalized else _answer_key(match[2])
+        key = answer_key(match[2])
         number = numbers.setdefault(key, len(numbers) + 1)
         return "{{c" + str(number) + "::" + match[2] + "}}"
 
-    old = _CLOZE.sub(prior, front)
-    return old if front != old and len(numbers) <= 500 else None
+    # 依次兼容仅忽略大小写、已区分基础单位，以及已区分电能等单位但尚未展开合字的版本。
+    for answer_key in (_answer_key, lambda v: _repeat_key(v, previous=_BASE_RULES),
+                       lambda v: _repeat_key(v, previous=_ENERGY_RULES)):
+        numbers = {}
+        old = _CLOZE.sub(prior, front)
+        if front != old and len(numbers) <= 500:
+            yield old
 
 
 def cloze_numbers(text: str) -> set:
@@ -144,14 +148,20 @@ _READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 _BASE = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
          r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
-_BASE_UNIT = re.compile(_BASE, re.I)
-_BASE_MEASUREMENT = re.compile(f"({_READING}) ?({_BASE})", re.I)
 # 电能、电荷、能量、力、电容、单位面积功率和带前缀的数据单位。
-_UNIT = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
-         r"[kMGmμu]?W ?/ ?[kcmμu]?m(?: ?²|2)|"
-         r"[kMGT](?:i?B(?: ?/ ?s|ps)?|bit(?: ?/ ?s)?))")
-UNIT = re.compile(_UNIT, re.I)
-MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
+_ENERGY = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
+           r"[kMGmμu]?W ?/ ?[kcmμu]?m(?: ?²|2)|"
+           r"[kMGT](?:i?B(?: ?/ ?s|ps)?|bit(?: ?/ ?s)?))")
+_UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
+
+
+def _unit_rules(pattern):
+    return re.compile(f"({_READING}) ?({pattern})", re.I), re.compile(pattern, re.I)
+
+
+_BASE_RULES = _unit_rules(_BASE)
+_ENERGY_RULES = _unit_rules(_ENERGY)
+MEASUREMENT, UNIT = _unit_rules(_UNIT)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 _GAP = f"(?:{_SPACING.pattern})?"
@@ -161,8 +171,21 @@ _UNIT_TAIL = rf"(?:{_POWER}|[/∕⁄·⋅∙×]{_GAP}(?:\({_GAP})?[A-Za-zµμΩ�
 _UNIT_END = rf"(?![A-Za-z0-9_µμΩ]|{_GAP}{_UNIT_TAIL})"
 
 
-# 只折叠全角 ASCII、印刷连字和英文词内标点。不能对整行做 NFKC，避免合并上标等字符。
+# 只在比较时展开全角 ASCII、印刷连字、常用单位合字并统一英文词内标点。
 _LIGATURES = {c: normalize("NFKC", c) for c in "ﬀﬁﬂﬃﬄﬅﬆ"}
+# 只展开已支持且写法明确的单位合字。NFKC 会把 ㎡ 变成 m2，丢掉上标边界。
+PRINTED_UNITS = {
+    "㎀": "pA", "㎁": "nA", "㎂": "μA", "㎃": "mA", "㎄": "kA", "㎅": "KB", "㎆": "MB", "㎇": "GB",
+    "㎊": "pF", "㎋": "nF", "㎌": "μF", "㎍": "μg", "㎎": "mg", "㎏": "kg", "㎐": "Hz", "㎑": "kHz",
+    "㎒": "MHz", "㎓": "GHz", "㎔": "THz", "㎙": "fm", "㎚": "nm", "㎛": "μm", "㎜": "mm", "㎝": "cm",
+    "㎞": "km", "㎟": "mm²", "㎠": "cm²", "㎡": "m²", "㎢": "km²", "㎣": "mm³", "㎤": "cm³",
+    "㎥": "m³", "㎦": "km³", "㎧": "m/s", "㎨": "m/s²", "㎩": "Pa", "㎪": "kPa", "㎫": "MPa", "㎬": "GPa",
+    "㎰": "ps", "㎱": "ns", "㎲": "μs", "㎳": "ms", "㎴": "pV", "㎵": "nV", "㎶": "μV", "㎷": "mV",
+    "㎸": "kV", "㎹": "MV", "㎺": "pW", "㎻": "nW", "㎼": "μW", "㎽": "mW", "㎾": "kW", "㎿": "MW",
+    "㏀": "kΩ", "㏁": "MΩ", "㏈": "dB",
+}
+_SQUARE = re.compile("[" + "".join(PRINTED_UNITS) + "]")
+_EXPANSIONS = {**_LIGATURES, **PRINTED_UNITS}
 _PRINTED = re.compile(r"[\uff01-\uff5e\ufb00-\ufb06’‐‑]")
 _PLAIN = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
 _PLAIN.update(str.maketrans(_LIGATURES))
@@ -175,21 +198,23 @@ _LAYOUT = ("\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f"
 _LAYOUT_CHAR = re.compile("[" + _LAYOUT + "]")
 
 
-def _search_text(text):
+def _search_text(text, *, expand_units=True):
     if _LAYOUT_CHAR.search(text):
         text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
     if _PRINTED.search(text):
         text = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", text.translate(_PLAIN))
+    if expand_units and _SQUARE.search(text):
+        text = _SQUARE.sub(lambda m: PRINTED_UNITS[m[0]], text)
     return text
 
 
-def _repeat_text(text):
-    return _SPACING.sub(" ", _search_text(text))
+def _repeat_text(text, *, expand_units=True):
+    return _SPACING.sub(" ", _search_text(text, expand_units=expand_units))
 
 
 def _source_offsets(text, plain):
-    # 同一连字展开出的几个字母指回同一个原文位置。
-    offsets = [i for i, c in enumerate(text) if c not in _LAYOUT for _ in _LIGATURES.get(c, c)]
+    # 连字或单位合字展开后的多个字符指回同一个原文位置。
+    offsets = [i for i, c in enumerate(text) if c not in _LAYOUT for _ in _EXPANSIONS.get(c, c)]
     if len(offsets) == len(plain):
         return offsets, offsets
     # 零宽空格可能正好隔开字母和重音符。用分解后的码点数对齐合成字与原文。
@@ -203,8 +228,12 @@ def _source_offsets(text, plain):
     return first, last
 
 
-def _repeat_matches(pattern, plain, after_blank=False):
-    """符号后有空格时，区分「− 3」和「5 − 3」。保留括号、变量和已有填空后的运算符。"""
+def _repeat_matches(pattern, text, after_blank=False):
+    """返回原文位置。符号后有空格时，区分「− 3」和「5 − 3」。"""
+    plain = _search_text(text)
+    # 去除排版字符和展开合字可能恰好抵消，长度相同也要对齐原文。
+    offsets = _source_offsets(text, plain) if len(plain) != len(text) or _LAYOUT_CHAR.search(text) else None
+
     def previous(pos):
         while pos and _SPACING.fullmatch(plain[pos - 1]):
             pos -= 1
@@ -262,19 +291,21 @@ def _repeat_matches(pattern, plain, after_blank=False):
             continue
         if start and not plain[start].isdigit() and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
-        yield match
+        if offsets is None:
+            yield start, pos
+        else:
+            first, last = offsets
+            # 单独挖「²」或「/」不能吞掉包含它的整个 ㎡ 或 ㎧。
+            if ((start and first[start] == last[start - 1])
+                    or (pos < len(plain) and first[pos] == last[pos - 1])):
+                continue
+            yield first[start], last[pos - 1] + 1
 
 
 def _replace_repeats(pattern, text, replace, after_blank):
     parts = []
     start = 0
-    plain = _search_text(text)
-    # 去除排版字符和展开连字可能恰好抵消，长度相同也要对齐原文。
-    offsets = _source_offsets(text, plain) if len(plain) != len(text) or _LAYOUT_CHAR.search(text) else None
-    for match in _repeat_matches(pattern, plain, after_blank):
-        left, right = match.span()
-        if offsets is not None:
-            left, right = offsets[0][left], offsets[1][right - 1] + 1
+    for left, right in _repeat_matches(pattern, text, after_blank):
         parts.append(text[start:left])
         parts.append(replace(text[left:right]))
         start = right
@@ -287,10 +318,10 @@ def _unit_key(unit):
     return re.sub(r"(?<=[WA])[·⋅∙](?=h$)", "", unit, flags=re.I)
 
 
-def _repeat_key(value, *, legacy=False):
+def _repeat_key(value, *, previous=None):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
-    value = _repeat_text(value).strip()
-    measurement, unit = (_BASE_MEASUREMENT, _BASE_UNIT) if legacy else (MEASUREMENT, UNIT)
+    value = _repeat_text(value, expand_units=previous is None).strip()
+    measurement, unit = previous or (MEASUREMENT, UNIT)
     if reading := measurement.fullmatch(value):
         return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
     if unit.fullmatch(value):
@@ -418,7 +449,7 @@ def _revealing_hints(blanks):
         pattern = _repeated_pattern(answers.get(number, ()), "\0".join(hint for _, hint in group))
         if pattern:
             for start, hint in group:
-                if any(_repeat_matches(pattern, _search_text(hint))):
+                if any(_repeat_matches(pattern, hint)):
                     yield start
 
 
@@ -486,7 +517,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
         pattern = _repeated_pattern(values, visible)
-        if pattern and any(_repeat_matches(pattern, _search_text(visible))):
+        if pattern and any(_repeat_matches(pattern, visible)):
             return True
     if not check_context:
         return False
@@ -500,7 +531,7 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
         visible = "".join(part + ("\0" if m[1] == number else word)
                           for part, word, m in zip(parts, words, blanks)) + parts[-1]
         pattern = _repeated_pattern(values, visible)
-        if pattern and any(_repeat_matches(pattern, _search_text(visible))):
+        if pattern and any(_repeat_matches(pattern, visible)):
             return True
     return False
 
@@ -518,7 +549,7 @@ def cloze_preview(text: str):
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
     answers = {(number, _repeat_key(value)) for number, value in raw_answers}
     unmarked = pattern and any(match for i, part in enumerate(parts)
-                                for match in _repeat_matches(pattern, _search_text(part), i > 0))
+                                for match in _repeat_matches(pattern, part, i > 0))
     warnings = []
     if len(answers) > len({value for _, value in answers}):
         warnings.append("不同编号有相同答案，复习时会互相提示。")

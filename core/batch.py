@@ -11,7 +11,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import cloze_back, cloze_numbers, previous_blank_front, reveal_cloze
+from .cloze import cloze_back, cloze_numbers, previous_blank_fronts, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
@@ -998,10 +998,9 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
         for card in _card_inputs(cards, progress, "prepare"):
             if not card.automatic_blanks or index.exact(card):
                 continue
-            # 两代编号都存在时不猜哪一个已评分。核对全部空位、原文和背面。
-            candidates = {(front, card.back) for normalized in (False, True)
-                          if (front := previous_blank_front(card.front, normalized=normalized))
-                          and index.find_note("cloze", (front, card.back))}
+            # 多种旧编号都存在时不猜哪一个已评分。核对全部空位、原文和背面。
+            candidates = {(front, card.back) for front in previous_blank_fronts(card.front)
+                          if index.find_note("cloze", (front, card.back))}
             if len(candidates) != 1:
                 continue
             prior = candidates.pop()

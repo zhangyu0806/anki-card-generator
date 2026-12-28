@@ -7899,6 +7899,28 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
 
+    def test_printed_area_selection_shares_its_number_and_keeps_volume_separate_when_filling(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "面积 {{c4::12 m²}}，对照 12㎡ 与 12㎥，另记 12ｍ²、12 m³、12㎧"
+        field.fill(raw)
+        for word, number in (("12㎡", 4), ("12㎥", 1)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}", 1)
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("12ｍ²、12 m³", "{{c4::12ｍ²}}、{{c1::12 m³}}"))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+
     def test_energy_unit_selection_and_repair_distinguish_case_and_keep_printed_dots(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

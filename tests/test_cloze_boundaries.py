@@ -96,6 +96,43 @@ class ClozeBoundaryTests(unittest.TestCase):
         # 平方符号不是下一项小数逗号前的数字。
         self.assertEqual(fill_repeated_clozes("{{c4::mA}} 3m²,4mA"), ("{{c4::mA}} 3m²,4{{c4::mA}}", 1, 0))
 
+    def test_printed_units_match_in_both_directions_without_swallowing_half_a_unit(self):
+        from core.cloze import PRINTED_UNITS
+
+        for printed, unit in PRINTED_UNITS.items():
+            for one, other in ((unit, printed), (printed, unit)):
+                with self.subTest(one=one, other=other):
+                    raw = "{{c3::5 " + one + "}}，读数5" + other
+                    self.assertEqual(cloze_preview(raw)[0], "［…］，读数［…］")
+                    self.assertEqual(fill_repeated_clozes(raw),
+                                     (raw.replace("读数5" + other, "读数{{c3::5" + other + "}}"), 1, 0))
+        for value, rest in (("m", "3㎡、3㎥、3㎧"), ("mm", "3㎟、3㎣"), ("MW", "3㎽、3㎿·h"),
+                            ("5 m/s", "5㎨"), ("²", "㎡、㎟"), ("/", "㎧、㎨"), ("kg", "X3㎏、4㎏/㎥")):
+            raw = "{{c1::" + value + "}} 和 " + rest
+            self.assertEqual(cloze_preview(raw), ("［…］ 和 " + rest, ""))
+            self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+
+    def test_small_unit_prefixes_keep_their_case_with_or_without_a_printed_unit(self):
+        for symbol, printed, other in (("nm", "㎚", "Nm、3 nM、3 nm²"), ("nA", "㎁", "NA、3 μA"),
+                                       ("pF", "㎊", "PF、3 nF"), ("Pa", "㎩", "pA、3㎀")):
+            raw = "{{c1::3 " + symbol + "}}，3" + printed + "，3" + symbol + "，3 " + other
+            self.assertEqual(cloze_preview(raw)[0], "［…］，［…］，［…］，3 " + other)
+            self.assertEqual(fill_repeated_clozes(raw)[0], "{{c1::3 " + symbol + "}}，{{c1::3" + printed
+                             + "}}，{{c1::3" + symbol + "}}，3 " + other)
+
+    def test_printed_measurements_keep_original_spelling_and_detect_hints_and_shared_numbers(self):
+        raw = "读数{{c2::3 mg/L::3㎎／L}}和{{c3::㎡::㎥}}，3㎎／L、3㎎/mL、4\u200bm² 及 5㎥"
+        self.assertEqual(cloze_preview(raw)[0], "读数［…］和［…］，［…］、3㎎/mL、4\u200b［…］ 及 5㎥")
+        cleaned, removed = remove_revealing_hints(raw)
+        self.assertEqual((cleaned, removed), (raw.replace("::3㎎／L", ""), 1))
+        filled, count, skipped = fill_repeated_clozes(cleaned)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertEqual(reveal_cloze(filled), reveal_cloze(raw))
+        self.assertIn("{{c2::3㎎／L}}、3㎎/mL、4\u200b{{c3::m²}}", filled)
+        other = "{{c1::12 m²}} 和 {{c4::12㎡}} 另有 12ｍ²"
+        self.assertIn("不同编号", cloze_warning(other))
+        self.assertEqual(fill_repeated_clozes(other), (other, 0, 1))
+
     def test_energy_capacity_and_data_units_keep_case_and_restore_spacing(self):
         for symbol, printed, other in (("MWh", "ＭＷ · ｈ", "mWh"), ("mAh", "mA h", "MAh"),
                                        ("µAh", "μA⋅h", "mAh"), ("MJ", "ＭＪ", "mJ"), ("MN", "ＭＮ", "mN"),

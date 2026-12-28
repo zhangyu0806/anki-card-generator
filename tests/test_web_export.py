@@ -1662,6 +1662,23 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_printed_unit_blank_numbers_match_each_verified_legacy_grouping_without_guessing(self):
+        raw = "比较 ___ 和 ___、___、___ 与 ___ 答案：MW、mW、MWh、mWh、㎿"
+
+        def version(numbers):
+            fields = ["{{c" + n + "::" + answer + "}}" for n, answer in zip(numbers, ("MW", "mW", "MWh", "mWh", "㎿"))]
+            return "比较 {} 和 {}、{}、{} 与 {}".format(*fields)
+
+        for previous, total, kept in ((version("11223"), 3, 1), (version("12334"), 4, 1), (version("12345"), 5, 1),
+                                      (version("12345") + "\n" + version("12334"), 4, 0)):
+            with patch("core.anki_exporter.time", return_value=1750000000):
+                initial = self.client.post("/upload", data={"text": previous}).get_json()
+            old = self.download(initial, "apkg")
+            data = self.client.post("/upload", data=dict(text=raw, previous_pdf=(io.BytesIO(old), "旧.apkg"))).get_json()
+            self.assertEqual(data["stats"]["cards_generated"], total)
+            self.assertEqual(data["stats"].get("kept_blank_numbers", 0), kept)
+            self.assertEqual(data["stats"]["previous_matches"], kept)
+
     def test_mixed_units_keep_a_unique_known_numbering_only_for_automatic_blanks(self):
         earlier = "单位 {{c1::MW}} 和 {{c1::mW}} 及 {{c2::MWh}} 与 {{c2::mWh}}"
         later = "单位 {{c1::MW}} 和 {{c2::mW}} 及 {{c3::MWh}} 与 {{c3::mWh}}"
