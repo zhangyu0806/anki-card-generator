@@ -974,14 +974,17 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if companion_keys is not None and not part:
                 companion_keys.add(fingerprint(card.note_key))
             position = seen.get(card.note_key, len(cards))
-            if answer_updates is not None and is_pdf and point and position not in answer_updates.transcribed_notes:
+            if is_pdf and point and (answer_updates is None or position not in answer_updates.transcribed_notes):
                 # 去重仍保留第一份材料作来源，但不能因文字层或表格在前就漏掉后续补录的读数疑点。
                 pages = supplied.get(index)
                 if pages:
                     page = point.page if point.page in pages else next(
                         (n for n in point.repeated_pages if n in pages), None)
                     if page is not None:
-                        answer_updates.transcribed_notes[position] = (index, page)
+                        original = cards[position] if position < len(cards) else card
+                        original.has_transcript = True
+                        if answer_updates is not None:
+                            answer_updates.transcribed_notes[position] = (index, page)
             if position < len(cards):
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
                 first = cards[position]

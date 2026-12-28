@@ -1519,6 +1519,111 @@ class MixedPDFTests(unittest.TestCase):
             without = run(current.replace("3.3 V ±0.1 V", "3.3 V"), prev)
             self.assertEqual([r["index"] for r in without["preview"] if r.get("tolerance_revision")], [1, 2])
 
+    def test_tolerance_digits_and_prefixes_require_the_complete_old_nominal_reading(self):
+        from core.package_index import recover_reference
+        from core.page_checks import decimal_variants, reading_variants, revision_variants, unit_variants
+
+        readings = [
+            ("4.7 kΩ ±0.5%", "4.7 kΩ ±05%"),
+            ("−3.3 V ±0.01 V", "-3.3V±001V"),
+            ("1.2 mV ±0.1 mV", "1.2 mV ±0.1 MV"),
+            ("22 μF ±2 µF", "22 μF ±2 pF"),
+            ("5.0 kΩ ±10 Ω", "5.0 kΩ ±10 kΩ"),
+            ("4.7 kΩ ±5%", "4.7 kΩ ±5"),
+            ("3.3 V ±0.2 V", "3.3 V ±0.2"),
+            ("12 ℃ ±0.3 ℃", "12 ℃ ±03 °C"),
+            ("4.7 kΩ ±5%", "4.7 kΩ ± 5 %"),
+            ("4.7 kΩ ±5%", "4.7 kΩ ±2%"),
+            ("4.7 kΩ ±0.5%", "4.8 kΩ ±05%"),
+            ("22 μF ±2 µF", "22 pF ±2 pF"),
+            ("−3.3 V ±0.01 V", "3.3V±001V"),
+            ("1.2 mV ±0.1 mV", "1.2 MV ±0.1 MV"),
+            ("22 μF ±0.2 μF", "22 pF ±0.2 pF"),
+            ("22 µF ±0.2 µF", "22 pF ±0.3 pF"),
+            ("22 μF ±0.2 μF", "23 pF ±0.2 pF"),
+            ("−22 μF ±0.2 μF", "22 pF ±0.2 pF"),
+            ("22 μF ±0.2 μF", "22 pF ±0.2 pA"),
+        ]
+
+        def line(i, value):
+            if i % 2:
+                return f"问：样本 {i}？答：{value}"
+            return f"读数{i} " + "{{c2::" + value + "::仪表}}，复测 {{c2::" + value + "}}，状态 {{c5::正常}}。"
+
+        old, new = ("\n".join(line(i, pair[v]) for i, pair in enumerate(readings)) for v in range(2))
+
+        def scan(text, previous=None, **options):
+            if previous:
+                options.update(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                               update_answers="true", update_cloze_answers="true")
+            res = self.upload([SCAN], full_preview="1",
+                              page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            package = self.root / "output" / scan(old)["files"]["apkg"]
+        ref, text = self.root / "累计.ankiref", self.root / "上次.txt"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        text.write_text(old, encoding="utf8")
+        for previous in (text, package, ref):
+            result = scan(new, previous)
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (len(readings), len(readings)))
+            self.assertEqual([r["index"] for r in result["preview"] if r.get("review_revision")], [*range(8), 11, 13, 14])
+            self.assertEqual((stats["decimal_revisions"], stats["reading_revisions"], stats["unit_revisions"]), (3, 6, 2))
+            self.assertNotIn("tolerance_revisions", stats)
+            self.assertNotIn("0.5%", str(result))
+        fixed = scan(new, ref, edits=json.dumps({"3": dict(front="样本 3？", back="22 μF ±2 µF")}),
+                     export_indices="[3,8,9]")
+        self.assertNotIn("review_required", fixed["stats"])
+        for value in ("1 V ±+05%", "1 V ±05²%", "1 V ±05%\n", "1 V ±05% ±03%", "1 ±05%"):
+            for kind in (decimal_variants, reading_variants, unit_variants):
+                self.assertNotIn("1 V ±0.5%", revision_variants(value, kind))
+
+    def test_transcribed_initial_changes_warn_only_for_unmatched_full_answers_without_guessing_a_match(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        before = ("Q: Supply voltage? A: 3.3 V ±0.01 V\nQ: probe voltage? A: 12.8 mV\n"
+                  "Q: Power range? A: 5.0 kW\nQ: UV light? A: short\nQ: Heat transfer? A: conduction\n"
+                  "Q: Polish? A: language\nQ: Max current? A: 12 mA")
+        after = ("Q: supply voltage? A: 3.3 V ±0.01 V\nQ: Probe voltage? A: 12.8 mV\n"
+                 "Q: power range? A: 6.0 kW\nQ: uV light? A: short\nQ: heat Transfer? A: conduction\n"
+                 "Q: polish? A: language\nQ: Max current? A: 12 mA")
+
+        def generate(text, previous=None, **options):
+            if previous:
+                options.update(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name))
+            result = self.upload([SCAN], full_preview="1", bidirectional="true",
+                                 page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            base = output / generate(before)["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([base], compact=True)[0])
+        prior = PackageIndex(base).guids
+        for path in (base, ref):
+            for options in ({}, dict(update_answers="true", repair_ocr_prompts="true")):
+                result = generate(after, path, **options)
+                stats = result["stats"]
+                self.assertEqual(stats["material_checks"], {"0": "initial", "1": "initial"})
+                self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (1, 0))
+                self.assertNotIn("Supply", stats["material_warning"])
+                self.assertNotIn("3.3", stats["material_warning"])
+            added = generate(after, path, export_indices="[0]")
+            self.assertTrue(prior.isdisjoint(PackageIndex(output / added["files"]["apkg"]).guids))
+            fixed = generate(after, path, edits=json.dumps({"0": dict(front="Supply voltage?", back="3.3 V ±0.01 V")}),
+                             export_indices="[0,6]")
+            self.assertEqual(fixed["stats"]["previous_matches"], 2)
+            self.assertNotIn("material_warning", fixed["stats"])
+            self.assertLess(PackageIndex(output / fixed["files"]["apkg"]).guids, prior)
+            pasted = self.client.post("/check", data=dict(text=after, bidirectional="true",
+                                      previous_pdf=(io.BytesIO(path.read_bytes()), path.name))).get_json()
+            self.assertNotIn("material_warning", pasted["stats"])
+
     def test_transcribed_reading_with_tolerance_requires_a_complete_prior_answer(self):
         from core.package_index import PackageIndex, recover_reference
         from core.page_checks import power_variants, reading_variants, revision_variants

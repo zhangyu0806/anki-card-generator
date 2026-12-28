@@ -476,14 +476,24 @@ class NoteIndex:
                 self.originals[guid] = original
 
     def material_warning(self, cards, *, affected=None, separate=()):
-        """原稿不能证明旧卡实际使用的页码和自动编号。只提示成品中受影响的笔记。"""
-        if not self._text_guids and not self.originals and not self.cloze_count:
+        """只提示成品中可能因来源、分组或补录差异而重复的笔记。"""
+        if not self.guids:
             return ""
-        pages = blanks = conflicts = 0
+        pages = blanks = conflicts = initials = 0
         for i, card in enumerate(cards):
             if not card.anki_identity:
                 continue
             guid = card.anki_identity[1]
+            if (card.has_transcript and card.card_type == "qa" and guid not in self.guids and i not in separate
+                    and re.fullmatch(r"[A-Za-z][a-z]{2,} [^\r\n]+[?？]", card.front)):
+                # 英文 OCR 有时只改了首字母大小写。必须连同余下题面和答案逐字核对，绝不据此沿用旧标识。
+                alternative = card.front[0].swapcase() + card.front[1:]
+                prior = self.find_note("qa", (alternative, card.back))
+                if prior and prior not in self.concept_guids:
+                    initials += 1
+                    if affected is not None:
+                        affected[i] = "initial"
+                    continue
             if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
                 if affected is not None:
@@ -510,6 +520,9 @@ class NoteIndex:
         if conflicts:
             warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一、与本次对照不符或已由同批其他题沿用。"
                             "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
+        if initials:
+            warnings.append(f"{initials} 条补录问答与旧题只差首字母大小写，答案相同。原样导入会新增笔记。"
+                            "请查看原页，若是同一道题，请把题面改回旧写法或排除本条。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

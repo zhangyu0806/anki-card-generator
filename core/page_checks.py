@@ -1013,11 +1013,54 @@ def tolerance_count(card, *, include_partial=False):
     return count
 
 
+def _margin_variants(value, variants):
+    """标称值和单位不变时也核对容差。只生成能与完整旧答逐字比对的候选。"""
+    if (variants not in (decimal_variants, reading_variants, unit_variants)
+            or len(value) > 64 or "\r" in value or "\n" in value):
+        return
+    left, _, right = value.partition("±")
+    nominal = _REVISION_READING.fullmatch(_compact_sign(left.rstrip(" ")))
+    margin = _REVISION_READING.fullmatch(right.lstrip(" "))
+    if (not nominal or not nominal["unit"] or nominal["exponent"] is not None
+            or nominal.end("unit") != len(nominal.string)
+            or not margin or margin["sign"] or margin["exponent"] is not None
+            or (margin["unit"] == "%" and margin["prefix"])):
+        return
+    if not margin["unit"]:
+        if variants is not unit_variants:
+            return
+        # 只剩数字，先查百分号及与标称值相同的单位。不能同时移动小数点或推测其他量级。
+        units = {"%", nominal["prefix"] + nominal["unit"]}
+        end = margin.string[margin.end("number"):]
+        readings = (margin["number"] + gap + unit + end for gap in ("", " ") for unit in units)
+    elif variants is unit_variants:
+        return
+    else:
+        readings = variants(margin.string)
+    heads = {sign + nominal["number"] + tail for sign in _same_sign(nominal["sign"])
+             for tail in _reading_tails(nominal)}
+    same_unit = (variants is reading_variants and nominal["unit"] == margin["unit"]
+                 and nominal["prefix"].replace("µ", "μ") == margin["prefix"].replace("µ", "μ"))
+    for reading in readings:
+        if not reading[0].isdigit():  # 不能把 ± 后的负号当成可选符号
+            continue
+        # 同一印刷符号可能两次都读错，如 22 μF ±0.2 μF 变成 22 pF ±0.2 pF。
+        # 两侧均无指数，且容差不带符号，reading_variants 在这里仅替换单位前缀。
+        if same_unit and (prior := _REVISION_READING.fullmatch(reading)):
+            prefixes = ("μ", "µ") if prior["prefix"] in ("μ", "µ") else (prior["prefix"],)
+            heads.update(sign + nominal["number"] + gap + prefix + nominal["unit"]
+                         for sign in _same_sign(nominal["sign"]) for gap in ("", " ") for prefix in prefixes)
+        for head in heads:
+            for pm in _operator_spacing("±"):
+                yield head + pm + reading
+
+
 def revision_variants(value, variants):
-    """只变动标称读数。容差需有明确数值和单位，且与完整旧答一致。"""
+    """只核对一侧的变化或同一前缀的重复误读，仍须完整匹配旧题答。"""
     if "±" not in value or value.startswith("±"):
         yield from variants(value)
         return
+    yield from _margin_variants(value, variants)
     if not (parts := _reading_with_tolerance(value)):
         return
     nominal, match = parts
