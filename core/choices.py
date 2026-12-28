@@ -101,6 +101,18 @@ def _label(match):
     return (match[1] or match[2]).upper().translate(_ASCII)
 
 
+def scored_choice_row(prompt, mark, score, following):
+    """识别被扫描引擎拆开的「问句、预填、分值」。下一行需以明确的 A 选项开头。"""
+    prefix = QUESTION.match(prompt)
+    if (not prefix or not re.fullmatch(r"[^?？]+[?？]", prompt[prefix.end():])
+            or _OPTION.search(prompt) or _ANSWER.search(prompt) or CLOZE_START.search(prompt)):
+        return False
+    option = _OPTION.match(following)
+    filled = _FILLED.fullmatch(mark)
+    return bool(option and _label(option) == "A" and option[0][-1] not in ":：" and following[option.end():].strip()
+                and filled and re.fullmatch(_PICK, filled[1]) and re.fullmatch(_SCORE, score, re.I))
+
+
 def _misplaced_option(lines, end, question, options, labels, key):
     """只将紧接的下一编号视作线索，不用不确定的分隔符拆分答案。"""
     if (not labels or len(labels) >= 8 or "".join(labels) != "ABCDEFGH"[:len(labels)]

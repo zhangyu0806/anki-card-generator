@@ -222,6 +222,30 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
                 ocr._join_fragments(damaged)
             self.assertNotIn("Private", str(error.exception))
 
+    def test_join_scored_choices_requires_a_question_pick_score_and_aligned_option(self):
+        from core.batch import generate_batch
+
+        # 同一行被引擎拆成三块，预填和分值可能排到页尾。
+        raw = ("80,68,437,106\t问 ： 下 列 哪 个 数 更 大 ？\n"
+               "79,146,168,175\tA. 1 2\n82,220,165,249\tB. 31\n79,292,214,329\t答 案 ： B\n"
+               "481,71,532,107\t(B)\n581,69,668,107\t（ 2 分 ）")
+        with patch.object(ocr, "_windows", return_value=raw):
+            text = ocr.recognize_page(self.path, 2, "zh-Hans-CN", join_lines=True)
+        self.assertEqual(text, "问：下列哪个数更大？ (B) （ 2 分）\nA. 1 2\nB. 31\n答案： B")
+        cards, _ = generate_batch([], ["qa", "concept", "cloze"], text=text)
+        self.assertEqual([card.note_key for card in cards], [("下列哪个数更大？ （ ） （ 2 分）\nA. 1 2\nB. 31", "B. 31")])
+        for key in ("", "答案： A"):
+            cards, _ = generate_batch([], ["qa", "concept", "cloze"], text=text.replace("答案： B", key))
+            self.assertFalse(cards)
+
+        for old, new in (("问 ：", "说明"), ("？", "。"), ("(B)", "(be)"), ("(B)", "B. 12"),
+                         ("2 分", "2 米"), ("（ 2 分 ）", "（ 2 分"), ("A. 1 2", "A: 12"),
+                         ("A. 1 2", "C. 12"), ("79,146,168", "460,146,568"), ("581,69,668", "606,69,695"),
+                         ("481,71,532,107", "481,80,532,98"), ("481,71,532", "421,71,532")):
+            with self.subTest(new=new):
+                self.assertIn("\n\n", ocr._join_fragments(raw.replace(old, new)))
+        self.assertIn("\n\n", ocr._join_fragments(raw + "\n710,69,860,107\tQuestion: Right?"))
+
     def test_join_lines_restores_verified_underline_between_fragments_or_inside_the_engine_line(self):
         from core.batch import TYPE_NAMES, check_page_text, generate_batch
 

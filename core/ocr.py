@@ -18,7 +18,7 @@ from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
-from .choices import QUESTION, QUESTION_LABEL
+from .choices import QUESTION, QUESTION_LABEL, scored_choice_row
 from .cloze import BLANK
 from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions, repairable_blank_key
 
@@ -374,6 +374,20 @@ def _join_fragments(raw, image_path=None):
             raise OCRError("无法读取原图核对填空横线，请关闭按行合并后重试。") from exc
 
 
+def _split_choice(bands, index, parts):
+    # 全角括号两侧的留白可能略超普通字距。只放宽同高的三个专用片段，且下一行要对齐。
+    if len(parts) != 3 or index + 1 >= len(bands):
+        return False
+    center, _, following = bands[index + 1]
+    height = max(part[2] for part in parts)
+    if (len(following) != 1 or not height <= center - bands[index][0] <= 3 * height
+            or abs(following[0][0] - parts[0][0]) > height or not 0.6 * height <= following[0][2] <= 1.4 * height
+            or min(part[2] for part in parts) < 0.75 * height
+            or any(not 0 <= b[0] - a[1] <= 1.4 * height for a, b in zip(parts, parts[1:]))):
+        return False
+    return scored_choice_row(*(part[3].strip() for part in parts), following[0][3].strip())
+
+
 def _merge_fragments(raw, get_image):
     """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
     boxes = []
@@ -410,11 +424,12 @@ def _merge_fragments(raw, get_image):
         bands[-1][2].append((left, right, height, text))
 
     lines = []
-    for center, _, parts in bands:
+    for index, (center, _, parts) in enumerate(bands):
+        parts.sort()
         groups = []
         fragments = []
         possible = None
-        for left, right, height, text in sorted(parts):
+        for left, right, height, text in parts:
             if fragments:
                 gap = left - last_right
                 larger = max(height, last_height)
@@ -427,7 +442,9 @@ def _merge_fragments(raw, get_image):
             fragments.append(text)
             last_right, last_height = right, height
         groups.append(" ".join(fragments))
-        if len(groups) == 2 and possible and _printed_blank(get_image, angle, *possible, *groups):
+        if len(groups) > 1 and _split_choice(bands, index, parts):
+            groups = [" ".join(groups)]
+        elif len(groups) == 2 and possible and _printed_blank(get_image, angle, *possible, *groups):
             groups = [" ___ ".join(groups)]
         # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
         if len(groups) > 1 and lines and lines[-1]:
