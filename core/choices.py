@@ -9,6 +9,8 @@ from .cloze import CLOZE_START, bracketed_label, outside_cloze
 
 QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
 QUESTION = re.compile("^" + QUESTION_LABEL, re.IGNORECASE)
+EXAMPLE_ANSWER = re.compile(
+    r"""[「『“"'《]|例如|比如|示例|举例|(?:请|反|提|追)问\s*[:：]|FAQ\d*\s*[:：]|e\.g\.|examples?\b""", re.I)
 # 英文答标与问答、填空共用。保留 data[answer] 这样的下标表达式。
 ENGLISH_ANSWER = r"(?<!\w)(?:Ans(?:wers?)?\s*[:：]|" + bracketed_label(r"Ans(?:wers?)?") + r")\s*"
 ANSWER_KEYWORD = r"(?:参考|正确|标准)?答案"
@@ -357,6 +359,12 @@ def choice_block(lines, start=0):
         if name:
             name_end = name.end()
     labels = [_label(match) for match in options]
+    # 引用问答示例时会出现两次 A:，例如「Q: Example? A: “Q: Time? A: Noon”」。
+    if (prefix and not key and not filled and end == start + 1 and len(options) == 2
+            and all(opt[0] in ("A:", "A：") for opt in options)
+            and all(visible[:opt.start()].rstrip().endswith(("?", "？")) for opt in options)
+            and EXAMPLE_ANSWER.match(visible[options[0].end():].lstrip())):
+        return None
     end, issue = _misplaced_option(lines, end, question, options, labels, key)
     if issue:
         block = "\n".join(lines[start:end])

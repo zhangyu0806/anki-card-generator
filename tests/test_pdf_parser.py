@@ -170,6 +170,49 @@ class ParserTests(unittest.TestCase):
             "📖 ResNet（残差网络）的工作原理", "判断正误：处理器（CPU）是硬件"])
         self.assertEqual([e["line"] for e in parser.issues], [2, 3, 4, 5])
 
+    def test_unfinished_inline_answers_do_not_take_the_next_question_or_its_key(self):
+        generator = AnkiCardGenerator()
+        for line, expected in (
+                ("问：河流？答：Q: City? A: Paris", [("City?", "Paris")]),
+                ("Q: River? A: Q: City? A: Paris", [("City?", "Paris")]),
+                ("问：河流？\n答：问：城市？答：巴黎", [("城市？", "巴黎")]),
+                ("河流？【答案】问：城市？\n答：巴黎", [("城市？", "巴黎")]),
+                ("问：河流？答：问2：城市？答2：巴黎", [("城市？", "巴黎")]),
+                ("问：河流？答：问：城市{{c5::巴黎}}？答：欧洲", [("城市{{c5::巴黎}}？", "欧洲")]),
+                ("问：河流？答：尼罗河问：城市？答.巴黎 问：国家？答：法国", [("河流？", "尼罗河"), ("国家？", "法国")]),
+                ("问：河流？答：尼罗河 问：城市？答：", [("河流？", "尼罗河")]),
+                ("问：河流？答：尼罗河 城市？答：巴黎", []),
+                ("问：河流？答：城市？答：巴黎", []),
+                ("问：河流？答：尼罗河问.城市？答：巴黎", [])):
+            with self.subTest(line=line):
+                parser = PDFParser("")
+                parser.parse_pages([line])
+                self.assertEqual([issue["line"] for issue in parser.issues], [1])
+                self.assertNotIn("巴黎", str(parser.issues))
+                cards = generator.generate_from_keypoints([vars(p) for p in parser.key_points], ["qa", "cloze"])
+                self.assertEqual([card.note_key for card in cards], expected)
+                direct = generator.generate_from_text(line, ["qa", "cloze"])
+                self.assertEqual([card.note_key for card in direct], expected)
+                for card in cards + direct:
+                    if card.front in ("City?", "城市？"):
+                        self.assertIsNone(card.original_sides)
+
+    def test_quoted_and_example_answers_are_not_extra_cards_or_choice_options(self):
+        answers = ["例如 问：天气？答：晴", "“ Q: City? A: Paris ”", "FAQ: Name? A: Fred",
+                   "e.g. Q: Time? A: 6pm", "问：与答：是标记。", "Q: 这类前缀。", "请问：还有什么？"]
+        for answer in answers:
+            parser = PDFParser("")
+            parser.parse_pages(["Q: Example? A: " + answer])
+            self.assertFalse(parser.issues, answer)
+            cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+            self.assertEqual([card.note_key for card in cards], [("Example?", answer)])
+        self.assertEqual([c.back for c in AnkiCardGenerator().generate_from_text(
+            "问：缩写？答：FAQ 问：数值？答：1.5")], ["FAQ", "1.5"])
+        parser = PDFParser("")
+        parser.parse_pages(['Q: Which? A: "One" A: "Two"'])
+        self.assertFalse(parser.key_points)
+        self.assertEqual([issue["line"] for issue in parser.issues], [1])
+
     def test_multiple_inline_questions_have_separate_sides_and_keep_physical_line_numbers(self):
         parser = PDFParser("")
         parser.parse_pages(["问：一加一？答：二。问：三加三？答：六。\n"

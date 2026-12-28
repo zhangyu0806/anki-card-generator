@@ -15,7 +15,8 @@ from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cl
 from .choices import choice_block
 from .qa import (DEFINITION, INLINE_INDEXED_QUESTION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions,
                  is_judgment, join_answer_lines, label_question, labelled_definition, list_statement, method_effect,
-                 named_formula, page_entries, previous_cloze_sides, split_explanation, split_qa, study_relation)
+                 named_formula, nested_qa, page_entries, previous_cloze_sides, split_explanation, split_qa,
+                 study_relation)
 
 
 @dataclass
@@ -583,7 +584,8 @@ class AnkiCardGenerator:
             "source": "手动输入"
         }
         
-        if INLINE_INDEXED_QUESTION.search(text):
+        if (INLINE_INDEXED_QUESTION.search(text) or len(inline_questions(text)) > 1
+                or nested_qa(split_qa(label_question(text)))):
             cards = []
             for part, previous in page_entries(text, with_previous=True):
                 generated = self._generate(part, "", metadata, card_types)
@@ -591,11 +593,7 @@ class AnkiCardGenerator:
                     self._reuse_inline_identity(generated, previous, "", metadata, card_types)
                 cards.extend(generated)
             return unique_cards(cards)
-        parts = inline_questions(text)
-        cards = [card for part in parts for card in self._generate(part, "", metadata, card_types)]
-        if cards and len(parts) > 1:
-            self._reuse_inline_identity(cards, text, "", metadata, card_types)
-        return unique_cards(cards)
+        return unique_cards(self._generate(text, "", metadata, card_types))
 
     def _reuse_inline_identity(self, cards, original, context, metadata, card_types):
         if label_question(original) != original and not choice_block(original.splitlines()):

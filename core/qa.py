@@ -4,8 +4,9 @@ import re
 from unicodedata import normalize
 
 from .equations import continues_equation
-from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXPLANATION,
-                      QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line, split_score_end)
+from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXAMPLE_ANSWER,
+                      EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line,
+                      split_score_end)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -429,6 +430,16 @@ def _question_boundaries(visible, following):
         yield marker
 
 
+_EXAMPLE = re.compile(
+    r"""(?:(?:例如|比如|示例|举例|\bexamples?(?: include)?|e\.g\.)\s*[:：]?|\bFAQ\d*\s*[:：]|[「『“]|[:：]\s*["'])$""", re.I)
+
+
+def _empty_answer(line):
+    visible = outside_cloze(line)
+    key = _DIVIDER.search(visible)
+    return bool(key and key.end() == len(line) and (QUESTION.match(line) or _QUESTION_ANSWER.search(visible)))
+
+
 def _mixed_index_start(line, following):
     """只在已完成的练习之后拆出有明确答标的新题，保留答案内的标签示例。"""
     if not (marker := INLINE_INDEXED_QUESTION.search(line)) or not marker.start():
@@ -440,11 +451,11 @@ def _mixed_index_start(line, following):
     first, rest = line[:marker.start()].strip(), visible[marker.end():]
     if not (_indexed_key(rest, 0) or _QUESTION_ANSWER.search(rest) or _PAIRED_ANSWER.match(following)):
         return 0
-    if re.search(r"(?:例如|比如|示例|举例|examples?(?: include)?|e\.g\.)\s*[:：]?$", first, re.I):
+    if _EXAMPLE.search(first):
         return 0
     if EXPLANATION.match(first) or (CLOZE_START.search(first) and not split_qa(first)):
         return marker.start() if first.endswith(("。", ".", "！", "!")) else 0
-    if split_qa(label_question(first)) or ANSWER.match(first):
+    if split_qa(label_question(first)) or ANSWER.match(first) or _empty_answer(first):
         return marker.start()
     return 0
 
@@ -873,7 +884,24 @@ def join_answer_lines(text, lines):
 
 
 _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNORECASE)
+_INLINE_LABEL = re.compile(QUESTION_LABEL, re.I)
 _STACKED_PROMPT = re.compile(r"[?？\s]" + QUESTION_LABEL, re.IGNORECASE)
+
+
+def _damaged_answer(part):
+    if not QUESTION.match(part):
+        return False
+    visible = outside_cloze(part)
+    return _QUESTION_ANSWER.search(visible) or _EMPTY_MARK.search(visible) or _EXTRA_ANSWER.search(visible)
+
+
+def nested_qa(pair):
+    """同一背面又有「题目？答：…」时不能自动改答。保留引文和标记示例。"""
+    if not pair or not pair[0].endswith(("?", "？")):
+        return False
+    answer = pair[1]
+    return not CLOZE_START.search(answer) and not EXAMPLE_ANSWER.match(answer) and bool(
+        _QUESTION_ANSWER.search(answer) or _SUSPECT_INLINE.search(answer))
 
 
 def inline_questions(line):
@@ -882,9 +910,11 @@ def inline_questions(line):
             or _QUESTION_ANSWER.search(line) or EXPLANATION.search(line)):
         return [line]
     visible = outside_cloze(line)
-    starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
+    starts = {m.start() for m in _NEXT_QUESTION.finditer(visible)}
+    # 空答标可能紧贴下一道题，不能把后题连同答案写回上一张卡。
+    starts.update(key.end() for key in _DIVIDER.finditer(visible) if _INLINE_LABEL.match(visible, key.end()))
     attached = {m.start() for m in _ATTACHED_QUESTION.finditer(visible)}
-    starts.extend(attached)
+    starts = list(starts | attached)
     cloze_sentence = None
     if blank := CLOZE_START.search(line):
         # 「{{c1::甲}}。答案：甲。{{c1::乙}}。答案：乙」也有两套独立答标。
@@ -909,20 +939,28 @@ def inline_questions(line):
         following = line[pos:stop].strip()
         pair = split_qa(following)
         # 问标紧贴上一个答案时，后题还要有明确的问答或原生填空，不能只凭一个问号截断。
-        if pos in attached and not (CLOZE_START.search(following) or (pair and pair[0].endswith(("?", "？")))):
+        damaged = not pair and _damaged_answer(following)
+        if pos in attached and not (damaged or CLOZE_START.search(following)
+                                    or (pair and pair[0].endswith(("?", "？")))):
             continue
         current = line[start:pos].strip()
+        if _EXAMPLE.search(current):
+            continue
+        empty = _empty_answer(current)
+        if empty and pair and not pair[0].endswith(("?", "？")) and not CLOZE_START.search(following):
+            continue
         # 已完整作答的普通问答之后，句首的原生填空即使没有答标也应单独出题。
         starts_cloze = CLOZE_START.match(following) or (pos == cloze_sentence and CLOZE_START.search(following))
         separate_cloze = starts_cloze and not CLOZE_START.search(current)
-        if not (pair or following.endswith(("?", "？")) or
+        if not (pair or damaged or following.endswith(("?", "？")) or
                 (QUESTION.match(following) and CLOZE_START.search(following)) or separate_cloze):
             continue
         # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。
         after_explanation = (current.endswith(("。", ".", "！", "!")) and EXPLANATION.search(current)
                              and (EXPLANATION.match(current) or choice_block([current])))
         after_cloze = current.endswith("。") and CLOZE_START.search(current) and QUESTION.match(following)
-        if (split_qa(label_question(current)) or ANSWER.match(current) or after_cloze
+        if (empty or split_qa(label_question(current)) or _damaged_answer(current)
+                or ANSWER.match(current) or after_cloze
                 or (QUESTION.match(current) and current.endswith(("?", "？"))) or after_explanation):
             parts.append(current)
             start = pos
@@ -1233,6 +1271,10 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             if pair and not judgment and has_extra_answer(pair[0]):
                 if report:
                     report(number, "问号后可能已有答案，又出现另一处答标。请对照原页核对题面和答案的对应关系。")
+                continue
+            if not judgment and nested_qa(pair):
+                if report:
+                    report(number, "答案里又出现一道疑似问答，请逐题分行填写。如需保留例句，请用引号括起。")
                 continue
             if pair and all(CLOZE_START.search(side) for side in pair):
                 if report:

@@ -1114,6 +1114,30 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(existing["stats"]["restored_matches"], [1])
         self.assertEqual(identities(existing), original_ids)
 
+    def test_empty_answer_before_next_question_cannot_update_a_reviewed_prompt(self):
+        from core.package_index import PackageIndex
+
+        keep = "\n问：国家？答：法国"
+        first = self.client.post("/upload", data=dict(text="问：河流？答：尼罗河" + keep)).get_json()
+        old = self.root / "output" / first["files"]["apkg"]
+        old_ids = PackageIndex(old).guids
+
+        def compare(line):
+            data = dict(text=line + keep, previous_pdf=(io.BytesIO(old.read_bytes()), old.name),
+                        update_answers="true", full_preview="1")
+            result = self.client.post("/upload", data=data).get_json()
+            self.assertEqual(result["stats"]["matched_changes"], 0)
+            self.assertEqual(result["stats"]["previous_matches"], 1)
+            self.assertEqual(result["stats"]["paste_issue_lines"], [1])
+            self.assertNotIn("Paris", str(result["preview"]))
+            self.assertNotIn("Paris", str(result["stats"]))
+            ids = PackageIndex(self.root / "output" / result["files"]["apkg"]).guids
+            self.assertEqual(len(ids & old_ids), 1)
+            return [note["front"] for note in result["preview"]]
+
+        self.assertEqual(compare("问：河流？答：Q: City? A: Paris"), ["City?", "国家？"])
+        self.assertEqual(compare("问：河流？答：城市？答：Paris"), ["国家？"])
+
     def test_separate_joined_numbered_cards_only_reuse_complete_old_cloze_fields(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex, recover_reference
