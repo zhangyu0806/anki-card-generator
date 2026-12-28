@@ -1888,6 +1888,69 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc(".preview-card-front").all_text_contents(), ["题目1？", "题目9？", "题目8？"])
         self.assertNotIn("隐答", loc("#result").inner_text())
 
+    def test_inconsistent_selected_pages_cannot_change_the_list_move_text_or_merge_a_backup(self):
+        import hashlib
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        pdf = synthetic_pdf([SCAN] * 5)
+        loc("#fileInput").set_input_files({"name": "校对.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc(".page-text-open").click()
+        loc("#pageTextNumber").fill("9")
+        original = "问：手改题？答：保留"
+        loc("#pageTextValue").fill(original)
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#error .pdf-issue-link").click()
+        status = loc("#pageTextStatus")
+        targets = loc("#pageTextTargets option")
+        old = targets.all_text_contents()
+        loc("#moveToPage").fill("3")
+        page.route("**/pdf/selected-pages", lambda r: r.fulfill(json={"total": 5, "pages": [2]}), times=1)
+        loc("#movePage").click()
+        status.filter(has_text="原补录已保留").wait_for()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "9")
+        self.assertEqual(loc("#pageTextValue").input_value(), original)
+        loc("#reviewPages summary").click()
+        for spec, pages in (("3-5", [3, 3, 5]), ("5，3—4", [3, 5]), ("1,2", [2, 1]), ("1", ["1"]),
+                            ("1-2", [1, 3]), ("1-3", [1, 2, 3, 4]), ("6", [6]), ("1-999999999", [1])):
+            total = 999999999 if spec == "1-999999999" else 5
+            page.route("**/pdf/selected-pages", lambda r: r.fulfill(json={"total": total, "pages": pages}), times=1)
+            loc("#reviewRange").fill(spec)
+            loc("#setReviewRange").click()
+            status.filter(has_text="原列表已保留").wait_for()
+            self.assertEqual(targets.all_text_contents(), old)
+            self.assertEqual(loc("#pageTextValue").input_value(), original)
+        page.route("**/pdf/selected-pages", lambda r: r.fulfill(
+            content_type="application/json", body=b'{"total":5,"pages":[3],"extra":"\xff"}'), times=1)
+        loc("#reviewRange").fill("3")
+        loc("#setReviewRange").click()
+        status.filter(has_text="原列表已保留").wait_for()
+        self.assertEqual(targets.all_text_contents(), old)
+        loc("#movePage").click()
+        status.filter(has_text="已将第 9 页").wait_for()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        draft = dict(format="anki-card-generator/pdf-text-v1", pdf_sha256=hashlib.sha256(pdf).hexdigest(),
+                     pages=[dict(page=2, text="问：第二题？答：新稿")])
+        file = {"name": "稿.json", "mimeType": "application/json", "buffer": json.dumps(draft).encode()}
+        for result in ({"total": 5, "pages": [1, 2]}, {"total": 3, "pages": [1]}):
+            page.route("**/pdf/selected-pages", lambda r: r.fulfill(json=result), times=1)
+            with page.expect_response("**/pdf/selected-pages"):
+                loc("#pageTextFile").set_input_files(file)
+            status.filter(has_text="未合并").wait_for()
+            self.assertEqual(loc("#pageTextList option").count(), 2)
+            self.assertEqual(loc("#pageTextValue").input_value(), original)
+        loc("#pageTextFile").set_input_files(file)
+        status.filter(has_text="已读取 1 页").wait_for()
+        loc("#reviewRange").fill("５，١—۳,2-4")
+        loc("#setReviewRange").click()
+        status.filter(has_text="已列出 5 页，其中 3 页尚未补录").wait_for()
+        self.assertEqual(targets.count(), 6)
+        self.assertEqual(loc("#pageTextNumber").input_value(), "1")
+        self.assertLessEqual(loc("#pageTextDialog").evaluate("d=>d.scrollWidth-d.clientWidth"), 0)
+
     def test_manual_review_range_is_independent_of_export_and_keeps_original_issues_and_drafts(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

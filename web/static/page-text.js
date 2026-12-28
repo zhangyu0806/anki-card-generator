@@ -1007,15 +1007,31 @@ function createPageTexts(onChange, options, firstPage) {
         hint.hidden = !hint.textContent;
     }
 
+    function matchesSelection(spec, {total, pages}) {
+        const spans = pageIntervals(spec);
+        if (!spans || !Number.isSafeInteger(total) || total < 1 || !Array.isArray(pages) || !pages.length) return false;
+        // 核对原文件顺序并去重。只遍历实际返回的页，不展开用户输入的超大范围。
+        let i = 0, last = 0;
+        for (const [start, end] of spans.sort(([a], [b]) => a - b)) {
+            if (start < 1 || start > end || end > total) return false;
+            for (let n = Math.max(start, last + 1); n <= end; n++) {
+                if (pages[i++] !== n) return false;
+            }
+            last = Math.max(last, end);
+        }
+        return i === pages.length;
+    }
+
     async function selectPages(spec, current) {
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', spec);
         const response = await fetch('/pdf/selected-pages', {method: 'POST', body, signal: current.signal});
-        const data = await response.json();
+        const data = await readPageJSON(response);
         if (!response.ok) return {error: data.error || '无法核对页码，请重试。'};
-        if (!Number.isInteger(data.total) || data.total < 1 ||
-            !Array.isArray(data.pages) || !data.pages.length) throw new Error();
+        if (controller !== current) throw new Error();
+        if (!matchesSelection(spec, data) || (active.total && active.total !== data.total)) throw new Error();
+        active.total = data.total;
         return data;
     }
 

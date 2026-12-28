@@ -9,11 +9,21 @@ function transcriptLength(text) {
     return chars;
 }
 
+// 与 Python 的十进制页码保持一致，包括全角及其他文字的数字。
+// Unicode 十进制数字按 0–9 成组排列，部分组彼此相邻。
+function pageDigit(char) {
+    if (char >= '0' && char <= '9') return char;
+    const code = char.codePointAt(0);
+    let first = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
+    return String((code - first) % 10);
+}
+
 function pageIntervals(spec) {
     if (!spec || spec.trim() === '*') return null;
     const spans = [];
     for (const part of spec.split(/[,，]/)) {
-        const ascii = part.replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xff10));
+        const ascii = part.replace(/\p{Nd}/gu, pageDigit);
         const match = /^(\d{1,9})(?:\s*[-–—－]\s*(\d{1,9}))?$/.exec(ascii.trim());
         if (!match) return null;
         spans.push([Number(match[1]), Number(match[2] || match[1])]);
