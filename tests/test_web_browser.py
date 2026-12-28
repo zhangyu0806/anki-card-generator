@@ -2186,6 +2186,42 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("答案 · B"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_missing_choice_colon_requires_confirmation_and_preserves_the_letter_and_score(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "扫描页.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field = loc("#pageTextValue")
+        original = ("问：哪个较大？ (B) 2 分\nA. 12\nB. 31\n答案 B\n"
+                    "问：下列哪些为正？【A、C】（共3分）\nA. 3 B. -2 C. 4 参考答案Ａ、Ｃ\n"
+                    "问：哪个较小？【A】（2分）\nA. 1 B. 5 答案 B")
+        field.fill(original)
+        loc("#checkPageText").click()
+        check, repair = loc("#pageCheckSummary"), loc("#fixAnswerMark")
+        check.filter(has_text="3 行待核对").wait_for()
+        self.assertIn("第 4 行", repair.inner_text())
+        self.assertNotIn("答案 B", repair.inner_text())
+        self.assertEqual(field.input_value(), original)
+        repair.click()
+        check.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("答案 B", "答案：B", 1))
+        loc("#undoAnswerMark").click()
+        check.filter(has_text="3 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original)
+        loc("#pageCheckLine").select_option("6")
+        self.assertNotIn("Ａ、Ｃ", repair.inner_text())
+        repair.click()
+        check.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("参考答案", "参考答案："))
+        repair.click()
+        check.filter(has_text="2 条笔记").wait_for()
+        self.assertTrue(repair.is_hidden())
+        self.assertTrue(field.input_value().endswith("A. 1 B. 5 答案 B"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_blank_key_only_leaves_scanned_numbers_and_units_for_review(self):
         self.page.set_viewport_size({"width": 320, "height": 568})
         loc = self.page.locator

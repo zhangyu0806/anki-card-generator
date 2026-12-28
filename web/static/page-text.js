@@ -244,6 +244,9 @@ function createPageTexts(onChange, options, firstPage) {
             // 仅针对整题试算已通过的行。不改动答案字母、选项或题干里的其他标点。
             const key = /((?:参考|正确|标准)?答案|答)\s*[·．，,]\s*(?=[A-HＡ-Ｈ][A-HＡ-Ｈ \t,，、]*[。.]?\s*$)/i.exec(question);
             if (key) return {number: n, start: offset + key.index, before: key[0], after: key[1] + '：', label: '答标'};
+            const bare = /((?:参考|正确|标准)?答案)\s*(?=[A-HＡ-Ｈ][A-HＡ-Ｈ \t,，、]*[。.]?\s*$)/.exec(question);
+            if (bare) return {number: n, start: offset + bare.index, before: bare[0], after: bare[1] + '：',
+                label: '答标', missing: true};
             return;
         }
         const marked = numberMark(question, following, n, offset) || englishAnswerMark(rows, n, offset)

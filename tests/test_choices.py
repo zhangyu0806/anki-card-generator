@@ -269,6 +269,30 @@ class ChoiceTests(unittest.TestCase):
                     self.assertEqual([c.note_key for c in cards], [("后题？", "保留")])
                     self.assertIn("不一致", stats["files"][0]["issues"][0])
 
+    def test_score_labels_may_be_unwrapped_or_lose_one_bracket_on_a_scan(self):
+        for score in (" 2 分", "（共2分）", "（ 本 题 共 3 分 ）", " 〖 1. 5 分", "0 ， 5 分 〕", "(). 5 分 〗",
+                      " (2.0)", "［５］", " 1 point", " 3 pts.", " [1.5 pts", " (1 point total)", "（两分）", "［２點］"):
+            for sep in (" ", "\n"):
+                with self.subTest(score=score, sep=sep):
+                    first = "Q: Which is larger? [B]" + score
+                    raw = sep.join([first, "A. 12", "B. 31", "Answer: "])
+                    cards, _ = generate_batch([], TYPES, text=raw + "B")
+                    self.assertEqual([c.note_key for c in cards], [
+                        ("Which is larger? （ ）" + score + "\nA. 12\nB. 31", "B. 31")])
+                    cards, stats = generate_batch([], TYPES, text=raw + "A")
+                    self.assertFalse(cards)
+                    self.assertIn("不一致", stats["files"][0]["issues"][0])
+                    self.assertFalse(generate_batch([], TYPES, text=first + sep + "答案：B")[0])
+        for stem in ("求 f(A) 2分", "求矩阵（A）（2）", "求 data[B] (2.0)", "求 data[B]（共2分）", "Which contains [be]? 1 point", "物体（A）2 分钟", "物体 [A] 2 分钟"):
+            [card], _ = generate_batch([], TYPES, text=f"问：{stem}\nA. 1\nB. 2\n答案：B")
+            self.assertEqual(card.front, stem + "\nA. 1\nB. 2")
+
+        # 独立 (A) 紧接时长也可能是选项。原来判为选项重复的情况仍需人工核对。
+        from core.choices import choice_block
+        ambiguous = ["问：物体 (A) 2 分钟", "A. 1", "B. 2", "答案：B"]
+        self.assertFalse(choice_block(ambiguous).filled)
+        self.assertFalse(generate_batch([], TYPES, text="\n".join(ambiguous))[0])
+
     def test_missing_scored_options_do_not_make_qa_or_definitions(self):
         for first, key in (("问：我国首都是（B）（2分）", "答案：B"), ("我国首都是【B】（2分）", "答案：A"),
                            ("Q: Choose capital [B] [1 point]", "Answer: B"), ("问：选出一个（B）", "答案：B"),
@@ -338,6 +362,29 @@ class ChoiceTests(unittest.TestCase):
                         "A. 4 B. 5 答案 · B\n答案：A", "A. 4 B. 5 答案：B\n答案 · A",
                         "A. 4 B. 5 答案：B\n答案：A", "A. 4 B. 5 答案 · A 答案 · B"):
             text = "下列质数【B】\n" + options + "\n问：后题？答：保留"
+            report = check_page_text(text, TYPES)
+            self.assertNotIn("choice_marks", report)
+            self.assertTrue(report["issues"])
+            self.assertEqual([c.note_key for c in generate_batch([], TYPES, text=text)[0]], [("后题？", "保留")])
+
+    def test_missing_choice_colon_needs_one_verified_key_and_never_exposes_a_second_key(self):
+        from core.batch import check_page_text
+
+        first = "问：哪个更大？（ B ） 2 分\nA. 14\nB. 33"
+        for key in ("答案 B", "参考答案Ｂ", "正确答案  B。", "答案　B"):
+            for sep, n in ((" ", 3), ("\n", 4)):
+                report = check_page_text(first + sep + key + "\n解析：补充", TYPES)
+                self.assertEqual(report["notes"], 0)
+                self.assertEqual(report["choice_marks"], [n])
+                self.assertNotIn(key, str(report))
+        for body in (first + "\n答案 A", first + "\n答案 C", first + "\n答案：B\n答案 A",
+                     first + " 答案 A\n答案：B", first + " 答案　A\n答案：B", first + " Answer A\n答案：B",
+                     first + " 答案 a\n答案：B", first + " 答 A\n答案：B", first + " Answer · A\n答案：B",
+                     first + "\n答案：B\nAnswer: (A)", first + "\n答案：B\n答案：A. 14", first + "\n答案：B\n答案 (A)",
+                     first.replace("33", "乙答案A") + "\n答案：B", first + " 参考答案Ｂ\n答案：B",
+                     first.replace("14", "14 答案 A") + "\n答案：B",
+                     first.replace("14", "14 答案 · A") + "\n答案：B"):
+            text = body + "\n问：后题？答：保留"
             report = check_page_text(text, TYPES)
             self.assertNotIn("choice_marks", report)
             self.assertTrue(report["issues"])

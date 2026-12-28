@@ -31,9 +31,18 @@ _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
 _PICK = r"[A-HＡ-Ｈ](?:[ \t,，、]*[A-HＡ-Ｈ]){0,7}"
 # OCR 会把【B】识别成「〖 B 〗」甚至「(B 〗」。只用另列的明确答案核对，不能凭括号推断。
 # 预填字母后还可能标注本题分值。识别单位和括号，分数按原文保留，包括扫描件中的 I 和 O。
-_SCORE = (r"[（(【\[［〔〖]\s*(?:(?:本|每)小?[题題]\s*)?[0-9０-９IO]{1,3}"
-          r"(?:\s*[.．,，·]\s*[0-9０-９]{1,2})?\s*(?:分|points?|pts?\.?)\s*[)）】\]］〕〗]")
-_PICK_END = (r"(?=\s*(?:[。.?？:：]{1,2}\s*)?(?:" + _SCORE + r"\s*(?:[。.?？:：]{1,2}\s*)?)?"
+_SCORE_OPEN, _SCORE_CLOSE = r"[（(【\[［〔〖]", r"[)）】\]］〕〗]"
+_POINTS = (r"(?:(?:本|每)\s*(?:小\s*)?[题題]\s*)?(?:共\s*)?"
+           r"(?:(?:[0-9０-９IO]{1,3}|[（(][)）](?=\s*[.．,，·]))"
+           r"(?:\s*[.．,，·]\s*[0-9０-９]{1,2})?|[一二两兩三四五六七八九十]{1,3})"
+           r"\s*(?:分|[点點]|(?:points?|pts?\.?)(?:\s+total)?)")
+# 跨框合并仍须完整分值括号。同行已有预填标记时，分值可能不带括号或扫描时漏掉一侧。
+_SCORE = _SCORE_OPEN + r"\s*" + _POINTS + r"\s*" + _SCORE_CLOSE
+_INLINE_SCORE = r"(?:" + _SCORE_OPEN + r"\s*)?" + _POINTS + r"(?:\s*" + _SCORE_CLOSE + r")?"
+_BARE_SCORE = _SCORE_OPEN + r"\s*[0-9０-９]{1,3}(?:[.．][0-9０-９]{1,2})?\s*" + _SCORE_CLOSE
+_PICK_END = (r"(?=\s*(?:[。.?？:：]{1,2}\s*)?(?:(?:"
+             + _INLINE_SCORE + r"|(?P<bare_score>" + _BARE_SCORE + r"))"
+             + r"\s*(?:[。.?？:：]{1,2}\s*)?)?"
              r"(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]|" + _ANSWER.pattern + r"))")
 _FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(【\[［〔〖][ \t]*(?:" + ANSWER_KEYWORD + r"[ \t]*[:：·][ \t]*)?("
                      + _PICK + r")[ \t]*[)）】\]］〕〗]" + _PICK_END, re.I)
@@ -74,6 +83,22 @@ _DUPLICATE_KEY = "选择题有多个疑似答标，请核对后只保留一处�
 _DAMAGED_KEY = re.compile(r"(" + ANSWER_KEYWORD + r"|答)\s*[·．，,]\s*(" + _PICK + r"[。.]?)$", re.I)
 
 
+# 缺冒号只提示核对完整的「答案」标记和大写选项。中文 OCR 会消去「北京 答案」中的空格。
+_MISSING_COLON = re.compile(r"(" + ANSWER_KEYWORD + r")\s*(" + _PICK + r"[。.]?)$")
+# 排查第二份答标时也拦截括号、英文答标和小写单字母，不为这些可疑形式提供自动修复。
+_LOOSE_KEY = r"(?:" + ANSWER_KEYWORD + r"|(?<![回解作问抢简应对])答|(?<!\w)(?i:answers?)\b)\s*(?:[·．，,]\s*)?"
+_EXTRA_KEY = re.compile(_LOOSE_KEY + r"(?:[（(]\s*(?i:" + _PICK + r")\s*[）)]|" + _PICK + r"|[a-hａ-ｈ])[。.]?$")
+
+
+def _second_answer(line):
+    marker = _ANSWER.match(line) or re.match(_LOOSE_KEY, line)
+    if not marker:
+        return False
+    value = line[marker.end():].strip()
+    return bool(re.fullmatch(_PICK + r"[。.]?", value, re.I) or _WRAPPED_KEY.fullmatch(value)
+                or _LABELED_VALUE.fullmatch(value))
+
+
 def damaged_choice_key(lines, start, block):
     """只在单改标点就能通过完整选择题校验时，返回答标所在行和整题结束位置。"""
     if block.key is not None or block.issue:
@@ -82,7 +107,7 @@ def damaged_choice_key(lines, start, block):
         if pos >= len(lines):
             break
         line = lines[pos].strip()
-        mark = _DAMAGED_KEY.search(line)
+        mark = _DAMAGED_KEY.search(line) or _MISSING_COLON.search(line)
         if not mark or (pos == block.end and mark.start() != 0):
             continue
         # 连同后两行检查预填字母、错排的选项和解析。试算结果不直接制卡。
@@ -180,7 +205,7 @@ def _missing_options(lines, end, block, visible, filled, first_option):
         if not (re.fullmatch(_PICK + r"[。.]?", value, re.I) or _WRAPPED_KEY.fullmatch(value)
                 or re.match(r"[A-HＡ-Ｈ](?:[.．、)）:：，,]\s*\S|[ \t]+[0-9\u3400-\u9fff])", value)):
             return None
-    elif "答案" not in filled[0] or not re.search(_SCORE, visible[filled.end():], re.I):
+    elif "答案" not in filled[0] or not re.search(_INLINE_SCORE, visible[filled.end():], re.I):
         return None
     return ChoiceBlock(end, block, key="", filled=True,
                        issue="题干有预填字母但未读到选项，请对照原页补齐选项。")
@@ -198,6 +223,10 @@ def choice_block(lines, start=0):
     # 「【答案】B ... Answer: (B)」中的括号可能是末尾的答标，先核对靠前的预填处。
     filled = min(filter(None, (_FILLED.search(first), _LABELED_PICK.search(first))),
                  key=lambda mark: mark.start(), default=None)
+    # 单独的括号数字也可能是下标或式号，仅在问句后、明确要求选择或写明答案时接纳。
+    if (filled and filled["bare_score"] and "答案" not in filled[0] and not heading
+            and not re.search(r"[?？]|选出|选择|哪[一几]?[个项]", first[:filled.start()])):
+        filled = None
     # 保留题干引用的英文单词，如 Which sentence contains [be]?。
     word = (filled and re.fullmatch(r"[a-h]{2,}", filled[1]) and "答案" not in filled[0]
             and re.search(r"[A-Za-z]{2,}", first[:filled.start()]))
@@ -269,9 +298,7 @@ def choice_block(lines, start=0):
         return None
     if key and not issue and len(options) >= 2 and end < len(lines):
         following = lines[end].strip()
-        marker = _ANSWER.match(following)
-        if (_DAMAGED_KEY.fullmatch(following)
-                or (marker and re.fullmatch(_PICK + r"[。.]?", following[marker.end():].strip(), re.I))):
+        if _second_answer(following):
             return ChoiceBlock(end + 1, block + "\n" + following, key="", filled=bool(filled),
                                issue=_DUPLICATE_KEY)
     if key and end < len(lines) and EXPLANATION.match(lines[end].strip()):
@@ -283,12 +310,12 @@ def choice_block(lines, start=0):
     stem = QUESTION.sub("", block[:options[0].start()]).strip()
     if not stem or "".join(labels) != "ABCDEFGH"[:len(options)]:
         return result
-    # 独立答标与选项末尾的残缺答标可能互相矛盾，不把后者留在正面。
-    if _DAMAGED_KEY.search(question[first_option.end():].rstrip()):
-        result.issue = _DUPLICATE_KEY
-        return result
     stops = [match.start() for match in options[1:]] + [len(question)]
     values = [question[match.end():stop].strip() for match, stop in zip(options, stops)]
+    # 任一选项末尾都可能另有残缺答标，不能把第二份答案留在题面或干扰项里。
+    if any(_DAMAGED_KEY.search(value) or _EXTRA_KEY.search(value) for value in values):
+        result.issue = _DUPLICATE_KEY
+        return result
     if not all(values):
         return result
     answer = block[key.end():].strip()
