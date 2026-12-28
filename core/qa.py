@@ -910,6 +910,9 @@ def nested_qa(pair):
 # 在已分开的问答中再核对英文句末，避免下一条填空的正面带上上一题的答案。
 _ENGLISH_STOP = re.compile(r"(?<=[a-zA-Z0-9])[.!][ \t]+(?=[A-Z]|\{\{)")
 _SINGLE_UNIT = re.compile(r"\d[ \t]+[mgsVAWFC]$")
+_ABBREVIATED_STOP = re.compile(r"(?:,[ \t]*D\.C|\d[ \t]*(?:(?P<clock>[ap]\.m)|B\.C(?:\.E)?|A\.D))$", re.I)
+_TIME_ZONE = re.compile(r"(?:UTC|GMT|[ECMP][SD]T|Pacific|Eastern|Central|Mountain|Atlantic)\b|"
+                        r"[A-Z][a-z]+ (?:[Ss]tandard |[Dd]aylight )?[Tt]ime\b")
 _SHORT_FORM = re.compile(
     r"\b(?:[a-z]|Mr|Mrs|Ms|Dr|Prof|Rev|Gen|Capt|Lt|St|Mt|Jr|Sr|Inc|Ltd|Corp|Co|Dept|Univ|"
     r"Ave|Blvd|Rd|No|Fig|Sec|Ch|Art|Vol|Ref|Eq|Ex|pp|pg|etc|approx|vs|"
@@ -927,7 +930,12 @@ def _before_english_cloze(line):
         # 跳过 Dr. Smith、U.S. 等称谓和缩写。15.2 m. 一类单位后仍能另起一句。
         tail = line[max(0, stop.start() - 24):stop.start()]
         if stop[0].startswith(".") and _SHORT_FORM.search(tail) and not _SINGLE_UNIT.search(tail):
-            continue
+            # 时间、年代和市名后的缩写也能结束一题。保留时区和仅有一个裸空的后缀。
+            ending = _ABBREVIATED_STOP.search(tail)
+            if not ending or (ending["clock"] and _TIME_ZONE.match(line, stop.end())):
+                continue
+            if stop.end() == blank.start() and not re.search(r"\w", outside_cloze(line[stop.end():])):
+                continue
         end = stop.end()
     if not end:
         return [line]

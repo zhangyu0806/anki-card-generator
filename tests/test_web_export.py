@@ -1316,6 +1316,44 @@ class WebExportTests(unittest.TestCase):
                           other + " Answer: Not Italy"):
                 self.assertEqual(export(wrong)["stats"]["previous_matches"], 0)
 
+    def test_time_era_and_district_abbreviations_end_answers_before_cloze_sentences(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import PackageIndex, recover_reference
+        from core.qa import inline_questions, single_cloze_prompt
+
+        rows = [
+            ("Q: Start? Answer: 9 p.m.", "Meal {{c3::Supper}}."),
+            ("Q: Date? Answer: 44 B.C.", "Person {{c2::Caesar}}."),
+            ("问：首都？答：Washington, D.C.", "City {{c2::Syracuse}}."),
+            ("Q: Morning? A: 8 a.m.", "{{c5::Sky}} is {{c6::blue}}."),
+        ]
+        lines = [" ".join(row) for row in rows]
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(line, reveal_cloze(line), "cloze", [], "") for line in lines])
+        pkg = self.root / "dates.apkg"
+        old.export(str(pkg))
+        for line, row in zip(lines, rows):
+            self.assertEqual(inline_questions(line), list(row))
+            with self.assertRaisesRegex(ValueError, "多道问答"):
+                single_cloze_prompt(line)
+        for name, content in ((pkg.name, pkg.read_bytes()), ("old.ankiref", recover_reference([pkg])[0])):
+            data = dict(text="\n".join(lines), previous_pdf=(io.BytesIO(content), name), full_preview="1")
+            result = self.client.post("/upload", data=data).get_json()
+            stats = result["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"]), (8, 9))
+            self.assertEqual((stats["previous_matches"], stats["cloze_labels_moved"]), (4, 4))
+            current = PackageIndex(self.root / "output" / result["files"]["apkg"])
+            self.assertTrue(PackageIndex(pkg).guids <= current.guids)
+            for answer in ("9 p.m.", "44 B.C.", "Washington", "8 a.m.", "Supper", "Caesar", "Syracuse", "Sky", "blue"):
+                self.assertNotIn(answer, str(result["preview"]))
+
+        for phrase in ("7 a.m. to {{c2::noon}}", "7 a.m. Pacific {{c2::Time}}", "7 a.m. UTC {{c2::offset}}",
+                       "7 a.m. Taipei time {{c3::tomorrow}}", "9 p.m. {{c2::UTC}}.", "A.D. {{c3::year}}",
+                       "D.C. {{c3::area}}", "e.g. 8 a.m. Drink {{c1::milk}}.", "U.S. History {{c5::course}}"):
+            text = "Question: Example? Answer: " + phrase
+            self.assertEqual(inline_questions(text), [text])
+
     def test_english_sentence_boundary_keeps_units_initials_versions_and_quoted_examples(self):
         from core.qa import inline_questions, single_cloze_prompt
 
