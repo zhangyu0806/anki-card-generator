@@ -4941,6 +4941,9 @@ class BrowserTests(unittest.TestCase):
         ref = loc("#batchReference a")
         ref.filter(has_text="1 条").wait_for()
         first = ref.get_attribute("download")
+        with page.expect_download() as initial:
+            ref.click()
+        earlier = initial.value.path().read_bytes()
         loc("#previousLabel").click()
         use = loc("#useLastPackage")
         use.click()
@@ -4954,6 +4957,13 @@ class BrowserTests(unittest.TestCase):
         self.assertIn(first, loc("#previousNames").inner_text())
         self.assertIn("已导入整批", use.inner_text())
         self.assertIn("筛选包", loc("#lastPackageInfo").inner_text())
+        # 同样是有效的对照，但只覆盖上一批的 1 条。不能把旧内容冠以本次文件名。
+        page.route("**/*.ankiref", lambda route: route.fulfill(status=200, body=earlier), times=1)
+        use.click()
+        loc("#lastPackageStatus").filter(has_text="原对照未变").wait_for()
+        self.assertIn(first, loc("#previousNames").inner_text())
+        self.assertNotIn(second, loc("#previousNames").inner_text())
+        self.assertTrue(loc("#updateAnswers").is_checked())
         use.click()
         loc("#previousNames").filter(has_text=second).wait_for()
         self.assertTrue(use.is_hidden())
@@ -4979,6 +4989,25 @@ class BrowserTests(unittest.TestCase):
         loc("#previousFiles").set_input_files({"name": second, "mimeType": "application/octet-stream", "buffer": b"other"})
         self.assertTrue(use.is_hidden())
         self.assertIn(second, loc("#previousNames").inner_text())
+
+    def test_last_package_rejects_same_size_damage_before_switching_the_reference(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：保留？答：已确认")
+        loc("#generateBtn").click()
+        with page.expect_download() as event:
+            loc("#downloadButtons a").click()
+        raw = event.value.path().read_bytes()
+        changed = raw[:64] + bytes([raw[64] ^ 1]) + raw[65:]
+        page.route("**/*.apkg", lambda route: route.fulfill(status=200, body=changed), times=1)
+        loc("#previousLabel").click()
+        loc("#useLastPackage").click()
+        loc("#lastPackageStatus").filter(has_text="原对照未变").wait_for()
+        self.assertEqual(loc("#previousNames .file-name").count(), 0)
+        loc("#useLastPackage").click()
+        loc("#previousNames").filter(has_text=".apkg").wait_for()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="匹配旧版 1 条，未匹配 0 条").wait_for()
 
     def test_cancelled_or_failed_last_package_does_not_override_manual_reference(self):
         page = self.page
@@ -5057,6 +5086,19 @@ class BrowserTests(unittest.TestCase):
         loc("#previousNames .file-remove").last.click()
         loc("#historyRecovery summary").click()
         option.check()
+        recover = app.view_functions["restore_reference"]
+
+        def incomplete():
+            response = recover()
+            response.set_data(response.get_data()[:-1])
+            return response
+
+        with patch.dict(app.view_functions, restore_reference=incomplete):
+            confirm.click()
+            loc("#historyResult").filter(has_text="未能核对恢复结果").wait_for()
+        self.assertIn("首批.apkg", loc("#previousNames").inner_text())
+        self.assertTrue(option.is_checked())
+        self.assertEqual(loc("#historyResult a").count(), 0)
         confirm.click()
         loc("#historyResult").filter(has_text="恢复的 1 条").wait_for()
         with page.expect_download() as recovered:

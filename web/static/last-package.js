@@ -84,6 +84,7 @@ function createLastPackage(attach, enabled) {
         latest.mode = mode;
         latest.filename = data.files.apkg;
         latest.packageUrl = data.download_urls.apkg;
+        latest.checksums = data.download_sha256;
         latest.label = kind + ' · ' + notes + ' 条笔记 · ' + cards + ' 张卡';
         latest.description = time + ' ' + latest.label + ' · ' + mode
             + (data.reference ? '。累计对照 ' + data.reference.count + ' 条，请确认历次对应卡包都已导入。'
@@ -169,7 +170,14 @@ function createLastPackage(attach, enabled) {
                         : '卡包太大，请改选上次实际导入的累计对照。';
                     return;
                 }
-                if (!blob.size) throw new Error();
+                const key = first && entry.reference ? 'reference' : 'apkg';
+                const verified = await matchesDownloadedFile(blob, entry.checksums?.[key]);
+                if (controller !== current || !available()) return;
+                if (!verified) {
+                    stop();
+                    message.textContent = '未能核对文件与本批导出是否一致，原对照未变。请在本机页面重试，或手动添加实际导入的文件。';
+                    return;
+                }
                 size += blob.size;
                 files.push(new File([blob], first ? entry.name : entry.filename, {type: 'application/octet-stream'}));
             }

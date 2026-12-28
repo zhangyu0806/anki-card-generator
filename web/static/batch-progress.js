@@ -59,6 +59,16 @@ async function checkBatchSize(body) {
     throw error;
 }
 
+async function matchesDownloadedFile(blob, expected) {
+    if (!blob.size || !expected || !globalThis.crypto?.subtle) return false;
+    try {
+        const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+        return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('') === expected;
+    } catch {
+        return false;
+    }
+}
+
 // 先确认本机返回的批次可用，再替换旧下载或已打开的编辑草稿。
 function completeBatch(path, data, body) {
     if (path === '/editor') {

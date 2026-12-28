@@ -87,7 +87,11 @@ function createReferenceRecovery(attach) {
             const count = Number(response.headers.get('X-Note-Count'));
             const blob = await response.blob();
             if (current !== controller) return;
-            if (!Number.isSafeInteger(count) || count < 1 || !blob.size) throw new Error('恢复失败，请重新选择文件。');
+            const verified = await matchesDownloadedFile(blob, response.headers.get('X-Reference-SHA256'));
+            if (current !== controller) return;
+            if (!Number.isSafeInteger(count) || count < 1 || !verified) {
+                throw new Error('未能核对恢复结果，原文件列表未变。请在本机页面重试。');
+            }
             const file = new File([blob], '历史对照-' + Date.now() + '.ankiref', {type: blob.type});
             const saving = compact ? '已节省 ' + Math.max(0, Math.floor((files[0].size - blob.size) / 1024)) + ' KB。' : '';
             attach(file, compact);

@@ -359,6 +359,7 @@ def restore_reference():
     response = Response(content, mimetype='application/octet-stream')
     response.headers['Content-Disposition'] = 'attachment; filename="history.ankiref"'
     response.headers['X-Note-Count'] = str(count)
+    response.headers['X-Reference-SHA256'] = hashlib.sha256(content).hexdigest()
     response.cache_control.no_store = True
     return response
 
@@ -700,6 +701,12 @@ def upload(editing, checking=False, progress=None):
             checkpoint=progress,
             before_publish=(lambda: progress(stage='publishing')) if progress else None,
         )
+        # 读取上次结果时即使返回的是有效旧文件，也不能当成本批对照。校验值只给本页。
+        checksums = {}
+        for kind in ('apkg', 'reference'):
+            if kind in output_paths:
+                with open(output_paths[kind], 'rb') as stream:
+                    checksums[kind] = hashlib.file_digest(stream, 'sha256').hexdigest()
     except ValueError as error:
         return jsonify(error=str(error)), 422
     except OSError:
@@ -725,6 +732,7 @@ def upload(editing, checking=False, progress=None):
         files=files,
         reference=reference,
         package_scope=anki_stats.get('package_scope', []),
+        download_sha256=checksums,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
                               manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only)
