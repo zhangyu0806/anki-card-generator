@@ -3160,6 +3160,39 @@ class MixedPDFTests(unittest.TestCase):
                  "问：缩写？答：4.7 EIF\n问：电压型号？答：15 mv\nQ: Current time? A: 8 pm")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_paired_readings_check_each_unit_without_changing_the_answers(self):
+        text = ("Q: Voltage across two probes? A: 5 mV; 1 mv\nQ: Voltage ___ and ___. A: -5 mV; -2.5 mv\n"
+                "Voltage: {{c2::5 mV}} and {{c5::1 mv}}\n双路电压分别为 ___ 和 ___。答：0.2 mV；0.4 mv\n"
+                "Probe F: ___ and ___. A: -5.0 mv; -2.5 mv\n温度 {{c2::20 °C}} 和 {{c5::18 C}}\n"
+                "电容 ___ 和 ___。答：15 μF；10 PIF\nQ: Values? A: -18 •C; -12 oc\n"
+                "Q: Voltage? A: 12 mV, 14 mv\nQ: Voltage? A: 12 mv or 14 mV\n"
+                "问：电流？答：0.4 ma、0.8 ma\n问：功率？答：10 mW；15 mw\n"
+                "问：温度？\n答：-18 ℃；-12 C\n电阻 {{c2::4.7 kΩ}} 和 {{c5::2.2 kQ}}\n"
+                "Q: Voltages? A: 7 mV; 8 mv\nQ: What are the currents? A: 1 mA and 20 ma\n"
+                "Q: Two temperatures? A: -5°C; -8 C\nQ: Measurements? A: 15 mv; 25 mv.\n"
+                "问：读数？答：-5.0 mv；-2.0 mv。\n问：双路电压分别是多少？答：-0,5 mV；-2,2 mv。")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (20, 27, {}))
+        for term, lines in (("大小写", [1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 16, 17, 19, 20, 21]),
+                            ("°", [6, 8, 14, 18]), ("微符号", [7]), ("Ω", [15])):
+            self.assertEqual(sorted({n for hint, ns in report["symbols"].items() if term in hint for n in ns}), lines)
+        data = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 20)
+        self.assertIn("大小写", data["issue_report"])
+        for value in ("2.5 mv", "10 PIF", "18 C", "2.2 kQ"):
+            self.assertNotIn(value, str(report) + data["issue_report"])
+
+    def test_paired_readings_do_not_guess_units_from_numbers_or_unrelated_text(self):
+        clean = ("Q: Voltage? A: 12 mV; 14 MV\nProbe F: ___ and ___. A: -5.0 mV; -2.5 mV\n"
+                 "Probe C: ___ and ___. A: -150C; -280C\n问：电荷量？答：15 C；20 C\n"
+                 "温度 {{c2::18 °C}} 和电容 {{c5::22 F}}\n电压 {{c2::5 mV}}，动量 {{c3::2 mv}}\n"
+                 "Q: Momentum? A: 2 mv or 3 mv\nQ: Probe model? A: 5 mv; 2 mv\n"
+                 "Q: Voltage? A: 5; 12\nQ: Voltage? A: 2 mv + 1; 3 mv + 5\n"
+                 "问：电压编号？答：10 mv；20 mv\n问：比例？答：1 of 5; 2 of 5\n"
+                 "Q: Measurements? A: 1 mV; 2 mA\nQ: Two capacitor charges? A: 2 C; 8 C\n"
+                 "Q: Temperatures and charges? A: -16 °C; 1 C\nQ: Voltages? A: 4.7 MV; 2 mV")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
         text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
                 "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")

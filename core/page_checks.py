@@ -6,7 +6,7 @@ from unicodedata import normalize
 from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, temperature_prompt
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts
-from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
+from .qa import ANSWER, BLANK_JOINER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -85,6 +85,13 @@ _PREFIX_REVIEW = re.compile(
     r"(?P<electric>(?:[PgWHB]|[EPVLY]I|1(?:-|\.\.)[IL])[AVWF]|[py]v|[pg]w))[。.]*")
 _RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
 _OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
+_ELECTRICAL_CASE = "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
+_READING_SEPARATOR = re.compile(r"[;、和与及或至]|(?<!\d),|\b(?:and|or|to)\b", re.I)
+_SHORT_VALUE = re.compile(_DEGREE_NUMBER + r"([a-zA-ZμΩ°。•]{1,4}?)[。.]*")
+_PROBE_LABEL = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)\s*:\s*)?(?:探头|测点|探针|读数|probe|readings?|measurements?)"
+    r"\s*(?:[A-Z]|\d{1,3})?[:?]?", re.I)
+_PLURAL_QUANTITY = re.compile(r"\b(voltage|current|temperature|resistance|capacitance|capacitor)s\b", re.I)
 # 只在题目直接问读数时提醒。题中写了单位、限填数字或只有「电阻？」时，裸数字也可能是完整答案。
 _ELECTRICAL_READING = re.compile(
     r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:(?:总|额定|输出|输入)?(?:电阻|阻值|电压|电流|电容值?|电?功率)约?[是为]?(?:多少|多大)"
@@ -372,6 +379,28 @@ def _incomplete_reading(question, answer):
     return "读数只识别到单位或符号。若题目要求具体数值，请核对是否漏读。"
 
 
+def _parallel_reading_issue(question, answers):
+    """只给完整的并列短读数共用题干，避免把单位借给另一道题或一段公式。"""
+    if (not 2 <= len(answers) <= 8 or len(question) > 256
+            or _IDENTIFIER.search(question) or _CODE_CONTEXT.search(question)):
+        return
+    units = []
+    for answer in answers:
+        if len(answer) > 64 or not (part := _SHORT_VALUE.fullmatch("".join(answer.split()))):
+            return
+        units.append(part[1])
+    # 低清扫描的探头读数可能都写成 mv。要求每项都像同类读数，避开动量公式里的 mv。
+    if (_PROBE_LABEL.fullmatch(question.strip()) and len({unit.lower() for unit in units}) == 1
+            and units[0].lower() in {"mv", "ma"} and any(unit[-1].islower() for unit in units)):
+        return _ELECTRICAL_CASE
+    question = _PLURAL_QUANTITY.sub(r"\1", question)
+    for answer in answers:
+        if _degree_reading(question, answer):
+            return _DEGREE_HINT
+        if issue := _ohm_issue(question, answer) or _unit_issue(question, answer):
+            return issue
+
+
 def _measurement_issue(row, previous, marker, raw):
     # 问句后「答 ·」等仍由制卡流程拦截。在同一行或紧接的答案行上提前提示读数疑点。
     if not marker and (damaged := _DAMAGED_ANSWER.search(row)):
@@ -395,6 +424,10 @@ def _measurement_issue(row, previous, marker, raw):
         return _DEGREE_HINT
     if issue := _ohm_issue(question, answer):
         return issue
+    if explicit and len(answer) <= 512 and not BLANK.search(question) and not CLOZE_START.search(question):
+        parts = _READING_SEPARATOR.split(answer, maxsplit=8)
+        if issue := _parallel_reading_issue(question, [part.strip() for part in parts]):
+            return issue
     if explicit and (issue := _incomplete_reading(question, answer)):
         return issue
     if explicit and len(answer) <= 64 and len(question) <= 80:
@@ -437,7 +470,14 @@ def _blank_unit_issues(row, previous, marker):
         if not filled:
             return
         row = filled[0]
-    for before, answer, after in cloze_contexts(row):
+    # 第二个空的局部题干可能只剩「和」。只在空之间全是连接词时共用第一处的题干。
+    fields = cloze_contexts(row)
+    if 2 <= row.count("{{c") <= 8:
+        fields = list(fields)
+        if len(fields) >= 2 and all(BLANK_JOINER.fullmatch(before) for before, _, _ in fields[1:]):
+            if issue := _parallel_reading_issue(fields[0][0], [answer for _, answer, _ in fields]):
+                yield issue
+    for before, answer, after in fields:
         if not answer or len(answer) > 64 or _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
             continue
         if _degree_reading(before, answer):
@@ -446,7 +486,7 @@ def _blank_unit_issues(row, previous, marker):
         if (_TEMPERATURE.search(before) and re.fullmatch(r"[+±−一–—-]?\d+(?:[.,·]\d+)?", "".join(answer.split()))
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
-        suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
+        suffix = re.split(r"[,.，。;；、!?！？]", after, maxsplit=1)[0].strip()
         reading = answer + " " + suffix if suffix else answer
         if suffix in ("C", "F") and _degree_reading(before, reading):
             yield _DEGREE_HINT
@@ -489,7 +529,7 @@ def _unit_issue(question, answer):
             return "功率单位大小写可能有误，请对照原页核对 mW（毫瓦）或 MW（兆瓦）。"
         if unit := re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?[mM]([va])[。.]*", compact):
             if _ELECTRICAL_QUANTITY[unit[1].upper()].search(question):
-                return "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
+                return _ELECTRICAL_CASE
         if suspect := _PREFIX_REVIEW.fullmatch(compact):
             # “2pw” 也可能是变量的倍数。不能仅凭题干提到“单位符号”就略过实际读数。
             if (re.fullmatch(r"[+−-]?\d+[A-Za-z]+[。.]*", answer.strip())
