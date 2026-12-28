@@ -243,6 +243,32 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 PackageIndex(self.package("invalid", 101, [self.planet], batch_edits=invalid))
 
+    def test_group_checks_survive_exact_legacy_copies_but_never_follow_unverified_revisions(self):
+        from core.package_index import cloze_assignment, cloze_prompt, cloze_subsets
+
+        text = "地理 {{c2::亚洲}}、{{c5::台北}}、{{c9::淡水河}}"
+        new = text.replace("淡水河", "长江")
+        one, two = (entry("geo", front, "", "cloze") for front in (text, new))
+        pairs = {"geo": cloze_assignment(text, "geo")}
+        checks = {"geo": cloze_subsets(text, "geo")}
+        keys = {"geo": cloze_prompt(text)}
+        history = [self.package("first", 100, [one], cloze_prompts=keys, cloze_assignments=pairs,
+                                cloze_subsets=checks)]
+        prior = PackageIndex(history[0])
+        self.assertEqual(len(prior.cloze_subsets["geo"]), 3)
+        for i, (row, expected) in enumerate(((one, checks), (two, {})), 101):
+            old = {"geo": cloze_assignment(new, "geo")} if row == two else {}
+            history.append(self.package(str(i), i, [row], cloze_prompts=keys, cloze_assignments=old))
+            write_reference(self.out, prior, [row], False, i, {}, cloze_prompts=keys, cloze_assignments=old)
+            prior = PackageIndex(self.out)
+            self.assertEqual(prior.cloze_subsets, expected)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), 1))
+        for invalid in ([], {"other": checks["geo"]}, {"geo": {}}, {"geo": {"x": "bad"}},
+                        {"geo": {"a" * 64: 123}}, {"geo": {str(i) * 64: "a" * 64 for i in range(9)}}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.package("bad", 102, [one], cloze_prompts=keys,
+                                          cloze_assignments=pairs, cloze_subsets=invalid))
+
     def test_changed_cloze_assignments_follow_the_note_through_legacy_packages_and_recovery(self):
         from core.package_index import cloze_assignment, cloze_prompt
 

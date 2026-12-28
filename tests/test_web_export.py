@@ -817,6 +817,52 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(different["companion_answers"], [cloze_prompt("温度 {{c1::12}} 度")])
         self.assertNotEqual(same["companion_key"], different["companion_key"])
 
+    def test_cloze_swap_with_one_correction_is_blocked_even_after_a_selected_export(self):
+        import zipfile
+        from core.package_index import INDEX_FILE, PackageIndex, recover_reference
+
+        first = "地理 {{c2::亚洲}}、{{c5::台北}}、{{c9::淡水河}}"
+        other = "另题 {{c1::苹果}}、{{c2::香蕉}}、{{c3::梨}}"
+        source = first + "\n" + other
+        old = self.client.post("/upload", data={"text": source}).get_json()
+        original = self.root / "首次.apkg"
+        original.write_bytes(self.download(old, "apkg"))
+        prior = PackageIndex(original)
+        self.assertEqual(len(prior.cloze_subsets), 2)
+
+        def post(path, text, package, **options):
+            data = dict(text=text, previous_pdf=(io.BytesIO(package.read_bytes()), package.name),
+                        update_cloze_answers="true", **options)
+            return self.client.post(path, data=data)
+
+        changed = source.replace("淡水河", "长江")
+        result = post("/upload", changed, original, export_indices="[0]").get_json()
+        self.assertEqual(result["stats"]["answers_revised"], 1)
+        part = self.root / "修订.apkg"
+        part.write_bytes(self.download(result, "apkg"))
+        with zipfile.ZipFile(part) as package:
+            info = json.loads(package.read(INDEX_FILE))
+        main, hidden = [row[0] for row in prior.entries]
+        self.assertEqual(set(info["cloze_subsets"]), {main})
+        self.assertNotIn(hidden, str(info))
+        self.assertNotIn("台北", str(info))
+        ref = self.root / "累计.ankiref"
+        with self.client.get(result["reference"]["url"]) as res:
+            ref.write_bytes(res.get_data())
+        self.assertEqual(recover_reference([original, part]), (ref.read_bytes(), 2))
+        self.assertEqual(PackageIndex(ref).cloze_subsets, {**prior.cloze_subsets, **info["cloze_subsets"]})
+        self.assertNotEqual(prior.cloze_subsets[main], info["cloze_subsets"][main])
+        swapped = "地理 {{c2::台北}}、{{c5::亚洲}}、{{c9::黄河}} 答：新补充\n" + other
+        for previous in (original, ref):
+            for path in ("/check", "/upload"):
+                error = post(path, swapped, previous)
+                self.assertEqual(error.status_code, 400)
+                self.assertIn("复习记录", error.get_json()["error"])
+                self.assertNotIn("台北", error.get_json()["error"])
+            safe = post("/upload", swapped, previous, export_indices="[1]").get_json()
+            self.assertEqual(safe["stats"]["notes_generated"], 1)
+            self.assertEqual(safe["stats"]["previous_matches"], 1)
+
     def test_selected_export_keeps_other_cloze_assignments_only_in_the_private_reference(self):
         import zipfile
 
