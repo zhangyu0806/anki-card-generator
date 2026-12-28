@@ -2022,7 +2022,7 @@
             if (stats.previous_matches !== undefined) {
                 let info = `匹配旧版 ${stats.previous_matches} 条，未匹配 ${stats.notes_generated - stats.previous_matches} 条。`;
                 if (stats.answers_revised !== undefined) {
-                    info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answers_ambiguous - (stats.unverified_edits || 0)} 条。`;
+                    info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answer_conflicts} 条。`;
                     info += omittedPageWarning(stats);
                     if (stats.unverified_edits) info += `另有 ${stats.unverified_edits} 条分批改题无法核对，将单独保留。`;
                 }
@@ -2127,7 +2127,7 @@
             if (data.stats.previous_pages) summary.textContent += '旧版 PDF 对照页码为 ' + data.stats.previous_pages + '。';
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised
-                    + ' 条，另有 ' + (data.stats.answers_ambiguous - (data.stats.unverified_edits || 0)) + ' 条同题多答未合并。';
+                    + ' 条，另有 ' + data.stats.answer_conflicts + ' 条同题多答未合并。';
                 summary.textContent += omittedPageWarning(data.stats);
                 if (data.stats.unverified_edits) summary.textContent += data.stats.unverified_edits
                     + ' 条分批改题无法核对其他批次，已单独保留。请在原材料改好后重新分批，或确认需要保留两版。';

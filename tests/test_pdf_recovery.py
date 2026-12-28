@@ -273,6 +273,16 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(len(original.guids), 3)
         data, selected, new = generate({2: second}, ref, edits='{"3":null}', export_indices="[0,1]")
         self.assertEqual(data["stats"]["omitted_page_answers"], 2)
+        self.assertEqual(data["stats"]["answer_conflicts"], 0)
+        editor = self.client.post("/editor", data={
+            "file": (io.BytesIO(synthetic_pdf(pages)), "讲义.pdf"), "pages": "2",
+            "page_texts": json.dumps([dict(file=1, page=2, text=second)]),
+            "previous_pdf": (io.BytesIO(ref.read_bytes()), "对照.ankiref"),
+            "update_answers": "true", "update_cloze_answers": "true"}).get_json()
+        self.assertEqual(editor["unmerged_answers"], {
+            str(i): {"answer_status": "ambiguous", "omitted_page": True} for i in (0, 1)})
+        self.assertEqual(editor["previous_answers"], {})
+        self.assertNotIn("银行", str(editor))
         self.assertEqual(data["stats"]["answers_revised"], 0)
         self.assertEqual([row["omitted_page"] for row in data["preview"]], [True, True])
         part = PackageIndex(selected)

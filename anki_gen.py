@@ -332,7 +332,7 @@ def main():
                 print(f"   旧版 PDF 对照页码 {args.previous_pages.strip()}")
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
             if updates is not None:
-                print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
+                print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.answer_conflicts)} 条同题多答未合并")
             rejoined = {i for i in choice_changes & matched if cards[i].prior_option_sides}
             included = matched
             if args.changes_only:

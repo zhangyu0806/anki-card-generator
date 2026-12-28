@@ -34,6 +34,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
+    // 核对信息只对应编辑前的原稿。不得合入笔记、草稿或手动指定匹配的依据。
+    function priorStatus(data) {
+        return {...data.previous_answers, ...data.unmerged_answers};
+    }
     let refreshBlankGroups = false;
     let matchedEdits = new Map();
     // 同一组材料和对照下已导出的修订。只用于修改时间，不代替用户确认的导入历史。
@@ -383,10 +387,22 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
         byId('clozeHint').hidden = note.type !== 'cloze';
-        const old = (candidate?.previousAnswers ?? previousAnswers)[index];
-        byId('oldAnswerBlock').hidden = !old;
+        const prior = (candidate?.previousAnswers ?? previousAnswers)[index];
+        const unmerged = prior?.answer_status === 'ambiguous';
+        const old = unmerged ? null : prior;
+        byId('oldAnswerBlock').hidden = !prior;
         byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
+        if (unmerged) {
+            const action = prior.unverified_edit ? '请在原材料改好后重新分批。'
+                : prior.other_pdf ? '请核对文件名，若只是改名，请恢复原名后重试。'
+                : prior.unknown_pdf ? '请单独核对原 PDF，选齐并补录漏页后再试。'
+                : prior.unverified_page || prior.omitted_page ? '请选齐新旧页并对照原图，补齐漏题后再试。'
+                : '请对照旧题核实是否应同时保留两种答案。';
+            byId('oldAnswerSource').textContent = '原稿核对 · ' + unmergedReason(prior)
+                + '。原样导出会单独保留，复习记录留在旧卡。' + action
+                + '不想新增时，取消「导出这条笔记」。修改后请核对应用结果。';
+        }
         if (old?.unverified_cloze) {
             byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
         }
@@ -432,8 +448,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             scopes.get(key).items.add(i);
         }
         let included = 0;
+        const previous = candidate?.previousAnswers ?? previousAnswers;
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
+            if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
             if (note.separate || note.front !== initial[i].front || note.back !== initial[i].back) add('edited', '已修改内容', i);
             if (note.include) included++;
             else add('excluded', '已排除', i);
@@ -509,7 +527,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 };
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted || !readyToEdit()) return;
-                previousAnswers = data.previous_answers ?? {};
+                previousAnswers = priorStatus(data);
                 if (!notes || refreshBlankGroups) {
                     const fresh = data.notes.map(note => ({...note, include: true}));
                     saved = !notes ? fresh : fresh.map((note, i) => {
@@ -880,7 +898,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const initial = data.notes.map(note => ({...note, include: true}));
         const merged = match ? mergeDraft(draftData(saved), initial, initial, true) : null;
         candidate = {source: body, notes: initial, initialDraft: merged?.next ?? initial, batchKey: data.batch_key,
-                     previousIndex: index, previousAnswers: data.previous_answers ?? {}};
+                     previousIndex: index, previousAnswers: priorStatus(data)};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
         draft = candidate.initialDraft.map(note => ({...note}));
         if (merged) {

@@ -367,6 +367,12 @@ class AnswerUpdates:
         for group in self.revision_groups.values():
             group.clear()
 
+    @property
+    def answer_conflicts(self):
+        """未合并中仅保留同题异答，页码、文件和分批缺证据的情况各自统计。"""
+        return self.ambiguous.difference(self.unverified_edits, self.unverified_pages, self.omitted_pages,
+                                         self.other_pdfs, self.unknown_pdfs)
+
     def cloze_conflict(self, indices):
         # 最终入选后再拦截，保留在编辑器中核对、排除及单独导出其他题的机会。
         if conflicts := self.reassigned_clozes.intersection(indices):

@@ -674,6 +674,7 @@ class CliBatchTests(unittest.TestCase):
                                    "--update-answers", "--limit", 1)
         self.assertEqual(status, 0, log)
         self.assertIn("1 条旧题所在页未选，已单独保留，本次收录序号 1", log)
+        self.assertIn("0 条同题多答未合并", log)
         [delta] = self.output.glob("*.apkg")
         self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(ref).guids))
         self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)

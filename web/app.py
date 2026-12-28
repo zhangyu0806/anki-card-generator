@@ -62,6 +62,22 @@ def save_materials(files, folder, prefix=''):
     return documents
 
 
+def unmerged_answer(updates, index):
+    """编辑器和预览使用同一份未合并原因，不提供任何候选旧答案。"""
+    note = {'answer_status': 'ambiguous'}
+    if index in updates.unverified_edits:
+        note['unverified_edit'] = True
+    if index in updates.unverified_pages:
+        note['unverified_page'] = updates.unverified_pages[index]
+    if index in updates.other_pdfs:
+        note['other_pdf'] = True
+    if index in updates.unknown_pdfs:
+        note['unknown_pdf'] = True
+    if index in updates.omitted_pages:
+        note['omitted_page'] = True
+    return note
+
+
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
                  metadata_only=False, separate=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
@@ -104,17 +120,7 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 if index in group:
                     note[f'{kind}_revision'] = True
         elif index in updates.ambiguous:
-            note['answer_status'] = 'ambiguous'
-            if index in updates.unverified_edits:
-                note['unverified_edit'] = True
-            if index in updates.unverified_pages:
-                note['unverified_page'] = updates.unverified_pages[index]
-            if index in updates.other_pdfs:
-                note['other_pdf'] = True
-            if index in updates.unknown_pdfs:
-                note['unknown_pdf'] = True
-            if index in updates.omitted_pages:
-                note['omitted_page'] = True
+            note.update(unmerged_answer(updates, index))
     return note
 
 
@@ -599,6 +605,8 @@ def upload(editing, checking=False, progress=None):
                     back = old.front + ('\n' + extra if extra else '')
                 answers[str(i)] = {'back': back, 'source': old.display_source}
             data['previous_answers'] = answers
+            if updates.ambiguous:
+                data['unmerged_answers'] = {str(i): unmerged_answer(updates, i) for i in updates.ambiguous}
             for i in updates.reassigned_clozes:
                 answers[str(i)]['cloze_conflict'] = True
             for i in updates.unverified_clozes:
@@ -713,6 +721,7 @@ def upload(editing, checking=False, progress=None):
         if updates is not None:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
+            stats['answer_conflicts'] = len(updates.answer_conflicts.intersection(indices))
             if unverified := updates.unverified_edits.intersection(indices):
                 stats['unverified_edits'] = len(unverified)
             if unverified := updates.unverified_pages.keys() & indices:

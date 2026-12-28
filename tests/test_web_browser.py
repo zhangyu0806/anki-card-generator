@@ -5871,6 +5871,47 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(option.is_hidden())
         self.assertFalse(option.is_checked())
 
+    def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        old = "问：color？答：颜包\n问：bank？答：银行\n问：bank？答：河岸"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：color？答：颜色\n问：bank？答：储蓄所\n问：bank？答：河堤")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="同题多答未合并 2 条").wait_for()
+        with page.expect_response("**/editor") as result:
+            loc("#editBeforeExport").click()
+        data = result.value.json()
+        self.assertEqual(data["unmerged_answers"], {str(i): {"answer_status": "ambiguous"} for i in [1, 2]})
+        self.assertNotIn("银行", str(data))
+        self.assertNotIn("河岸", str(data))
+        self.assertEqual(loc("#oldAnswer").inner_text(), "颜包")
+        loc("#materialScope").select_option(label="原稿未合并（2 条）")
+        self.assertIn("同题多答未合并", loc("#oldAnswerSource").inner_text())
+        self.assertIn("复习记录留在旧卡", loc("#oldAnswerSource").inner_text())
+        self.assertEqual(loc("#oldAnswer").text_content(), "")
+        self.assertTrue(loc("#separateAnswerBlock").is_hidden())
+        self.assertEqual(loc("#noteBack").input_value(), "储蓄所")
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "河堤")
+        self.assertTrue(loc("#nextNote").is_disabled())
+        loc("#draftTools summary").click()
+        with page.expect_download() as dl:
+            loc("#exportDraft").click()
+        saved = json.loads(dl.value.path().read_bytes())
+        for private in ("银行", "河岸", "颜包", "unmerged", "ambiguous"):
+            self.assertNotIn(private, str(saved))
+        with page.expect_response("**/upload") as export:
+            loc("#saveNotes").click()
+        info = export.value.json()
+        self.assertEqual([row.get("answer_status") for row in info["preview"]], ["revised", "ambiguous"])
+        self.assertEqual(info["stats"]["answer_conflicts"], 1)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()
