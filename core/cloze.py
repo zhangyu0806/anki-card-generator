@@ -158,6 +158,35 @@ def _printed_reading(number, unit):
     return number.replace("-", "−") + (" " + _TEMPERATURE_FORMS.get(unit, unit) if unit else "")
 
 
+def _reading_form(number, unit, style):
+    if style is None:
+        # 区别于旧版逐字摘要，防止把旧题中两个不同写法误当成一个答案。
+        return "\0" + number + unit
+    if style == "printed":
+        return _printed_reading(number, unit)
+    return number + (style if unit else "") + unit
+
+
+def single_reading_forms(text):
+    """小题中独占一个编号且只出现一次的读数。每项最多四种完整写法。"""
+    if len(text) > 4096 or not 2 <= text.count("{{c") <= 8:
+        return
+    labels = Counter()
+    readings = {}
+    for match in _CLOZE.finditer(text):
+        labels[match[1]] += 1
+        answer = match[2].partition("::")[0].strip()
+        if parts := _reading_parts(_repeat_text(answer).strip()):
+            readings.setdefault(parts, []).append((match[1], answer))
+    for parts, items in readings.items():
+        if len(items) != 1:
+            continue
+        label, answer = items[0]
+        if labels[label] == 1:
+            forms = {_reading_form(*parts, style) for style in ("", " ", "printed")}
+            yield label, sorted(forms | {answer})
+
+
 def cloze_reading_front(text, *, legacy=None):
     """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
     keys = {}
@@ -165,15 +194,7 @@ def cloze_reading_front(text, *, legacy=None):
         parts = _reading_parts(_repeat_text(answer).strip())
         if not parts:
             continue
-        number, unit = parts
-        # 区别于旧版逐字摘要，防止把旧题中两个不同写法误当成一个答案。
-        if legacy is None:
-            key = "\0" + number + unit
-        elif legacy == "printed":
-            key = _printed_reading(number, unit)
-        else:
-            key = number + (legacy if unit else "") + unit
-        keys[answer] = key
+        keys[answer] = _reading_form(*parts, legacy)
     # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
     # 其他读数仍能独立比较，避免放过 24 mV、36 mV 紧排后的换号。
     keys = _unique_forms(keys)

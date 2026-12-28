@@ -9,7 +9,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import cloze_answer_groups, cloze_layout
+from .cloze import cloze_answer_groups, cloze_layout, single_reading_forms
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -142,6 +142,19 @@ def cloze_neighbors(front, guid):
     if not 9 <= len(groups) <= 28:
         return {}
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
+
+
+def swapped_reading_pair(front, guid, checks):
+    """旧包的逐字摘要必须恰好对应两个读数的反向编号。不能凭一项相似或不匹配就拦截。"""
+    for (left, a), (right, b) in combinations(single_reading_forms(front), 2):
+        # 最多 28 对，每对至多 16 种写法。其他空改过或合为相同读数不影响这对的核对。
+        for x, y in product(a, b):
+            if x == y:
+                continue
+            group, labels = _assignment_pair(sorted(((x, {right}), (y, {left}))), guid)
+            if checks.get(group) == labels:
+                return True
+    return False
 
 
 def compare_cloze_pairs(front, guid, checks, *, literal=False):

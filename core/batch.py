@@ -14,7 +14,8 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front, moved_cloze_answers,
                     outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
-                            compare_cloze_pairs, fingerprint, incompatible_repeats, index_entry, pdf_name_key)
+                            compare_cloze_pairs, fingerprint, incompatible_repeats, index_entry, pdf_name_key,
+                            swapped_reading_pair)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -255,6 +256,8 @@ def _reassigned_cloze(card, index, guid):
         # 旧版摘要保留答案里的排版字符，必要时再按原写法核对一次。
         checked = None
         readings = cloze_reading_front(card.front)
+        subsets = index.cloze_subsets.get(guid, {})
+        checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
         for front, literal in ((readings, False), (card.front, False), (card.front, True)):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or current == checked:
@@ -263,8 +266,6 @@ def _reassigned_cloze(card, index, guid):
                 return prior[1] != current[1]
             checked = current
             # 一处重复空改成新答案时，旧版整组也可能与新版略去该答案的分组相同。
-            subsets = index.cloze_subsets.get(guid, {})
-            checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
             if current[0] in checks:
                 if checks[current[0]] != current[1]:
                     return True
@@ -280,11 +281,13 @@ def _reassigned_cloze(card, index, guid):
             if result is False:
                 status = False
         if readings != card.front:
-            # 旧包按原写法记录。只核对整组紧排、单位前留空、印刷三种写法，不逐空枚举。
+            # 旧包按原写法记录。先核对整组，再核对独立的两空，不枚举整题的写法组合。
             for style in ("", " ", "printed"):
                 old = cloze_reading_front(card.front, legacy=style)
                 if old != card.front and (pair := cloze_assignment(old, guid)) and prior[0] == pair[0]:
                     return prior[1] != pair[1]
+            if swapped_reading_pair(card.front, guid, checks):
+                return True
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return status

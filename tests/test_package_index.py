@@ -357,6 +357,10 @@ class PackageIndexTests(unittest.TestCase):
                     package.writestr(INDEX_FILE, json.dumps(index))
                     package.writestr("collection.anki2", b"unused")
             for new, blocked in ((line("36mV", "24mV"), True), (line("２４㎷", "３６㎷"), False),
+                                 (line("36mV", "24mV", "12 mV"), True),
+                                 (line("36mV", "24mV").replace("12 mV", "12mV"), True),
+                                 (line("36mV", "24mV", "16mV"), True),
+                                 (line("24mV", "36mV", "16mV"), False),
                                  (line("24mV", "38mV"), False), (line("24mV", "36mV", "12 mV"), False)):
                 with self.subTest(new=new, legacy=legacy):
                     self.assertEqual(moved_cloze_answers(old, new), blocked)
@@ -364,6 +368,46 @@ class PackageIndexTests(unittest.TestCase):
                     cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
                     self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                     self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
+    def test_mixed_legacy_reading_styles_require_a_proven_exchange(self):
+        from core.package_index import cloze_assignment
+
+        def line(a, b):
+            return "对照 {{c2::" + a + "}} 和 {{c5::" + b + "}}"
+
+        old = line("−18 ℃", "24mV")
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=old)[0])
+        exporter.export(str(self.path))
+        with ZipFile(self.path) as archive:
+            data = json.loads(archive.read(INDEX_FILE))
+        guid, = data["cloze_assignments"]
+        data["cloze_assignments"][guid] = cloze_assignment(old, guid)
+        with ZipFile(self.path, "w") as archive:
+            archive.writestr(INDEX_FILE, json.dumps(data))
+            archive.writestr("collection.anki2", b"unused")
+        for a, b, blocked in (("24 mV", "-18°C", True), ("-18°C", "24 mV", False),
+                              ("-18°C", "25mV", False), ("24 MV", "-19°C", False),
+                              ("24 mV", "18°C", False)):
+            with self.subTest(a=a, b=b):
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text=line(a, b), answer_updates=updates)
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
+    def test_legacy_reading_pair_check_skips_reused_values_numbers_and_large_notes(self):
+        from core.package_index import cloze_assignment, swapped_reading_pair
+
+        old = "甲 {{c2::−18 ℃}}，乙 {{c5::24mV}}"
+        swapped = "甲 {{c2::24 mV}}，乙 {{c5::-18°C}}"
+        group, labels = cloze_assignment(old, "g")
+        checks = {group: labels}
+        self.assertTrue(swapped_reading_pair(swapped, "g", checks))
+        for suffix in ("，再写 {{c7::24mV}}", "，再写 {{c2::另一项}}", "长" * 4096,
+                       "".join(" {{c%d::%d mV}}" % (n, n) for n in range(10, 17))):
+            self.assertFalse(swapped_reading_pair(swapped + suffix, "g", checks))
+        self.assertFalse(swapped_reading_pair(swapped, "g", {group: "unknown"}))
+        self.assertFalse(swapped_reading_pair(swapped, "different", checks))
 
     def test_older_card_with_unusual_spacing_keeps_its_literal_assignment_check(self):
         from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
