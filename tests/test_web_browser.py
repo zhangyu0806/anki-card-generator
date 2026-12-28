@@ -4155,6 +4155,64 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#ocrColumns").input_value(), "1")
             self.assertEqual(recognize.call_count, 1)
 
+    def test_missing_or_inconsistent_rotations_cannot_be_resaved_as_upright_ocr_settings(self):
+        from core.page_draft import FORMAT, PROGRESS_FORMAT, PendingReview, pdf_digest, read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "混向.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        settings = dict(language="en-US", max_edge=900, columns=2, join_lines=True)
+        header = dict(format=PROGRESS_FORMAT, pdf_sha256=pdf_digest(pdf), prior=0,
+                      review_ranges=[[1, 4]], review_settings=settings)
+        row = dict(page=1, text="校对完成")
+        progress = self.root / "中断.ocr-progress"
+        first, other = self.root / "第一份.json", self.root / "第二份.json"
+        for file, n, angle in [(first, 1, 180), (other, 2, 90)]:
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), pages=[dict(row, page=n)],
+                        review_pages=[1, 2, 3, 4], review_rotations=[[4, angle]], review_settings=settings)
+            file.write_bytes(json.dumps(data).encode())
+        loc = self.page.locator
+        self.page.set_viewport_size({"width": 320, "height": 568})
+        for flags in ({}, {"review_rotations": [[4, 45]]}, None, {"review_rotations": []}):
+            with self.subTest(flags=flags), patch("web.app.ocr.languages", return_value=["en-US"]):
+                if flags is not None:
+                    progress.write_bytes(b"".join(json.dumps(r).encode() + b"\n" for r in (dict(header, **flags), row)))
+                self.page.reload()
+                loc("#fileInput").set_input_files(pdf)
+                loc(".page-text-open").click()
+                loc("#pageTextFile").set_input_files([first, other] if flags is None else progress)
+                status = loc("#pageTextStatus")
+                status.filter(has_text="页待补").wait_for()
+                upright = flags == {"review_rotations": []}
+                if upright:
+                    self.assertIn("已恢复上批尺寸", status.inner_text())
+                else:
+                    self.assertIn("旋转方向", status.inner_text())
+                    self.assertNotIn("已恢复上批尺寸", status.inner_text())
+                loc("#loadOcr").click()
+                loc("#batchOcr").wait_for()
+                self.assertEqual(loc("#ocrSize").input_value(), "900" if upright else "3000")
+                self.assertEqual(loc("#ocrColumns").input_value(), "2" if upright else "1")
+                self.assertEqual(loc("#ocrJoinLines").is_checked(), upright)
+                self.assertEqual(loc("#rotationWarning").is_visible(), not upright)
+                self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+                with self.page.expect_download() as backup:
+                    loc("#exportPageText").click()
+                saved = self.root / "网页另存.json"
+                backup.value.save_as(saved)
+                data = json.loads(saved.read_bytes())
+                self.assertEqual(data["review_pages"], [1, 2, 3, 4])
+                self.assertEqual(data["pages"], [row, dict(row, page=2)] if flags is None else [row])
+                plan = PendingReview()
+                read_draft(pdf, saved, review=plan)
+                if upright:
+                    self.assertEqual(data["review_settings"], settings)
+                    self.assertEqual(plan.merge(4, [4], {1}, use_saved=True)[1], [])
+                else:
+                    self.assertNotIn("review_settings", data)
+                    with self.assertRaisesRegex(ValueError, "设置"):
+                        plan.merge(4, [4], {1, 2}, use_saved=True)
+
     def test_interrupted_cli_progress_can_be_compared_and_backed_up_without_ocr(self):
         from core.page_draft import pdf_digest, read_draft, save_progress
         from test_pdf_recovery import SCAN, synthetic_pdf

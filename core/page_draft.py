@@ -155,8 +155,13 @@ class PendingReview:
                 raise ValueError(f"第 {min(outside)} 页不在上次核对列表内。请调整 --pages 或手动指定识别选项。")
         if not pages or all(n in completed for n in pages):
             return selection, []
+        # 部分续录还会把未选页的原设置写入新稿。方向存疑时不能让这些页在下次被当成正向。
+        if rotations is None or self._missing_plan:
+            self.settings = None
         if rotations is None:
             print("上次旋转方向无效或各份不一致，请逐页核对。")
+        elif self._missing_plan:
+            print("上次未完整记录待补页的旋转方向，请逐页核对。未选页不沿用上次识别设置。")
         pending = [pair for pair in rotations or [] if pair[0] not in completed]
         if not use_saved:
             print("保留上次未完成的核对列表。仍只识别本次 --pages 范围，方向以本次 --rotate 为准。")

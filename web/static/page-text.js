@@ -568,6 +568,7 @@ function createPageTexts(onChange, options, firstPage) {
         batch.disabled = read.disabled || changedRange;
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
+        byId('rotationWarning').hidden = !active?.run?.checkDirections;
         const filled = comparisonPages().length;
         compareOcr.hidden = byId('compareOcrHint').hidden = read.hidden || !filled;
         compareOcr.disabled = batch.disabled;
@@ -1013,7 +1014,8 @@ function createPageTexts(onChange, options, firstPage) {
                     if (row.pdf_sha256 !== digest) return {error: '识别进度与当前 PDF 不匹配，请选择原文件。'};
                     prior = row.prior;
                     reviewRanges = row.review_ranges;
-                    rotations = sharedRotations(undefined, row.review_rotations);
+                    // 进度首行可能放不下方向。只有显式的空数组才能确认整批正向。
+                    if ('review_rotations' in row) rotations = sharedRotations(undefined, row.review_rotations);
                     if ('review_rotation' in row) {
                         rotations = !('review_rotations' in row) && [90, 180, 270].includes(row.review_rotation)
                             ? row.review_rotation : null;
@@ -1501,7 +1503,11 @@ function createPageTexts(onChange, options, firstPage) {
                     const targets = new Set(missing);
                     // 先与原 PDF 页数比对，再将整批统一角度展开到尚未补录的页。
                     if (typeof rotations === 'number') rotations = missing.map(n => [n, rotations]);
-                    if (rotations === null || rotations?.some(([n]) => !targets.has(n))) {
+                    if (progress && rotations === undefined) {
+                        resume.checkDirections = true;
+                        reviewHint += '进度未记录旋转方向，请逐页核对。';
+                    } else if (rotations === null || rotations?.some(([n]) => !targets.has(n))) {
+                        resume.checkDirections = true;
                         reviewHint += '稿内旋转方向无效或各份不一致，请逐页核对。';
                     } else if (rotations?.length) {
                         if (active.rotations.size) reviewHint += '已保留手动设置的旋转方向，未套用稿内方向。';
@@ -1513,8 +1519,12 @@ function createPageTexts(onChange, options, firstPage) {
                     if (settings === null) reviewHint += '稿内设置无效或各份不一致，请手动核对。';
                     else if (settings && active.manualSettings) reviewHint += '已保留手动选择的设置，未套用稿内设置。';
                     else if (settings?.includes('|')) {
-                        resume.settings = settings;
-                        reviewHint += '已恢复上批尺寸、分栏与按行合并选项。';
+                        // 避免另存时把丢失的角度写成可直接沿用的整批正向设置。
+                        if (resume.checkDirections) reviewHint += '未沿用上批识别设置。';
+                        else {
+                            resume.settings = settings;
+                            reviewHint += '已恢复上批尺寸、分栏与按行合并选项。';
+                        }
                     } else if (settings) {
                         resume.layout = settings;
                         reviewHint += '已恢复上批分栏。';
