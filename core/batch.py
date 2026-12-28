@@ -13,7 +13,8 @@ from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
                     previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
-from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key
+from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, fingerprint,
+                            index_entry, pdf_name_key)
 from .page_checks import ocr_language_warning, possible_columns, power_variants, reading_variants, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
@@ -242,6 +243,12 @@ def _issue_lines(issues, is_pdf):
 def _reassigned_cloze(card, index, guid):
     if old := index.originals.get(guid):
         return moved_cloze_answers(old.front, card.front)
+    if isinstance(index, PackageIndex) and (prior := index.cloze_assignments.get(guid)):
+        current = cloze_assignment(card.front, guid)
+        # 只用于否决已经唯一匹配的修订，不能靠答案集合推断两题相同。
+        if current and prior[0] == current[0]:
+            return prior[1] != current[1]
+        # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return False
     repeat = reveal_cloze(card.front) == card.back

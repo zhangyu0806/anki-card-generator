@@ -106,16 +106,17 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
+def cloze_answer_groups(text):
+    answers = {}
+    for match in _CLOZE.finditer(text):
+        answer = match[2].partition("::")[0].strip()
+        answers.setdefault(answer, set()).add(match[1])
+    return answers
+
+
 def moved_cloze_answers(before, after):
     """检查同一答案是否失去原编号又得到其他编号，不依赖空位的出现顺序。"""
-    def groups(text):
-        answers = {}
-        for match in _CLOZE.finditer(text):
-            answer = match[2].partition("::")[0].strip()
-            answers.setdefault(answer, set()).add(match[1])
-        return answers
-
-    old, new = groups(before), groups(after)
+    old, new = cloze_answer_groups(before), cloze_answer_groups(after)
     # 单独增减重复空不算换号。即使还留有一个共同编号，也可能交换了其余编号。
     return any(not old[key].issubset(new[key]) and not new[key].issubset(old[key])
                for key in old.keys() & new.keys())

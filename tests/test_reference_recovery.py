@@ -243,6 +243,26 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 PackageIndex(self.package("invalid", 101, [self.planet], batch_edits=invalid))
 
+    def test_changed_cloze_assignments_follow_the_note_through_legacy_packages_and_recovery(self):
+        from core.package_index import cloze_assignment, cloze_prompt
+
+        text = "两个城市 {{c2::台北}} 和 {{c5::台中}}"
+        new = text.replace("台中", "高雄")
+        keys = {"tw": cloze_prompt(text)}
+        one = entry("tw", text, "旧", "cloze")
+        two = entry("tw", new, "新", "cloze")
+        pairs = {"tw": cloze_assignment(text, "tw")}
+        changed = {"tw": cloze_assignment(new, "tw")}
+        history = [self.package("first", 100, [one], cloze_prompts=keys, cloze_assignments=pairs)]
+        previous = PackageIndex(history[0])
+        for step, (row, supplied, expected) in enumerate((
+                (one, {}, pairs), (two, changed, changed), (one, {}, {})), 101):
+            history.append(self.package(str(step), step, [row], cloze_prompts=keys, cloze_assignments=supplied))
+            write_reference(self.out, previous, [row], False, step, {}, cloze_prompts=keys, cloze_assignments=supplied)
+            previous = PackageIndex(self.out)
+            self.assertEqual(previous.cloze_assignments, expected)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), 1))
+
     def test_legacy_history_cannot_leave_a_stale_cloze_layout_for_changed_contents(self):
         first = entry("cloze", "距离{{c1::12}}千米", "距离12千米", "cloze")
         revised = entry("cloze", "速度{{c1::40}}千米每小时", "速度40千米每小时", "cloze")

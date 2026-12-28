@@ -133,6 +133,53 @@ class PackageIndexTests(unittest.TestCase):
             self.assertFalse(updates.revised)
             self.assertTrue(index.guids.isdisjoint(c.anki_identity[1] for c in edited))
 
+    def test_cloze_assignment_is_one_pair_per_exported_multi_number_note_and_legacy_still_checks_swaps(self):
+        with ZipFile(self.path) as package:
+            data = json.loads(package.read(INDEX_FILE))
+        saved = data.pop("cloze_assignments")
+        guid, = saved
+        self.assertEqual({guid}, set(data["cloze_prompts"]))
+        self.assertEqual(len(saved[guid]), 2)
+        self.assertNotIn("春", str(saved))
+        self.assertNotIn("秋", str(saved))
+
+        def rewrite(**extra):
+            with ZipFile(self.path, "w") as archive:
+                archive.writestr(INDEX_FILE, json.dumps(dict(data, **extra)))
+                archive.writestr("collection.anki2", b"unused")
+
+        for bad in ([], {guid: True}, {guid: saved[guid][:1]}, {guid: ["x", 2]},
+                    {"unknown": saved[guid]}, {data["notes"][0][0]: saved[guid]}):
+            rewrite(cloze_assignments=bad)
+            with self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.path)
+        rewrite()
+        self.assertFalse(PackageIndex(self.path).cloze_assignments)
+        updates = AnswerUpdates(cloze=True)
+        cards, _ = generate_batch([], self.types, text="季节{{c2::秋}}和{{c5::春}}", answer_updates=updates)
+        self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+        self.assertEqual(updates.reassigned_clozes, {0})
+
+    def test_assignment_checks_arbitrary_permutations_but_allows_reordering_within_a_number(self):
+        def front(values, labels):
+            return "顺序 " + " ".join("{{c" + str(i) + "::" + v + "}}" for i, v in zip(labels, values))
+
+        for before, after, labels, conflict in (
+                ("甲乙丙丁", "乙丁甲丙", [2, 5, 9, 12], True),
+                ("甲乙丙丁", "乙甲丁丙", [2, 2, 5, 5], False),
+                ("甲乙丙丁", "乙甲戊丁", [2, 2, 5, 5], False),
+                ("甲乙丙甲", "乙甲丙甲", [2, 5, 9, 9], True),
+                ("甲乙丙丁戊己庚辛壬", "乙丙丁戊己庚辛壬甲", range(1, 10), True)):
+            with self.subTest(after=after):
+                exporter = AnkiExporter()
+                exporter.add_cards(generate_batch([], self.types, text=front(before, labels) + " 答：旧注")[0])
+                exporter.export(str(self.path))
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text=front(after, labels) + " 答：新注",
+                                           answer_updates=updates)
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                self.assertEqual(updates.reassigned_clozes, {0} if conflict else set())
+
     def test_missing_or_invalid_cloze_keys_cannot_match_a_new_answer_by_guessing(self):
         with ZipFile(self.path) as archive:
             data = json.loads(archive.read(INDEX_FILE))

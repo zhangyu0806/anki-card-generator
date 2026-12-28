@@ -8,7 +8,7 @@ import unicodedata
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import cloze_layout
+from .cloze import cloze_answer_groups, cloze_layout
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -41,6 +41,16 @@ def cloze_prompt(front):
     return fingerprint(layout) if layout else ""
 
 
+def cloze_assignment(front, guid):
+    """一组答案只存两份整体摘要。相同答案占用的编号数不变，归属改变才可确认换号。"""
+    groups = cloze_answer_groups(front)
+    if len(groups) < 2 or len({n for labels in groups.values() for n in labels}) < 2:
+        return None
+    items = sorted(groups.items())
+    return [fingerprint([guid, [(a, len(labels)) for a, labels in items]]),
+            fingerprint([guid, [(a, sorted(labels)) for a, labels in items]])]
+
+
 def index_entry(card, guid):
     # 填空直接核对含完整编号的原题面，不能使用遮盖后的 CSV 题面。
     prompt = fingerprint(card.front) if card.card_type == "qa" else ""
@@ -49,7 +59,7 @@ def index_entry(card, guid):
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
                   note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False,
-                  partial_pages=None, pdf_sources=None):
+                  partial_pages=None, pdf_sources=None, cloze_assignments=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -62,6 +72,9 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if cloze_prompts:
         # 累计对照重新打开时也按笔记顺序读取。修订后再追加一批，结果应与从历史包恢复一致。
         index["cloze_prompts"] = {row[0]: cloze_prompts[row[0]] for row in entries if row[0] in cloze_prompts}
+    if cloze_assignments:
+        index["cloze_assignments"] = {g: cloze_assignments[g] for g, kind, *_ in entries
+                                      if kind == "cloze" and g in cloze_assignments}
     if partial_pages:
         # 只记录本索引中实际收录的题目页码，不保存原文件摘要或未选页内容。
         index["partial_pages"] = {row[0]: partial_pages[row[0]] for row in entries if row[0] in partial_pages}
@@ -98,12 +111,12 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
                 note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None,
-                pdf_sources=None):
+                pdf_sources=None, cloze_assignments=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
                             no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits,
-                            partial_pages=partial_pages, pdf_sources=pdf_sources)
+                            partial_pages=partial_pages, pdf_sources=pdf_sources, cloze_assignments=cloze_assignments)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
@@ -119,11 +132,13 @@ def _update_pdf_location(guid, pages, sources, new_pages, new_sources):
 
 
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
-                    note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None):
+                    note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None,
+                    cloze_assignments=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
     clozes = {}
+    assignments = {}
     versions = {}
     legacy = set()
     edited = set()
@@ -136,6 +151,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
         merged.update((row[0], row) for row in previous.entries)
         prompts.update(previous.concept_prompts)
         clozes.update(previous.cloze_prompts)
+        assignments.update(previous.cloze_assignments)
         versions.update(previous.note_versions)
         legacy = previous.conflicts.difference(prompts.values())
         modified = max(previous.modified, modified)
@@ -144,10 +160,12 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     for row in entries:
         if row[0] in merged and merged[row[0]][2] != row[2]:
             clozes.pop(row[0], None)
+            assignments.pop(row[0], None)
             edited.discard(row[0])
         merged[row[0]] = row
     edited.update(batch_edits)
     clozes.update(cloze_prompts or {})
+    assignments.update(cloze_assignments or {})
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
@@ -156,7 +174,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=previous is not None and previous.compact,
-                            partial_pages=pages, pdf_sources=sources)
+                            partial_pages=pages, pdf_sources=sources, cloze_assignments=assignments)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -321,6 +339,16 @@ class PackageIndex(NoteIndex):
                 self._add_cloze(guid, key)
         if len(clozes) != len(self.cloze_prompts):
             raise ValueError(invalid)
+        assignments = data.get("cloze_assignments", {})
+        if not isinstance(assignments, dict):
+            raise ValueError(invalid)
+        if assignments:
+            blanks = {guid for guid, kind, *_ in self.entries if kind == "cloze"}
+            if any(g not in blanks or not isinstance(pair, list) or len(pair) != 2
+                   or not all(isinstance(v, str) and _DIGEST.fullmatch(v) for v in pair)
+                   for g, pair in assignments.items()):
+                raise ValueError(invalid)
+        self.cloze_assignments = assignments
         pages = data.get("partial_pages", {})
         if (not isinstance(pages, dict) or any(guid not in self.guids or type(page) is not int
                                                or not 1 <= page <= 999999999 for guid, page in pages.items())):
@@ -376,6 +404,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
     pages = {}
     sources = {}
     clozes = {}
+    assignments = {}
     edited = set()
     conflicts = set()
     versions = {}
@@ -425,6 +454,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                 elif sides != old[2]:
                     concepts.pop(guid, None)
                     clozes.pop(guid, None)
+                    assignments.pop(guid, None)
                     edited.discard(guid)
             key = _note_key(kind, sides)
             if key in owners:
@@ -446,11 +476,13 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
         clozes.update(package.cloze_prompts)
+        assignments.update(package.cloze_assignments)
     if not rows:
         raise ValueError("请选择已导入的完整卡包。")
     if direction is None:
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited, compact=compact, partial_pages=pages, pdf_sources=sources)
+                            batch_edits=edited, compact=compact, partial_pages=pages, pdf_sources=sources,
+                            cloze_assignments=assignments)
     return content, len(rows)

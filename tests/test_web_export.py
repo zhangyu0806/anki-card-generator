@@ -799,6 +799,39 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(different["companion_answers"], [cloze_prompt("温度 {{c1::12}} 度")])
         self.assertNotEqual(same["companion_key"], different["companion_key"])
 
+    def test_selected_export_keeps_other_cloze_assignments_only_in_the_private_reference(self):
+        import zipfile
+
+        from core.package_index import INDEX_FILE, PackageIndex, recover_reference
+
+        first = "地名 {{c2::台北}}、{{c5::台中}}"
+        second = "天气 {{c1::晴}}、{{c3::阴}}"
+        third = "季节 {{c5::秋}}、{{c7::冬}}"
+        old = self.client.post("/upload", data={"text": first + "\n" + second}).get_json()
+        original = self.root / "完整.apkg"
+        original.write_bytes(self.download(old, "apkg"))
+        prior = PackageIndex(original)
+        self.assertEqual(len(prior.cloze_assignments), 2)
+        result = self.client.post("/upload", data={
+            "text": "\n".join([first.replace("台中", "高雄"), second, third]),
+            "previous_pdf": (io.BytesIO(original.read_bytes()), original.name),
+            "update_cloze_answers": "true", "export_indices": "[0]"}).get_json()
+        part = self.root / "只含地名.apkg"
+        part.write_bytes(self.download(result, "apkg"))
+        with zipfile.ZipFile(part) as package:
+            info = json.loads(package.read(INDEX_FILE))
+        self.assertEqual(len(info["cloze_assignments"]), 1)
+        guid, = info["cloze_assignments"]
+        self.assertEqual(guid, info["notes"][0][0])
+        self.assertNotEqual(info["cloze_assignments"][guid], prior.cloze_assignments[guid])
+        ref = self.root / "累计.ankiref"
+        with self.client.get(result["reference"]["url"]) as res:
+            ref.write_bytes(res.get_data())
+        expected = dict(prior.cloze_assignments)
+        expected.update(info["cloze_assignments"])
+        self.assertEqual(PackageIndex(ref).cloze_assignments, expected)
+        self.assertEqual(recover_reference([original, part]), (ref.read_bytes(), 2))
+
     def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
         old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
         new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")
