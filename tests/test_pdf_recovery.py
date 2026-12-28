@@ -134,6 +134,34 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(again["stats"]["previous_matches"], 6)
         self.assertNotIn("other_pdf_answers", again["stats"])
 
+        # 单独修订一份 PDF 时包内不带文件名，但私用对照仍应保护这个来源的同题。
+        revised = first.replace("银行", "商业银行")
+        update, single, cumulative = generate([(a, revised)], ref)
+        self.assertEqual(update["stats"]["answers_revised"], 2)
+        self.assertFalse(PackageIndex(single).pdf_sources)
+        self.assertEqual(PackageIndex(cumulative).pdf_sources, original.pdf_sources)
+        self.assertEqual(recover_reference([old, single]), (cumulative.read_bytes(), 4))
+        self.assertEqual(recover_reference([ref, single]), (cumulative.read_bytes(), 4))
+        after, other, latest = generate([(b, second)], cumulative)
+        self.assertEqual(after["stats"]["other_pdf_answers"], 2)
+        self.assertEqual(after["stats"]["answers_revised"], 0)
+        self.assertTrue(PackageIndex(other).guids.isdisjoint(original.guids))
+        self.assertFalse(PackageIndex(other).pdf_sources)
+        self.assertEqual(recover_reference([old, single, other]), (latest.read_bytes(), 6))
+        self.assertEqual(PackageIndex(latest).pdf_sources, original.pdf_sources)
+
+        # 若单份 PDF 刚好覆盖旧包所有标识，应额外给出私用对照，卡包依旧是完整包。
+        full, combined, private = generate([(a, revised + "\n" + loan + "\n" + river)], old)
+        self.assertEqual(full["stats"]["previous_matches"], 4)
+        self.assertEqual(PackageIndex(combined).scope, ())
+        self.assertFalse(PackageIndex(combined).pdf_sources)
+        self.assertIsNotNone(private)
+        self.assertEqual(PackageIndex(private).pdf_sources, original.pdf_sources)
+        self.assertEqual(recover_reference([old, combined]), (private.read_bytes(), 4))
+        check, _, _ = generate([(b, second)], private)
+        self.assertEqual(check["stats"]["other_pdf_answers"], 2)
+        self.assertEqual(check["stats"]["answers_revised"], 0)
+
         # 恢复原名、调换顺序或仅更新原文件时，仍能修订。单份 PDF 没有展示文件名。
         for materials in ([(b, river), (a, second)], [(a, second)]):
             result, pkg, _ = generate(materials, ref)

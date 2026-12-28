@@ -107,6 +107,17 @@ def write_index(archive, entries, bidirectional, modified, concept_prompts=None,
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
+def _update_pdf_location(guid, pages, sources, new_pages, new_sources):
+    """仅更新私用对照。单份 PDF 的共享包没有文件名，不能抹去历史中已知的来源。"""
+    if not new_pages or guid not in new_pages:
+        pages.pop(guid, None)
+        sources.pop(guid, None)
+        return
+    pages[guid] = new_pages[guid]
+    if new_sources and guid in new_sources:
+        sources[guid] = new_sources[guid]
+
+
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
                     note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
@@ -140,11 +151,8 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
-        pages.pop(row[0], None)
-        sources.pop(row[0], None)
-    sources.update(pdf_sources or {})
+        _update_pdf_location(row[0], pages, sources, partial_pages, pdf_sources)
     versions.update(note_versions or {})
-    pages.update(partial_pages or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=previous is not None and previous.compact,
@@ -430,10 +438,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                 if version:
                     versions[guid] = version
             rows[guid] = row
-            pages.pop(guid, None)
-            sources.pop(guid, None)
-        pages.update(package.partial_pages)
-        sources.update(package.pdf_sources)
+            _update_pdf_location(guid, pages, sources, package.partial_pages, package.pdf_sources)
         edited.update(package.batch_edits)
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)

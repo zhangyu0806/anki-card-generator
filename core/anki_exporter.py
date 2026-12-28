@@ -346,6 +346,11 @@ class AnkiExporter:
     def covers(self, previous):
         return previous.guids.issubset(row[0] for row in self._index)
 
+    def needs_pdf_reference(self, previous):
+        # 完整包也可能不再展示旧文件名。历史来源只保留在单独的累计对照中。
+        return any(guid in self._partial_pages and guid not in self._pdf_sources
+                   for guid in previous.pdf_sources)
+
     def add_cards(self, cards: List[AnkiCard]) -> None:
         """添加卡片到牌组"""
         pending = [c for c in unique_cards(cards) if c.note_key not in self._seen]
@@ -558,7 +563,8 @@ def export_cards(
             # 旧材料不能证明哪些题已入库，但可以发现本次缺少的旧标识。
             if previous_index is not None and not package_scope and not exporter.covers(previous_index):
                 package_scope = ("subset",)
-            if (package_scope and (prior or previous_index is None)) or (prior and previous_index.is_reference):
+            keep_history = prior and (previous_index.is_reference or exporter.needs_pdf_reference(previous_index))
+            if (package_scope and (prior or previous_index is None)) or keep_history:
                 token = f"{uuid4().hex}-" if private_reference else ""
                 staged["reference"] = Path(folder) / f"{token}{stem}.ankiref"
             exporter.export(str(staged["apkg"]), scope=package_scope,

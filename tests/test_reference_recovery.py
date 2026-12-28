@@ -124,6 +124,27 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ankiref"):
                 PackageIndex(self.out)
 
+    def test_only_pdf_continuations_reuse_the_last_visible_source_in_private_history(self):
+        guid = "first"
+        a, b = fingerprint("finance.pdf"), fingerprint("geography.pdf")
+        history = [self.package("multi", 101, [self.planet], partial_pages={guid: 1}, pdf_sources={a: [guid]})]
+        self.out.write_bytes(recover_reference(history, compact=True)[0])
+        for time, pages, sources, expected in (
+                (102, {guid: 2}, {}, {guid: a}),          # 单份 PDF 只给出新页码
+                (103, {guid: 3}, {guid: b}, {guid: b}),  # 新卡已展示另一文件名
+                (104, {}, {}, {}),                       # 转为非 PDF 材料，不沿用旧定位
+                (105, {guid: 4}, {}, {})):               # 不能猜测未记录的文件名
+            row = self.revised
+            package = self.package(str(time), time, [row], partial_pages=pages,
+                                   pdf_sources={name: [key] for key, name in sources.items()})
+            history.append(package)
+            write_reference(self.out, PackageIndex(self.out), [row], False, time, {},
+                            partial_pages=pages, pdf_sources=sources)
+            self.assertEqual(recover_reference(history, compact=True), (self.out.read_bytes(), 1))
+            current = PackageIndex(self.out)
+            self.assertEqual(current.partial_pages, pages)
+            self.assertEqual(current.pdf_sources, expected)
+
     def test_partial_pages_cannot_refer_to_unknown_notes_or_invalid_page_numbers(self):
         self.assertEqual(PackageIndex(self.first).partial_pages, {})
         for pages in ([], {"missing": 1}, {"first": True}, {"first": 0}, {"first": 10**9}):
