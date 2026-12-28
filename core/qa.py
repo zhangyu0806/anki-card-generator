@@ -907,7 +907,47 @@ def nested_qa(pair):
         _QUESTION_ANSWER.search(answer) or _SUSPECT_INLINE.search(answer))
 
 
+# 在已分开的问答中再核对英文句末，避免下一条填空的正面带上上一题的答案。
+_ENGLISH_STOP = re.compile(r"(?<=[a-zA-Z0-9])[.!][ \t]+(?=[A-Z]|\{\{)")
+_SINGLE_UNIT = re.compile(r"\d[ \t]+[mgsVAWFC]$")
+_SHORT_FORM = re.compile(
+    r"\b(?:[a-z]|Mr|Mrs|Ms|Dr|Prof|Rev|Gen|Capt|Lt|St|Mt|Jr|Sr|Inc|Ltd|Corp|Co|Dept|Univ|"
+    r"Ave|Blvd|Rd|No|Fig|Sec|Ch|Art|Vol|Ref|Eq|Ex|pp|pg|etc|approx|vs|"
+    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat)$", re.I)
+
+
+def _before_english_cloze(line):
+    blank = CLOZE_START.search(line)
+    if not blank:
+        return [line]
+    end = 0
+    for stop in _ENGLISH_STOP.finditer(line):
+        if stop.end() > blank.start():
+            break
+        # 跳过 Dr. Smith、U.S. 等称谓和缩写。15.2 m. 一类单位后仍能另起一句。
+        tail = line[max(0, stop.start() - 24):stop.start()]
+        if stop[0].startswith(".") and _SHORT_FORM.search(tail) and not _SINGLE_UNIT.search(tail):
+            continue
+        end = stop.end()
+    if not end:
+        return [line]
+    before = line[:end].rstrip()
+    if marker := ANSWER.match(before):
+        answer = before[marker.end():]
+    elif pair := split_qa(label_question(before)):
+        answer = pair[1]
+    else:
+        return [line]
+    if EXAMPLE_ANSWER.match(answer) or _EXAMPLE.search(before):
+        return [line]
+    return [before, line[end:]]
+
+
 def inline_questions(line):
+    return [part for group in _labelled_questions(line) for part in _before_english_cloze(group)]
+
+
+def _labelled_questions(line):
     """PDF 可能把多道题排在同一行。只拆明确的问题，保留答案内的标记示例。"""
     if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)
             or _QUESTION_ANSWER.search(line) or EXPLANATION.search(line)):
@@ -1140,7 +1180,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
     for line, indexed_original, number in _indexed_rows(rows, report):
-        parts = inline_questions(line)
+        parts = _labelled_questions(line)
         if with_previous and indexed_original:
             if ANSWER.match(line) and lines and QUESTION.match(lines[-1]) and not split_qa(lines[-1]):
                 previous[len(lines) - 1] = lines[-1] + "\n" + indexed_original
@@ -1159,8 +1199,16 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             elif offset < len(lines) and target == 1:
                 target = 0  # 第一段答案与上行问题组成同一道题。
             previous[offset + target] = original
-        lines.extend(parts)
-        numbers.extend([number] * len(parts))
+        for part in parts:
+            split = _before_english_cloze(part)
+            if with_previous and len(split) == 2:
+                # 英文句点分题前，旧填空只包含本段，不包含前后已单独识别的其他问答。
+                original = part
+                if ANSWER.match(part) and lines and QUESTION.match(lines[-1]) and not split_qa(lines[-1]):
+                    original = lines[-1] + "\n" + part
+                previous[len(lines) + 1] = original
+            lines.extend(split)
+            numbers.extend([number] * len(split))
     detached = _detached_answers(lines)
     i = 0
     while i < len(lines):

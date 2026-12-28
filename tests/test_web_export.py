@@ -1230,6 +1230,61 @@ class WebExportTests(unittest.TestCase):
             changed = text.replace("欧洲", "法国").replace("c2::", "c3::").replace("春望", "静夜思")
             self.assertEqual(export(changed)["stats"]["previous_matches"], 0)
 
+    def test_english_answer_before_an_unlabelled_cloze_keeps_the_exact_old_segment(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import PackageIndex, recover_reference
+
+        merged = "Q: River? A: Nile. City {{c5::Paris}}, country {{c7::France}}."
+        other = "Question: Lake? Answer: Como. Town {{c2::Pisa}}."
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(merged, reveal_cloze(merged), "cloze", [], ""),
+                       AnkiCard(other, "Italy", "cloze", [], "")])
+        pkg = self.root / "old.apkg"
+        old.export(str(pkg))
+        text = "Q: First? A: One. " + merged + " Q: Last? A: Two.\n" + other + " Answer: Italy"
+
+        for name, content in ((pkg.name, pkg.read_bytes()), ("old.ankiref", recover_reference([pkg])[0])):
+            def export(raw):
+                data = dict(text=raw, previous_pdf=(io.BytesIO(content), name), full_preview="1")
+                return self.client.post("/upload", data=data).get_json()
+
+            result = export(text)
+            stats = result["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"]), (6, 7))
+            self.assertEqual((stats["previous_matches"], stats["cloze_labels_moved"]), (2, 2))
+            self.assertEqual([n["index"] for n in result["preview"] if n["previous_match"]], [2, 5])
+            for answer in ("Nile", "Paris", "France", "Como", "Pisa", "Italy"):
+                self.assertNotIn(answer, str(result["preview"]))
+            current = PackageIndex(self.root / "output" / result["files"]["apkg"])
+            self.assertTrue(PackageIndex(pkg).guids <= current.guids)
+            for wrong in (merged.replace("Nile", "Amazon"), merged.replace("c7", "c9"), merged.replace("Paris", "Rome"),
+                          other + " Answer: Not Italy"):
+                self.assertEqual(export(wrong)["stats"]["previous_matches"], 0)
+
+    def test_english_sentence_boundary_keeps_units_initials_versions_and_quoted_examples(self):
+        from core.qa import inline_questions, single_cloze_prompt
+
+        for answer in ("Dr. Jones", "St. Paul", "U.S. History", "e.g. London", "Acme Inc. Today",
+                       "Jan. Schedule", "Tues. Morning", "Park Ave. South", "A. A. Milne",
+                       "3.1415 meters", "Version 2.1.0", '"Nile. City', "Example: Nile. City"):
+            with self.subTest(answer=answer):
+                text = "Q: Text? A: " + answer + " {{c2::Word}}"
+                self.assertEqual(inline_questions(text), [text])
+                self.assertEqual(single_cloze_prompt(text), text)
+        for answer, front in (("Nile.", "City {{c5::Paris}}."), ("15.2 m.", "Speed {{c2::15 m/s}}."),
+                              ("Apple!", "{{c4::Pear}} is a fruit."), ("3.14.", "Area {{c9::A}}.")):
+            with self.subTest(answer=answer):
+                first = "Q: Sample? A: " + answer
+                line = first + " " + front
+                self.assertEqual(inline_questions(line), [first, front])
+                with self.assertRaisesRegex(ValueError, "多道问答"):
+                    single_cloze_prompt(line)
+        for label in ("Q: River?\nA: Nile.", "Q1: River? A1: Nile.", "Q: River? A: Nile."):
+            line = label + " City {{c5::Paris}}."
+            notes = self.client.post("/editor", data={"text": line}).get_json()["notes"]
+            self.assertEqual([(n["front"], n["back"]) for n in notes], [("River?", "Nile."), ("City {{c5::Paris}}.", "")])
+
     def test_cloze_after_a_sentence_uses_the_complete_prior_fields_including_any_extra(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze
