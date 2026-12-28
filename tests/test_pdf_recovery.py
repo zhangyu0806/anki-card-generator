@@ -1832,6 +1832,18 @@ class MixedPDFTests(unittest.TestCase):
                 report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
                 self.assertNotIn("word_marks", report)
 
+    def test_named_probe_blanks_keep_page_counts_and_ocr_warnings_without_borrowing_other_pages(self):
+        rows = ["Q: Voltage A: ___ V. A: 2O", "问：电压 B：＿＿＿ V。答：2O",
+                "1. Probe Ｈ: ___ and ___. Answer: 12; 14", "Probe A: ___ and ___.", "Answer: 12; 14"]
+        reports = self.client.post("/pdf/check-texts", data={"text": rows}).get_json()["checks"]
+        self.assertEqual([(r["notes"], r["cards"]) for r in reports], [(1, 1), (1, 1), (1, 2), (0, 0), (0, 0)])
+        for report in reports[:2]:
+            self.assertEqual(list(report["symbols"].values()), [[1]])
+        for report in reports[-2:]:
+            self.assertEqual(list(report["issues"].values()), [[1]])
+        self.assertNotIn("2O", str(reports))
+        self.assertNotIn("12; 14", str(reports))
+
     def test_check_units_after_blanks_and_keep_the_answer_line_for_each_measurement(self):
         text = ("问：电压 ___ V。答：1 5\n问：长度 ___ 厘米。\n答：2O\n"
                 "问：质量 ___ g。答：1 200\n海拔{{c1::3OO}}米\n功率为{{c1::150 mw}}\n"

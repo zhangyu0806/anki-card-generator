@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from .cloze import CLOZE_START, bracketed_label, outside_cloze, reveal_cloze
+from .cloze import BLANK, CLOZE_START, bracketed_label, outside_cloze, reveal_cloze
 
 
 QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
@@ -151,6 +151,15 @@ def _label(match):
 def temperature_prompt(text):
     """只在明确询问温度时检查单独的 C 和 F，避开低温下的电荷量和电容。"""
     return bool(_TEMP_QUANTITY.search(text.rstrip(" \t?？:：,，"))) and not ELECTRICAL_CF.search(text)
+
+
+def named_blank(text, marker):
+    """Probe A: ___ 的字母属于名称。避开问号后的选项和已出现空位后的答标。"""
+    if not re.fullmatch(r"[A-HＡ-Ｈ][ \t]*[:：][ \t]*", marker[0], re.I):
+        return False
+    before = text[:marker.start()].rpartition("\n")[2].rstrip()
+    return (before[-1:].isalnum() and not BLANK.search(before)
+            and bool(BLANK.match(text[marker.end():].lstrip(" \t"))))
 
 
 def _measurement_blank(visible, block, option):
@@ -437,6 +446,11 @@ def _choice_block(lines, start, *, mask_abbreviations=False, keep_names=False):
         if name:
             name_end = name.end()
     labels = [_label(match) for match in options]
+    if (not heading and not filled and named_blank(visible, first_option)
+            and not _STEM.search(visible, 0, first_option.start())):
+        if ((key and len(options) == 1) or
+                (not key and len(options) == 2 and options[1][0] in ("A:", "A："))):
+            return None  # Probe A: ___ and ___. A: 12; 14
     # 引用问答示例时会出现两次 A:，例如「Q: Example? A: “Q: Time? A: Noon”」。
     if (prefix and not key and not filled and end == start + 1 and len(options) == 2
             and all(opt[0] in ("A:", "A：") for opt in options)

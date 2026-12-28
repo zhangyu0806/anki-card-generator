@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 from .equations import continues_equation
 from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXAMPLE_ANSWER,
-                      EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line,
+                      EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, named_blank, option_line,
                       split_score_end)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
@@ -710,12 +710,17 @@ def split_qa(text):
     return (question, answer) if question and answer else None
 
 
-def _blank_divider(text, start=0):
+def _blank_divider(text, start=0, *, keep_qa=False):
     divider = _DIVIDER.search(text, start)
-    # 「方案 A: ___；方案 B: ___」的 A 是题干中的名称，不能当作英文答标。
-    if (divider and re.fullmatch(r"A\s*[:：]\s*", divider[0], re.I)
-            and re.search(r"\bB\s*[:：]", text[divider.end():], re.I)):
-        return _DIVIDER.search(text, divider.end())
+    if divider and re.fullmatch(r"A\s*[:：]\s*", divider[0], re.I):
+        # 「方案 A: ___；方案 B: ___」的 A 是题干中的名称，不能当作英文答标。
+        if re.search(r"\bB\s*[:：]", text[divider.end():], re.I):
+            return _DIVIDER.search(text, divider.end())
+        if named_blank(text, divider):
+            following = _DIVIDER.search(text, divider.end())
+            # 独立「Q: Symbol A: ___」可能就是在问下划线的写法，须有另一个明确的答案来源。
+            if following or not keep_qa:
+                return following
     return divider
 
 
@@ -726,7 +731,7 @@ def blank_sides(text, answer=None):
         return None
     prefix = QUESTION.match(text)
     start = prefix.end() if prefix else 0
-    divider = _blank_divider(text, start)
+    divider = _blank_divider(text, start, keep_qa=bool(prefix and answer is None))
     if divider and divider.start() < blank.start():
         return None
     if divider:

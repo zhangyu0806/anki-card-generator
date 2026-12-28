@@ -979,6 +979,41 @@ class ClozeBoundaryTests(unittest.TestCase):
                 self.assertNotIn(extra, review_side(dict(data, position=position))["question"])
                 self.assertIn(extra, review_side(dict(data, position=position, reveal=True))["answer"])
 
+    def test_probe_a_before_the_first_blank_keeps_its_label_and_uses_the_explicit_answer(self):
+        for source in ("Probe A: ___ and ___. A: 12; 14",
+                       "Probe A: ___ and ___.\nAnswer: 12; 14",
+                       "Probe A: ___ and ___.\t12; 14",
+                       "题面\t答案\nProbe A: ___ and ___.\t【答案】12、14",
+                       "Q: Probe A: ___ and ___. A: 12; 14",
+                       "Question: Probe A: ___ and ___.\nA: 12; 14"):
+            with self.subTest(source=source):
+                cards, stats = generate_batch([], ["qa", "cloze", "concept"], text=source)
+                self.assertEqual(stats["files"][0]["issue_count"], 0)
+                [card] = cards
+                self.assertEqual(card.card_type, "cloze")
+                self.assertEqual(card.front, "Probe A: {{c1::12}} and {{c2::14}}.")
+                self.assertEqual(card.plain_sides(), ("Probe A: ［…］ and ［…］.", "Probe A: 12 and 14."))
+        rows = ("1. Probe A: ___ and ___. Answer: 12; 14\nProbe B: ___ and ___. A: 20; 24\n"
+                "问：测点 A：＿＿＿。答：18 ℃")
+        cards, stats = generate_batch([], ["qa", "cloze"], text=rows)
+        self.assertEqual(stats["files"][0]["issue_count"], 0)
+        self.assertEqual([card.front for card in cards], [
+            "1. Probe A: {{c1::12}} and {{c2::14}}.", "Probe B: {{c1::20}} and {{c2::24}}.",
+            "测点 A：{{c1::18 ℃}}。"])
+
+    def test_named_blanks_preserve_literal_answers_choices_and_incomplete_rows(self):
+        for source, answer in (("Q: Symbol A: ___", "___"), ("Q: Mark? A: ___", "___"),
+                               ("Q: Example? A: literal ___", "literal ___"),
+                               ("Q: Which? A: ___ B: Fill Answer: B", "B. Fill")):
+            with self.subTest(source=source):
+                cards, _ = generate_batch([], ["qa", "cloze"], text=source)
+                [card] = cards
+                self.assertEqual((card.card_type, card.back), ("qa", answer))
+        text = "Probe A: ___\nQ: Next? A: beta\nQ: missing? A:\nProbe A: ___ and ___. A: 12; 14"
+        cards, stats = generate_batch([], ["qa", "cloze"], text=text)
+        self.assertEqual(stats["files"][0]["issue_count"], 2)
+        self.assertEqual([card.front for card in cards], ["Next?", "Probe A: {{c1::12}} and {{c2::14}}."])
+
     def test_unfinished_answer_does_not_swallow_the_next_underscore_exercise(self):
         for separator in (" ", "\n"):
             text = "问：漏答？答：\n方案 A: ___；方案 B: ___" + separator + "答案：北京、伦敦，解析：城市"
