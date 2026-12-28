@@ -544,6 +544,9 @@ def upload(editing, checking=False, progress=None):
                                           table_parts=table_parts, plan_table=True,
                                           pasted_table=pasted[0].stream if pasted else None)
             # 即使未开启按题面修订，手改原稿仍可能沿用旧卡。编辑器和导出须核对同一份对照。
+            need_groups = editing or 'blank_bases' in request.form
+            automatic = ({i: c.front for i, c in enumerate(cards) if c.automatic_blanks}
+                         if package and need_groups else {})
             if cards and references:
                 if progress:
                     progress(stage='compare', previous=True)
@@ -561,9 +564,14 @@ def upload(editing, checking=False, progress=None):
                                             cloze_changes=cloze_changes, choice_changes=choice_changes,
                                             prompt_changes=prompt_changes if repair_prompts else None, progress=progress)
             alternatives = {}
-            if (not references or package) and (editing or 'blank_bases' in request.form):
+            if (not references or package) and need_groups:
                 # 上限外的显式题也要保留其编号归属，不能把它的旧草稿转给前面的下划线题。
-                alternatives = dict(blank_alternatives(cards, matched or set(), card_limit))
+                alternatives = dict(blank_alternatives(cards, matched or set(), card_limit, automatic))
+            elif need_groups and any(c.blank_conflict for c in cards):
+                # 旧原稿只允许选择明确写出的、整条匹配的分组。不开放其他推算结果。
+                for i, fronts in blank_alternatives(cards, matched or set(), card_limit):
+                    if cards[i].blank_conflict:
+                        alternatives[i] = [f for f in fronts if previous_index.known_blank(f, cards[i].back)]
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -622,6 +630,12 @@ def upload(editing, checking=False, progress=None):
         # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
         for i, fronts in alternatives.items():
             notes[i]['blank_fronts'] = fronts
+        # 选择项只指向本次原题生成的备选分组，不返回旧卡标识或旧答案。
+        for i, card in enumerate(cards):
+            if card.blank_conflict:
+                positions = [j for j, front in enumerate(alternatives.get(i, ()))
+                             if previous_index.known_blank(front, card.back)]
+                data.setdefault('blank_choices', {})[i] = positions
         if package and (conflicts := source_conflicts(cards, previous_index)):
             data['source_conflicts'] = conflicts
         if updates is not None:
@@ -673,9 +687,17 @@ def upload(editing, checking=False, progress=None):
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
+            switched = set()
             if 'blank_bases' in request.form:
                 originals = restore_blank_bases(originals, alternatives, edits, json.loads(request.form['blank_bases']))
+                switched = {i for i in alternatives if cards[i].kept_blank_numbers and cards[i] is not originals[i]}
             matched_versions = json.loads(request.form['matched_edits']) if 'matched_edits' in request.form else {}
+            if previous_index and 'blank_bases' in request.form and isinstance(matched_versions, dict):
+                # 再次生成和换对照时都按本次原题重算。旧分组本身不能证明应该更新哪条笔记。
+                for i, card in enumerate(originals):
+                    if (card.blank_conflict and card.kept_blank_numbers
+                            and previous_index.known_blank(card.front, card.back)):
+                        matched_versions.setdefault(str(i), dict(front=card.front, back=card.back))
             restored_versions = {}
             if package and 'restored_edits' in request.form:
                 restored_versions = json.loads(request.form['restored_edits'])
@@ -689,7 +711,7 @@ def upload(editing, checking=False, progress=None):
                 raise ValueError('单独保留的笔记须已勾选导出，请重新核对。')
             if previous_index:
                 prior_clozes = {}
-                if 'matched_edits' in request.form:
+                if 'matched_edits' in request.form or matched_versions:
                     prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
                                                    cloze_fronts=prior_clozes, cloze_bases=bases, separate=separate)
                 if package and 'restored_edits' in request.form:
@@ -697,7 +719,7 @@ def upload(editing, checking=False, progress=None):
                                                   cloze_fronts=prior_clozes, restored=True, cloze_bases=bases,
                                                   separate=separate)
                     # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
-                    original_matches = matched.difference(updates.revised) if updates else matched
+                    original_matches = matched.difference(updates.revised if updates else (), switched)
                     taken = set(prior_edits.values())
                     taken.update(card.anki_identity[1] for i, card in zip(indices, cards) if i in original_matches)
                     restored = {i: guid for i, guid in candidates.items()
@@ -711,6 +733,14 @@ def upload(editing, checking=False, progress=None):
                                               prior_edits=prior_edits, prompt_changes=prompt_changes,
                                               separate=separate, edited=edited, progress=progress)
                 # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
+                if switched:
+                    # 本次原稿命中的另一旧组不能借给草稿，必须命中草稿成品或经完整核实的旧版本。
+                    for i, card in zip(indices, cards):
+                        if i not in switched or i in separate or previous_index.exact(card):
+                            continue
+                        guid = card.anki_identity[1]
+                        if prior_edits.get(i) != guid or guid == originals[i].anki_identity[1]:
+                            raise NoteEditError('无法核对草稿中的旧填空编号，请使用上次导入的完整对照和对应草稿。', i)
                 if prior_clozes:
                     for i, card in zip(indices, cards):
                         if i in changed and (front := prior_clozes.get(card.anki_identity[1])):
@@ -738,7 +768,9 @@ def upload(editing, checking=False, progress=None):
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
         affected = {}
-        if warning := previous_index.material_warning(cards, affected=affected):
+        # 用户主动选择另存时，新增是预期结果。这里只跳过对应条目的误匹配提示。
+        separate_positions = {i for i, idx in enumerate(indices) if idx in separate} if separate else ()
+        if warning := previous_index.material_warning(cards, affected=affected, separate=separate_positions):
             stats['material_warning'] = warning
             stats['material_checks'] = {indices[i]: reason for i, reason in affected.items()}
         separate.intersection_update(indices)

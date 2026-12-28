@@ -467,7 +467,7 @@ class NoteIndex:
             if original is not None:
                 self.originals[guid] = original
 
-    def material_warning(self, cards, *, affected=None):
+    def material_warning(self, cards, *, affected=None, separate=()):
         """原稿不能证明旧卡实际使用的页码和自动编号。只提示成品中受影响的笔记。"""
         if not self._text_guids and not self.originals and not self.cloze_count:
             return ""
@@ -476,7 +476,7 @@ class NoteIndex:
             if not card.anki_identity:
                 continue
             guid = card.anki_identity[1]
-            if card.blank_conflict and guid not in self.guids:
+            if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
                 if affected is not None:
                     affected[i] = "conflict"
@@ -500,7 +500,7 @@ class NoteIndex:
             warnings.append(f"{blanks} 条下划线题按当前规则推算旧编号。只用原稿不能确认当时的填空分组，"
                             "旧版编号不同时重导可能重复新增。请优先使用已导入的完整 APKG 或累计对照 .ankiref。")
         if conflicts:
-            warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一或已由同批其他题沿用。"
+            warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一、与本次对照不符或已由同批其他题沿用。"
                             "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
         return "".join(warnings)
 

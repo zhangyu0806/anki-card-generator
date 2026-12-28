@@ -32,17 +32,23 @@ def editable_note(card):
     return note
 
 
-def blank_alternatives(cards, matched, limit):
-    """仅给未命中旧卡的下划线题提供可复核的历史分组，不占用另一条显式填空。"""
+def blank_alternatives(cards, matched, limit, automatic=None):
+    """不占用另一条显式填空。若对照更新后只剩另一组完整匹配，还能核对之前选过的旧稿。"""
     occupied = {card.note_key for card in cards}
     for i, card in enumerate(cards):
         if limit and i >= limit:
             break
-        if card.automatic_blanks and i not in matched and not card.kept_blank_numbers:
-            fronts = [front for front in dict.fromkeys(previous_blank_fronts(card.front))
-                      if (front, card.back) not in occupied]
-            if fronts:
-                yield i, fronts
+        if not card.automatic_blanks:
+            continue
+        current = automatic.get(i) if automatic and card.kept_blank_numbers else None
+        if not current and (i in matched or card.kept_blank_numbers):
+            continue
+        fronts = [front for front in dict.fromkeys(previous_blank_fronts(current or card.front))
+                  if (front, card.back) not in occupied]
+        if fronts:
+            if current and (current, card.back) not in occupied:
+                fronts.append(current)
+            yield i, fronts
 
 
 def restore_blank_bases(cards, alternatives, edits, bases):

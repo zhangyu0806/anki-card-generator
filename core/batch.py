@@ -466,7 +466,7 @@ class AnswerUpdates:
                 raise BatchReadError("旧版对照缺少填空题干摘要，无法核对是否同题多答。请先用原来导入的材料和"
                                      "旧版对照重新导出，确认完整匹配后再用新对照。也可关闭填空修订。")
             # 自动生成的新分组可能碰巧与另一种旧答案同号，不能据此把那张旧卡改掉。
-            if card.blank_conflict:
+            if card.blank_conflict or card.prior_blank_front:
                 return None
             prompts = index.by_cloze
         elif card.card_type == "qa" and self.qa:

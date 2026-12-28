@@ -9520,6 +9520,71 @@ class BrowserTests(unittest.TestCase):
         notes = json.loads(event.value.path().read_bytes())
         self.assertEqual([n["back"] for n in notes], ["公开同文", "其他公开"])
 
+    def test_choose_old_blank_numbers_then_restore_a_draft_and_refresh_without_losing_the_match(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        source = "读数 ___、___、___、___ 答案：3 000 mV、3000 mV、2 / 3kg、2/3kg"
+        first = "读数 {{c1::3 000 mV}}、{{c2::3000 mV}}、{{c3::2 / 3kg}}、{{c4::2/3kg}}"
+        second = first.replace("c4::", "c3::")
+        other = "读数 {{c1::5 000 mV}}、{{c1::5000 mV}}、{{c2::1 / 3kg}}、{{c2::1/3kg}}"
+        prior = self.root / "原题.txt"
+        prior.write_text("\n".join((first, second, other)), encoding="utf8")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(prior)
+        loc("#updateClozeAnswers").check()
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="旧填空分组").wait_for()
+        self.assertNotIn("5000 mV", loc("#result").inner_text())
+        loc("#previousMatchFilter").select_option("material")
+        loc("#openEditor").click()
+        select = loc("#blankChoice")
+        select.wait_for()
+        self.assertEqual(select.locator("option").count(), 3)
+        for choice, front, count in (("0", first, 4), ("1", second, 3)):
+            select.select_option(choice)
+            self.assertEqual(loc("#noteFront").input_value(), front)
+            self.assertIn(f"{count} 张", loc("#editorCount").inner_text())
+        self.assertTrue(loc("#editor").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        loc("#noteBack").fill("核对后修改")
+        self.assertTrue(select.is_disabled())
+        loc("#separateAnswer").check()
+        self.assertIn("另存", loc("#blankChoiceHint").inner_text())
+        loc("#separateAnswer").uncheck()
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        backup = self.root / "修改.json"
+        saved.value.save_as(backup)
+        raw = backup.read_text(encoding="utf8")
+        self.assertEqual(json.loads(raw)["entries"][0]["blank_base"], second)
+        for private in ("5000 mV", "blank_fronts", "blank_choices", first):
+            self.assertNotIn(private, raw)
+        loc("#resetNote").click()
+        self.assertEqual(select.input_value(), "")
+        self.assertIn("2 张", loc("#editorCount").inner_text())
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="已恢复 1 条修改").wait_for()
+        self.assertEqual(select.input_value(), "1")
+        self.assertEqual(loc("#noteBack").input_value(), "核对后修改")
+        for button in ("#saveNotes", "#generateBtn", "#generateBtn"):
+            with page.expect_response("**/upload") as response:
+                loc(button).click()
+            data = response.value.json()
+            self.assertTrue(response.value.ok, data)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 3))
+            self.assertNotIn("material_warning", stats)
+            self.assertNotIn("blank_choices", data)
+            loc("#editor").wait_for(state="hidden")
+        loc("#openEditor").click()
+        select.wait_for()
+        self.assertEqual(select.input_value(), "1")
+        self.assertEqual(loc("#noteFront").input_value(), second)
+        self.assertEqual(loc("#noteBack").input_value(), "核对后修改")
+
     def test_old_automatic_blank_draft_recovers_edited_notes_and_exclusions_without_dropping_numbers(self):
         page = self.page
         loc = page.locator

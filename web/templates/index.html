@@ -1274,6 +1274,11 @@
                     {{ page_image_panel('note-') }}
                 </div>
                 <div id="noteFields">
+                    <div id="blankChoiceBlock" hidden>
+                        <label class="option-label" for="blankChoice">核对旧填空分组</label>
+                        <select id="blankChoice" class="option-input" aria-describedby="blankChoiceHint"></select>
+                        <small id="blankChoiceHint" role="status"></small>
+                    </div>
                     <label class="option-label" for="noteFront">题面</label>
                     <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
                     <small id="rematchHint" hidden>题面已修改。应用后会按新题面重新核对答案修订，请在预览里确认匹配结果。</small>
