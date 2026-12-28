@@ -88,6 +88,8 @@ def previous_blank_fronts(front):
     # 已能处理三位分组的旧版仍把 V/m 当作普通词。只在完整旧题匹配时沿用旧编号。
     if re.search(r"V ?/", plain, re.I):
         keys.append(lambda v: _repeat_key(v, previous=_GROUPED_RULES))
+    if _POWER_NUMBER.search(plain):
+        keys.append(lambda v: _repeat_key(v, previous=_FIELD_RULES))
     for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
@@ -257,7 +259,12 @@ _ENERGY_RULES = _unit_rules(_ENERGY)
 _PRINTED_RULES = _unit_rules(_PRINTED_UNIT)
 _FRACTION_RULES = _unit_rules(_PRINTED_UNIT, _FRACTION_READING)
 _GROUPED_RULES = _unit_rules(_PRINTED_UNIT, _READING)
-MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
+_FIELD_RULES = MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
+# 必须明确写出十的幂。1003 等扁平数字不能推断成 10⁻³。
+_TEN = (r"((?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+)? ?[×xX] ?)?10) ?"
+        r"([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^ ?(?:[+−-] ?)?[0-9]+)")
+_POWER_NUMBER = re.compile(r"(?<![0-9])" + _TEN)
+SCIENTIFIC = re.compile(rf"{_TEN}(?: ?({_UNIT}))?", re.I)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 _GAP = f"(?:{_SPACING.pattern})?"
@@ -305,9 +312,9 @@ def _search_text(text, *, previous=None):
         text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
     if _PRINTED.search(text):
         text = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", text.translate(_PLAIN))
-    if previous in (None, _PRINTED_RULES, _FRACTION_RULES, _GROUPED_RULES) and _SQUARE.search(text):
+    if previous in (None, _PRINTED_RULES, _FRACTION_RULES, _GROUPED_RULES, _FIELD_RULES) and _SQUARE.search(text):
         text = _SQUARE.sub(lambda m: PRINTED_UNITS[m[0]], text)
-    if previous in (None, _FRACTION_RULES, _GROUPED_RULES):
+    if previous in (None, _FRACTION_RULES, _GROUPED_RULES, _FIELD_RULES):
         text = text.replace("∕", "/").replace("⁄", "/")
     return text
 
@@ -357,6 +364,10 @@ def _repeat_matches(pattern, text, after_blank=False):
         if plain[end - 1].isdecimal() and _NUMBER_TAIL.match(plain, end):
             return True
         left = previous(start)
+        if left >= 0 and plain[left] in "×·⋅∙*xX" and plain.startswith("10", start):
+            factor = previous(left)
+            if factor >= 0 and plain[factor].isdecimal() and _POWER_NUMBER.match(_repeat_text(plain[start:end])):
+                return True  # 5 × 10⁻³ 里的幂不能单独补成 10⁻³。
         # 避免从 3 100 m 截取 3 或 100 m。四位年份后的独立读数如 2026 100m 仍可匹配。
         if (plain[end - 1].isdecimal() and _NEXT_TRIPLET.match(plain, end)
                 and (end < 4 or not plain[end - 4:end].isdecimal())):
@@ -408,7 +419,7 @@ def _repeat_matches(pattern, text, after_blank=False):
             sign = previous(start)
             if sign >= 0 and plain[sign] in "+±−-" and not operator(sign):
                 value = _repeat_text(match[0])
-                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value):
+                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
                     continue
         elif (plain[start] in "+±−-" and pos > start + 1 and _SPACING.fullmatch(plain[start + 1])
               and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
@@ -418,14 +429,14 @@ def _repeat_matches(pattern, text, after_blank=False):
         if plain[start].isdecimal() or plain[start] in "+±−-":
             if inside_number(start, pos):
                 value = _repeat_text(match[0])
-                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value):
+                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
                     continue
         elif start and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
         # 读数后的另一个单位带幂次或除号时，视为完整复合单位，例如 3 m s⁻¹、3 kg m/s²。
         if (product := _PRODUCT.match(plain, pos)) and UNIT.fullmatch(product[1]):
             value = _repeat_text(match[0])
-            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value):
+            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
                 continue
         if offsets is None:
             yield start, pos
@@ -454,10 +465,31 @@ def _unit_key(unit):
     return re.sub(r"(?<=[WA])[·⋅∙](?=h$)", "", unit, flags=re.I)
 
 
+def _power_key(match):
+    base = match[1].replace(" ", "").replace("−", "-").replace("X", "×").replace("x", "×")
+    power = normalize("NFKC", match[2]).lstrip("^").replace(" ", "").replace("−", "-")
+    return base + "^" + power
+
+
+def _power_spellings(plain):
+    # 每个题面只扫描一次，避免穷举正负号、乘号、指数与单位空格的组合。
+    forms = {}
+    if "10" in plain:
+        for match in _POWER_NUMBER.finditer(plain):
+            key = _power_key(match)
+            forms.setdefault(key, set()).add(match[0])
+            # 5 − 10⁻³ 的减号可能是算符。是否属于读数由原文边界判断。
+            if key[0] in "+±-":
+                forms.setdefault(key[1:], set()).add(match[0][1:].lstrip(" "))
+    return forms
+
+
 def _repeat_key(value, *, previous=None):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
-    measurement, unit, number = previous or (MEASUREMENT, UNIT, READING)
+    if previous is None and (power := SCIENTIFIC.fullmatch(value)):
+        return _power_key(power) + _unit_key(power[3] or "")
+    measurement, unit, number = previous or _FIELD_RULES
     if reading := measurement.fullmatch(value):
         return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
     if unit.fullmatch(value):
@@ -492,19 +524,20 @@ def _micro_forms(unit):
     return (unit,)
 
 
-def _repeat_forms(value, visible=None):
+def _repeat_forms(value, powers, visible=None):
     value = _repeat_text(value).strip()
-    if reading := MEASUREMENT.fullmatch(value):
-        number, unit = reading.groups()
+    if power := SCIENTIFIC.fullmatch(value):
+        numbers = powers.get(_power_key(power), ())
+        unit = power[3]
+        if not unit or not numbers:
+            return numbers
+    elif reading := MEASUREMENT.fullmatch(value):
+        numbers, unit = _number_forms(reading[1]), reading[2]
     elif UNIT.fullmatch(value):
-        number, unit = "", value
+        return tuple(_unit_forms(value.replace(" ", "")))
     else:
         return _number_forms(value) if READING.fullmatch(value) else (value,)
-    unit = unit.replace(" ", "")
-    units = _unit_forms(unit)
-    if not number:
-        return tuple(units)
-    numbers = _number_forms(number)
+    units = _unit_forms(unit.replace(" ", ""))
     if visible is not None and len(numbers) * len(units) > 4:
         # 带符号的分数和复合单位有上百种写法。先分别筛选，避免每一对组合都扫描整篇。
         numbers = [n for n in numbers if n in visible]
@@ -544,13 +577,14 @@ def _repeat_pattern(value):
     right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
     # 在原有空格处匹配，不改变长度，补挖时保留原文。
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
-    if READING.fullmatch(value):
+    power = SCIENTIFIC.fullmatch(value)
+    if READING.fullmatch(value) or (power and not power[3]):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
         return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
     end = _UNIT_END
     if value[-1] in "WwAa":
         end += rf"(?!{_SPACING.pattern}[hH](?![A-Za-z0-9_]))"
-    if MEASUREMENT.fullmatch(value):
+    if MEASUREMENT.fullmatch(value) or power:
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
         return (_NUMBER_START, end), literal
     if UNIT.fullmatch(value):
@@ -561,9 +595,11 @@ def _repeat_pattern(value):
 def _repeated_pattern(values, visible):
     plain = _repeat_text(visible)
     folded = plain.casefold()
+    powers = _power_spellings(plain)
     # 只保留确实出现在题面的写法，避免将所有分数、负号和复合单位的空格组合同时存入内存。
-    repeats = {v for value in values for v in _repeat_forms(value, plain)
-               if v and v.casefold() in folded and (v in plain or not MEASUREMENT.fullmatch(v))}
+    repeats = {v for value in values for v in _repeat_forms(value, powers, plain)
+               if v and v.casefold() in folded
+               and (v in plain or not (MEASUREMENT.fullmatch(v) or SCIENTIFIC.fullmatch(v)))}
     if not repeats:
         return None
     # 先按长度匹配。仅合并相邻且边界相同的候选，避免为每个读数重复编译同一份单位规则。
@@ -656,8 +692,9 @@ def _crossing_words(parts, blanks, answers):
             start = edge - len(word) + 1
         return False
 
+    powers = _power_spellings(full)
     for number, answer in answers:
-        if any(crosses_edge(form.casefold()) for form in _repeat_forms(answer)):
+        if any(crosses_edge(form.casefold()) for form in _repeat_forms(answer, powers)):
             yield number, answer
 
 

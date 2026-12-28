@@ -95,6 +95,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorre
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
+    const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const same = tools.querySelector('[data-same]');
@@ -147,9 +148,15 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorre
             .replace(/[∕⁄]/g, '/')
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
-        if (reading || unit?.test(plain)) {
-            const symbol = (reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
+        const power = scientific && scientific.exec(plain);
+        if (power || reading || unit?.test(plain)) {
+            const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
                 .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
+            if (power) {
+                const base = power[1].replaceAll(' ', '').replace('−', '-').replace(/[xX]/, '×');
+                const exponent = power[2].normalize('NFKC').replace('^', '').replaceAll(' ', '').replace('−', '-');
+                return base + '^' + exponent + symbol;
+            }
             return reading ? reading[1].replaceAll(' ', '').replace('−', '-') + symbol : symbol;
         }
         if (numeric?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');

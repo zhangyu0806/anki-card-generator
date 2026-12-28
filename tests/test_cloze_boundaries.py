@@ -154,6 +154,32 @@ class ClozeBoundaryTests(unittest.TestCase):
                 self.assertNotIn(same, preview)
                 self.assertIn("未挖空", warning)
 
+    def test_scientific_readings_require_the_complete_coefficient_power_and_unit(self):
+        for answer, same, different in (
+                ("5.0 × 10⁻³ mV", "5.0×10⁻³mV、５．０ x １０^−３㎷",
+                 "5.0 × 10⁻³ MV、5.0 × 10⁻³ mV/s、-5.0 × 10⁻³ mV、− 5.0 × 10⁻³ mV、5 × 10⁻³ mV"),
+                ("5.0x10^-3 V/m", "5.0 ×10⁻³ V /m、5.0 X 10 ^ - 3V/ m",
+                 "5.0x10^-3 v/m、5.0x10^-3 V/m²、5.0x10^-3 V/mm、5.0x1003 V/m、5.0x10^3 V/m"),
+                ("−5 × 10⁺² μA", "- 5x10^+2µA、−5×10⁺²㎂", "5 × 10⁺² μA、−5 × 10⁻² μA、−5 × 10⁺² μA s⁻¹"),
+                ("10⁻³ V/m", "10^-3V/m、10⁻³ V / m", "5 × 10⁻³ V/m、3×10⁻³ V/m、−10⁻³ V/m、10⁻³ V/m²"),
+                ("10⁻³", "10^-3、10⁻³", "2×10⁻³、2 × 10⁻³、10⁻³⁴、10^-34、10^-3.4、10³、1003")):
+            prefix = "{{c4::" + answer + "}} 参照 "
+            raw = prefix + same + "。另见 " + different
+            marked = "、".join("{{c4::" + part + "}}" for part in same.split("、"))
+            with self.subTest(answer=answer):
+                self.assertEqual(fill_repeated_clozes(raw), (prefix + marked + "。另见 " + different, 2, 0))
+                self.assertEqual(cloze_preview(raw)[0], "［…］ 参照 ［…］、［…］。另见 " + different)
+        raw = "{{c1::10⁻³}}，1 − 10⁻³ 和 − 10⁻³"
+        self.assertEqual(fill_repeated_clozes(raw), ("{{c1::10⁻³}}，1 − {{c1::10⁻³}} 和 − 10⁻³", 1, 0))
+
+    def test_scientific_hint_and_other_numbers_share_the_preview_rules(self):
+        answer = "{{c3::5.0 × 10⁻³ mV}}"
+        self.assertEqual(remove_revealing_hints("{{c3::5.0 × 10⁻³ mV::同5.0x10^-3㎷}}"), (answer, 1))
+        self.assertIn("相邻文字", cloze_preview(answer + " 与 5.0x{{c5::10^-3}}㎷")[1])
+        raw = answer + " 与 {{c5::5.0x10^-3㎷}}，5.0 x 10⁻³mV"
+        self.assertIn("不同编号有相同答案", cloze_preview(raw)[1])
+        self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 1))
+
     def test_grouped_digits_match_only_complete_readings_and_keep_the_printed_spacing(self):
         raw = "标称 {{c2::3 000 m::３０００ｍ}}，3000m、３\u202f０００m、3 000 M、3 000 m/s、13 000 m"
         front, warning = cloze_preview(raw)

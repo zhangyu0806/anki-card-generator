@@ -2447,6 +2447,18 @@ class WebExportTests(unittest.TestCase):
         stats = result["stats"]
         self.assertEqual((stats["cards_generated"], stats["kept_blank_numbers"], stats["matched_changes"]), (3, 1, 0))
 
+    def test_scientific_readings_restore_the_previous_field_strength_numbering(self):
+        raw = "比较 ___ 和 ___、___、___ 与 ___ 答案：12mV/m、12 mV /m、5.0 × 10⁻³ mV、5.0x10^-3mV、5.0 × 10⁻³ MV"
+        prior = "比较 {{c1::12mV/m}} 和 {{c1::12 mV /m}}、{{c2::5.0 × 10⁻³ mV}}、{{c3::5.0x10^-3mV}} 与 {{c2::5.0 × 10⁻³ MV}}"
+        fresh = "比较 {{c1::12mV/m}} 和 {{c1::12 mV /m}}、{{c2::5.0 × 10⁻³ mV}}、{{c2::5.0x10^-3mV}} 与 {{c3::5.0 × 10⁻³ MV}}"
+        self.assertEqual(self.client.post("/editor", data=dict(text=raw)).get_json()["notes"][0]["front"], fresh)
+        old = self.client.post("/upload", data=dict(text=prior)).get_json()
+        for source, expected in ((raw, prior), (fresh, fresh)):
+            ref = io.BytesIO(self.download(old, "apkg"))
+            data = self.client.post("/editor", data=dict(text=source, previous_pdf=(ref, "旧.apkg"))).get_json()
+            self.assertEqual(data["notes"][0]["front"], expected)
+            self.assertEqual(data.get("original_matches", []), [0] if source == raw else [])
+
     def test_grouped_readings_preserve_verified_older_fraction_and_unit_numbers(self):
         raw = "比较 ___ 和 ___ 与 ___ 及 ___ 答案：1/3 kg、1 ／ 3㎏、3 000 m、3000m"
         prior = "比较 {{c1::1/3 kg}} 和 {{c1::1 ／ 3㎏}} 与 {{c2::3 000 m}} 及 {{c3::3000m}}"

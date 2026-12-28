@@ -10077,6 +10077,31 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze [data-undo]").click()
         self.assertEqual(loc("#noteFront").input_value(), raw)
 
+    def test_scientific_selection_and_fill_keep_signed_values_and_unit_prefixes(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        other = "−5.0 × 10⁻³ mV、5.0 × 10⁻³ mV/s、5.0 x 1003 mV"
+        raw = "电压 {{c4::5.0 × 10⁻³ mV}}，参照 ５．０ x １０^-３㎷、5.0 × 10⁻³ MV，重复 5.0×10⁻³mV，另有 " + other
+        field.fill(raw)
+        for word, number in (("５．０ x １０^-３㎷", 4), ("5.0 × 10⁻³ MV", 1)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        self.assertNotIn("5.0×10⁻³mV", loc("#previewCards").inner_text())
+        self.assertIn(other, loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("5.0×10⁻³mV", "{{c4::5.0×10⁻³mV}}"))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+
     def test_grouped_readings_share_numbers_without_matching_shorter_values_or_different_units(self):
         loc = self.page.locator
         loc("#pasteSummary").click()
