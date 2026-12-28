@@ -173,7 +173,7 @@ def page_checks():
 @app.post('/pdf/page-text', defaults={'mode': 'text'})
 @app.post('/ocr/page', defaults={'mode': 'ocr'})
 def pdf_page(mode):
-    """仅在补录窗口主动获取原图、文字层或识别稿，不写入下载目录。"""
+    """按用户操作读取 PDF 的原图、文字层或识别稿，不写入下载目录。"""
     files = request.files.getlist('file')
     if len(files) != 1 or not (files[0].filename or '').lower().endswith('.pdf'):
         return jsonify(error='请选择一份 PDF 进行识别。'), 400
@@ -537,6 +537,10 @@ def upload(editing, checking=False, progress=None):
         batch = [[row['name'] for row in stats['files']], notes]
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
         data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
+        # 原页只供编辑器按本次文件序号定位，不参与旧草稿的整批校验。
+        for card, note in zip(cards, notes):
+            if card.partial_page:
+                note['source_page'] = card.partial_page
         # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
         for i, fronts in alternatives.items():
             notes[i]['blank_fronts'] = fronts

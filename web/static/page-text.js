@@ -42,7 +42,18 @@ function createPageTexts(onChange, options, firstPage) {
     let needsLocation;
     let active, pending, controller, candidateInfo, excerpt;
     const rotation = byId('pageRotation');
-    const original = createPageImage(dialog, page, () => active.file, rotation);
+    const original = createPageImage(dialog, () =>
+        page.reportValidity() && {file: active.file, number: page.valueAsNumber}, rotation);
+
+    // 窄屏上只滚动到另一处，不重新载图，也不改变图片内部的缩放、滚动和文字选区。
+    byId('toPageText').onclick = () => {
+        text.focus({preventScroll: true});
+        byId('pageTextHeading').scrollIntoView({block: 'start'});
+    };
+    byId('toPageImage').onclick = () => {
+        byId('pageImageViewport').focus({preventScroll: true});
+        byId('pageImagePanel').scrollIntoView({block: 'start'});
+    };
 
     function addOptions(body) {
         for (const [name, value] of Object.entries(options())) body.append(name, value);

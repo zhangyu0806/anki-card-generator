@@ -575,20 +575,22 @@
         #stopOcr { flex-shrink: 0; margin-top: 8px; min-height: 44px; }
         #stopOcr:not([hidden]) + .editor-actions { display: none; }
         #pageDraftParts:not([hidden]) { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-        #pageImageStatus:empty { display: none; }
+        #pageImageStatus:empty, #note-pageImageStatus:empty { display: none; }
         #pageCheckResult { padding: 8px 10px; margin-top: 8px; background: #eef2ff; border-radius: 8px; }
         #pageCheckResult.needs-review { background: #fffbeb; color: #854d0e; }
         #pageCheckMessage:empty { display: none; }
         #pageCheckLine { max-width: 100%; }
         #pageImagePanel, #pageTextFields { min-width: 0; }
-        #pageImageViewport {
+        #pageImageViewport, #note-pageImageViewport {
             overflow: auto; max-height: 40vh; max-height: 40dvh; margin-top: 8px;
             border: 1px solid #cbd5e1; background: white; overscroll-behavior: contain;
         }
-        #pageImage { display: block; width: 100%; }
-        #pageScaleControls:not([hidden]) { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
-        #pageScale { flex: 1; min-width: 0; height: 36px; accent-color: #4338ca; }
-        #pageScalePercent { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+        #pageImage, #note-pageImage { display: block; width: 100%; }
+        #pageScaleControls:not([hidden]), #note-pageScaleControls:not([hidden]) { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+        #pageScale, #note-pageScale { flex: 1; min-width: 0; height: 36px; accent-color: #4338ca; }
+        #pageScalePercent, #note-pageScalePercent { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+        #notePage .editor-row { margin: 6px 0; }
+        #note-pageImageViewport { max-height: 32vh; max-height: 32dvh; }
         #toPageText, #toPageImage { display: none; }
         @media (max-width: 819px) {
             .with-image #toPageText, .with-image #toPageImage { display: inline-block; padding: 9px; }
@@ -596,7 +598,11 @@
             .with-image #pageTextHeading label { margin: 0; }
         }
         @media (min-width: 820px) {
-            #pageTextDialog.with-image { width: min(1100px, 94vw); }
+            #pageTextDialog.with-image, #editor.with-image { width: min(1100px, 94vw); }
+            .with-image #noteWork { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+            .with-image #notePage { position: sticky; top: 0; align-self: start; min-width: 0; }
+            .with-image #noteFields { min-width: 0; }
+            .with-image #note-pageImageViewport { max-height: 42vh; max-height: 42dvh; }
             .with-image #pageTextContent { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
             #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
         }
@@ -711,6 +717,32 @@
         }
     </style>
 </head>
+{% macro page_image_panel(prefix='') %}
+    <div id="{{ prefix }}pageImagePanel" hidden>
+        <div class="editor-row">
+            {% if prefix %}
+            <select id="noteRotation" class="editor-button" aria-label="本条笔记原图方向">
+                <option value="0">原方向</option>
+                <option value="90">右转 90°</option>
+                <option value="180">转 180°</option>
+                <option value="270">左转 90°</option>
+            </select>
+            {% else %}
+            <strong>原页对照</strong>
+            {% endif %}
+            <button type="button" id="{{ prefix }}zoomPageImage" class="editor-button" aria-pressed="false">放大</button>
+            {% if not prefix %}<button type="button" id="toPageText" class="editor-button" aria-controls="pageTextValue">去校对</button>{% endif %}
+        </div>
+        <div id="{{ prefix }}pageScaleControls" hidden>
+            <input type="range" id="{{ prefix }}pageScale" min="125" max="800" step="25" value="200"
+                aria-label="原图相对适合宽度的缩放比例" aria-controls="{{ prefix }}pageImageViewport">
+            <span id="{{ prefix }}pageScalePercent" aria-hidden="true"></span>
+        </div>
+        <div id="{{ prefix }}pageImageViewport" tabindex="0" role="region" aria-label="原页图像，可滚动查看">
+            <img id="{{ prefix }}pageImage" alt="">
+        </div>
+    </div>
+{% endmacro %}
 <body data-upload-limit="{{ config['MAX_CONTENT_LENGTH'] }}">
     <div class="container">
         <div class="header">
@@ -1114,21 +1146,7 @@
                 <small>只改变本窗口的核对列表，不改变制卡范围。列出后可逐页校对或批量识别，已有文字会保留。</small>
             </details>
             <div id="pageTextContent">
-                <div id="pageImagePanel" hidden>
-                    <div class="editor-row">
-                        <strong>原页对照</strong>
-                        <button type="button" id="zoomPageImage" class="editor-button" aria-pressed="false">放大</button>
-                        <button type="button" id="toPageText" class="editor-button" aria-controls="pageTextValue">去校对</button>
-                    </div>
-                    <div id="pageScaleControls" hidden>
-                        <input type="range" id="pageScale" min="125" max="800" step="25" value="200"
-                            aria-label="原图相对适合宽度的缩放比例" aria-controls="pageImageViewport">
-                        <span id="pageScalePercent" aria-hidden="true"></span>
-                    </div>
-                    <div id="pageImageViewport" tabindex="0" role="region" aria-label="原页图像，可滚动查看">
-                        <img id="pageImage" alt="">
-                    </div>
-                </div>
+                {{ page_image_panel() }}
                 <div id="pageTextFields">
                     <div class="editor-row">
                         <button type="button" id="resumeReview" class="editor-button" hidden></button>
@@ -1233,31 +1251,44 @@
             <small id="editorCount" aria-live="polite"></small>
             <button type="button" class="editor-button" id="undoSelection" hidden>撤销批量勾选</button>
             <small id="noteInfo" aria-live="polite"></small>
-            <label class="option-label" for="noteFront">题面</label>
-            <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
-            <small id="rematchHint" hidden>题面已修改。应用后会按新题面重新核对答案修订，请在预览里确认匹配结果。</small>
-            <div class="cloze-tools" id="noteCloze" hidden>
-                <div class="editor-row">
-                    <select class="editor-button" aria-label="原填空编号"></select>
-                    <button type="button" class="editor-button" data-mark>选词挖空</button>
-                    <button type="button" class="editor-button" data-fill>补挖重复词</button>
-                    <button type="button" class="editor-button" data-hints hidden>移除泄题提示</button>
-                    <button type="button" class="editor-button" data-stop hidden>停止检查</button>
-                    <button type="button" class="editor-button" data-undo hidden>撤销挖空</button>
+            <div id="noteWork">
+                <div id="notePage" hidden>
+                    <div class="editor-row">
+                        <button type="button" id="note-showPageImage" class="editor-button" aria-expanded="false"
+                            aria-controls="note-pageImagePanel">查看原页</button>
+                        <small id="notePageLabel"></small>
+                        <small role="status" id="note-pageImageStatus"></small>
+                    </div>
+                    {{ page_image_panel('note-') }}
                 </div>
-                <small role="status"></small>
+                <div id="noteFields">
+                    <label class="option-label" for="noteFront">题面</label>
+                    <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
+                    <small id="rematchHint" hidden>题面已修改。应用后会按新题面重新核对答案修订，请在预览里确认匹配结果。</small>
+                    <div class="cloze-tools" id="noteCloze" hidden>
+                        <div class="editor-row">
+                            <select class="editor-button" aria-label="原填空编号"></select>
+                            <button type="button" class="editor-button" data-mark>选词挖空</button>
+                            <button type="button" class="editor-button" data-fill>补挖重复词</button>
+                            <button type="button" class="editor-button" data-hints hidden>移除泄题提示</button>
+                            <button type="button" class="editor-button" data-stop hidden>停止检查</button>
+                            <button type="button" class="editor-button" data-undo hidden>撤销挖空</button>
+                        </div>
+                        <small role="status"></small>
+                    </div>
+                    <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
+                    <div id="oldAnswerBlock" hidden>
+                        <small id="oldAnswerSource"></small>
+                        <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
+                    </div>
+                    <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
+                    <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
+                    <details id="originalNote" hidden>
+                        <summary>对照本次生成的原题</summary>
+                        <div id="originalSides"></div>
+                    </details>
+                </div>
             </div>
-            <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
-            <div id="oldAnswerBlock" hidden>
-                <small id="oldAnswerSource"></small>
-                <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
-            </div>
-            <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
-            <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
-            <details id="originalNote" hidden>
-                <summary>对照本次生成的原题</summary>
-                <div id="originalSides"></div>
-            </details>
             <div class="editor-row">
                 <label><input id="includeNote" type="checkbox"> 导出这条笔记</label>
                 <button type="button" class="editor-button" id="resetNote">还原本条</button>

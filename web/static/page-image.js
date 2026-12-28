@@ -1,6 +1,6 @@
-// 只有补录窗口明确请求才加载一页原图。切换文件或页码后不能显示旧图。
-function createPageImage(dialog, page, currentFile, rotation) {
-    const byId = id => document.getElementById(id);
+// 只按用户要求载入一页。补录和笔记编辑各自管理原图、缩放和未完成的请求。
+function createPageImage(dialog, target, rotation, prefix = '') {
+    const byId = id => document.getElementById(prefix + id);
     const toggle = byId('showPageImage'), panel = byId('pageImagePanel');
     const image = byId('pageImage'), zoom = byId('zoomPageImage');
     const viewport = byId('pageImageViewport'), zoomTools = byId('pageScaleControls');
@@ -51,26 +51,17 @@ function createPageImage(dialog, page, currentFile, rotation) {
         resize();
     };
 
-    // 窄屏上只滚动到另一处，不重新载图，也不改变图片内部的缩放、滚动和文字选区。
-    byId('toPageText').onclick = () => {
-        byId('pageTextValue').focus({preventScroll: true});
-        byId('pageTextHeading').scrollIntoView({block: 'start'});
-    };
-    byId('toPageImage').onclick = () => {
-        viewport.focus({preventScroll: true});
-        panel.scrollIntoView({block: 'start'});
-    };
-
     toggle.onclick = async () => {
         if (controller || url) return reset();
-        if (!page.reportValidity()) return;
+        const page = target();
+        if (!page) return;
         const current = new AbortController();
         controller = current;
         toggle.textContent = '取消读图';
         status.textContent = '正在读取本页…';
         const body = new FormData();
-        body.append('file', currentFile());
-        body.append('page', String(page.valueAsNumber));
+        body.append('file', page.file);
+        body.append('page', String(page.number));
         body.append('rotation', rotation.value);
         try {
             const response = await fetch('/pdf/page-image', {
@@ -94,7 +85,7 @@ function createPageImage(dialog, page, currentFile, rotation) {
             status.textContent = '';
             toggle.textContent = '收起原页';
             toggle.setAttribute('aria-expanded', 'true');
-            image.alt = 'PDF 第 ' + page.valueAsNumber + ' 页原图';
+            image.alt = 'PDF 第 ' + page.number + ' 页原图';
             panel.hidden = false;
             dialog.classList.add('with-image');
             // 隐藏时浏览器可能忽略滚动，换页后必须从新页开头开始核对。
@@ -112,4 +103,36 @@ function createPageImage(dialog, page, currentFile, rotation) {
         toggle.click();
     }
     return {reset, rotate};
+}
+
+function createNoteImage(dialog) {
+    const box = document.getElementById('notePage');
+    const rotation = document.getElementById('noteRotation');
+    const label = document.getElementById('notePageLabel');
+    let current;
+    const viewer = createPageImage(dialog, () => current, rotation, 'note-');
+    rotation.onchange = viewer.rotate;
+
+    function reset() {
+        current = null;
+        viewer.reset();
+        box.hidden = true;
+        label.textContent = '';
+        rotation.value = '0';
+    }
+
+    function select(source, note) {
+        // 只使用本批原题的文件对象和原页码，同名文件不能互相代替。连续核对同一页时保留阅读位置。
+        const number = note.source_page;
+        if (!Number.isInteger(number) || number < 1) return reset();
+        const files = source.getAll('file');
+        const file = files[note.source_index];
+        if (current && current.file === file && current.number === number) return;
+        reset();
+        if (!file || !/\.pdf$/i.test(file.name)) return;
+        current = {file, number};
+        label.textContent = files.length > 1 ? '第 ' + (note.source_index + 1) + ' 份 · 第 ' + number + ' 页' : '';
+        box.hidden = false;
+    }
+    return {select, reset};
 }

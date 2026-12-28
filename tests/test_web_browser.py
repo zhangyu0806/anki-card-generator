@@ -1109,6 +1109,137 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_delayed_or_failed_editor_image_does_not_replace_a_new_page_or_an_unsaved_edit(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        pdf = synthetic_pdf([QA, QA.replace(b"Italy", b"France").replace(b"Rome", b"Paris")])
+        loc("#fileInput").set_input_files(dict(name="首都.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("Roma")
+        pending = []
+        page.route("**/pdf/page-image", lambda route: pending.append(route))
+        toggle, image = loc("#note-showPageImage"), loc("#note-pageImage")
+        with page.expect_request("**/pdf/page-image"):
+            toggle.click()
+        self.assertEqual(toggle.inner_text(), "取消读图")
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "Paris")
+        self.assertEqual(toggle.inner_text(), "查看原页")
+        page.unroute("**/pdf/page-image")
+        toggle.click()
+        image.wait_for()
+        current = image.get_attribute("src")
+        self.assertEqual(image.get_attribute("alt"), "PDF 第 2 页原图")
+        pending.pop().fulfill(status=422, json={"error": "上一页已失效"})
+        self.assertEqual(image.get_attribute("src"), current)
+        self.assertEqual(loc("#note-pageImageStatus").inner_text(), "")
+        loc("#previousNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "Roma")
+        page.route("**/pdf/page-image", lambda r: r.fulfill(status=200, content_type="image/png", body=b"broken"))
+        toggle.click()
+        loc("#note-pageImageStatus").filter(has_text="无法显示原页").wait_for()
+        self.assertIsNone(image.get_attribute("src"))
+        self.assertEqual(loc("#noteBack").input_value(), "Roma")
+        page.unroute("**/pdf/page-image")
+        toggle.click()
+        image.wait_for()
+        self.assertEqual(image.get_attribute("alt"), "PDF 第 1 页原图")
+        self.assertFalse(any((self.root / "output").glob("*")))
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#openEditor").click()
+        self.assertEqual(loc("#noteBack").input_value(), "Roma")
+        self.assertTrue(image.is_hidden())
+
+    def test_editor_shows_only_the_selected_original_pdf_page_and_never_saves_the_image(self):
+        from core import ocr
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        pdfs = [synthetic_pdf([SCAN, SCAN]), synthetic_pdf([SCAN, SCAN, QA])]
+        files = [dict(name="同名.pdf", mimeType="application/pdf", buffer=pdf) for pdf in pdfs]
+        files.append(dict(name="补充.txt", mimeType="text/plain", buffer=b"Q: Extra? A: Text"))
+        loc("#fileInput").set_input_files(files)
+        loc("#pageRange").fill("2|2-3")
+        buttons = loc("#fileList .page-text-open")
+        for i, text in enumerate(("问：读数？答：47 kQ\n城市 {{c2::台北}}", "问：第二份？答：4.7 kΩ")):
+            buttons.nth(i).click()
+            self.assertEqual(loc("#pageTextNumber").input_value(), "2")
+            loc("#pageTextValue").fill(text)
+            loc("#applyPageText").click()
+        toggle, image = loc("#note-showPageImage"), loc("#note-pageImage")
+        preview = ocr.page_preview
+        seen = []
+
+        def read(path, number, rotation):
+            seen.append((pdfs.index(Path(path).read_bytes()), number, rotation))
+            return preview(path, number, rotation)
+
+        with patch("web.app.ocr.page_preview", read):
+            loc("#generateBtn").click()
+            loc("#openEditor").click()
+            loc("#noteTotal").filter(has_text="5").wait_for()
+            self.assertEqual(seen, [])
+            self.assertIn("第 1 份", loc("#notePageLabel").inner_text())
+            loc("#noteBack").fill("4.7 kΩ")
+            toggle.click()
+            image.wait_for()
+            self.assertEqual(seen, [(0, 2, 0)])
+            self.assertLess(image.bounding_box()["y"], loc("#noteFront").bounding_box()["y"])
+            page.set_viewport_size({"width": 1050, "height": 780})
+            self.assertLess(image.bounding_box()["x"], loc("#noteFront").bounding_box()["x"])
+            self.assertLessEqual(loc("#editorBody").evaluate("el => el.scrollWidth - el.clientWidth"), 0)
+            page.set_viewport_size({"width": 320, "height": 560})
+            loc("#noteRotation").select_option("90")
+            page.wait_for_function("() => document.getElementById('note-pageImage').naturalWidth > "
+                                   "document.getElementById('note-pageImage').naturalHeight")
+            self.assertEqual(seen[-1], (0, 2, 90))
+            loc("#note-zoomPageImage").click()
+            viewport = loc("#note-pageImageViewport")
+            viewport.evaluate("el => el.scrollTo(80, 30)")
+            before = image.get_attribute("src")
+            loc("#nextNote").click()
+            self.assertIn("台北", loc("#noteFront").input_value())
+            self.assertEqual(image.get_attribute("src"), before)
+            self.assertEqual(viewport.evaluate("el => [el.scrollLeft, el.scrollTop]"), [80, 30])
+            self.assertEqual(len(seen), 2)
+            loc("#nextNote").click()
+            self.assertIn("第 2 份", loc("#notePageLabel").inner_text())
+            self.assertIsNone(image.get_attribute("src"))
+            self.assertEqual(loc("#noteRotation").input_value(), "0")
+            toggle.click()
+            image.wait_for()
+            self.assertEqual(seen[-1], (1, 2, 0))
+            self.assertLessEqual(loc("#editorBody").evaluate("el => el.scrollWidth - el.clientWidth"), 0)
+            loc("#nextNote").click()
+            self.assertIsNone(image.get_attribute("src"))
+            toggle.click()
+            image.wait_for()
+            self.assertEqual(seen[-1], (1, 3, 0))
+            loc("#nextNote").click()
+            self.assertTrue(toggle.is_hidden())
+            self.assertIsNone(image.get_attribute("src"))
+            self.assertEqual(loc("#noteBack").input_value(), "Text")
+            loc("#noteIndex").fill("1")
+            loc("#noteIndex").press("Enter")
+            self.assertEqual(loc("#noteBack").input_value(), "4.7 kΩ")
+            loc("#draftTools summary").click()
+            with page.expect_download() as event:
+                loc("#exportDraft").click()
+            saved = event.value.path().read_text(encoding="utf-8-sig")
+            self.assertNotIn("source_page", saved)
+            self.assertNotIn("blob:", saved)
+            self.assertEqual(json.loads(saved)["entries"][0]["back"], "4.7 kΩ")
+            toggle.click()
+            image.wait_for()
+            loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            page.wait_for_function("() => !document.getElementById('note-pageImage').hasAttribute('src')")
+            self.assertEqual(seen, [(0, 2, 0), (0, 2, 90), (1, 2, 0), (1, 3, 0), (0, 2, 0)])
+
     def test_decimal_update_is_reviewable_before_download_without_exposing_numbers(self):
         self._check_reading_comparison("-1.28 V", "-128 V", "1 条需对照旧题核对小数点位置", "核对小数点位置")
 

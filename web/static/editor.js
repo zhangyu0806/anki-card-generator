@@ -5,6 +5,7 @@ function createNoteEditor(showResult, readyToEdit) {
     const open = byId('openEditor');
     const stopReading = byId('stopReading');
     const front = byId('noteFront');
+    const noteImage = createNoteImage(dialog);
     let checking = false;
     const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, onChecking(active) {
         // 生成请求一旦提交就使用固定的草稿内容，不能让迟到的补挖只改写编辑器。
@@ -61,6 +62,7 @@ function createNoteEditor(showResult, readyToEdit) {
 
     function reset() {
         cancelRead();
+        noteImage.reset();
         source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
@@ -355,6 +357,7 @@ function createNoteEditor(showResult, readyToEdit) {
         index = position;
         byId('editorBody').scrollTop = 0;
         const note = draft[index];
+        noteImage.select(activeSource(), originals()[index]);
         indexField.max = draft.length;
         indexField.value = index + 1;
         byId('noteTotal').textContent = draft.length;
@@ -634,7 +637,7 @@ function createNoteEditor(showResult, readyToEdit) {
             // 还原到原题或重新勾选，也可能是在撤销本轮打开前已应用的修改。
             if (sameNote(note, initial[index]) && sameNote(note, before[index])) return;
             const {front, back, include, blank_base} = note;
-            const {headings, source_index, blank_fronts, ...original} = initial[index];
+            const {headings, source_index, source_page, blank_fronts, ...original} = initial[index];
             entries.push({index, original, front, back, include, blank_base});
         });
         return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
@@ -887,6 +890,7 @@ function createNoteEditor(showResult, readyToEdit) {
         previousSelection.clear();
         scope.replaceChildren();
         scope.onchange = null;
+        noteImage.reset();
         front.value = back.value = '';
         byId('noteInfo').textContent = '';
         comparison.open = false;
