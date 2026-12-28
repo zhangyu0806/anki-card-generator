@@ -23,6 +23,7 @@ _DAMAGED_OPTION = re.compile(r"(?<!\S)([A-HＡ-Ｈb-h])(?:[ \t]*·|[ \t]+[.．]|
 _CURRENT_BLANK = re.compile(r"(?:电流(?:强度)?(?:约?[为是])?|\bcurrent\b(?:\s+(?:is|equals))?)\s*"
                             r"(?:[_＿]{3,}|}{2,})\s*$", re.I)
 _AMPERE_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*(?:[+±−–—-]\s*)?([\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
+_ABBREVIATION = re.compile(r"(?<!\w)[A-H]\.(?:[A-Za-z]\.)+(?!\w)")
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
     BRACKETED_ANSWER + r"|(?:" + ANSWER_KEYWORD + r"(?:是|为)?|(?<![回解作问抢简应对])答)\s*[:：]"
@@ -69,6 +70,7 @@ class ChoiceBlock:
     original_sides: Optional[Tuple[str, str]] = None
     issue: str = ""
     options: Tuple[Tuple[int, str], ...] = ()  # 选项相对题干的行偏移和原值，供校对定位。
+    split_sides: Optional[Tuple[str, str]] = None  # 旧版把缩写错拆成独立选项时的完整题答
 
 
 def _answer_letters(key, labels, values):
@@ -273,6 +275,47 @@ def _starts_options(first, following, pick):
 
 
 def choice_block(lines, start=0):
+    block = _choice_block(lines, start)
+    if not block or not _ABBREVIATION.search(block.text):
+        return block
+    corrected = _choice_block(lines, start, mask_abbreviations=True, keep_names=bool(block.sides))
+    if block.sides and corrected and corrected.sides and block.sides != corrected.sides:
+        corrected.split_sides = block.sides
+    if not corrected:
+        if block.sides or block.filled or block.issue:
+            return block
+        # 前一句可能是另一道题的完整答案。边界不确定时不能把它放到填空正面。
+        if blank := CLOZE_START.search(block.text):
+            prefix = block.text[:blank.start()]
+            marker = _ANSWER.search(prefix) or re.search(r"[?？]\s*A\s*[:：]\s*", prefix, re.I)
+            if marker and marker.end() < len(prefix) and not EXAMPLE_ANSWER.match(prefix[marker.end():]):
+                block.issue = "缩写后又有填空，请把独立问答与填空分行，避免答案出现在正面。"
+                return block
+        # 不把缺项的「A.B. C.D. Answer: A」作为普通问答。
+        front = re.split(r"[?？]", block.text, maxsplit=1)
+        if len(front) == 2 and _ABBREVIATION.match(front[1].lstrip()) and _ANSWER.search(front[1]):
+            return block
+    return corrected
+
+
+_COMPACT_NAME = re.compile(r"[ \t]+[A-Z][a-z]+\b(?![：:])")
+
+
+def _option_text(text, keep_names):
+    # 只改变定位选项所用的副本。保留「A.A. Smith B.B. Harris」紧贴姓名的选项编号。
+    def hide(match):
+        if keep_names and (_COMPACT_NAME.match(text, match.end()) or match[0].count(".") >= 3):
+            i = match.start()
+            while i and text[i - 1] in " \t":
+                i -= 1
+            if i and text[i - 1] in ",，":
+                return "_" * len(match[0])
+            return match[0]
+        return "_" * len(match[0])
+    return _ABBREVIATION.sub(hide, text)
+
+
+def _choice_block(lines, start, *, mask_abbreviations=False, keep_names=False):
     """非选择题返回 None。残缺选择题保留行范围，避免把干扰项当成独立定义。"""
     if start >= len(lines):
         return None
@@ -315,11 +358,12 @@ def choice_block(lines, start=0):
     # 人名出现在问题中时，缩写的首字母不是选项。
     stop = re.search(r"[?？]", visible[:len(first)])
     offset = 0
-    first_option = _OPTION.search(visible)
+    scan = _option_text(visible, keep_names) if mask_abbreviations else visible
+    first_option = _OPTION.search(scan)
     if (prefix and stop and first_option and first_option.start() < stop.start()
             and _INITIALS.match(visible, first_option.start())):
         offset = stop.end()
-        first_option = _OPTION.search(visible, offset)
+        first_option = _OPTION.search(scan, offset)
     # 普通问答里的「Answer: B」本身就是答案，需另有选项才当作题干预填。
     if filled and not first_option and filled is loose and _ANSWER.match(filled[0]):
         return None
@@ -350,12 +394,12 @@ def choice_block(lines, start=0):
         return None  # 无答标的普通字母列表。
     options = []
     name_end = 0
-    for match in _OPTION.finditer(question, offset):
+    for match in _OPTION.finditer(scan, offset, len(question)):
         if match.start() < name_end:
             continue
         options.append(match)
         # 「A: A. Einstein」是一个答案，「A. C. S. Lewis」是一个选项。
-        name = _INITIALS.match(question, match.end())
+        name = _INITIALS.match(scan, match.end(), len(question))
         if name:
             name_end = name.end()
     labels = [_label(match) for match in options]

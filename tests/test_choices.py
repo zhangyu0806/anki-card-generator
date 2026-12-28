@@ -198,6 +198,32 @@ class ChoiceTests(unittest.TestCase):
         for tail in ("A: —IO", "A: —23 B. 10", "A: − 10 A: 2"):
             self.assertFalse(generate_batch([], TYPES, text="Q: Current ___ A. " + tail)[0])
 
+    def test_contiguous_dotted_abbreviations_are_not_choice_labels(self):
+        text = ("Q: Capital? A: Washington, D.C.\nQuestion: What does A.C. mean? Answer: alternating current\n"
+                "Q: Start time?\nA: 7 A.M.\nQ: Date? A: 400 B.C.\nQ: Example? A: E.g. London.\n"
+                "Q: Define D.C.? A: {{c2::direct current}}\nQ: Which city? A. Washington, D.C. B. Boston Answer: A\n"
+                "Q: Which current? A. A.C. B. D.C. Answer: B\nQ: Which author? A.A. Smith B.B. Harris Answer: A")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertFalse(stats["files"][0]["issues"])
+        self.assertEqual([c.back for c in cards], ["Washington, D.C.", "alternating current", "7 A.M.", "400 B.C.",
+                                                   "E.g. London.", "Q: Define D.C.? A: direct current",
+                                                   "A. Washington, D.C.", "B. D.C.", "A. A. Smith"])
+        self.assertEqual(cards[5].plain_sides()[0], "Q: Define D.C.? A: ［…］")
+        self.assertEqual(cards[6].front, "Which city?\nA. Washington, D.C.\nB. Boston")
+        self.assertEqual(cards[7].front, "Which current?\nA. A.C.\nB. D.C.")
+
+    def test_dotted_values_cannot_create_extra_answers_or_cover_missing_choices(self):
+        stem = "Q: Which capital? A. Lyon B. Rome C. Washington, D.C."
+        text = (stem + " Answer: D\nQ: Which? A. A.C. C. D.C. Answer: C\n"
+                "Q: Which? A. Washington, D.C. B. Boston\nQ: Which? A.B. C.D. Answer: A\n"
+                "Q: Keep? A: OK")
+        cards, stats = generate_batch([], TYPES, text=text)
+        self.assertEqual([c.note_key for c in cards], [("Keep?", "OK")])
+        self.assertEqual(stats["paste_issue_lines"], [1, 2, 3, 4])
+        cards, _ = generate_batch([], TYPES, text=stem + " Answer: AC")
+        self.assertEqual(cards[0].back, "A. Lyon\nC. Washington, D.C.")
+        self.assertNotIn("\nD.", cards[0].front)
+
     def test_initials_in_names_do_not_count_as_options_in_english_answers_or_stems(self):
         text = ("Q: Who developed relativity?\nA: A. Einstein.\nQ: Author? A: C. S. Lewis.\n"
                 "Q: Where was A. Einstein born? A: Ulm\n"

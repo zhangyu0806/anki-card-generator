@@ -285,11 +285,11 @@ class NoteIndex:
         return self.by_note.get(_note_key(kind, fingerprint(sides)))
 
     def prefilled_choice(self, card):
-        """只接受保留了预填选项的完整旧题面和答案。不能从旧标识或题干猜测。"""
-        if card.card_type == "qa" and card.prefilled_sides:
+        """只接受已知旧解析的完整选择题及答案。不能从旧标识或题干猜测。"""
+        if card.card_type == "qa" and (card.prefilled_sides or card.prior_option_sides):
             # 表格旧版可能保留了两列原文，也可能已去掉问标和答标。两版同时在库时不猜。
             candidates = {self.find_note("qa", sides)
-                          for sides in (card.prefilled_sides, card.parsed_prefill) if sides}
+                          for sides in (card.prefilled_sides, card.parsed_prefill, card.prior_option_sides) if sides}
             candidates.discard(None)
             if len(candidates) == 1:
                 guid = candidates.pop()

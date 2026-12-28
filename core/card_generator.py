@@ -37,6 +37,7 @@ class AnkiCard:
     parsed_prefill: Optional[Tuple[str, str]] = None  # 旧表格去掉问标、答标后的完整预填题和答案
     automatic_blanks: bool = False  # 仅下划线题允许核对旧版自动编号
     prior_blank_front: Optional[str] = None  # 核对后实际保留的旧题面
+    prior_option_sides: Optional[Tuple[str, str]] = None  # 缩写被错拆成选项时，旧版生成的完整题答
     joined_cloze_sides: Optional[Tuple[str, str]] = None  # 旧版填空实际包含的后题、答案和解析
 
     @property
@@ -443,8 +444,9 @@ class AnkiCardGenerator:
             if not choice.sides or "qa" not in card_types:
                 return []
             # 旧版可能把「A:」当成唯一的回答。沿用其标识，让重导更正该笔记。
-            old = split_qa(lines[0]) or split_qa("\n".join(lines[:2])) or choice.original_sides
-            return [AnkiCard(*choice.sides, "qa", original_sides=old,
+            old = (split_qa(lines[0]) or split_qa("\n".join(lines[:2]))
+                   or choice.split_sides or choice.original_sides)
+            return [AnkiCard(*choice.sides, "qa", original_sides=old, prior_option_sides=choice.split_sides,
                              prefilled_sides=choice.original_sides, **metadata)]
         body, extra = split_explanation(text)
         cards = self._generate_body(body, lines[:-1] if extra else lines, context, metadata, card_types)

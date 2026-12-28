@@ -193,9 +193,15 @@ def _read_columns(front, back, *, was_text=False, literal=False):
     question = front[prefix.end():].strip() if prefix else front
     label = ANSWER.match(back)
     answer = back[label.end():].strip() if label else back
+    prior_options = None
     if pair and not CLOZE_START.search(pair[0]):
         question, embedded = pair
         if choice:
+            if choice.split_sides:
+                stem, value = choice.split_sides
+                if answer and answer not in (choice.key, value):
+                    value += "\n" + answer
+                prior_options = stem, value
             if answer and answer not in (choice.key, embedded):
                 embedded += "\n" + answer
             answer = embedded
@@ -207,6 +213,7 @@ def _read_columns(front, back, *, was_text=False, literal=False):
         elif answer != embedded:
             answer = embedded + "\n" + answer if answer else embedded
     note = _plain_note(question, answer, choice=choice)
+    note.prior_option_sides = prior_options
     # 旧版把以 Q: 开头的无表头粘贴内容交给普通文本解析，其余表格原样入库。
     if was_text:
         old = AnkiCardGenerator().generate_from_text(front + "\t" + back, [note.card_type])

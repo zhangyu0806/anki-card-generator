@@ -636,7 +636,9 @@ def upload(editing, checking=False, progress=None):
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
         stats['matched_changes'] = len(changed.intersection(indices))
-        for key, fixes in (('cloze_labels_moved', cloze_changes), ('choices_masked', choice_changes),
+        corrected_options = {i for i in choice_changes.intersection(indices) if originals[i].prior_option_sides}
+        for key, fixes in (('cloze_labels_moved', cloze_changes), ('choices_masked', choice_changes - corrected_options),
+                           ('choices_rejoined', corrected_options),
                            ('ocr_prompts_repaired', prompt_changes)):
             if fixes:
                 stats[key] = sum(i in fixes and i in changed and card.note_key == originals[i].note_key

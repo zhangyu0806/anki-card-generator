@@ -2109,6 +2109,8 @@
             if (moved) summary.textContent += moved + ' 条填空已整理问答编号、分开连写题目或将答案、解析移至背面。';
             const masked = data.stats.choices_masked || 0;
             if (masked) summary.textContent += masked + ' 条选择题已隐藏题干预填答案。';
+            const rejoined = data.stats.choices_rejoined || 0;
+            if (rejoined) summary.textContent += rejoined + ' 条选择题已还原被拆开的缩写，请核对选项和答案。';
             const prompts = data.stats.ocr_prompts_repaired || 0;
             summary.textContent += keptBlankNumbers(data.stats);
             if (prompts) summary.textContent += prompts + ' 条问答已修正问标，沿用旧卡标识。';

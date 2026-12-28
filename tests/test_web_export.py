@@ -2200,6 +2200,45 @@ class WebExportTests(unittest.TestCase):
             package = PackageIndex(self.root / "output" / result["files"]["apkg"])
             self.assertEqual(len(package.guids & PackageIndex(source).guids), count)
 
+    def test_repair_dotted_choice_value_requires_full_old_options_answer_and_table_extra(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex, recover_reference
+
+        raw = "Q: Which city? A. Lyon B. Rome C. Washington, D.C. Answer: C"
+        front = "Which city?\nA. Lyon\nB. Rome\nC. Washington,\nD. C."
+        back = "C. Washington,"
+        for suffix in ("", "District"):
+            pkg = self.root / "abbreviation.apkg"
+            old = AnkiExporter()
+            old.add_cards([AnkiCard(front, back + ("\n" + suffix if suffix else ""), "qa", [], "")])
+            old.export(str(pkg))
+            for name, content in ((pkg.name, pkg.read_bytes()), ("old.ankiref", recover_reference([pkg])[0])):
+                def export(text, extra=suffix, **options):
+                    data = dict(previous_pdf=(io.BytesIO(content), name), full_preview="1", **options)
+                    if suffix:
+                        data["file"] = (io.BytesIO(f"{text}\t{extra}".encode()), "quiz.tsv")
+                    else:
+                        data["text"] = text
+                    return self.client.post("/upload", data=data).get_json()
+
+                data = export(raw)
+                stats = data["stats"]
+                self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (1, 1))
+                self.assertEqual((stats["choices_rejoined"], stats.get("choices_masked", 0)), (1, 0))
+                current = PackageIndex(self.root / "output" / data["files"]["apkg"])
+                sides = (front.replace("\nD. C.", " D.C."), back + " D.C." + ("\n" + suffix if suffix else ""))
+                self.assertIn(current.find_note("qa", sides), PackageIndex(pkg).guids)
+                for other in (raw.replace("Rome", "Paris"), raw.replace("Answer: C", "Answer: A")):
+                    self.assertEqual(export(other)["stats"]["previous_matches"], 0)
+                if suffix:
+                    self.assertEqual(export(raw, "Not the same")["stats"]["previous_matches"], 0)
+                else:
+                    together = "Q: First? A: Main\n" + raw
+                    for options in ({"card_limit": "1"}, {"export_indices": "[0]"}):
+                        limited = export(together, **options)["stats"]
+                        self.assertEqual(limited["notes_generated"], 1)
+                        self.assertEqual(limited.get("choices_rejoined", 0), 0)
+
     def test_old_prefilled_choice_matches_only_complete_original_and_can_be_exported_alone(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

@@ -333,6 +333,7 @@ def main():
             print(f"   旧版对照匹配 {len(matched)} 条，其余 {len(cards) - len(matched)} 条使用当前材料的标识")
             if updates is not None:
                 print(f"   其中修订答案 {len(updates.revised)} 条，另有 {len(updates.ambiguous)} 条同题多答未合并")
+            rejoined = {i for i in choice_changes & matched if cards[i].prior_option_sides}
             included = matched
             if args.changes_only:
                 changes = cloze_changes | choice_changes | prompt_changes
@@ -341,7 +342,9 @@ def main():
                 raise BatchReadError(conflict[1])
             if moved := len(cloze_changes & included):
                 print(f"   其中 {moved} 条填空已整理问答编号、分开连写题目或将答案、解析移至背面")
-            if masked := len(choice_changes & included):
+            if count := len(rejoined & included):
+                print(f"   其中 {count} 条选择题已还原被拆开的缩写，请核对选项和答案")
+            if masked := len((choice_changes - rejoined) & included):
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
