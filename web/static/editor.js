@@ -126,6 +126,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             previous_page_texts: body.get('previous_page_texts')}, body.getAll('previous_pdf'));
     }
 
+    function hasPackage(body) {
+        return /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name);
+    }
+
     // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
     function rememberMatches(data) {
         for (const [guid, version] of Object.entries(data.session_versions || {})) sessionVersions.set(guid, version);
@@ -141,7 +145,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (!note.previous_changed && note.manual_edit) {
                 const {front, back} = saved[i];
                 next.set(i, {front, back});
-            } else if (note.previous_changed && matchedEdits.has(i)) {
+            } else if (note.matched_edit && matchedEdits.has(i)) {
                 next.set(i, matchedEdits.get(i));
             }
         }
@@ -224,7 +228,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
         previousAnswers = body.get('update_answers') === 'true' || body.get('update_cloze_answers') === 'true'
-            || /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name)
+            || hasPackage(body)
             ? null : {};
         modified = timestamp ?? modified;
     }
@@ -392,13 +396,18 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
         byId('clozeHint').hidden = note.type !== 'cloze';
-        const prior = (candidate?.previousAnswers ?? previousAnswers)[index];
+        // 已应用的完整匹配优先于编辑前的判断。刚恢复的草稿还要等服务端核实。
+        const verified = !candidate && matchedEdits.has(index);
+        const pending = !verified && restoredEdits.has(index) && hasPackage(activeSource());
+        const prior = verified ? null : (candidate?.previousAnswers ?? previousAnswers)[index];
         const unmerged = prior?.answer_status === 'ambiguous';
         const old = prior?.package || prior?.back !== undefined ? prior : null;
-        byId('oldAnswerBlock').hidden = !prior;
-        byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
+        byId('oldAnswerBlock').hidden = !prior && !verified && !pending;
+        byId('oldAnswerSource').textContent = verified
+            ? '上次编辑已完整匹配旧卡。继续修改或还原本条都可能更新这张旧卡，沿用它的复习记录。请在应用后核对匹配结果。'
+            : old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
-        if (unmerged) {
+        if (unmerged && !pending) {
             const action = prior.unverified_edit ? '请在原材料改好后重新分批。'
                 : prior.other_pdf ? '请核对文件名，若只是改名，请恢复原名后重试。'
                 : prior.unknown_pdf ? '请选齐并补录漏页，若只修订文本，请单独核对该材料。'
@@ -423,7 +432,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             byId('oldAnswerSource').textContent += '原稿需核对旧改动，直接导出' + risk
                 + '。请先读取上次的编辑草稿，或取消「导出这条笔记」保留旧卡。修改后请核对应用结果。';
         }
-        byId('separateAnswerBlock').hidden = !note.separate && (!old || !!old.cloze_conflict);
+        if (pending) {
+            byId('oldAnswerSource').textContent += '恢复的编辑尚待核对。若与旧卡完整匹配，继续修改可能更新旧卡。请在应用后核对匹配结果。';
+        }
+        byId('separateAnswerBlock').hidden = !note.separate && (note.type === 'concept'
+            || (!old && !verified && !pending) || !!old?.cloze_conflict);
         separate.checked = !!note.separate;
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
@@ -465,8 +478,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const previous = candidate?.previousAnswers ?? previousAnswers;
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
-            if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
-            if (previous[i]?.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
+            if (!candidate && matchedEdits.has(i)) add('verified', '上次编辑已匹配旧卡', i);
+            else {
+                if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
+                if (previous[i]?.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
+            }
             if (note.separate || note.front !== initial[i].front || note.back !== initial[i].back) add('edited', '已修改内容', i);
             if (note.include) included++;
             else add('excluded', '已排除', i);
@@ -1026,7 +1042,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const body = copySource(activeSource());
         appendEdits(body, draft);
         // 刚恢复就继续改题时，旧稿仅用于向已导入的包核对。排除项和未改动项无需附带。
-        if (restoredEdits.size && /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name)) {
+        if (restoredEdits.size && hasPackage(body)) {
             appendBases(body, 'restored_edits', restoredEdits, draft);
         }
         clearError();

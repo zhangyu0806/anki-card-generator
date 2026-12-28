@@ -6080,6 +6080,58 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(info["stats"]["answer_conflicts"], 1)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_verified_manual_match_overrides_original_ambiguity_and_allows_separate_answer(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：堤岸\n问：color？答：颜色")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#oldAnswerSource").filter(has_text="同题多答未合并").wait_for()
+
+        def apply():
+            with page.expect_response("**/upload") as request:
+                loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            data = request.value.json()
+            self.assertNotIn("河岸", str(data))
+            return data["preview"][0]
+
+        loc("#noteBack").fill("河岸")
+        self.assertTrue(apply()["previous_match"])
+        loc("#openEditor").click()
+        loc("#materialScope").select_option(label="上次编辑已匹配旧卡（1 条）")
+        self.assertNotIn("原稿未合并", loc("#materialScope").inner_text())
+        loc("#resetNote").click()
+        self.assertIn("完整匹配旧卡", loc("#oldAnswerSource").inner_text())
+        self.assertNotIn("单独保留", loc("#oldAnswerSource").inner_text())
+        self.assertTrue(loc("#separateAnswerBlock").is_visible())
+        self.assertEqual(loc("#noteBack").input_value(), "堤岸")
+        update = apply()
+        self.assertTrue(update["matched_edit"])
+        self.assertNotIn("manual_edit", update)
+        loc(".preview-footer").filter(has_text="将更新上次编辑匹配的旧卡").wait_for()
+        loc("#openEditor").click()
+        loc("#separateAnswer").check()
+        loc("#draftTools summary").click()
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        entry, = json.loads(event.value.path().read_bytes())["entries"]
+        self.assertTrue(entry["separate"])
+        self.assertNotIn("河岸", str(entry))
+        independent = apply()
+        self.assertFalse(independent["previous_match"])
+        self.assertEqual(independent["answer_status"], "separate")
+        self.assertNotIn("matched_edit", independent)
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="同题多答未合并").wait_for()
+        self.assertTrue(loc("#separateAnswer").is_checked())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()
@@ -10371,10 +10423,13 @@ class BrowserTests(unittest.TestCase):
         loc("#draftFile").set_input_files(draft)
         loc("#draftStatus").filter(has_text="已恢复").wait_for()
         self.assertEqual(loc("#noteBack").input_value(), "第一次")
+        self.assertIn("尚待核对", loc("#oldAnswerSource").inner_text())
+        self.assertTrue(loc("#separateAnswerBlock").is_visible())
         loc("#noteBack").fill("第二次")
         stats, updated = save()
         self.assertEqual((stats["restored_matches"], stats["matched_changes"], updated), ([0], 1, guid))
         loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="完整匹配旧卡").wait_for()
         loc("#noteBack").fill("第三次")
         stats, updated = save()
         self.assertEqual((stats["matched_changes"], updated), (1, guid))

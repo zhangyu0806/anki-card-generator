@@ -79,7 +79,7 @@ def unmerged_answer(updates, index):
 
 
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
-                 metadata_only=False, separate=False):
+                 metadata_only=False, separate=False, prior_edit=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -105,6 +105,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
         note['previous_match'] = index in matched
         if index in changed:
             note['previous_changed'] = True
+            if prior_edit:
+                note['matched_edit'] = True
         if metadata_only:
             note['metadata_only'] = True
     if updates is not None:
@@ -835,7 +837,8 @@ def upload(editing, checking=False, progress=None):
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
                               manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only,
-                              separate=index in separate)
+                              separate=index in separate,
+                              prior_edit=index in prior_edits and prior_edits[index] == card.anki_identity[1])
                  for index, card in zip(indices, preview_cards)],
     )
 

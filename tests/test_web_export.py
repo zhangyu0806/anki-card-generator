@@ -1276,7 +1276,9 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (2, 2, 4))
             self.assertFalse(any(word in str(result) for word in ("第一版", "第二版", "补充", "私有")))
         self.assertEqual(identities(result), original_ids)
+        self.assertEqual([p.get("matched_edit") for p in result["preview"]], [True, True])
         selection = save(prior, edits, export_indices="[1]").get_json()
+        self.assertTrue(selection["preview"][0]["matched_edit"])
         self.assertEqual(identities(selection), [original_ids[1]])
         self.assertEqual(selection["reference"]["count"], 2)
         self.assertEqual(selection["stats"]["matched_changes"], 1)
@@ -1287,6 +1289,7 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(guids[1:], original_ids[::-1])
         self.assertNotIn(guids[0], original_ids)
         self.assertFalse(conflict["preview"][0]["previous_match"])
+        self.assertEqual([p.get("matched_edit") for p in conflict["preview"]], [None, True, None])
         files = set((self.root / "output").iterdir())
         for invalid in ([], {"0": revised["0"]}, {"0": {"guid": original_ids[0]}}, {"2": prior["0"]},
                         {"1": dict(front="地名{{c2::甲}}{{c3::乙}}", back="")}):
@@ -1300,6 +1303,7 @@ class WebExportTests(unittest.TestCase):
         restored = json.dumps(prior)
         result = save({}, edits, restored_edits=restored).get_json()
         self.assertEqual(result["stats"]["restored_matches"], [0, 1])
+        self.assertTrue(all(p["matched_edit"] for p in result["preview"]))
         self.assertEqual(identities(result), original_ids)
         selection = save({}, edits, restored_edits=restored, export_indices="[1]").get_json()
         self.assertEqual(selection["stats"]["restored_matches"], [1])

@@ -279,6 +279,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.previous_match !== undefined) {
                 source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
                 if (card.previous_changed && card.answer_status !== 'revised') source.textContent += ' · 内容已改动';
+                if (card.matched_edit) source.textContent += ' · 将更新上次编辑匹配的旧卡';
                 if (card.metadata_only) source.textContent += ' · 仅来源或标签变化';
                 const conflict = data.stats.source_conflicts?.[card.index];
                 if (conflict) source.textContent += conflict === 'overwrite' ? ' · 可能覆盖旧答案' : ' · 可能重复新增';
