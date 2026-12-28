@@ -829,10 +829,21 @@ def inline_questions(line):
     starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
     attached = {m.start() for m in _ATTACHED_QUESTION.finditer(visible)}
     starts.extend(attached)
-    if CLOZE_START.search(line):
+    cloze_sentence = None
+    if blank := CLOZE_START.search(line):
         # 「{{c1::甲}}。答案：甲。{{c1::乙}}。答案：乙」也有两套独立答标。
-        starts.extend(m.end() for m in re.finditer(r"。\s*", visible)
-                      if CLOZE_START.match(line, m.end()))
+        for boundary in re.finditer(r"。\s*", visible):
+            if CLOZE_START.match(line, boundary.end()):
+                starts.append(boundary.end())
+            elif boundary.end() < blank.start():
+                # 第一处空前可能还有几字题干，找最后一个完整句号，避免带上前题答案。
+                cloze_sentence = boundary.end()
+        if cloze_sentence and cloze_sentence not in starts:
+            # 前面的完整问标可能属于这道填空，保留它与空位之间的提示句。
+            begin = max((pos for pos in starts if pos < cloze_sentence), default=0)
+            before = line[begin:cloze_sentence].strip()
+            if split_qa(label_question(before)) or ANSWER.match(before):
+                starts.append(cloze_sentence)
     if not starts:
         return [line]
     starts.sort()
@@ -846,14 +857,16 @@ def inline_questions(line):
             continue
         current = line[start:pos].strip()
         # 已完整作答的普通问答之后，句首的原生填空即使没有答标也应单独出题。
-        separate_cloze = CLOZE_START.match(following) and not CLOZE_START.search(current)
+        starts_cloze = CLOZE_START.match(following) or (pos == cloze_sentence and CLOZE_START.search(following))
+        separate_cloze = starts_cloze and not CLOZE_START.search(current)
         if not (pair or following.endswith(("?", "？")) or
                 (QUESTION.match(following) and CLOZE_START.search(following)) or separate_cloze):
             continue
         # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。
         after_explanation = (current.endswith(("。", ".", "！", "!")) and EXPLANATION.search(current)
                              and (EXPLANATION.match(current) or choice_block([current])))
-        if (split_qa(label_question(current)) or ANSWER.match(current)
+        after_cloze = current.endswith("。") and CLOZE_START.search(current) and QUESTION.match(following)
+        if (split_qa(label_question(current)) or ANSWER.match(current) or after_cloze
                 or (QUESTION.match(current) and current.endswith(("?", "？"))) or after_explanation):
             parts.append(current)
             start = pos

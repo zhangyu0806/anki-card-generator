@@ -1114,6 +1114,32 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(existing["stats"]["restored_matches"], [1])
         self.assertEqual(identities(existing), original_ids)
 
+    def test_cloze_after_a_sentence_uses_the_complete_prior_fields_including_any_extra(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import PackageIndex
+
+        merged = "问：河流？答：尼罗河。城市是{{c5::巴黎}}。"
+        older = "问：古诗？答：春望。诗人是{{c2::杜甫}}。"
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(merged, reveal_cloze(merged), "cloze", [], ""),
+                       AnkiCard(older, "唐代", "cloze", [], "")])
+        pkg = self.root / "old.apkg"
+        old.export(str(pkg))
+
+        def export(note):
+            text = merged + "问：国家？答：法国\n" + older + "答案：" + note
+            fields = dict(text=text, previous_pdf=(io.BytesIO(pkg.read_bytes()), "历史.apkg"))
+            return self.client.post("/upload", data=fields).get_json()
+
+        full = export("唐代")
+        self.assertEqual((full["stats"]["notes_generated"], full["stats"]["previous_matches"]), (5, 2))
+        self.assertNotIn("尼罗河", str(full["preview"]))
+        self.assertNotIn("春望", str(full["preview"]))
+        current = PackageIndex(self.root / "output" / full["files"]["apkg"])
+        self.assertTrue(PackageIndex(pkg).guids <= current.guids)
+        self.assertEqual(export("修改说明")["stats"]["previous_matches"], 1)
+
     def test_split_off_an_attached_question_only_when_the_full_old_cloze_is_verified(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze

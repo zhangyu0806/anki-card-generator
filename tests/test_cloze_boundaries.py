@@ -706,6 +706,25 @@ class ClozeBoundaryTests(unittest.TestCase):
         _, stats = generate_batch([], ["cloze"], text="问题1：{{c1::雨}}？【答案2】错")
         self.assertEqual(stats["paste_issue_lines"], [1])
 
+    def test_sentence_with_context_before_a_cloze_is_separate_from_a_completed_answer(self):
+        from core.qa import single_cloze_prompt
+
+        raw = "问：河流？答：尼罗河。城市是{{c5::巴黎}}。问：语言？答：法语"
+        for line in (raw, raw.replace("答：", "\n答：", 1)):
+            notes, _ = generate_batch([], ["qa", "cloze"], text=line)
+            self.assertEqual([n.note_key for n in notes],
+                             [("河流？", "尼罗河。"), ("城市是{{c5::巴黎}}", "城市是巴黎"), ("语言？", "法语")])
+        for separator in ("", " "):
+            prompt = "问：根据提示。城市是{{c5::巴黎}}。"
+            notes, _ = generate_batch([], ["qa", "cloze"], text="问：颜色？答：红色" + separator + prompt)
+            self.assertEqual([n.front for n in notes], ["颜色？", prompt])
+        for line in ("问：城市？答：法国首都是 {{c1::巴黎}}", "问：城市？答：{{c1::巴黎}}。另一个是{{c3::里昂}}。"):
+            notes, _ = generate_batch([], ["qa", "cloze"], text=line)
+            self.assertEqual([n.front for n in notes], [line])
+        for text in (raw, "问：河流？答：尼罗河。城市是{{c5::巴黎}}"):
+            with self.assertRaisesRegex(ValueError, "多道问答"):
+                single_cloze_prompt(text)
+
     def test_standalone_cloze_after_complete_qa_keeps_the_previous_answer_private(self):
         raw = "问：第一题？答：秘密。{{c1::巴黎}}。"
         notes, _ = generate_batch([], ["qa", "cloze"], text=raw)

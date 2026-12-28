@@ -1022,10 +1022,20 @@ def _cloze_label_match(card, index):
             candidates.add(index.find_note("cloze", card.original_sides))
 
         # 旧版把前一题的答案一并写入填空正面。只沿用原文中唯一、内容和编号不变的填空。
-        if card.back == reveal_cloze(card.front):
-            parts = inline_questions(normalized)
-            if len(parts) > 1 and [p for p in parts if CLOZE_START.search(p)] == [card.front]:
+        parts = inline_questions(normalized)
+        clozes = [p for p in parts if CLOZE_START.search(p)]
+        if len(parts) > 1 and len(clozes) == 1:
+            part = clozes[0]
+            prefix = normalized.partition(part)[0]
+            if card.back == reveal_cloze(card.front) and part in (card.front, card.front + "。"):
                 candidates.add(index.find_note("cloze", card.original_sides))
+                # 旧版可能已把后面的问答拆走，但仍把前一道答案留在正面。
+                if prefix and not normalized.endswith(part):
+                    prior = prefix + part
+                    candidates.add(index.find_note("cloze", (prior, reveal_cloze(prior))))
+            if prefix and (split := split_qa(part)) and split[0] == card.front and cloze_back(*split) == card.back:
+                # 题后另有补充时，按旧题面的实际前缀和完整补充一起核对。
+                candidates.add(index.find_note("cloze", (prefix + card.front, card.back)))
 
     # 部分旧包已把补充移到背面，只保留了题面开头的编号。要同时核对完整旧题面和背面。
     if prefix := INDEXED_QUESTION.match(front):
