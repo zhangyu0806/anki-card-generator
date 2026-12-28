@@ -51,6 +51,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
+    const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const fill = tools.querySelector('[data-fill]');
@@ -99,9 +100,10 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
             .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
-        if (reading) {
-            const unit = reading[2].replaceAll(' ', '').replaceAll('µ', 'μ').replace('℃', '°C').replace('℉', '°F');
-            return reading[1].replace(' ', '').replace('−', '-') + unit;
+        if (reading || unit?.test(plain)) {
+            const symbol = (reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
+                .replace('℃', '°C').replace('℉', '°F');
+            return reading ? reading[1].replace(' ', '').replace('−', '-') + symbol : symbol;
         }
         if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return plain.replace(' ', '').replace('−', '-');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;

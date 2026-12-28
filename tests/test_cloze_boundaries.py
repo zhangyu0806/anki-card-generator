@@ -78,6 +78,39 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(cloze_preview(text), ("［…］ / " + other, ""))
             self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
 
+    def test_unit_only_clozes_keep_distinct_prefixes_and_match_joined_values(self):
+        raw = "功率 3 {{c2::MW::mW}} 对 4 {{c5::mW::5ｍＷ}}，标牌 3MW,4mW,4.5ＭＷ，另有 X3.5MW、4MW·h。"
+        front, warning = cloze_preview(raw)
+        self.assertEqual(front, "功率 3 ［…］ 对 4 ［…］，标牌 3［…］,4［…］,4.5［…］，另有 X3.5MW、4MW·h。")
+        self.assertNotIn("不同编号", warning)
+        self.assertIn("同号", warning)
+        clean, removed = remove_revealing_hints(raw)
+        self.assertEqual((clean, removed), (raw.replace("::5ｍＷ", ""), 1))
+        fixed, count, skipped = fill_repeated_clozes(clean)
+        self.assertEqual((count, skipped), (3, 0))
+        self.assertIn("3{{c2::MW}},4{{c5::mW}},4.5{{c2::ＭＷ}}", fixed)
+        self.assertEqual(reveal_cloze(fixed), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(fixed), "")
+        self.assertIn("不同编号", cloze_warning("{{c1::μg/mL}} 与 {{c2::µg / mL}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::MW}} 与 {{c3::3MW}}"))
+        # 平方符号不是下一项小数逗号前的数字。
+        self.assertEqual(fill_repeated_clozes("{{c4::mA}} 3m²,4mA"), ("{{c4::mA}} 3m²,4{{c4::mA}}", 1, 0))
+
+    def test_standalone_unit_variants_and_longer_readings(self):
+        for unit, repeated, other in (("µm", "μm", "mm"), ("℃", "° C", "°F"),
+                                      ("mg/L", "ｍｇ／ L", "Mg/L"), ("m/s²", "m / s ²", "m/s"),
+                                      ("kg/m³", "kg / m ³", "kg/m3"), ("MHz", "ＭHz", "mHz")):
+            raw = "{{c3::" + unit + "}}，3" + repeated + "，3 " + other
+            self.assertEqual(cloze_preview(raw)[0], "［…］，3［…］，3 " + other)
+            self.assertEqual(fill_repeated_clozes(raw), (raw.replace(repeated, "{{c3::" + repeated + "}}"), 1, 0))
+        for value, rest in (("m", "3m³、3mm、3μm、kg / m、3m/ s、3m²、3m·s"),
+                            ("m³", "12 kg/m³"), ("s", "3 m / s、3 ms"), ("L", "3 mg/L"),
+                            ("3 m", "3 m⁴、3m⁻²、3 m ^(-1)、3 m ∕ (s²)、3 m⋅µs、3 m × s"),
+                            ("3 mg", "3 mg⋅L⁻¹"), ("3", "3²、3⁵、3⁻²、3^4")):
+            raw = "{{c1::" + value + "}} 和 " + rest
+            self.assertEqual(cloze_preview(raw), ("［…］ 和 " + rest, ""))
+            self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+
     def test_scanned_compound_units_keep_original_spacing_and_the_correct_power(self):
         source = "车速{{c4::36 km/h::36km / h}}，标牌36km／ h。加速度{{c2::12 m/ s²}}，另记12m / s ²。"
         front, warning = cloze_preview(source)

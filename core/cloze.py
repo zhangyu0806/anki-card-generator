@@ -129,9 +129,15 @@ _READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 _UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
          r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
+UNIT = re.compile(_UNIT, re.I)
 MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
+_GAP = f"(?:{_SPACING.pattern})?"
+# 幂次、乘点和除号后的单位属于同一读数。只检查边界，不换算单位，不跨行。
+_POWER = rf"(?:[⁺⁻+−-]?[⁰¹²³⁴⁵⁶⁷⁸⁹]|\^{_GAP}(?:[(\x7b]{_GAP})?(?:[+−-]{_GAP})?[0-9])"
+_UNIT_TAIL = rf"(?:{_POWER}|[/∕⁄·⋅∙×]{_GAP}(?:\({_GAP})?[A-Za-zµμΩ°])"
+_UNIT_END = rf"(?![A-Za-z0-9_µμΩ]|{_GAP}{_UNIT_TAIL})"
 
 
 # 只折叠全角 ASCII、印刷连字和英文词内标点。不能对整行做 NFKC，避免合并上标等字符。
@@ -192,6 +198,26 @@ def _repeat_matches(pattern, plain, after_blank=False):
         return plain[left].isdigit() or plain[left] in ")+±−-" or (
             letter and not re.fullmatch("[A-Za-z]", plain[max(0, left - 1):left]))
 
+    def inside_unit(start):
+        # 可接在 3MW、3.5MW 的数值后，但不从型号 X3MW 或 kg/m³ 的分母中截取单位。
+        if plain[start - 1].isdecimal():
+            left = start
+            while left and plain[left - 1].isdecimal():
+                left -= 1
+            if left > 1 and plain[left - 1] in ".," and plain[left - 2].isdecimal():
+                left -= 1
+                while left and plain[left - 1].isdecimal():
+                    left -= 1
+            return left > 0 and bool(re.fullmatch("[A-Za-z_]", plain[left - 1]))
+        op = previous(start)
+        if op < 0 or plain[op] not in "/∕⁄·⋅∙×":
+            return False
+        end = previous(op) + 1
+        left = end
+        while left and re.fullmatch(r"[A-Za-zµμΩ°%²³]", plain[left - 1]):
+            left -= 1
+        return end - left == 1 or bool(UNIT.fullmatch(plain[left:end]))
+
     pos = 0
     while match := pattern.search(plain, pos):
         start = match.start()
@@ -205,6 +231,8 @@ def _repeat_matches(pattern, plain, after_blank=False):
               and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
             # 跳过算符，再检查它右边的数值是否也是答案。
             pos = start + 1
+            continue
+        if start and not plain[start].isdigit() and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
         yield match
 
@@ -226,12 +254,17 @@ def _replace_repeats(pattern, text, replace, after_blank):
     return "".join(parts)
 
 
+def _unit_key(unit):
+    return unit.replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
+
+
 def _repeat_key(value):
     # 仅用于查重，不重排下划线题或旧包中已有的编号。
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
-        unit = reading[2].replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
-        return reading[1].replace(" ", "").replace("−", "-") + unit
+        return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
+    if UNIT.fullmatch(value):
+        return _unit_key(value)
     if re.fullmatch(_READING, value):
         return value.replace(" ", "").replace("−", "-")
     return _answer_key(value)
@@ -254,22 +287,33 @@ def _micro_forms(unit):
 def _repeat_forms(value):
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
-        unit = reading[2].replace(" ", "")
-        # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
-        # 只对完整读数枚举等价字形，保留微、毫、兆等前缀的区别。
-        if "/" in unit:
-            first, last = unit.split("/")
-            units = [a + gap + b for a in _micro_forms(first) for b in _micro_forms(last)
-                     for gap in ("/", "/ ", " /", " / ")]
-        elif unit in _TEMPERATURE_FORMS:
-            units = [unit, _TEMPERATURE_FORMS[unit]]
-            units += ["° " + u[1:] for u in units if u.startswith("°")]
-        else:
-            units = list(_micro_forms(unit))
-        if unit.endswith(("²", "³")):
-            units += [u[:-1] + " " + u[-1] for u in units]
-        return tuple(n + gap + variant for n in _number_forms(reading[1]) for gap in ("", " ") for variant in units)
-    return _number_forms(value) if re.fullmatch(_READING, value) else (value,)
+        number, unit = reading.groups()
+    elif UNIT.fullmatch(value):
+        number, unit = "", value
+    else:
+        return _number_forms(value) if re.fullmatch(_READING, value) else (value,)
+    unit = unit.replace(" ", "")
+    units = _unit_forms(unit)
+    if not number:
+        return tuple(units)
+    return tuple(n + gap + variant for n in _number_forms(number) for gap in ("", " ") for variant in units)
+
+
+def _unit_forms(unit):
+    # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
+    # 只对已识别的单位枚举等价字形，保留微、毫、兆等前缀的区别。
+    if "/" in unit:
+        first, last = unit.split("/")
+        units = [a + gap + b for a in _micro_forms(first) for b in _micro_forms(last)
+                 for gap in ("/", "/ ", " /", " / ")]
+    elif unit in _TEMPERATURE_FORMS:
+        units = [unit, _TEMPERATURE_FORMS[unit]]
+        units += ["° " + u[1:] for u in units if u.startswith("°")]
+    else:
+        units = list(_micro_forms(unit))
+    if unit.endswith(("²", "³")):
+        units += [u[:-1] + " " + u[-1] for u in units]
+    return units
 
 
 def _repeat_pattern(value):
@@ -282,11 +326,12 @@ def _repeat_pattern(value):
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
     if re.fullmatch(_READING, value):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
-        return (_NUMBER_START, rf"(?![.,][0-9]|[²³])(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
+        return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
     if MEASUREMENT.fullmatch(value):
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
-        space = f"(?:{_SPACING.pattern})?"
-        return (_NUMBER_START, rf"(?![A-Za-z0-9_]|{space}(?:[²³]|[/·]{space}[A-Za-zμΩ]|\^[0-9]))"), literal
+        return (_NUMBER_START, _UNIT_END), literal
+    if UNIT.fullmatch(value):
+        return (r"(?<![A-Za-z_µμ°Ω])", _UNIT_END), literal
     return (left, right), (f"(?i:{literal})" if len(value) > 1 else literal)
 
 

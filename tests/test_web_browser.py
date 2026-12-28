@@ -7802,6 +7802,26 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("15mg／L", "{{c4::15mg／L}}"))
 
+    def test_unit_only_selections_reuse_the_matching_scale_and_editor_leaves_other_units(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "功率 3 {{c3::MW}}，比较 4 mW、5 ＭＷ，另有 6MW,7mW,8MW·h 和 9 W"
+        field.fill(raw)
+        for word, number in (("mW", 1), ("ＭＷ", 3)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}", 1)
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
+
     def test_pasted_ligatures_and_word_punctuation_use_the_existing_cloze_number(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

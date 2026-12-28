@@ -774,7 +774,7 @@
                     <small id="issueReason" role="status"></small>
                 </div>
                 <textarea class="option-input" id="sourceText" rows="5" aria-label="粘贴文本"
-                    data-table-headers='{{ table_headers | tojson }}' data-measurement="{{ measurement }}"
+                    data-table-headers='{{ table_headers | tojson }}' data-measurement="{{ measurement }}" data-unit="{{ unit }}"
                     aria-describedby="pasteHint" placeholder="问：离太阳最近的行星？答：水星&#10;四季包括{{ '{{c1::春}}' }}、{{ '{{c1::夏}}' }}、{{ '{{c2::秋}}' }}和{{ '{{c2::冬}}' }}"></textarea>
                 <div class="cloze-tools" id="pasteCloze">
                     <div class="editor-row">
