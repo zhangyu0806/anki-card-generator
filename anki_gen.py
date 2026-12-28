@@ -379,6 +379,7 @@ def main():
                         "power": "{} 条需对照旧题核对 10 的上标和指数正负号。",
                         "temperature": "{} 条需对照旧题核对温度单位和度数符号。",
                         "decimal": "{} 条需对照旧题核对小数点位置。",
+                        "unit": "{} 条需对照旧题核对读数和单位。",
                     }
                     for kind, group in updates.revision_groups.items():
                         if selected := group.intersection(positions):

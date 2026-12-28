@@ -24,7 +24,7 @@ _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
 # 题干只有「范围」时仍可识别整段 oc / OF 读数。保留 300C、10 F 和普通英文 of 的其他含义。
 _DEGREE_NUMBER = r"[+±−一–—-]?\d+(?:[.,·]\d+)?"
 _DEGREE_READING = re.compile(
-    rf"(?:{_DEGREE_NUMBER}(?:to|至|到|~|–|—|-))?{_DEGREE_NUMBER}(?:[Oo。][CcF]|。f)[。.]*")
+    rf"(?:{_DEGREE_NUMBER}(?:to|至|到|~|–|—|-))?{_DEGREE_NUMBER}(?:[Oo。•][CcF]|[。•]f)[。.]*")
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
@@ -596,7 +596,7 @@ def power_variants(value):
 
 _TEMPERATURE_READING = re.compile(
     r"(?P<sign>[+±−一–—-]?)(?P<space>\s*)(?P<number>(?:\d+(?:\.\d+)?\s*(?:to|至|到|~|–|—|-)\s*[+−-]?)?"
-    r"\d+(?:\.\d+)?|O)\s*(?:(?P<mark>[oO。])?\s*(?P<unit>[CFcf]))?(?P<end>[。.]?)")
+    r"\d+(?:\.\d+)?|O)\s*(?:(?P<mark>[oO。•])?\s*(?P<unit>[CFcf]))?(?P<end>[。.]?)")
 
 
 def temperature_variants(value):
@@ -618,6 +618,41 @@ def temperature_variants(value):
                 for reading in values:
                     for gap in ("", " "):
                         yield prefix + m["space"] + reading + gap + symbol + m["end"]
+
+
+# 仅对照旧答，不凭单独的 Q、PA 或一串数字推断物理量。
+_UNIT_READING = re.compile(
+    r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)"
+    r"(?:\s*(?P<unit>[kM]?[QO]|[kM]0|(?<=\s)(?:0|[1Il]<[0OQ]|1-IF)|[mkM]?v|P[AF]|VIA|EIF))?(?P<end>[。.]?)")
+_MISSING_UNITS = ("Ω", "kΩ", "MΩ", "V", "mV", "A", "mA", "μA", "µA", "F", "μF", "µF", "nF", "pF",
+                  "W", "kW", "Hz", "kHz", "%")
+
+
+def unit_variants(value):
+    """短读数的单位可能漏读、字形相近或大小写有误。数字必须匹配同一条旧题答。"""
+    if len(value) > 64 or not (match := _UNIT_READING.fullmatch(value)):
+        return
+    unit, number = match["unit"], match["number"]
+    numbers = {number}
+    if not unit:
+        units = _MISSING_UNITS
+    elif "<" in unit:
+        units = ("kΩ",)
+    elif unit.endswith(("Q", "O", "0")):
+        units = (unit[:-1] + "Ω",)
+        # 小图可能同时把 4.7 kΩ 读成 47 kQ。只复查数字顺序相同的读数。
+        if "." not in number and 2 <= len(number) <= 8:
+            numbers.update(number[:i] + "." + number[i:] for i in range(1, len(number)))
+    elif unit.endswith("v"):
+        units = (unit[:-1] + "V",)
+    else:
+        units = ("μ" + unit[-1], "µ" + unit[-1])
+    signs = ("−", "-") if match["sign"] in ("−", "-") else (match["sign"],)
+    for sign in signs:
+        for reading in numbers:
+            for symbol in units:
+                for space in ("", " "):
+                    yield sign + reading + space + symbol + match["end"]
 
 
 def decimal_variants(value):

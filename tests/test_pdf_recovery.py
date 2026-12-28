@@ -1132,6 +1132,56 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("其中 7 条与旧题只差正负号、指数符号或单位前缀", log.getvalue())
         self.assertNotIn("4.7 pF", log.getvalue())
 
+    def test_only_known_readings_allow_alerts_for_lost_or_misread_electrical_units(self):
+        from core.package_index import PackageIndex, recover_reference
+        from core.page_checks import unit_variants
+
+        pairs = [
+            ("4.7 kΩ", "47 kQ"), ("47.5 Ω", "47.5 Q"), ("−1.28 V", "-1.28v"), ("2.2 µF", "2.2"),
+            ("1.0 MΩ", "1.0 MQ"), ("6.75 µA", "6.75 PA"), ("1 kΩ", "1 1<0"), ("2.5 mV", "2.5 mv"),
+            ("20.5°C", "20.5•C"), ("2Q", "3Q"), ("4.7 kg", "4.8 kg"), ("2 Q", "2Q"), ("5 Pa", "5 PA"),
+            ("7.5 kΩ", "4.5 kQ"), ("2.2 Q", "2.2"), ("2.2 A", "-2.2"),
+        ]
+        for new, old in [("470 0", "470 Ω"), ("100 k0", "100 kΩ"), ("4.7 1-IF", "4.7 μF"), ("4.7 EIF", "4.7 µF")]:
+            self.assertIn(old, set(unit_variants(new)))
+        self.assertNotIn("47 Ω", set(unit_variants("470")))
+        for expression in ("4.71<0", "4.71-IF", "R1<0"):
+            self.assertFalse(list(unit_variants(expression)))
+        for i, (old, new) in enumerate(pairs):
+            self.assertEqual(old in set(unit_variants(new)), i < 8, (old, new))
+
+        def source(n):
+            lines = [f"Q: Meter {i}? A: {pair[n]}" for i, pair in enumerate(pairs, 1)]
+            return "\n".join(lines + ["电流 {{c2::" + ("6.75 μA", "6.75 VIA")[n] + "::读数}}，时间 {{c5::5 min}}"])
+
+        output = self.root / "output"
+        first = self.client.post("/upload", data={"text": source(0)}).get_json()
+        pkg = output / first["files"]["apkg"]
+        ref = self.root / "校对.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+
+        def export(prior, **extra):
+            return self.upload([SCAN], full_preview="1", update_answers="true", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                               page_texts=json.dumps([dict(file=1, page=1, text=source(1))]), **extra).get_json()
+
+        for prior in (pkg, ref):
+            data = export(prior)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (17, 17, 18))
+            self.assertEqual((stats["review_revisions"], stats["unit_revisions"], stats["temperature_revisions"]),
+                             (10, 9, 1))
+            self.assertEqual([n["index"] for n in data["preview"] if n.get("unit_revision")], [*range(8), 16])
+            self.assertEqual(PackageIndex(output / data["files"]["apkg"]).guids, PackageIndex(prior).guids)
+            for secret in ("4.7 kΩ", "6.75 VIA", "1.28v"):
+                self.assertNotIn(secret, str(data))
+        selected = export(ref, export_indices="[9,16]")["stats"]
+        self.assertEqual((selected["unit_revisions"], selected["review_revisions"]), (1, 1))
+        clean = export(ref, edits=json.dumps({"0": {"front": "Meter 1?", "back": "4.7 kΩ"}}),
+                       export_indices="[0,9,10]")["stats"]
+        self.assertNotIn("review_revisions", clean)
+        self.assertNotIn("unit_revisions", clean)
+
     def test_decimal_changes_use_all_digits_and_only_the_known_unit(self):
         from core.page_checks import decimal_variants
 

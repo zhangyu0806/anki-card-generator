@@ -16,7 +16,7 @@ from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_number
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
                             fingerprint, index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
-                          symbol_checks, temperature_variants)
+                          symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -275,6 +275,7 @@ _READING_CHECKS = {
     "power": power_variants,
     "temperature": temperature_variants,
     "decimal": decimal_variants,
+    "unit": unit_variants,
 }
 
 
