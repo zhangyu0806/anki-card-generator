@@ -26,7 +26,7 @@ from core.anki_exporter import metadata_only_changes, normalize_deck_name, sourc
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
-from core.cloze import (MEASUREMENT, PRINTED_UNITS, UNIT, cloze_preview, cloze_warning, fill_repeated_clozes,
+from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, UNIT, cloze_preview, cloze_warning, fill_repeated_clozes,
                         remove_revealing_hints)
 from core.console import prepare_console
 from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, editable_note, matched_edit_ids,
@@ -109,7 +109,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
 def index():
     """首页"""
     return render_template('index.html', table_headers=sorted(','.join(h) for h in HEADERS),
-                           ocr_limits=ocr.EDGE_LIMITS, measurement=MEASUREMENT.pattern, unit=UNIT.pattern,
+                           ocr_limits=ocr.EDGE_LIMITS, measurement=MEASUREMENT.pattern,
+                           unit=UNIT.pattern, reading=READING.pattern,
                            printed_units=PRINTED_UNITS)
 
 

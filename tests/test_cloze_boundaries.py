@@ -123,6 +123,38 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(reveal_cloze(repaired), reveal_cloze(raw))
         self.assertEqual(cloze_preview(raw)[0].count("［…］"), 200)
 
+    def test_grouped_digits_match_only_complete_readings_and_keep_the_printed_spacing(self):
+        raw = "标称 {{c2::3 000 m::３０００ｍ}}，3000m、３\u202f０００m、3 000 M、3 000 m/s、13 000 m"
+        front, warning = cloze_preview(raw)
+        self.assertEqual(front, "标称 ［…］，［…］、［…］、3 000 M、3 000 m/s、13 000 m")
+        self.assertIn("未挖空", warning)
+        self.assertIn("同号", warning)
+        cleaned, removed = remove_revealing_hints(raw)
+        self.assertEqual((removed, cleaned), (1, raw.replace("::３０００ｍ", "")))
+        filled, count, skipped = fill_repeated_clozes(cleaned)
+        self.assertEqual((count, skipped), (2, 0))
+        self.assertIn("{{c2::3000m}}、{{c2::３\u202f０００m}}", filled)
+        self.assertEqual(reveal_cloze(filled), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(filled), "")
+        for plain, grouped in (("1000000", "１ ０００ ０００"), ("-12000.5kg", "− 12\u00a0000.5 ㎏"),
+                               ("3000MW", "3\u2009000 MW"), ("1234,56", "1 234,56")):
+            text = "{{c3::" + plain + "}} 与 {{c4::" + grouped + "}}，另有 " + grouped
+            self.assertIn("不同编号", cloze_warning(text))
+            self.assertEqual(fill_repeated_clozes(text), (text, 0, 1))
+
+    def test_group_boundaries_do_not_turn_part_of_a_larger_reading_into_a_new_answer(self):
+        for answer, others in (("3", "3 000、３\u2009０００、3 000.5 kg、3 x 10^4"),
+                               ("100", "100 000、3\u202f100、12 003 100V、100 001,01"),
+                               ("100 m", "3 100 m、11 100m、3\u3000100m"),
+                               ("100 000", "1 100 000、100 000 000"),
+                               ("3000", "30 00、3\n000、3 000/5、3 000 × 10²、3.000、3,000")):
+            text = "{{c1::" + answer + "}}，" + others
+            self.assertEqual(cloze_preview(text), ("［…］，" + others, ""))
+            self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
+        text = "{{c2::100 m}} 和 {{c1::3}}，2026 100m、3 ４、3 × 4"
+        self.assertEqual(fill_repeated_clozes(text),
+                         ("{{c2::100 m}} 和 {{c1::3}}，2026 {{c2::100m}}、{{c1::3}} ４、{{c1::3}} × 4", 3, 0))
+
     def test_repeats_skip_parts_of_fractions_scientific_notation_and_unit_products(self):
         for value, rest in (
                 ("3", "3/4、1 / 3、1／3、3 ∕ 2、3⁄5、1.1/3V、3 × 10²、3*10^4、3 × 10 ** 4、3**2、10^{3}、3 1/2"),

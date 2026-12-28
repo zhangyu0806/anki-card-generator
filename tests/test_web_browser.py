@@ -7971,6 +7971,30 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
 
+    def test_grouped_readings_share_numbers_without_matching_shorter_values_or_different_units(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "读数 {{c4::3000m}} 和 ３\u202f０００ m、3 000 M，计数 {{c2::12000}} 和 12 000，另有 3 000m、3 000 m/s"
+        field.fill(raw)
+        for word, number in (("３\u202f０００ m", 4), ("3 000 M", 1), ("12 000", 2)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "3")
+        self.assertNotIn("3 000m", loc("#previewCards").inner_text())
+        self.assertIn("3 000 m/s", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("3 000m", "{{c4::3 000m}}"))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+
     def test_fraction_selection_and_repair_do_not_turn_denominators_into_answers(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

@@ -53,6 +53,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
+    const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const fill = tools.querySelector('[data-fill]');
@@ -108,7 +109,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
                 .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
             return reading ? reading[1].replaceAll(' ', '').replace('−', '-') + symbol : symbol;
         }
-        if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+| ?\/ ?[0-9]+)?$/.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
+        if (numeric?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 

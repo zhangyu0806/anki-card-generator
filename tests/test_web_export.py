@@ -1741,9 +1741,17 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_grouped_readings_preserve_verified_older_fraction_and_unit_numbers(self):
+        raw = "比较 ___ 和 ___ 与 ___ 及 ___ 答案：1/3 kg、1 ／ 3㎏、3 000 m、3000m"
+        prior = "比较 {{c1::1/3 kg}} 和 {{c1::1 ／ 3㎏}} 与 {{c2::3 000 m}} 及 {{c3::3000m}}"
+        self.assert_kept_prior_grouping(raw, prior)
+
     def test_fraction_numbering_keeps_the_previous_printed_unit_version(self):
         raw = "比较 ___ 和 ___ 与 ___ 及 ___ 答案：12 m²、12㎡、1/3 kg、1 ／ 3㎏"
         prior = "比较 {{c1::12 m²}} 和 {{c1::12㎡}} 与 {{c2::1/3 kg}} 及 {{c3::1 ／ 3㎏}}"
+        self.assert_kept_prior_grouping(raw, prior)
+
+    def assert_kept_prior_grouping(self, raw, prior):
         first = self.client.post("/upload", data={"text": raw}).get_json()
         self.assertEqual(first["stats"]["cards_generated"], 2)
         with patch("core.anki_exporter.time", return_value=1750000000):
