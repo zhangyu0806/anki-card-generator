@@ -30,7 +30,11 @@ _ASCII = str.maketrans("ＡＢＣＤＥＦＧＨ", "ABCDEFGH")
 # 只检查题干末尾紧接首个选项或换行的括号，避开 f(A) 一类表达式。
 _PICK = r"[A-HＡ-Ｈ](?:[ \t,，、]*[A-HＡ-Ｈ]){0,7}"
 # OCR 会把【B】识别成「〖 B 〗」甚至「(B 〗」。只用另列的明确答案核对，不能凭括号推断。
-_PICK_END = r"(?=\s*[。.?？:：]{0,2}\s*(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]))"
+# 预填字母后还可能标注本题分值。识别单位和括号，分数按原文保留，包括扫描件中的 I 和 O。
+_SCORE = (r"[（(【\[［〔〖]\s*(?:(?:本|每)小?[题題]\s*)?[0-9０-９IO]{1,3}"
+          r"(?:\s*[.．,，·]\s*[0-9０-９]{1,2})?\s*(?:分|points?|pts?\.?)\s*[)）】\]］〕〗]")
+_PICK_END = (r"(?=\s*(?:[。.?？:：]{1,2}\s*)?(?:" + _SCORE + r"\s*(?:[。.?？:：]{1,2}\s*)?)?"
+             r"(?:$|[AＡ][.．、:：)）]|[（(][AＡ][)）]|" + _ANSWER.pattern + r"))")
 _FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(【\[［〔〖][ \t]*(?:" + ANSWER_KEYWORD + r"[ \t]*[:：·][ \t]*)?("
                      + _PICK + r")[ \t]*[)）】\]］〕〗]" + _PICK_END, re.I)
 _LABELED_PICK = re.compile(BRACKETED_ANSWER + r"[ \t]*(" + _PICK + r")" + _PICK_END, re.I)
@@ -145,6 +149,30 @@ def tabbed_options(row, previous):
     return bool(choice_block([line]))
 
 
+def _missing_options(lines, end, block, visible, filled, first_option):
+    """带预填字母的题若只剩一个独立答标，不能退回普通问答或定义。"""
+    marker = _ANSWER.search(visible, filled.end())
+    if first_option and (not marker or first_option.start() < marker.start()):
+        # 单独的「A: B」也可能是答标，后面还有选项时按整题核对。
+        if marker or first_option[0] not in ("A:", "A：") or _OPTION.search(visible, first_option.end()):
+            return None
+        marker = first_option
+    elif not marker and end < len(lines) and _ANSWER.match(lines[end].strip()):
+        block += "\n" + lines[end].strip()
+        marker = _ANSWER.search(block, len(visible))
+        end += 1
+    # 答标后的「B. 北京」属于答案，不能把它当作首个选项。
+    if marker:
+        value = EXPLANATION.split(block[marker.end():], maxsplit=1)[0].strip()
+        if not (re.fullmatch(_PICK + r"[。.]?", value, re.I) or _WRAPPED_KEY.fullmatch(value)
+                or re.match(r"[A-HＡ-Ｈ](?:[.．、)）:：，,]\s*\S|[ \t]+[0-9\u3400-\u9fff])", value)):
+            return None
+    elif "答案" not in filled[0] or not re.search(_SCORE, visible[filled.end():], re.I):
+        return None
+    return ChoiceBlock(end, block, key="", filled=True,
+                       issue="题干有预填字母但未读到选项，请对照原页补齐选项。")
+
+
 def choice_block(lines, start=0):
     """非选择题返回 None。残缺选择题保留行范围，避免把干扰项当成独立定义。"""
     if start >= len(lines):
@@ -154,10 +182,13 @@ def choice_block(lines, start=0):
     title = first[prefix.end():] if prefix else first
     heading = _HEADING.match(title)
     orphan = _OPTION.match(first)
-    filled = _FILLED.search(first) or _LABELED_PICK.search(first)
+    # 「【答案】B ... Answer: (B)」中的括号可能是末尾的答标，先核对靠前的预填处。
+    filled = min(filter(None, (_FILLED.search(first), _LABELED_PICK.search(first))),
+                 key=lambda mark: mark.start(), default=None)
     # 保留题干引用的英文单词，如 Which sentence contains [be]?。
-    if (filled and filled[0][0] in "[【［〔〖" and re.fullmatch(r"[a-h]{2,}", filled[1])
-            and "答案" not in filled[0] and re.search(r"[A-Za-z]{2,}", first[:filled.start()])):
+    word = (filled and re.fullmatch(r"[a-h]{2,}", filled[1]) and "答案" not in filled[0]
+            and re.search(r"[A-Za-z]{2,}", first[:filled.start()]))
+    if word and filled[0][0] in "[【［〔〖":
         filled = None
     if filled and _OPTION.search(first[:filled.start()]):
         filled = None  # 选项文字里的括号不属于题干。
@@ -182,6 +213,12 @@ def choice_block(lines, start=0):
             and _INITIALS.match(visible, first_option.start())):
         offset = stop.end()
         first_option = _OPTION.search(visible, offset)
+    if filled and not word:
+        missing = _missing_options(lines, end, block, visible, filled, first_option)
+        if missing:
+            return missing
+    if not first_option:
+        return None
     # 电流填空后的「A.」可能是安培和句号。仅接受紧跟明确数值答标、没有选项内容的题。
     if (first_option and first_option[0] in ("A.", "A．") and not heading and not filled
             and _CURRENT_BLANK.search(visible[:first_option.start()])):
@@ -193,14 +230,6 @@ def choice_block(lines, start=0):
                 return ChoiceBlock(end + int(extra), block, key="",
                                    issue="电流读数含形似数字的字母，请对照原页核对安培数值。")
             return None
-    if not first_option:
-        if filled and _STEM.search(first) and end < len(lines):
-            following = lines[end].strip()
-            marker = _ANSWER.match(following)
-            if marker and re.fullmatch(_PICK + r"[。.]?", following[marker.end():].strip(), re.I):
-                return ChoiceBlock(end + 1, block + "\n" + following, key="", filled=True,
-                                   issue="题干有预填字母但未读到选项，请对照原页补齐选项。")
-        return None
     key = _ANSWER.search(visible, first_option.end())
     if not key and end < len(lines) and _ANSWER.match(lines[end].strip()):
         block += "\n" + lines[end].strip()
@@ -223,7 +252,7 @@ def choice_block(lines, start=0):
     end, issue = _misplaced_option(lines, end, question, options, labels, key)
     if issue:
         block = "\n".join(lines[start:end])
-    elif len(options) < 2 and not heading and (not key or (prefix and first_option[0] in ("A:", "A："))):
+    elif len(options) < 2 and not heading and (not key or (not filled and prefix and first_option[0] in ("A:", "A："))):
         return None
     if key and not issue and len(options) >= 2 and end < len(lines):
         following = lines[end].strip()

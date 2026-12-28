@@ -221,9 +221,14 @@ class NoteIndex:
     def prefilled_choice(self, card):
         """只接受保留了预填选项的完整旧题面和答案。不能从旧标识或题干猜测。"""
         if card.card_type == "qa" and card.prefilled_sides:
-            guid = self.find_note("qa", card.prefilled_sides)
-            if guid not in self.concept_guids:
-                return guid
+            # 表格旧版可能保留了两列原文，也可能已去掉问标和答标。两版同时在库时不猜。
+            candidates = {self.find_note("qa", sides)
+                          for sides in (card.prefilled_sides, card.parsed_prefill) if sides}
+            candidates.discard(None)
+            if len(candidates) == 1:
+                guid = candidates.pop()
+                if guid not in self.concept_guids:
+                    return guid
         return None
 
     def protect_concepts(self, prompts):

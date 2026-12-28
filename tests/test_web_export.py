@@ -1662,6 +1662,31 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_scored_table_choice_accepts_only_unique_complete_old_fields(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex
+
+        title = "哪个大（B）（2分） A. 4 B. 5"
+        front = "问：" + title
+        for fields, back, count in (
+                ([(title, "B")], "B", 1), ([(front, "B")], "B", 1), ([(title, "A")], "B", 0),
+                ([(title, "B"), (front, "B")], "B", 0), ([(title[:-1] + "6", "B")], "B", 0),
+                ([(title, "B")], "答案：B", 1), ([(front, "答案：B")], "答案：B", 1),
+                ([(title, "B"), (front, "答案：B")], "答案：B", 0)):
+            old = AnkiExporter()
+            old.add_cards([AnkiCard(question, key, "qa", [], "") for question, key in fields])
+            source = self.root / "旧.apkg"
+            with patch("core.anki_exporter.time", return_value=1750000000):
+                old.export(str(source))
+            form = dict(text=front + "\t" + back, paste_format="tsv", previous_pdf=(io.BytesIO(source.read_bytes()), source.name))
+            result = self.client.post("/upload", data=form).get_json()
+            self.assertEqual(result["stats"]["previous_matches"], count)
+            self.assertEqual(result["stats"].get("choices_masked", 0), count)
+            self.assertEqual(result["preview"][0]["front"], "哪个大（ ）（2分）\nA. 4\nB. 5")
+            self.assertNotIn("（B）", str(result["preview"]))
+            package = PackageIndex(self.root / "output" / result["files"]["apkg"])
+            self.assertEqual(len(package.guids & PackageIndex(source).guids), count)
+
     def test_old_prefilled_choice_matches_only_complete_original_and_can_be_exported_alone(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

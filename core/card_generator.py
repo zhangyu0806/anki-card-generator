@@ -33,6 +33,7 @@ class AnkiCard:
     identity_section: str = ""  # 兼容旧版按整页分章的导入标识
     prefilled_sides: Optional[Tuple[str, str]] = None  # 仅记录明确核对过答案的旧选择题
     partial_page: int = 0  # 只选部分 PDF 页时，记录实际收录的来源页码
+    parsed_prefill: Optional[Tuple[str, str]] = None  # 旧表格去掉问标、答标后的完整预填题和答案
     prior_blank_front: Optional[str] = None  # 仅下划线题的旧版自动编号
 
     @property

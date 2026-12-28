@@ -156,17 +156,23 @@ def _read_columns(front, back, *, was_text=False, literal=False):
     if blanks and not choice and "\n" in front and not prefix:
         # 导出的选择题已经去掉问标，题干也可能没有问号。下划线仍属于题干。
         choice = choice_block(("问：" + front).splitlines())
-    if choice and choice.filled and choice.key is None:
-        # 左列有预填选项时，用右列给出的答案核对，不能把括号中的字母直接当作答案。
+    # 左列的选项可能残缺，单看题面像普通问答。连同右列答案核对，不能用预填字母推测答案。
+    if ((choice and choice.filled and choice.key is None)
+            or (not choice and not blanks and re.search(r"[（(【\[［〔〖]", front))):
         label = ANSWER.match(back)
         answer = back[label.end():].strip() if label else back
         checked = choice_block([*front.splitlines(), "答案：" + answer])
-        if not checked or not checked.sides:
-            raise ValueError((checked and checked.issue) or "请核对题干括号中的选项与右列答案。")
-        note = _plain_note(checked.sides[0], back if literal else answer, choice=choice)
-        note.original_sides = front, back
-        note.prefilled_sides = front, back
-        return note
+        if choice:
+            if not checked or not checked.sides:
+                raise ValueError((checked and checked.issue) or "请核对题干括号中的选项与右列答案。")
+            note = _plain_note(checked.sides[0], back if literal else answer, choice=choice)
+            note.original_sides = front, back
+            note.prefilled_sides = front, back
+            if prefix or label:
+                note.parsed_prefill = (front[prefix.end():].strip() if prefix else front), answer
+            return note
+        if checked and checked.filled and not checked.sides:
+            raise ValueError(checked.issue or "题干有预填字母，请在左列补齐选项。")
     if choice and choice.key is not None and not choice.sides:
         raise ValueError(choice.issue or "左列的选择题答案无效，请核对选项和答标。")
     if blanks and not choice:

@@ -251,6 +251,49 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual([c.back for c in cards], ["B. 5", "C. 7\nA. 3", "B. 木星", "B. 2", "A. 甲"])
         self.assertEqual(cards[0].original_sides, (original, "B. 5"))
 
+    def test_prefilled_letters_before_score_keep_the_score_and_check_the_key(self):
+        for stem, mark, score in (
+                ("哪个数字较大", "（B）", "（2分）"),
+                ("1. 选择较大值", "【Ｂ】", "？〔每小题 １．５ 分〕"),
+                ("下列哪个较大", "〖 B 〗", " 〖1 ， 5 分 〕"),
+                ("Which is larger? ", "[B]", " [2 points]"),
+                ("Which? ", "(B)", " [I .5 pts]"),
+                ("Which? ", "[B]", " (3 pts.)")):
+            for sep in (" ", "\n"):
+                with self.subTest(stem=stem, score=score, sep=sep):
+                    text = sep.join([stem + mark + score, "A. 4", "B. 5", "答案："])
+                    cards, stats = generate_batch([], TYPES, text=text + "B")
+                    self.assertFalse(stats["files"][0]["issues"])
+                    self.assertEqual([c.note_key for c in cards], [(stem + "（ ）" + score + "\nA. 4\nB. 5", "B. 5")])
+                    cards, stats = generate_batch([], TYPES, text=text + "A\n问：后题？答：保留")
+                    self.assertEqual([c.note_key for c in cards], [("后题？", "保留")])
+                    self.assertIn("不一致", stats["files"][0]["issues"][0])
+
+    def test_missing_scored_options_do_not_make_qa_or_definitions(self):
+        for first, key in (("问：我国首都是（B）（2分）", "答案：B"), ("我国首都是【B】（2分）", "答案：A"),
+                           ("Q: Choose capital [B] [1 point]", "Answer: B"), ("问：选出一个（B）", "答案：B"),
+                           ("选出较大值【答案】B（5分）", "Answer: (B)"), ("问：下列哪个是（B）（3分）", "A: B"),
+                           ("问：中国的首都是（B）（3分）", "答案：B. 北京 解析：补充")):
+            for sep in (" ", "\n"):
+                cards, stats = generate_batch([], TYPES, text=first + sep + key + "\n问：后题？答：保留")
+                self.assertEqual([c.note_key for c in cards], [("后题？", "保留")])
+                self.assertEqual(stats["paste_issue_lines"], [1])
+                self.assertIn("补齐选项", stats["files"][0]["issues"][0])
+        first = "问：哪个较大（B）（2分）"
+        for option in ("", " A: 4"):
+            for text, fmt in ((first + option + "\tB", "tsv"), (first + option + " 答案：B", "auto")):
+                cards, stats = generate_batch([], TYPES, text=text, paste_format=fmt)
+                self.assertFalse(cards)
+                self.assertEqual(stats["paste_issue_lines"], [1])
+
+    def test_scores_do_not_turn_subscripts_or_quoted_words_into_keys(self):
+        for stem in ("求 f(A) (2分)", "求 data[B]（2 分）", "Which contains [be]? [1 point]"):
+            cards, stats = generate_batch([], TYPES, text=f"问：{stem}\nA. 4\nB. 5\n答案：B")
+            self.assertEqual([c.note_key for c in cards], [(stem + "\nA. 4\nB. 5", "B. 5")])
+            self.assertFalse(stats["files"][0]["issues"])
+        cards, _ = generate_batch([], TYPES, text="Q: Say (be) (1 point) Answer: be")
+        self.assertEqual([c.note_key for c in cards], [("Say (be) (1 point)", "be")])
+
     def test_choice_key_repair_requires_valid_options_and_one_consistent_answer(self):
         from core.batch import check_page_text
 
