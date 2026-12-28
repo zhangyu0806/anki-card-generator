@@ -486,7 +486,7 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function recognitionSettings() {
-        return [language.value, size.value, columns.value, joinLines.checked].join('|');
+        return [language.value || active?.pendingLanguage, size.value, columns.value, joinLines.checked].join('|');
     }
 
     // 仅对照明确列出的已填页。中止后用相同设置只补未完成的页，不覆盖其他稿件的待选差异。
@@ -502,7 +502,10 @@ function createPageTexts(onChange, options, firstPage) {
         }).map(([n]) => n);
     }
 
-    language.onchange = size.onchange = columns.onchange = joinLines.onchange = updateActions;
+    language.onchange = size.onchange = columns.onchange = joinLines.onchange = () => {
+        active.manualSettings = true;
+        updateActions();
+    };
 
     function updateActions() {
         const busy = !!controller;
@@ -521,13 +524,14 @@ function createPageTexts(onChange, options, firstPage) {
         }
         read.textContent = excerpt ? '继续从识别稿补题' : '识别此页';
         read.hidden = language.hidden || busy || !candidate.hidden;
-        read.disabled = !page.validity.valid;
+        read.disabled = !page.validity.valid || !language.value;
         const next = otherReview();
         resumeReview.hidden = !next || busy || !candidate.hidden;
         if (next) resumeReview.textContent = next.label;
         const count = remaining().length;
         batch.hidden = read.hidden || !count || active.pages.length < 2;
-        batch.disabled = read.disabled || range.value.trim() !== (active?.listedRange || '');
+        const changedRange = range.value.trim() !== (active?.listedRange || '');
+        batch.disabled = read.disabled || changedRange;
         batch.textContent = '批量识别 ' + count + ' 页';
         byId('batchOcrHint').hidden = batch.hidden;
         const filled = comparisonPages().length;
@@ -538,7 +542,7 @@ function createPageTexts(onChange, options, firstPage) {
             : '重新识别并对照 ' + filled + ' 页';
         const nativeCount = remaining(true).length;
         batchLayer.hidden = byId('batchPageHint').hidden = !nativeCount || active.pages.length < 2;
-        batchLayer.disabled = layer.disabled || batch.disabled;
+        batchLayer.disabled = layer.disabled || changedRange;
         batchLayer.textContent = '批量载入原文 ' + nativeCount + ' 页';
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         differences.disabled = busy || !candidate.hidden;
@@ -634,8 +638,10 @@ function createPageTexts(onChange, options, firstPage) {
             } else if (!body) {
                 const options = data.languages.map(tag => new Option(tag, tag));
                 language.replaceChildren(...options);
-                language.value = data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
-                status.textContent = '请选择与原文相符的识别语言。';
+                const preferred = active.pendingLanguage;
+                active.pendingLanguage = null;
+                language.value = preferred || data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
+                status.textContent = preferred ? languageHint(preferred) : '请选择与原文相符的识别语言。';
             } else if (!validPage({page: page.valueAsNumber, text: data.text})) {
                 status.textContent = '没有读到有效的整页文字，已保留原稿。请重试或手动补录。';
             } else if (data.check !== undefined && !validCheck(data.check, data.text)) {
@@ -1110,7 +1116,7 @@ function createPageTexts(onChange, options, firstPage) {
 
     function downloadDraft(digest, options = {}) {
         const {omitReview, recordPages = gaps(pending).length ? true : undefined,
-            recordVersion = true, resplit, omitAngles} = options;
+            recordVersion = true, resplit, omitAngles, omitSettings} = options;
         // 只为中断的批次附带核对页码。未完成页不能写成空的补录，旧版和命令行仍只读 pages。
         const run = active.run;
         const review = !omitReview && run?.pages.some(([n]) => !pending.has(n))
@@ -1118,6 +1124,7 @@ function createPageTexts(onChange, options, firstPage) {
         const angles = review?.filter(n => !pending.has(n) && active.rotations.has(n))
             .map(n => [n, active.rotations.get(n)]);
         const rotations = !omitAngles && angles?.length ? angles : undefined;
+        const settings = review && !omitSettings ? draftSettings(run) : undefined;
         const coverage = recordPages ? [...pending.keys(), ...gaps(pending)].sort((a, b) => a - b) : undefined;
         // 完整分份每次另发批次号。重新保存未读齐的部分时，要能继续读取原来的其余分份。
         let version, versions;
@@ -1134,7 +1141,7 @@ function createPageTexts(onChange, options, firstPage) {
             }
         }
         const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
-            pages, review_pages: review, review_rotations: rotations,
+            pages, review_pages: review, review_rotations: rotations, review_settings: settings,
             backup_pages: coverage, backup_id: version, backup_origins: versions})],
             {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
@@ -1158,9 +1165,11 @@ function createPageTexts(onChange, options, firstPage) {
             const hint = review ? '已附上批核对页码。' : omitReview ? '空间不足以附带上批核对页码，请另行记下。' : '';
             const direction = rotations ? '已记录 ' + rotations.length + ' 个待补页的旋转方向。'
                 : omitAngles ? '空间不足以记录旋转方向，请另行记下。' : '';
+            const recognition = settings ? (settings.language ? '已记录上批识别设置。' : '已记录上批分栏。')
+                : omitSettings ? '空间不足以记录上批设置，请另行记下。' : '';
             const warning = recordPages === false ? '空间不足以记录整组页码，请手动核对分份。'
                 : coverage && !version ? '未记录备份批次，请手动核对分份版本。' : '';
-            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + warning + '请确认文件已保存并妥善保管。';
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + recognition + warning + '请确认文件已保存并妥善保管。';
         };
         // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
         const encoder = new TextEncoder();
@@ -1172,6 +1181,7 @@ function createPageTexts(onChange, options, firstPage) {
             const row = {page, text};
             const size = encoder.encode(JSON.stringify(row)).length;
             if (base + size > maxDraft) {
+                if (settings) return downloadDraft(digest, {...options, omitSettings: true});
                 if (rotations) return downloadDraft(digest, {...options, omitAngles: true});
                 // 优先保留整组页码和批次号，防止不同修订互相补齐。
                 if (review) return downloadDraft(digest, {...options, omitReview: true});
@@ -1258,6 +1268,26 @@ function createPageTexts(onChange, options, firstPage) {
         return pairs;
     }
 
+    function draftSettings(run) {
+        if (run.layout) return {columns: Number(run.layout)};
+        if (!run.settings) return;
+        const [language, edge, layout, join] = run.settings.split('|');
+        return {language, max_edge: Number(edge), columns: Number(layout), join_lines: join === 'true'};
+    }
+
+    // 各分份的上批设置必须一致。只允许界面支持的尺寸和分栏，语言须在本机列表中再次核实。
+    function readSettings(value) {
+        if (value === undefined) return '';
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+        const supported = (select, n) => Number.isSafeInteger(n) && [...select.options].some(o => o.value === String(n));
+        if (!supported(columns, value.columns)) return null;
+        if (Object.keys(value).length === 1) return String(value.columns);
+        if (Object.keys(value).length !== 4 || !supported(size, value.max_edge)
+            || typeof value.join_lines !== 'boolean' || typeof value.language !== 'string'
+            || !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}$/.test(value.language)) return null;
+        return [value.language, value.max_edge, value.columns, value.join_lines].join('|');
+    }
+
     function validVersion(id) {
         return typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
     }
@@ -1304,7 +1334,7 @@ function createPageTexts(onChange, options, firstPage) {
             }
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
-            let review, reviewRanges, rotations;
+            let review, reviewRanges, rotations, settings;
             const expected = openVersions(pending);
             let versionHint = '';
             const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -1338,6 +1368,8 @@ function createPageTexts(onChange, options, firstPage) {
                 }
                 review = sharedReview(review, data.review_pages);
                 rotations = sharedRotations(rotations, data.review_rotations);
+                const currentSettings = readSettings(data.review_settings);
+                settings = !i || settings === currentSettings ? currentSettings : null;
                 const versions = data.backup_origins;
                 if (data.backup_id !== undefined &&
                     (data.backup_pages === undefined || !validVersion(data.backup_id))) throw new Error();
@@ -1436,12 +1468,22 @@ function createPageTexts(onChange, options, firstPage) {
                             reviewHint += '已恢复 ' + rotations.length + ' 页的旋转方向。';
                         }
                     }
+                    if (settings === null) reviewHint += '稿内设置无效或各份不一致，请手动核对。';
+                    else if (settings && active.manualSettings) reviewHint += '已保留手动选择的设置，未套用稿内设置。';
+                    else if (settings?.includes('|')) {
+                        resume.settings = settings;
+                        reviewHint += '已恢复上批尺寸、分栏与按行合并选项。';
+                    } else if (settings) {
+                        resume.layout = settings;
+                        reviewHint += '已恢复上批分栏。';
+                    }
                     reviewHint += '请确认各份已读齐，再核对识别设置。';
                 }
             }
             if (resume) {
                 active.run = resume;
                 showRun(resume);
+                if (resume.settings) reviewHint += languageHint(resume.settings.split('|')[0]);
             } else showPage();
             outside.sort((a, b) => a - b);
             const warning = outside.length
@@ -1592,10 +1634,17 @@ function createPageTexts(onChange, options, firstPage) {
         for (const [n, angle] of last.rotations) active.rotations.set(n, angle);
     }
 
+    function languageHint(lang) {
+        if (!language.options.length) return '点「本机文字识别（OCR）」核对上批语言 ' + lang + '。';
+        return language.value === lang ? '已恢复上批语言 ' + lang + '，请核对后继续。'
+            : '本机没有上批语言 ' + lang + '，请手动选择识别语言。';
+    }
+
     function applySettings(settings) {
         if (!settings) return;
         const [lang, edge, layout, join] = settings.split('|');
-        if (lang) language.value = lang;
+        if (lang && !language.options.length) active.pendingLanguage = lang;
+        else if (lang) language.value = lang;
         size.value = edge;
         columns.value = layout;
         joinLines.checked = join === 'true';
@@ -1883,6 +1932,7 @@ function createPageTexts(onChange, options, firstPage) {
             missingParts.set(pending, openVersions(saved.get(file)));
             byId('pageTextSource').textContent = label;
             columns.selectedIndex = size.selectedIndex = 0;
+            if (language.options.length && !language.value) language.selectedIndex = 0;
             joinLines.checked = false;
             const review = comparisons.get(saved.get(file));
             if (review) resumeComparison(review);

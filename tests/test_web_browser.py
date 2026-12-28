@@ -4225,12 +4225,13 @@ class BrowserTests(unittest.TestCase):
         inputs = []
         for row in rows:
             path = self.root / f"page{row['page']}.json"
-            path.write_bytes(encode(pages=[row], review_pages=[1, 2, 3]))
+            path.write_bytes(encode(pages=[row], review_pages=[1, 2, 3], review_settings={"columns": 2}))
             inputs.append(path)
         loc("#fileInput").set_input_files(pdf)
         loc(".page-text-open").click()
         loc("#pageTextFile").set_input_files(inputs)
         loc("#pageTextStatus").filter(has_text="还有 1 页待补").wait_for()
+        self.assertEqual(loc("#ocrColumns").input_value(), "2")
         loc("#pageRotation").select_option("180")
         loc("#exportPageText").click()
         loc("#pageTextStatus").filter(has_text="分为 2 份").wait_for()
@@ -4243,9 +4244,11 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(data["backup_pages"], [1, 2])
             self.assertRegex(data["backup_id"], "^[a-f0-9]{32}$")
             self.assertNotIn("review_pages", data)
+            self.assertNotIn("review_settings", data)
             self.assertEqual(read_draft(pdf, file, backup_ids=versions), [row])
         self.assertIn("不足以附带上批核对页码", loc("#pageTextStatus").inner_text())
         self.assertIn("不足以记录旋转方向", loc("#pageTextStatus").inner_text())
+        self.assertIn("不足以记录上批设置", loc("#pageTextStatus").inner_text())
 
     def test_large_page_backup_splits_by_utf8_bytes_and_tracks_unsaved_pages_per_part(self):
         from core.page_draft import MAX_BYTES, read_draft
@@ -4992,6 +4995,7 @@ class BrowserTests(unittest.TestCase):
         backup.value.save_as(draft)
         self.assertEqual(json.loads(draft.read_bytes())["review_pages"], [2, 3, 4, 6])
         self.assertEqual(json.loads(draft.read_bytes())["review_rotations"], [[3, 90]])
+        self.assertEqual(json.loads(draft.read_bytes())["review_settings"], {"columns": 1})
         self.assertEqual([row["page"] for row in read_draft(pdf, draft)], [2, 4, 6])
         page.reload()
         loc("#fileInput").set_input_files(pdf)
@@ -5008,9 +5012,128 @@ class BrowserTests(unittest.TestCase):
             loc("#exportPageText").click()
         self.assertNotIn("review_pages", json.loads(complete.value.path().read_bytes()))
         self.assertNotIn("review_rotations", json.loads(complete.value.path().read_bytes()))
+        self.assertNotIn("review_settings", json.loads(complete.value.path().read_bytes()))
         loc("#applyPageText").click()
         self.assertEqual(loc("#pageRange").input_value(), "1-4")
         self.assertEqual(loc(".page-text-open").inner_text(), "已补录 4 页")
+
+    def test_interrupted_ocr_draft_restores_language_size_columns_and_join_for_unfilled_pages_only(self):
+        from core.page_draft import read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 550})
+        pdf, draft = self.root / "词表.pdf", self.root / "待补.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        calls = []
+
+        def recognize(path, spec, language, **options):
+            calls.append((spec, language, options))
+            if len(calls) == 1:
+                yield {"page": 1, "text": "Q: word? A: letter"}
+                yield {"page": 2, "error": "第 2 页失败原因"}
+                yield {"page": 3, "error": "第 3 页失败原因"}
+            else:
+                yield {"page": 2, "text": "Q: room? A: place"}
+                yield {"page": 3, "text": "Q: bird? A: animal"}
+
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN", "en-US"]) as langs, \
+                patch("web.app.ocr.recognize_pages", recognize):
+            loc("#fileInput").set_input_files(pdf)
+            loc(".page-text-open").click()
+            loc("#reviewPages summary").click()
+            loc("#reviewRange").fill("1-3")
+            loc("#setReviewRange").click()
+            loc("#pageTextTargets").select_option("2")
+            loc("#pageRotation").select_option("90")
+            loc("#loadOcr").click()
+            loc("#ocrLanguage").select_option("en-US")
+            loc("#ocrSize").select_option("900")
+            loc("#ocrColumns").select_option("2")
+            loc("#ocrJoinLines").check()
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="未识别第 2、3 页").wait_for()
+            with page.expect_download() as backup:
+                loc("#exportPageText").click()
+            backup.value.save_as(draft)
+            data = json.loads(draft.read_bytes())
+            self.assertEqual(data["review_settings"], dict(language="en-US", max_edge=900, columns=2, join_lines=True))
+            self.assertNotIn("失败原因", str(data))
+            self.assertEqual([r["page"] for r in read_draft(pdf, draft)], [1])
+            page.reload()
+            loc("#fileInput").set_input_files(pdf)
+            loc(".page-text-open").click()
+            loc("#pageTextFile").set_input_files(draft)
+            loc("#pageTextStatus").filter(has_text="还有 2 页待补").wait_for()
+            self.assertEqual((langs.call_count, len(calls)), (1, 1))
+            self.assertEqual(loc("#pageRotation").input_value(), "90")
+            loc("#loadOcr").click()
+            loc("#pageTextStatus").filter(has_text="已恢复上批语言 en-US").wait_for()
+            self.assertEqual(loc("#ocrLanguage").input_value(), "en-US")
+            self.assertEqual(loc("#ocrSize").input_value(), "900")
+            self.assertEqual(loc("#ocrColumns").input_value(), "2")
+            self.assertTrue(loc("#ocrJoinLines").is_checked())
+            loc("#batchOcr").click()
+            loc("#pageTextStatus").filter(has_text="已填入 2 页").wait_for()
+            settings = dict(page_rotations={2: 90}, max_edge=900, columns=2, join_lines=True)
+            self.assertEqual(calls, [("1,2,3", "en-US", settings), ("2,3", "en-US", settings)])
+            with page.expect_download() as complete:
+                loc("#exportPageText").click()
+            data = json.loads(complete.value.path().read_bytes())
+            self.assertNotIn("review_settings", data)
+            self.assertEqual(len(data["pages"]), 3)
+            self.assertEqual(data["pages"][0]["text"], "Q: word? A: letter")
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_draft_settings_require_valid_consistent_parts_and_never_run_with_a_missing_language(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "校对.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        loc = self.page.locator
+        loc("#fileInput").set_input_files(pdf)
+        valid = dict(language="en-US", max_edge=900, columns=2, join_lines=True)
+
+        def part(n, settings):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), review_pages=[1, 2, 3],
+                        pages=[dict(page=n, text=f"原文{n}")])
+            if settings is not None:
+                data["review_settings"] = settings
+            return dict(name=f"{n}.json", mimeType="application/json", buffer=json.dumps(data).encode())
+
+        invalid = (dict(valid, columns=3), dict(valid, join_lines="true"),
+                   dict(valid, language="en-US|900|1|false"), dict(valid, max_edge=0))
+        for a, b in [(valid, None), (valid, dict(valid, max_edge=3000))] + [(bad, bad) for bad in invalid]:
+            with self.subTest(first=a, second=b):
+                loc(".page-text-open").click()
+                loc("#pageTextFile").set_input_files([part(1, a), part(2, b)])
+                loc("#pageTextStatus").filter(has_text="稿内设置无效或各份不一致").wait_for()
+                self.assertEqual(loc("#ocrColumns").input_value(), "1")
+                self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+                loc("#pageTextTargets").select_option("2")
+                self.assertEqual(loc("#pageTextValue").input_value(), "原文2")
+                loc("#cancelPageText").click()
+        with patch("web.app.ocr.languages", return_value=["zh-Hans-CN"]):
+            loc(".page-text-open").click()
+            loc("#pageTextFile").set_input_files([part(1, valid), part(2, valid)])
+            loc("#pageTextStatus").filter(has_text="还有 1 页待补").wait_for()
+            loc("#loadOcr").click()
+            loc("#pageTextStatus").filter(has_text="本机没有上批语言 en-US").wait_for()
+            self.assertEqual(loc("#ocrLanguage").input_value(), "")
+            self.assertTrue(loc("#readOcr").is_disabled())
+            self.assertTrue(loc("#batchOcr").is_disabled())
+            self.assertTrue(loc("#batchPageText").is_enabled())
+            loc("#ocrLanguage").select_option("zh-Hans-CN")
+            self.assertTrue(loc("#batchOcr").is_enabled())
+            loc("#cancelPageText").click()
+        loc(".page-text-open").click()
+        loc("#ocrSize").select_option("1600")
+        loc("#pageTextFile").set_input_files(part(1, valid))
+        loc("#pageTextStatus").filter(has_text="已保留手动选择的设置").wait_for()
+        self.assertEqual(loc("#ocrSize").input_value(), "1600")
+        self.assertEqual(loc("#ocrColumns").input_value(), "1")
+        self.assertFalse(loc("#ocrJoinLines").is_checked())
 
     def test_only_consistent_pending_rotations_resume_without_changing_manual_choices(self):
         from core.page_draft import FORMAT, pdf_digest
