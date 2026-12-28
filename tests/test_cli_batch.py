@@ -465,6 +465,21 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(self.run_cli(source, "--format", "all")[0], 0)
         self.assertEqual({p.suffix for p in self.output.iterdir()}, {".apkg", ".csv", ".json"})
 
+    def test_damaged_numeric_text_input_stops_all_formats_before_any_file_is_written(self):
+        first = self.root / "正常.txt"
+        first.write_text("问：城市？答：台北", encoding="utf-8")
+        for ext, text, line in (("txt", "问：读数？答：3\x077 kΩ", 1),
+                                ("csv", 'Question,Answer\r\n"两行\r\n保密",３\x02７', 3),
+                                ("tsv", "题面\t答案\n读数\t3\x1b\x077 kΩ", 2)):
+            damaged = self.root / ("读数." + ext)
+            damaged.write_bytes(text.encode())
+            status, log = self.run_cli(first, damaged, "--format", "all")
+            self.assertNotEqual(status, 0)
+            self.assertIn(damaged.name, log)
+            self.assertIn(f"第 {line} 行的数字间", log)
+            self.assertNotIn("保密", log)
+            self.assertFalse(list(self.output.glob("*")))
+
     def test_invalid_utf8_reports_filename_and_aborts_entire_batch(self):
         valid = self.root / "正常.txt"
         valid.write_text("问：首题？答：甲", encoding="utf-8")

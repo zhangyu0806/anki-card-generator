@@ -1061,6 +1061,25 @@ class WebExportTests(unittest.TestCase):
             self.assertIn(error, response.get_json()["error"])
             self.assertNotIn("table_plan", response.get_json())
 
+    def test_damaged_numbers_block_paste_and_streaming_table_before_offering_any_batch(self):
+        for mode, value in (("auto", "Q: Private? A: 3\x077 kΩ"), ("text", "Q: Private? A: ３\x02７"),
+                            ("csv", 'Private,"3\x1b7 kΩ"'), ("tsv", "Private\t3\x7f7 kΩ")):
+            for path in ("/check", "/editor", "/upload"):
+                r = self.client.post(path, data={"text": "\r\n" + value, "paste_format": mode})
+                self.assertEqual(r.status_code, 422, r.get_json())
+                self.assertEqual(r.get_json()["paste_issue_lines"], [2])
+                self.assertNotIn("Private", str(r.get_json()))
+        header = b"Question,Answer\n"
+        bad = b'Private,"3\x07\x027 kOhm"\n'
+        body = b"abc," + b"x" * 55000 + b"\ndef," + b"y" * 55000 + b"\n"
+        for prefix, line, form in ((body, 4, {}), (b"", 37, {"table_parts": '[{"file":1,"line":37,"header":true}]'})):
+            r = self.upload(file=(io.BytesIO(header + prefix + bad), "table.csv"), **form)
+            self.assertEqual(r.status_code, 422)
+            self.assertIn(f"第 {line} 行的数字间", r.get_json()["error"])
+            self.assertNotIn("table_plan", r.get_json())
+            self.assertNotIn("Private", str(r.get_json()))
+        self.assertFalse(list((self.root / "output").glob("*")))
+
     def test_metadata_only_warnings_follow_exact_visible_notes_and_do_not_count_answer_revisions(self):
         raw = "问：标签？答：<隐私> & [sound:hi]\n问：改答？答：第一版\n代号{{c1::内部}}和{{c2::保密}}\n"
 

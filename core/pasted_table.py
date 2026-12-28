@@ -11,7 +11,7 @@ from .choices import EXPLANATION, QUESTION_LABEL, choice_block, tabbed_options
 from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
 from .package_index import cloze_prompt, fingerprint
 from .pdf_parser import CHAPTER
-from .plain_text import field_text, material_text, normalize_newlines
+from .plain_text import field_text, material_text, normalize_newlines, would_join_digits
 from .qa import (ANSWER, QUESTION, blank_sides, has_extra_answer, indexed_columns, is_exercise, numbered_cloze_key,
                  numbered_rows, single_cloze_prompt, split_qa)
 
@@ -32,6 +32,15 @@ class TableReadError(ValueError):
     def __init__(self, line, message=None):
         self.line = line
         super().__init__(message or f"无法读取表格第 {line} 行，请检查单元格的引号。")
+
+
+def check_digit_separators(text, start=1, *, header=False):
+    """避免清理控制字符时把受损的数值拼成另一答案。出错时只报告物理行号。"""
+    if would_join_digits(text):
+        for i, line in enumerate(StringIO(text, newline=None)):
+            if would_join_digits(line):
+                n = 1 if header and i == 0 else start + i - int(header)
+                raise TableReadError(n, f"第 {n} 行的数字间含有控制字符，请对照原文修正后重试。")
 
 
 def _empty_row(row):
@@ -406,6 +415,7 @@ def _append_table(path, delimiter, limit, progress, groups, questions, records, 
                 if delimiter is None and not joint:
                     raise TableReadError(n, f"第 {n} 行超过 {limit} 个字符，请缩短此行或减少其他材料。")
                 raise TableLimitError(f"第 {first_line} 行开始的单条记录超过 {limit} 个字符，请先缩短这一条。")
+            check_digit_separators(line, n)
             line = material_text(line)
             if first and not first_text and line.strip():
                 first_text = line.rstrip("\n")

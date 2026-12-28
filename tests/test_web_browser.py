@@ -9127,6 +9127,25 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(field.evaluate(selection), expected)
             self.assertEqual(field.input_value(), text)
 
+    def test_broken_number_in_paste_can_be_located_and_corrected_without_losing_the_other_rows(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        broken = "问：读数？答：3\x077 kΩ"
+        field.fill("问：城市？答：台北\n" + broken)
+        loc("#generateBtn").click()
+        loc("#error").get_by_role("button", name="查看粘贴原文第 2 行").click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart,e.selectionEnd)"), broken)
+        page.keyboard.insert_text(broken.replace("\x07", "."))
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        self.assertEqual(result.value.json()["stats"]["notes_generated"], 2)
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "台北")
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "3.7 kΩ")
+
     def test_paste_issue_locations_select_the_original_line_and_expire_after_changes(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 540})

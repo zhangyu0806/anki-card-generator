@@ -17,7 +17,7 @@ from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, c
                             cloze_subsets, fingerprint, index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           symbol_checks, temperature_variants, unit_variants)
-from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
+from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
@@ -719,6 +719,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 if remaining is not None and path is not None:
                     remaining -= len(content)
             try:
+                # 在自动识别表格和正文之前核对原始数字，保留文件及粘贴文本的物理行号。
+                check_digit_separators(content, part["line"] if part else 1, header=bool(part and part["header"]))
                 if path is not None or paste_format != "text":
                     delimiter = DELIMITERS.get(suffix if path is not None else "." + paste_format)
                     pasted_questions = pasted_table is not None and index == paste_index and suffix == ".txt"
