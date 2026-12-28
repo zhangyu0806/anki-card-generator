@@ -25,7 +25,7 @@ def _environment_name():
 
 ENV = ROOT / _environment_name()
 RECOVERY = ENV.name != "venv"
-RECOVERY_REASON = "原环境未就绪，可能缺少依赖、配置不完整或找不到旧版 Python。"
+RECOVERY_REASON = "原环境未就绪，可能缺少依赖、配置不完整、找不到旧版 Python 或版本低于 3.11。"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 

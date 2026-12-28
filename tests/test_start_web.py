@@ -123,6 +123,32 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse((self.root / "venv").exists())
             self.assertFalse((self.root / "venv-recovery").exists())
 
+        def test_cmd_can_bypass_an_installed_but_unsupported_python_offline(self):
+            import os
+            import subprocess
+            import venv
+
+            # 在启动器副本中提高门槛，模拟仍能运行的旧解释器。无需安装额外的 Python 版本。
+            command = Path(start_web.__file__).with_name("启动制卡.cmd").read_bytes()
+            launcher = self.root / "启动制卡.cmd"
+            script = self.root / "start_web.py"
+            script.write_text(
+                "import os, sys\nfrom pathlib import Path\n"
+                "name = Path(sys.prefix).name\nassert sys.argv[1:] == ['--check']\n"
+                "assert os.environ['_ANKI_CARD_ENV'] == name\nprint(name)\n", encoding="utf8")
+            for name in ("venv", "venv-recovery-3"):
+                venv.EnvBuilder(with_pip=False).create(self.root / name)
+            env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"))
+            for check, expected in ((command, "venv"), (command.replace(b"(3, 11)", b"(99, 0)"), "venv-recovery-3")):
+                launcher.write_bytes(check)
+                before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+                result = subprocess.run([os.environ["COMSPEC"], "/d", "/c", "启动制卡.cmd --check"],
+                                        cwd=self.root, env=env, capture_output=True, timeout=30,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip().decode("ascii"), expected)
+                self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
         def test_cmd_detects_removed_python_without_creating_or_changing_any_environment(self):
             import os
             import subprocess

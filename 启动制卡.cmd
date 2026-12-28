@@ -9,7 +9,9 @@ rem An interrupted setup may leave either half of the virtual environment.
 if not exist "%_ANKI_CARD_ENV%\pyvenv.cfg" goto recover
 if not exist "%_ANKI_CARD_ENV%\Scripts\python.exe" goto recover
 rem An existing interpreter may no longer find its base Python (launcher exit 103).
-"%_ANKI_CARD_ENV%\Scripts\python.exe" -I -S -B -c "pass" >nul 2>nul
+"%_ANKI_CARD_ENV%\Scripts\python.exe" -I -S -B -c "import sys; sys.exit(11 if sys.version_info < (3, 11) else 0)" >nul 2>nul
+rem An older interpreter can still run, but cannot start this project.
+if errorlevel 11 if not errorlevel 12 goto recover
 rem 106 and 107 mean a missing or incomplete configuration.
 if errorlevel 108 goto launch
 if errorlevel 106 goto recover
