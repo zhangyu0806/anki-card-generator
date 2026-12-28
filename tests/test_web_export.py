@@ -2387,6 +2387,58 @@ class WebExportTests(unittest.TestCase):
         previous = (io.BytesIO(self.download(known, "apkg")), "旧.apkg")
         self.assertEqual(apply(source, {"0": old}, previous_pdf=previous).status_code, 400)
 
+    def test_cloze_sentence_stop_requires_the_source_and_both_old_fields_including_hints(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        first = "词义 {{c2::河边::地方}}，同义 {{c2::岸边}}，英文 {{c5::bank}}。"
+        other, extra = "甲是 {{c5::甲。乙::括号。内}}。", "解析：测试补充"
+        text = first + other + "\n" + extra
+        table = f"Front\tBack\n{first}\t\n{other}\t{extra}\n".encode()
+
+        def submit(route="/upload", **form):
+            res = self.client.post(route, data=form)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            old = submit(file=(io.BytesIO(table), "旧.tsv"))
+        pkg = self.root / "旧.apkg"
+        pkg.write_bytes(self.download(old, "apkg"))
+        ref = recover_reference([pkg], compact=True)[0]
+        plain = submit("/editor", text=text)
+        self.assertEqual([n["front"] for n in plain["notes"]], [first[:-1], other[:-1]])
+        for raw, name in [(table, "旧.tsv"), (pkg.read_bytes(), pkg.name), (ref, "恢复.ankiref")]:
+            def previous():
+                return io.BytesIO(raw), name
+
+            edited = submit("/editor", text=text, previous_pdf=previous())
+            self.assertEqual(edited["batch_key"], plain["batch_key"])
+            self.assertEqual([(n["front"], n["back"]) for n in edited["notes"]], [(first, ""), (other, extra)])
+            self.assertTrue(all(n["restored_period"] for n in edited["notes"]))
+            result = submit(text=text, update_cloze_answers="true", previous_pdf=previous())
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (2, 0, 3))
+            for secret in ("河边", "岸边", "bank", "括号", "甲。乙", "测试补充"):
+                self.assertNotIn(secret, str(result))
+            revised = self.root / "output" / result["files"]["apkg"]
+            self.assertEqual(PackageIndex(revised).guids, PackageIndex(pkg).guids)
+            for nonmatch in (first[:-1], first[:-1] + ".", first.replace("地方", "提示"), first.replace("c5", "c6"),
+                             first.replace("河边", "岸上"), first + "\n" + extra, other, other + "\n" + extra + "改",
+                             other[:-1] + "\n" + extra):
+                check = submit("/check", text=nonmatch, previous_pdf=previous())
+                self.assertEqual(check["stats"]["previous_matches"], 0, (name, nonmatch))
+
+        # 另一条成品已逐字命中时，不抢用标识。旧库已有两种写法时仍优先按原提取结果匹配。
+        for reverse in (False, True):
+            files = [(io.BytesIO(first.encode()), "文.txt"), (io.BytesIO(table), "旧.tsv")]
+            result = submit(file=files[::-1] if reverse else files, previous_pdf=(io.BytesIO(pkg.read_bytes()), pkg.name))
+            self.assertEqual([n["previous_match"] for n in result["preview"]],
+                             [True, True, False] if reverse else [False, True, True])
+            combined = self.download(result, "apkg")
+            only = submit(text=first, previous_pdf=(io.BytesIO(combined), "两种.apkg"))
+            self.assertEqual(only["stats"]["previous_matches"], 1)
+            self.assertFalse(only["preview"][0]["front"].endswith("。"))
+
     def test_legacy_blank_numbers_require_both_original_sides_and_never_displace_explicit_clozes(self):
         from core.package_index import PackageIndex
 

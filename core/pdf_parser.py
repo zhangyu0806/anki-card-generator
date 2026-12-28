@@ -384,6 +384,7 @@ class KeyPoint:
     subsection: str = ""
     identity_section: str = ""
     repeated_pages: List[int] = field(default_factory=list)
+    cloze_period: bool = False
 
 
 def _selected_text_sizes(total, page_range, supplied):
@@ -615,10 +616,13 @@ class PDFParser:
             def report(line, message):
                 self.issues.append({"page": i, "line": line, "message": message})
 
-            for sent, previous, line in numbered_entries(text, report, with_previous=True):
+            periods = set()
+            for sent, previous, line in numbered_entries(text, report, with_previous=True, cloze_periods=periods):
                 if (is_exercise(sent) or labelled_definition(sent) or list_statement(sent)
                         or named_formula(sent) or study_relation(sent)):
-                    self.key_points.append(self._point(sent, i, line, previous))
+                    point = self._point(sent, i, line, previous)
+                    point.cloze_period = (line, sent.partition("\n")[0]) in periods
+                    self.key_points.append(point)
                 elif _matches_statement(sent):
                     self.key_points.append(self._point(sent, i, line))
                 elif len(sent) >= _SUPPLEMENT_MIN:

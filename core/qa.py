@@ -1115,9 +1115,9 @@ def page_entries(text, report=None, *, with_previous=False):
         yield (value, original) if with_previous else value
 
 
-def numbered_entries(text, report=None, *, with_previous=False):
+def numbered_entries(text, report=None, *, with_previous=False, cloze_periods=None):
     """同时保留每道题开始的物理行号，续行、选项和同行多题不会偏移位置。"""
-    yield from numbered_rows(text.splitlines(), report, with_previous=with_previous)
+    yield from numbered_rows(text.splitlines(), report, with_previous=with_previous, cloze_periods=cloze_periods)
 
 
 def _damaged_letter_pair(question, following):
@@ -1309,7 +1309,7 @@ def _joined_cloze_row(original, lines, i):
     return _take_explanation(original, lines, end)[0] if original else ""
 
 
-def numbered_rows(rows, report=None, *, with_previous=False):
+def numbered_rows(rows, report=None, *, with_previous=False, cloze_periods=None):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
     for line, indexed_original, number in _indexed_rows(rows, report):
@@ -1485,7 +1485,11 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             if i < len(lines) and _continues_definition(line, lines[i]):
                 line += lines[i]
                 i += 1
-            entries = [part.strip() for part in split_sentences(line) if part.strip()]
+            parts = split_sentences(line)
+            if cloze_periods is not None and len(parts) > 1:
+                # 只记录确实被分句消耗的句号。答案和提示内的句号不在此列。
+                cloze_periods.update((number, part.strip()) for part in parts[:-1] if CLOZE_START.search(part))
+            entries = [part.strip() for part in parts if part.strip()]
         if entries and (pair or CLOZE_START.search(entries[-1])):
             entries[-1], i = _take_explanation(entries[-1], lines, i)
         for entry in entries:

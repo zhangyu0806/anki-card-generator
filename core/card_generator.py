@@ -39,6 +39,7 @@ class AnkiCard:
     prior_blank_front: Optional[str] = None  # 核对后实际保留的旧题面
     prior_option_sides: Optional[Tuple[str, str]] = None  # 缩写被错拆成选项时，旧版生成的完整题答
     joined_cloze_sides: Optional[Tuple[str, str]] = None  # 旧版填空实际包含的后题、答案和解析
+    cloze_sentence: str = ""  # 原文按中文句号分句前的完整填空，供旧卡逐字核对
 
     @property
     def kept_blank_numbers(self):

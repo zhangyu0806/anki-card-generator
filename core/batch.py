@@ -956,6 +956,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 continue
             seen[card.note_key] = position
             card.source_index = index
+            if point and point.cloze_period and card.card_type == "cloze" and card.front == point.text.partition("\n")[0]:
+                card.cloze_sentence = card.front + "。"
             if is_pdf and point is not None:
                 card.partial_page = point.page
             if not is_pdf:
@@ -1245,22 +1247,33 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
-    if isinstance(index, PackageIndex):
-        # 旧卡按编号保存复习记录。先保留当前成品的精确匹配，再核对整条旧题和背面。
+    package = isinstance(index, PackageIndex)
+    if package or any(card.cloze_sentence for card in cards):
+        # 先保留当前成品的精确匹配，再核对可能来自旧卡的完整字段。
         occupied = None
         for card in _card_inputs(cards, progress, "prepare"):
-            if not card.automatic_blanks or index.exact(card):
+            if not (card.cloze_sentence or (package and card.automatic_blanks)) or index.exact(card):
                 continue
-            # 多种旧编号都存在时不猜哪一个已评分。核对全部空位、原文和背面。
-            candidates = {(front, card.back) for front in previous_blank_fronts(card.front)
-                          if index.find_note("cloze", (front, card.back))}
-            if len(candidates) != 1:
-                continue
-            prior = candidates.pop()
+            if card.cloze_sentence:
+                # 编辑器会保留末尾句号，按句提取时会切掉。只恢复与旧卡完整匹配的原句。
+                front = card.cloze_sentence
+                back = reveal_cloze(front) if card.back == reveal_cloze(card.front) else card.back
+                prior = (front, back)
+                if not index.find_note("cloze", prior):
+                    continue
+            else:
+                # 多种旧编号都存在时不猜哪一个已评分。核对全部空位、原文和背面。
+                candidates = {(front, card.back) for front in previous_blank_fronts(card.front)
+                              if index.find_note("cloze", (front, card.back))}
+                if len(candidates) != 1:
+                    continue
+                prior = candidates.pop()
             if occupied is None:
                 occupied = {c.note_key for c in cards}
             if prior not in occupied:
-                card.front = card.prior_blank_front = prior[0]
+                card.front, card.back = prior
+                if card.automatic_blanks:
+                    card.prior_blank_front = card.front
                 occupied.add(prior)
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()

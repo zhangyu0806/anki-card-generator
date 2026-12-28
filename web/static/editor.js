@@ -760,7 +760,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             // 还原到原题或重新勾选，也可能是在撤销本轮打开前已应用的修改。
             if (sameNote(note, initial[index]) && sameNote(note, before[index])) return;
             const {front, back, include, blank_base} = note;
-            const {headings, source_index, source_page, blank_fronts, ...original} = initial[index];
+            const {headings, source_index, source_page, blank_fronts, ...original} = draftOriginal(initial[index]);
             entries.push({index, original, front, back, include, blank_base});
         });
         const guarded = entries.some(entry => items[entry.index].separate);
@@ -804,6 +804,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return JSON.stringify([note.type, note.front, note.back]);
     }
 
+    // 只有本次从原句和旧卡共同核实的句号才可以还原为分句时的原题。不改用户编辑的字段。
+    function draftOriginal(note) {
+        if (!note?.restored_period) return note;
+        const {restored_period, ...original} = note;
+        return {...original, front: note.front.slice(0, -1)};
+    }
+
     // 仅提示核对旧排除项。更换填空答案、提示或编号后，仍可能是同一道私有题。
     function exclusionPrompt({type, front}) {
         const cloze = type === 'cloze';
@@ -827,7 +834,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const positions = new Map(), alternatives = new Map();
         if (match) {
             initial.forEach((note, i) => {
-                const key = originalKey(note);
+                const key = originalKey(draftOriginal(note));
                 positions.set(key, positions.has(key) ? null : i);
                 for (const front of note.blank_fronts ?? []) {
                     const prior = originalKey({...note, front});
@@ -870,7 +877,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                     }
                     continue;
                 }
-            } else if (unknown || originalKey(original) !== key || original.source !== entry.original.source) {
+            } else if (unknown || originalKey(draftOriginal(original)) !== key || original.source !== entry.original.source) {
                 throw new Error(mismatch);
             }
             if (restored.has(target)) throw new Error(invalid);

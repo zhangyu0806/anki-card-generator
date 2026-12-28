@@ -9481,6 +9481,64 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (1, 2))
         self.assertNotIn("质量", str(data["preview"]))
 
+    def test_manual_cloze_period_keeps_package_identity_and_drafts_after_reload_or_reorder(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        line = "城市 {{c2::台北}}，洲名 {{c5::亚洲}}。"
+        other = "问：river？答：河流"
+        source = line + "\n" + other
+        old, draft = self.root / "之前.apkg", self.root / "校对.json"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), line[:-1])
+        loc("#noteFront").fill(line)
+        loc("#noteBack").fill("留到下次补录")
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        saved.value.save_as(draft)
+        loc("#noteBack").fill("")
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertEqual(applied.value.json()["stats"]["cards_generated"], 3)
+        with page.expect_download() as download:
+            loc("#downloadButtons a").first.click()
+        download.value.save_as(old)
+        for reorder in (False, True):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(other + "\n" + line if reorder else source)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(old)
+            with page.expect_response("**/upload") as result:
+                loc("#generateBtn").click()
+            stats = result.value.json()["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (2, 0))
+            page.get_by_label(f"查看与编辑第 {2 if reorder else 1} 条笔记").click()
+            loc("#noteFront").wait_for()
+            self.assertEqual(loc("#noteFront").input_value(), line)
+            loc("#draftTools summary").click()
+            if reorder:
+                loc("#matchDraft").check()
+            loc("#draftFile").set_input_files(draft)
+            loc("#draftStatus").filter(has_text="已恢复 1 条修改").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), "留到下次补录")
+            with page.expect_download() as copy:
+                loc("#exportDraft").click()
+            entry, = json.loads(copy.value.path().read_bytes())["entries"]
+            self.assertEqual((entry["original"]["front"], entry["front"]), (line[:-1], line))
+            self.assertNotIn("restored_period", entry["original"])
+            with page.expect_response("**/upload") as updated:
+                loc("#saveNotes").click()
+            data = updated.value.json()
+            self.assertEqual((data["stats"]["previous_matches"], data["stats"]["matched_changes"]), (2, 1))
+            self.assertNotIn("台北", str(data))
+            self.assertNotIn("亚洲", str(data))
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_changing_the_package_refreshes_old_blank_counts_without_losing_other_edits(self):
         page = self.page
         loc = page.locator

@@ -600,9 +600,15 @@ def upload(editing, checking=False, progress=None):
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
         notes = [editable_note(card) for card in cards]
+        # 草稿仍按原来分句后的材料校验。换用有句末标点的旧包，不应导致整批草稿失配。
+        restored_periods = [i for i, card in enumerate(cards) if card.cloze_sentence and card.cloze_sentence == card.front]
+        for i in restored_periods:
+            notes[i]['front'] = cards[i].front[:-1]
         # 单份 PDF 的来源只显示页码。用文件名和整批原题核对草稿，避免写入未修改的答案与章名。
         batch = [[row['name'] for row in stats['files']], notes]
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        for i in restored_periods:
+            notes[i].update(front=cards[i].front, restored_period=True)
         data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
         if matched:
             # 只回传序号，不把旧标识或旧答写进编辑草稿。按题面推断的修订已有单独的对照提示。
