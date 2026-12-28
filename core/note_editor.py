@@ -4,7 +4,8 @@ from dataclasses import replace
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
-from .cloze import CLOZE_START, cloze_numbers, previous_blank_fronts, reveal_cloze, review_cloze
+from .cloze import (CLOZE_START, cloze_numbers, moved_cloze_answers, previous_blank_fronts,
+                    reveal_cloze, review_cloze)
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
 
@@ -69,6 +70,13 @@ def restore_blank_bases(cards, alternatives, edits, bases):
     return originals
 
 
+def check_cloze_assignment(before, after, index):
+    if moved_cloze_answers(before, after):
+        label = f"第 {index + 1} 条" if index is not None else "当前"
+        raise NoteEditError(f"{label}笔记的填空答案换了编号，复习记录可能对应到其他答案。"
+                            "请保留答案原来的编号，调整语序时连同标记一起移动。", index)
+
+
 def _revise(card, edit, index=None):
     label = f"第 {index + 1} 条" if index is not None else "当前"
     if (not isinstance(edit, dict) or set(edit) != {"front", "back"}
@@ -90,6 +98,8 @@ def _revise(card, edit, index=None):
         numbers = cloze_numbers(front)
         if not numbers or numbers != cloze_numbers(card.front):
             raise NoteEditError(f"{label}笔记请保留原填空编号，检查每处是否使用半角双花括号并填写完整答案。", index)
+        if len(numbers) > 1:
+            check_cloze_assignment(card.front, front, index)
         try:
             pair = split_qa(single_cloze_prompt(front))
         except ValueError as error:
@@ -132,7 +142,7 @@ def card_side(card, position, bidirectional, reveal):
     return result
 
 
-def matched_edit_ids(originals, indices, edits, index, *, restored=False):
+def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False):
     """已应用的版本必须完整匹配。刚恢复的草稿可能尚未导入，只采用唯一的完整匹配。"""
     error = "上次编辑的内容与当前对照不符，请重新生成后再修改。"
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in indices}:
@@ -141,7 +151,8 @@ def matched_edit_ids(originals, indices, edits, index, *, restored=False):
     for key, edit in edits.items():
         i = int(key)
         try:
-            guid = index.exact(_revise(originals[i], edit, i))
+            prior = _revise(originals[i], edit, i)
+            guid = index.exact(prior)
         except NoteEditError:
             if restored:  # 恢复后才改对的旧稿不能作为匹配依据。
                 continue
@@ -154,6 +165,8 @@ def matched_edit_ids(originals, indices, edits, index, *, restored=False):
             continue
         used[guid] = i
         matched[i] = guid
+        if cloze_fronts is not None and prior.card_type == "cloze":
+            cloze_fronts[guid] = prior.front
     return matched
 
 

@@ -106,6 +106,22 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
+def moved_cloze_answers(before, after):
+    """仅检查改过编号顺序的编辑。单纯改答、整空移动和补挖同号都保留原卡。"""
+    def groups(text):
+        order, answers = [], {}
+        for match in _CLOZE.finditer(text):
+            number = match[1]
+            order.append(number)
+            answer = match[2].partition("::")[0].strip()
+            answers.setdefault(answer, set()).add(number)
+        return order, answers
+
+    old_order, old = groups(before)
+    new_order, new = groups(after)
+    return old_order != new_order and any(old[key].isdisjoint(new[key]) for key in old.keys() & new.keys())
+
+
 def cloze_contexts(text):
     """给扫描稿校对提供每处空附近的文字。提示和相邻空不属于这个答案。"""
     start = 0

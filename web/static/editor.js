@@ -549,8 +549,18 @@ function createNoteEditor(showResult, readyToEdit) {
         review.study(filename, items, cursor, onReturn);
     }
 
+    function movedAppliedCloze(i) {
+        const prior = baseline()[i], note = draft[i];
+        if (note.type !== 'cloze' || !note.include || prior.front === note.front
+            || prior.front === originals()[i].front || !movedClozeAnswers(prior.front, note.front)) return false;
+        showEditError({noteIndex: i, field: 'front', message: '第 ' + (i + 1)
+            + ' 条笔记与上次应用的版本相比，填空答案换了编号，复习记录可能对应到其他答案。请连同原编号一起移动。'});
+        return true;
+    }
+
     tryNote.onclick = () => {
         clearError();
+        if (movedAppliedCloze(index)) return;
         review.draft({
             type: originals()[index].type,
             original_front: originalForReview().front,
@@ -886,6 +896,7 @@ function createNoteEditor(showResult, readyToEdit) {
         return false;
     }
     save.onclick = async () => {
+        if (draft.some((_, i) => movedAppliedCloze(i))) return;
         const included = [...reviewExclusions].filter(i => draft[i].include).length;
         if (included && !(await confirmExclusions(included))) return;
         const body = copySource(activeSource());

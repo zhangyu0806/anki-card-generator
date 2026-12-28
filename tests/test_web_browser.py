@@ -9044,6 +9044,38 @@ class BrowserTests(unittest.TestCase):
         page.locator("#reviewAnswer").filter(has_text="手动修改").wait_for()
         self.assertNotIn("迟到题面", page.locator("#review").text_content())
 
+    def test_second_edit_keeps_applied_cloze_numbers_without_a_previous_file(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("原题 {{c2::甲}} 与 {{c5::乙}}")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteFront").fill("大陆 {{c2::亚洲}} 和城市 {{c5::台北}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        link = loc("#downloadButtons a")
+        previous = link.get_attribute("href")
+        loc("#openEditor").click()
+        swapped = "大陆 {{c5::亚洲}} 和城市 {{c2::台北}}"
+        loc("#noteFront").fill(swapped)
+        for button in ("#tryNote", "#saveNotes"):
+            loc(button).click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            loc("#noteFront:focus[aria-invalid=true]").wait_for()
+            self.assertEqual(loc("#noteFront").input_value(), swapped)
+            self.assertEqual(link.get_attribute("href"), previous)
+        loc("#noteFront").fill("城市 {{c5::台北}}，位于 {{c2::亚洲::洲名}}")
+        loc("#tryNote").click()
+        loc("#reviewQuestion").filter(has_text="城市 台北，位于 [洲名]").wait_for()
+        loc("#nextReview").click()
+        loc("#reviewQuestion").filter(has_text="城市 [...]，位于 亚洲").wait_for()
+        loc("#closeReview").click()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotEqual(link.get_attribute("href"), previous)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_try_note_shows_each_cloze_and_returns_to_the_unsaved_draft(self):
         page = self.page
         page.locator("#pasteSummary").click()

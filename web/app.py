@@ -29,8 +29,8 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, UNIT, cloze_preview, cloze_warning, fill_repeated_clozes,
                         remove_revealing_hints)
 from core.console import prepare_console
-from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, editable_note, matched_edit_ids,
-                              restore_blank_bases, review_side)
+from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
+                              editable_note, matched_edit_ids, restore_blank_bases, review_side)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.package_index import fingerprint, recover_reference
@@ -574,12 +574,13 @@ def upload(editing, checking=False, progress=None):
             cards = apply_edits(originals, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:
+                prior_clozes = {}
                 if 'matched_edits' in request.form:
                     prior_edits = matched_edit_ids(originals, indices, json.loads(request.form['matched_edits']),
-                                                   previous_index)
+                                                   previous_index, cloze_fronts=prior_clozes)
                 if package and 'restored_edits' in request.form:
                     candidates = matched_edit_ids(originals, indices, json.loads(request.form['restored_edits']),
-                                                  previous_index, restored=True)
+                                                  previous_index, cloze_fronts=prior_clozes, restored=True)
                     # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
                     original_matches = matched.difference(updates.revised) if updates else matched
                     taken = set(prior_edits.values())
@@ -589,6 +590,11 @@ def upload(editing, checking=False, progress=None):
                     prior_edits.update(restored)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
                                               prior_edits=prior_edits, prompt_changes=prompt_changes, progress=progress)
+                # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
+                if prior_clozes:
+                    for i, card in zip(indices, cards):
+                        if i in changed and (front := prior_clozes.get(card.anki_identity[1])):
+                            check_cloze_assignment(front, card.front, i)
         except (json.JSONDecodeError, RecursionError):
             return jsonify(error='无法读取编辑内容。'), 400
         except ValueError as error:

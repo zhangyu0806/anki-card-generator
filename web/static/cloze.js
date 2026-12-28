@@ -46,6 +46,27 @@ function clozeMarkers() {
     return /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 }
 
+// 同页再次编辑时，对照上次已应用的答案，不必把旧稿再次上传。与 moved_cloze_answers 同步。
+function movedClozeAnswers(before, after) {
+    function groups(text) {
+        const order = [], answers = new Map();
+        for (const [, number, content] of text.matchAll(clozeMarkers())) {
+            const answer = content.split('::', 1)[0].trim();
+            order.push(number);
+            if (!answers.has(answer)) answers.set(answer, new Set());
+            answers.get(answer).add(number);
+        }
+        return {order: order.join(','), answers};
+    }
+    const old = groups(before), next = groups(after);
+    if (old.order === next.order) return false;
+    for (const [answer, numbers] of old.answers) {
+        const current = next.answers.get(answer);
+        if (current && !Array.from(numbers).some(number => current.has(number))) return true;
+    }
+    return false;
+}
+
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
 function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     const select = tools.querySelector('select');
