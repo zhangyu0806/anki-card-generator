@@ -84,7 +84,11 @@ _ELECTRICAL_READING = re.compile(
     r"|whatis(?:the)?(?:resistance|voltage|electriccurrent|electricpower))\?", re.I)
 _LENGTH_UNIT = re.compile(r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:长度的?单位|unitoflength|lengthunit)\?", re.I)
 _MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
-_OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
+# 读数可在容差、单位注释或另一项读数前结束。不要截断 MOhm、Q2 或三位分组的 10 000。
+_OHM = re.compile(
+    r"\d(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))"
+    r"(?=\s*(?:[。.]*$|[,;、(【\[±]|\+\s*/\s*[-−]|或|和|及|(?i:or|and)\b))")
+_HEAT_OR_CHARGE = re.compile(r"热量|发热|放热|吸热|电热|热能|电荷|电量|\b(?:heat|charge)\b", re.I)
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
 _INTERRUPTED = re.compile(r"[A-Za-z0-9][\u3400-\u9fff|°][A-Za-z0-9]")
@@ -142,6 +146,7 @@ _INTACT_Q = re.compile(r"^Q\s*:\s*([a-z]{2,})\b", re.I)
 _MISSING_COLON = re.compile(r"^[Q0]\s+([a-z]{2,})\b", re.I)
 _INTACT_A = re.compile(r"^A(?:nswer)?\s*:\s*\S", re.I)
 _ANSWER_CUE = re.compile(r"(?:(?:参考|正确|标准)?答案|答|[:·])\s*\S")
+_DAMAGED_ANSWER = re.compile(r"(?:^|(?<=\?))\s*(?:(?:参考|正确|标准)?答案|答)\s*[·.,、]\s*(?=\S)")
 
 
 def _label_checks(rows, checks):
@@ -221,7 +226,19 @@ def _formula_issue(question, answer):
         return "化学式可能有缺字或字母大小写异常，请对照原页核对下标和符号。"
 
 
+def _ohm_issue(question, answer):
+    if not (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
+        return False
+    # 在发热量和电荷量题中，「2Q」可能只是变量的倍数。带 k、M 的可疑单位仍需核对。
+    variable = _HEAT_OR_CHARGE.search(question) or _HEAT_OR_CHARGE.search(answer)
+    return any(not variable or not match["q"] for match in _OHM.finditer(answer))
+
+
 def _measurement_issue(row, previous, marker, raw):
+    # 问句后「答 ·」等仍由制卡流程拦截。在同一行或紧接的答案行上提前提示读数疑点。
+    if not marker and (damaged := _DAMAGED_ANSWER.search(row)):
+        if damaged.start() or previous.endswith("?"):
+            marker = damaged
     explicit = True
     if marker:
         answer = row[marker.end():]
@@ -236,7 +253,7 @@ def _measurement_issue(row, previous, marker, raw):
         return
     if _IDENTIFIER.search(question):
         return
-    if _OHM.search(answer) and (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
+    if _ohm_issue(question, answer):
         return _OHM_HINT
     if explicit and len(answer) <= 64 and len(question) <= 80:
         prompt = "".join(question.split())
@@ -284,7 +301,7 @@ def _blank_unit_issues(row, previous, marker):
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
-        if _RESISTANCE.search(before) and _OHM.search(answer + " " + suffix if suffix else answer):
+        if _ohm_issue(before, answer + " " + suffix if suffix else answer):
             yield _OHM_HINT
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。

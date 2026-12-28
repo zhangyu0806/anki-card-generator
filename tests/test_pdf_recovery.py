@@ -2083,6 +2083,38 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(fixed["stats"]["answers_revised"], 3)
         self.assertNotIn("review_revisions", fixed["stats"])
 
+    def test_review_resistance_before_tolerance_parentheses_and_parallel_readings_but_not_heat(self):
+        text = ("问：电阻为多少？答：4.7 kQ ±5%\n问：标注阻值？答：４．７ ｋＱ（千欧）\n"
+                "问：电阻是多少？答：4.7 kQ 或 4700 Ω\n问：下列电阻值为多少？答：R1 = 4.7 kQ，R2 = 10 kΩ\n"
+                "Q: Net resistance?\nA: 100 Q +/- 5%\nQ: First resistance? A: 4.7 kQ (kiloohms)\n"
+                "Q: Second resistance? A: 4.7 kO or 4700 Ω\n问：并联电阻？答：R1=330 0、R2=220 O\n"
+                "电阻 {{c2::4.7}} kQ ±5%\n问：总电阻 ___ kQ（千欧）。答：4.7")
+        check = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((check["notes"], check["cards"], check["issues"]), (10, 10, {}))
+        self.assertEqual([ns for hint, ns in check["symbols"].items() if "电阻单位" in hint],
+                         [[1, 2, 3, 4, 6, 7, 8, 9, 10, 11]])
+        result = self.upload([SCAN], format="all", page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        notes = json.loads((self.root / "output" / result["files"]["flashcards"]).read_text("utf8"))
+        for raw in ("4.7 kQ ±5%", "4.7 kQ 或 4700 Ω", "100 Q +/- 5%"):
+            self.assertIn(raw, str(notes))
+            self.assertNotIn(raw, str(check) + result["issue_report"])
+        clean = ("问：电阻与热量关系的例子？答：R 加倍时发热量为 2Q\nQ: Heat when resistance doubles? A: 2Q\n"
+                 "电阻加倍时电热为 {{c2::2Q}}\n问：电阻与电荷量？答：电荷为 3 Q\n问：电阻是多少？答：4.7 kΩ ±5%\n"
+                 "问：电阻的阻值？答：4.7 kΩ 或 4700 Ω\n问：电阻以欧姆为单位，只填数字。答：470\n"
+                 "问：电阻？答：10 000 Ω\nQ: Resistance? A: 1.0 MOhm (nominal)\n"
+                 "问：电阻型号？答：2Q（加长）\n问：电阻？答：R1=3 kΩ，R2=10 kΩ\n问：电阻？答：470 Q2")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_damaged_answer_marks_can_report_suspicious_units_without_importing_the_line(self):
+        text = ("问：乙电阻为多少？答 · 4 · 7 kQ （干欧）\n问 · 丙电阻是多少？答 · 4 · 7 kQ 或 4700 0\n"
+                "问：总电阻是多少？\n答 · 2.2 kQ ±1%\n问：热量和电阻？答 · 2Q\n问：正常？答：原文")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (1, 1))
+        self.assertTrue(report["issues"])
+        self.assertEqual([ns for hint, ns in report["symbols"].items() if "电阻单位" in hint], [[1, 2, 4]])
+        self.assertNotIn("4700", str(report))
+        self.assertNotIn("干欧", str(report))
+
     def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
         text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
                 "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")
