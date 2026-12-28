@@ -286,6 +286,35 @@ class ChoiceTests(unittest.TestCase):
                 self.assertFalse(cards)
                 self.assertEqual(stats["paste_issue_lines"], [1])
 
+    def test_split_choice_numbers_locate_option_lines_without_guessing_the_value(self):
+        from core.batch import check_page_text
+
+        first = "问：下列哪个数更大？（ B ）（ 5 分）\nA. 1 5\nB. 34\n答案： B"
+        second = "Q: Which is larger? [B] [2 pts]\nA. 15\nB. 3 4\nAnswer: B"
+        third = "问3：选择电压？ A. １ ２ V B. 35 V 答3：B"
+        fourth = "Q4: Pick?\nA. 1 2 B. 3 4\nAnswer 4: A"
+        shared = "Q5: Which? A. 2 B. 1 0 A5: B Q6: Which?\nA. 11\nB. 2.2 4 m\nA6: B"
+        text = "\n".join([first, second, third, fourth, shared])
+        report = check_page_text(text, TYPES)
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (6, 6, {}))
+        self.assertEqual(list(report["symbols"].values()), [[2, 7, 9, 11, 13, 15]])
+        self.assertNotIn("3 4", str(report))
+        cards, _ = generate_batch([], TYPES, text=text)
+        self.assertIn("A. 1 5", cards[0].front)
+        self.assertEqual(cards[1].back, "B. 3 4")
+
+    def test_choice_numbers_leave_grouped_values_lists_codes_and_explanations_alone(self):
+        from core.batch import check_page_text
+
+        rows = ["问：哪个数大？ A. 1 000 B. 2 000 000 答案：B",
+                "Q: Which area? A. 2 000 m² B. 1 m² Answer: A",
+                "Q: Which order? A. 1 2 B. 2 1 Answer: A",
+                "问：哪个型号？ A. 1 2 B. 1 3 答案：A",
+                "问：哪个比较小？ A. 1 B. 3 答案：A 解析：1 2"]
+        report = check_page_text("\n".join(rows), TYPES)
+        self.assertEqual(report["notes"], len(rows))
+        self.assertNotIn("symbols", report)
+
     def test_scores_do_not_turn_subscripts_or_quoted_words_into_keys(self):
         for stem in ("求 f(A) (2分)", "求 data[B]（2 分）", "Which contains [be]? [1 point]"):
             cards, stats = generate_batch([], TYPES, text=f"问：{stem}\nA. 4\nB. 5\n答案：B")

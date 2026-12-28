@@ -51,6 +51,7 @@ class ChoiceBlock:
     filled: bool = False
     original_sides: Optional[Tuple[str, str]] = None
     issue: str = ""
+    options: Tuple[Tuple[int, str], ...] = ()  # 选项相对题干的行偏移和原值，供校对定位。
 
 
 def _answer_letters(key, labels, values):
@@ -296,5 +297,7 @@ def choice_block(lines, start=0):
     if filled:
         result.original_sides = "\n".join([stem, *choices.values()]), back
         stem = filled.re.sub("（ ）", stem, count=1)
+    result.options = tuple((question.count("\n", 0, match.start()), value)
+                           for match, value in zip(options, values))
     result.sides = "\n".join([stem, *choices.values()]), back
     return result

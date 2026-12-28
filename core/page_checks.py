@@ -3,10 +3,10 @@
 import re
 from unicodedata import normalize
 
-from .choices import QUESTION
+from .choices import QUESTION, choice_block
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts
-from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, split_qa, symbol_rows
+from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -39,6 +39,8 @@ _MEASUREMENT = re.compile(
     r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
     r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
+_NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
+                          r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 # NFKC 会把正确的 10³ 也压成 103。仅在校对用的副本中保留上标边界。
 _TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])")
@@ -363,6 +365,27 @@ def _kilo_issue(compact, previous):
     return "?" in prompt and re.search(r"多少|等于|几倍", prompt) is not None
 
 
+def _choice_number_checks(rows, checks):
+    # 只核对完整选择题。复用制卡时的编号配对和选项范围，避免把分值或解析算进选项。
+    if not any(_SPLIT_DIGITS.search(row) for row in rows):
+        return
+    for entry, _, number in numbered_rows(rows):
+        if not _SPLIT_DIGITS.search(entry):
+            continue
+        block = choice_block(entry.splitlines())
+        if not block or not block.sides:
+            continue
+        prompt = block.sides[0].split("\n", 1)[0]
+        if _CODE_CONTEXT.search(prompt) or _IDENTIFIER.search(prompt) or _NUMBER_LIST.search(prompt):
+            continue
+        for offset, value in block.options:
+            if len(value) > 64 or not _SPLIT_DIGITS.search(value):
+                continue
+            compact = "".join(value.split())
+            if re.fullmatch(r"[+±−–—-]?\d+(?:\.\d+)?[。.]*", compact) or _MEASUREMENT.fullmatch(compact):
+                checks.setdefault("选项中有分开的数字，请对照原页核对数值和小数点。", []).append(number + offset)
+
+
 def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}
@@ -370,6 +393,7 @@ def symbol_checks(text):
     raw_rows = text.rstrip().splitlines()
     rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in raw_rows]
     _label_checks(rows, checks)
+    _choice_number_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。
