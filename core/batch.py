@@ -1043,6 +1043,8 @@ def _cloze_label_match(card, index):
     """只有旧题面本身能完整还原新笔记，才沿用旧标识。截断的首行和新增补充均不匹配。"""
     if card.card_type != "cloze" or not card.original_sides:
         return None
+    if card.joined_cloze_sides:
+        return index.find_note("cloze", card.joined_cloze_sides)
     front, back = card.original_sides
     if cloze_numbers(front) != cloze_numbers(card.front):
         return None

@@ -947,6 +947,18 @@ def inline_questions(line):
     return [part for group in _labelled_questions(line) for part in _before_english_cloze(group)]
 
 
+def _question_after_cloze(current, following, pair):
+    if not (current.endswith(("。", ".", "！", "!")) and QUESTION.match(following) and CLOZE_START.search(current)):
+        return False
+    if current.endswith("。"):
+        return True
+    # 英文句点和叹号后还要有明确问号。两边原有空位时保留整组编号及其评分。
+    prompt = pair[0] if pair else following
+    if not pair and (key := _DIVIDER.search(outside_cloze(following))):
+        prompt = following[:key.start()].rstrip()
+    return prompt.endswith(("?", "？")) and not CLOZE_START.search(prompt)
+
+
 def _labelled_questions(line):
     """PDF 可能把多道题排在同一行。只拆明确的问题，保留答案内的标记示例。"""
     if not (QUESTION.match(line) or ANSWER.match(line) or CLOZE_START.search(line)
@@ -1001,7 +1013,7 @@ def _labelled_questions(line):
         # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。
         after_explanation = (current.endswith(("。", ".", "！", "!")) and EXPLANATION.search(current)
                              and (EXPLANATION.match(current) or choice_block([current])))
-        after_cloze = current.endswith("。") and CLOZE_START.search(current) and QUESTION.match(following)
+        after_cloze = _question_after_cloze(current, following, pair)
         if (empty or split_qa(label_question(current)) or _damaged_answer(current)
                 or ANSWER.match(current) or after_cloze
                 or (QUESTION.match(current) and current.endswith(("?", "？"))) or after_explanation):
@@ -1176,6 +1188,28 @@ def group_split_scores(text, issues):
     return gaps
 
 
+def _joined_cloze_row(original, lines, i):
+    """旧填空还带着后一道题。按旧版的题面、答行和解析核对，不吞掉第三题。"""
+    first = lines[i]
+    if (i + 1 >= len(lines) or not first.endswith((".", "！", "!")) or not original.startswith(first)
+            or not CLOZE_START.search(first) or split_qa(first)):
+        return original
+    next_line = lines[i + 1]
+    if not QUESTION.match(next_line) or not original[len(first):].lstrip().startswith(next_line):
+        return original
+    original = original[:original.index(next_line, len(first)) + len(next_line)]
+    end = i + 2
+    pair = split_qa(original)
+    if not pair and end < len(lines) and ANSWER.match(lines[end]):
+        original += "\n" + lines[end]
+        end += 1
+        pair = split_qa(original)
+    # 无问标的旧填空没有完整答句时，仅取首行（包括行尾空的 A:）。
+    if pair or QUESTION.match(original):
+        original, end = _answer_continuation(original, pair, lines, end)
+    return _take_explanation(original, lines, end)[0] if original else ""
+
+
 def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
@@ -1221,7 +1255,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
             i = end
             continue
         line = lines[i]
-        original = previous.get(i, "")
+        original = _joined_cloze_row(previous[i], lines, i) if i in previous else ""
         if EXPLANATION.match(line):
             if report:
                 report(numbers[i], "请将完整解析紧接在已作答的题目下一行，解析中请勿使用填空标记。")

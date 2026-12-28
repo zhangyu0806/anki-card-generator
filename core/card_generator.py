@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
-from .choices import choice_block
+from .choices import QUESTION, choice_block
 from .qa import (DEFINITION, INLINE_INDEXED_QUESTION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions,
                  is_judgment, join_answer_lines, label_question, labelled_definition, list_statement, method_effect,
                  named_formula, nested_qa, page_entries, previous_cloze_sides, split_explanation, split_qa,
@@ -37,6 +37,7 @@ class AnkiCard:
     parsed_prefill: Optional[Tuple[str, str]] = None  # 旧表格去掉问标、答标后的完整预填题和答案
     automatic_blanks: bool = False  # 仅下划线题允许核对旧版自动编号
     prior_blank_front: Optional[str] = None  # 核对后实际保留的旧题面
+    joined_cloze_sides: Optional[Tuple[str, str]] = None  # 旧版填空实际包含的后题、答案和解析
 
     @property
     def kept_blank_numbers(self):
@@ -607,6 +608,13 @@ class AnkiCardGenerator:
             if card.card_type == "cloze" and cloze_numbers(card.front) != cloze_numbers(old[0].front):
                 continue
             card.original_sides = old[0].original_sides or old[0].note_key
+            if card.card_type == "cloze" and card.back == reveal_cloze(card.front):
+                first = QUESTION.sub("", card.front, count=1)
+                tail = old[0].front.removeprefix(first).lstrip()
+                if (first.endswith((".", "!", "！")) and old[0].front.startswith(first)
+                        and QUESTION.match(tail) and not CLOZE_START.search(tail)):
+                    # 标识可能来自截短的首行。重导须另存完整旧字段，不能据首行猜测。
+                    card.joined_cloze_sides = old[0].note_key
             break
     
     def export_to_dict(self, cards: List[AnkiCard]) -> List[Dict]:
