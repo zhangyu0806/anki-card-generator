@@ -26,6 +26,32 @@ class ClozeBoundaryTests(unittest.TestCase):
         repeated = " ".join(["{{c7::15}}"] * 60)
         self.assertEqual(sum(1 for _ in cloze_answer_variants(repeated, lambda v: ["-15", "+15"])), 122)
 
+    def test_shared_old_reading_style_needs_unique_values_and_preserves_the_rest_of_the_question(self):
+        raw = "18 {{c2::18::12}} and {{c5::12::18}} plus {{c2::18}} and {{c7::safe}}"
+        def options(value):
+            if value.isdigit():
+                yield "−" + value + " ℃"
+                yield "−" + value + " ℃"
+                yield value + " mV"
+        styles = list(cloze_answer_variants(raw, options, shared_style=True))
+        self.assertEqual(styles[-2:], [
+            "18 {{c2::−18 ℃::12}} and {{c5::−12 ℃::18}} plus {{c2::−18 ℃}} and {{c7::safe}}",
+            "18 {{c2::18 mV::12}} and {{c5::12 mV::18}} plus {{c2::18 mV}} and {{c7::safe}}"])
+        self.assertEqual(len(styles), len(list(cloze_answer_variants(raw, options))) + 2)
+        def ambiguous(value):
+            return ["10⁻⁶", "10⁻⁹"] if value == "1000" else ["10⁻³"]
+        readings = "读数 {{c1::1000}}、{{c1::1003}}"
+        self.assertEqual(list(cloze_answer_variants(readings, ambiguous, shared_style=True)),
+                         list(cloze_answer_variants(readings, ambiguous)))
+        for count, expected in ((1024, 3072), (1025, 2050)):
+            def variants(value):
+                return (value + chr(0x3400 + i) for i in range(count))
+            self.assertEqual(sum(1 for _ in cloze_answer_variants(readings, variants, shared_style=True)), expected)
+        for size in (9, 17):
+            source = " ".join("{{c1::" + str(10 + i % (9 if size == 9 else 2)) + "}}" for i in range(size))
+            self.assertEqual(list(cloze_answer_variants(source, options, shared_style=True)),
+                             list(cloze_answer_variants(source, options)))
+
     def test_plain_front_masks_unmarked_repeats_without_changing_the_anki_note(self):
         cases = [
             ("{{c1::巴黎}}是法国首都，巴黎位于塞纳河畔", "［…］是法国首都，［…］位于塞纳河畔"),

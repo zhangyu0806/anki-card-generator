@@ -312,7 +312,7 @@ def _revised_reading(card, index, guid, variants):
     if card.card_type != "cloze":
         return any(index.find_note(card.card_type, (card.front, value)) == guid for value in variants(card.back))
     repeat = reveal_cloze(card.front) == card.back
-    for front in cloze_answer_variants(card.front, variants):
+    for front in cloze_answer_variants(card.front, variants, shared_style=True):
         if index.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back)) == guid:
             return True
     return False

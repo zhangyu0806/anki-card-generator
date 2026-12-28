@@ -1198,6 +1198,49 @@ class MixedPDFTests(unittest.TestCase):
             for value in ("1.28", "128V", "1003", "47 kQ"):
                 self.assertNotIn(value, str(result["preview"]))
 
+    def test_different_readings_need_matching_whole_old_note_for_shared_ocr_warning(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            (("−18 °C", "−12 °C"), ("-18 •C", "-12 oc")),
+            (("−15℃", "−28℃"), ("-150C", "-280C")),
+            (("10⁻³", "10⁻⁵"), ("1003", "1005")),
+            (("−125 m", "−250 m"), ("125 m", "250 m")),
+            (("-1.28 V", "-2.48 V"), ("-128V", "-248V")),
+            (("4.7 kΩ", "2.2 kΩ"), ("47 kQ", "22 kQ")),
+            (("5.0 × 10⁻³ V /m", "6.0 × 10⁻⁴ V /m"), ("5.0 x 1003 V/m", "6.0 x 1004 V/m")),
+            (("20°C", "40°C"), ("22°C", "44°C")),
+            (("−18 ℃", "−12 ℃"), ("18 °C", "13 °C")),
+            (("−18 ℃", "−12 ℃"), ("18 °F", "12 °F")),
+        ]
+
+        def export(side, **options):
+            lines = []
+            for i, pair in enumerate(pairs):
+                a, b = pair[side]
+                number = "2" if i % 2 else "5"
+                lines.append(f"Probe {i} " + "{{c2::" + a + "::low}} and {{c" + number + "::" + b + "::high}}.")
+            res = self.upload([SCAN], full_preview="1", **options,
+                              page_texts=json.dumps([dict(file=1, page=1, text="\n".join(lines))]))
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1757000000):
+            original = output / export(0)["files"]["apkg"]
+        ref = self.root / "精简.ankiref"
+        ref.write_bytes(recover_reference([original], compact=True)[0])
+        for path in (original, ref):
+            result = export(1, previous_pdf=(io.BytesIO(path.read_bytes()), path.name), update_cloze_answers="true")
+            stats = result["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["answers_revised"]), (10, 15, 10))
+            self.assertEqual([r["index"] for r in result["preview"] if r.get("review_revision")], list(range(7)))
+            self.assertEqual((stats["temperature_revisions"], stats["power_revisions"], stats["decimal_revisions"],
+                              stats["unit_revisions"]), (2, 2, 1, 1))
+            self.assertEqual(PackageIndex(output / result["files"]["apkg"]).guids, PackageIndex(original).guids)
+            for hidden in ("−18 °C", "-280C", "1003", "5.0 ×", "47 kQ"):
+                self.assertNotIn(hidden, str(result["preview"]))
+
     def test_transcribed_manual_changes_check_only_the_final_retained_identity(self):
         from core.package_index import PackageIndex, recover_reference
 

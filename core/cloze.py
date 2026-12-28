@@ -231,13 +231,18 @@ def cloze_contexts(text):
         start = match.end()
 
 
-def cloze_answer_variants(text, alternatives):
-    """逐空核对，也检查同一读数在重复空中一起误读的情况。不同候选不做组合。"""
+_DIGIT_STYLE = str.maketrans("0123456789⁰¹²³⁴⁵⁶⁷⁸⁹", "#" * 10 + "@" * 10)
+
+
+def cloze_answer_variants(text, alternatives, *, shared_style=False):
+    """逐空、逐组核对。扫描读数可额外核对同一种旧写法，不做候选的排列组合。"""
     groups = {}
     for match in _CLOZE.finditer(text):
         answer = match[2].partition("::")[0]
         groups.setdefault(answer, []).append((match[1], match.start(2)))
 
+    # 例如两处负温度都丢失了度数符号。每种旧写法每个读数只能有一个候选值。
+    styles = {} if shared_style and 2 <= len(groups) <= 8 and text.count("{{c") <= 16 else None
     for answer, positions in groups.items():
         # 只动答案本身，保留编号、提示、可见文字与其他读数。每种候选最多多查每个重复编号及整组各一次。
         offsets = [start for _, start in positions]
@@ -253,10 +258,25 @@ def cloze_answer_variants(text, alternatives):
                 left = [0] + [start + len(answer) for start in starts]
                 repeated.append([text[a:b] for a, b in zip(left, [*starts, len(text)])])
         for value in alternatives(answer):
+            if styles is not None and value != answer:
+                style = value.translate(_DIGIT_STYLE)
+                changes = styles.setdefault(style, {})
+                if changes.setdefault(answer, value) != value:
+                    changes[answer] = None
+                if len(styles) > 1024:
+                    styles = None  # 放弃整组额外核对，仍逐空检查。不按集合的遍历顺序取舍。
             for start in offsets:
                 yield text[:start] + value + text[start + len(answer):]
             for parts in repeated:
                 yield value.join(parts)
+
+    def substitute(match):
+        answer, sep, hint = match[2].partition("::")
+        return "{{c" + match[1] + "::" + changes.get(answer, answer) + sep + hint + "}}"
+
+    for changes in (styles or {}).values():
+        if len(changes) > 1 and all(changes.values()):
+            yield _CLOZE.sub(substitute, text)
 
 
 def cloze_layout(text):
