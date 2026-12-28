@@ -269,6 +269,31 @@ class RecoveryTests(unittest.TestCase):
                 PackageIndex(self.package("bad", 102, [one], cloze_prompts=keys,
                                           cloze_assignments=pairs, cloze_subsets=invalid))
 
+    def test_pair_checks_survive_identical_legacy_notes_and_clear_on_changed_contents(self):
+        from core.package_index import cloze_assignment, cloze_pairs
+
+        text = "字母 " + "、".join("{{c%d::%s}}" % (i, c) for i, c in enumerate("ABCDEFGH", 1))
+        one, two = (entry("alpha", front, "", "cloze") for front in (text, text.replace("A", "Z")))
+        pairs = {"alpha": cloze_pairs(text, "alpha")}
+        self.assertEqual(len(pairs["alpha"]), 28)
+        self.assertFalse(cloze_pairs(text + "{{c9::I}}", "alpha"))
+        self.assertFalse(cloze_pairs("字母 {{c2::A}}{{c2::B}}{{c2::C}}{{c2::D}}", "alpha"))
+        data = {"alpha": cloze_assignment(text, "alpha")}
+        history = [self.package("abc", 100, [one], cloze_assignments=data, cloze_pairs=pairs)]
+        prior = PackageIndex(history[0])
+        self.assertEqual(prior.cloze_pairs, pairs)
+        for i, (row, expected) in enumerate(((one, pairs), (two, {})), 101):
+            history.append(self.package(str(i), i, [row]))
+            write_reference(self.out, prior, [row], False, i, {})
+            prior = PackageIndex(self.out)
+            self.assertEqual(prior.cloze_pairs, expected)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), 1))
+
+        for bad in ([], {"unknown": pairs["alpha"]}, {"alpha": {}}, {"alpha": {"a" * 64: "bad"}},
+                    {"alpha": {**pairs["alpha"], "a" * 64: "b" * 64}}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "旧卡包"):
+                PackageIndex(self.package("bad", 102, [one], cloze_assignments=data, cloze_pairs=bad))
+
     def test_changed_cloze_assignments_follow_the_note_through_legacy_packages_and_recovery(self):
         from core.package_index import cloze_assignment, cloze_prompt
 

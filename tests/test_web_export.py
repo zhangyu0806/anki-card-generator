@@ -863,6 +863,46 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(safe["stats"]["notes_generated"], 1)
             self.assertEqual(safe["stats"]["previous_matches"], 1)
 
+    def test_pair_swap_with_other_answers_revised_checks_the_latest_exported_pairs_only(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        other = "植物 {{c1::松}}、{{c2::柏}}、{{c3::柳}}、{{c4::樟}}"
+        text = "地理 {{c2::亚洲}}、{{c5::台北}}、{{c9::淡水河}}、{{c12::玉山}}"
+        old = self.client.post("/upload", data={"text": text + "\n" + other}).get_json()
+        original = self.root / "旧版.apkg"
+        original.write_bytes(self.download(old, "apkg"))
+        index = PackageIndex(original)
+        main, hidden = [row[0] for row in index.entries]
+        self.assertEqual([len(v) for v in index.cloze_pairs.values()], [6, 6])
+
+        def post(path, source, prior, **options):
+            return self.client.post(path, data=dict(text=source + "\n" + other, update_cloze_answers="true",
+                                                     previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), **options))
+
+        changed = text.replace("淡水河", "黄河").replace("玉山", "华山")
+        result = post("/upload", changed, original, export_indices="[0]").get_json()
+        self.assertEqual(result["stats"]["answers_revised"], 1)
+        part, ref = self.root / "修订.apkg", self.root / "累计.ankiref"
+        part.write_bytes(self.download(result, "apkg"))
+        current = PackageIndex(part)
+        self.assertEqual(set(current.cloze_pairs), {main})
+        self.assertNotIn(hidden, str(current.cloze_pairs))
+        with self.client.get(result["reference"]["url"]) as res:
+            ref.write_bytes(res.get_data())
+        self.assertEqual(recover_reference([original, part]), (ref.read_bytes(), 2))
+        self.assertEqual(PackageIndex(ref).cloze_pairs, {**index.cloze_pairs, **current.cloze_pairs})
+        self.assertNotEqual(current.cloze_pairs[main], index.cloze_pairs[main])
+        for prior, unsafe in ((original, "地理 {{c2::台北}}、{{c5::亚洲}}、{{c9::黄河}}、{{c12::华山}}"),
+                              (ref, "地理 {{c2::欧洲}}、{{c5::巴黎}}、{{c9::华山}}、{{c12::黄河}}")):
+            for path in ("/check", "/upload"):
+                response = post(path, unsafe, prior)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("复习记录", response.get_json()["error"])
+                self.assertNotIn("台北", str(response.get_json()))
+                safe = post(path, unsafe, prior, export_indices="[1]").get_json()
+                self.assertEqual(safe["stats"]["answers_revised"], 0)
+                self.assertEqual(safe["stats"]["notes_generated"], 1)
+
     def test_selected_export_keeps_other_cloze_assignments_only_in_the_private_reference(self):
         import zipfile
 

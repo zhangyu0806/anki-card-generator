@@ -25,8 +25,8 @@ import genanki
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, previous_blank_fronts, reveal_cloze
 from .output_files import publish_files
-from .package_index import (PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets, fingerprint, index_entry,
-                            pdf_name_key, write_index, write_reference)
+from .package_index import (PackageIndex, cloze_assignment, cloze_pairs, cloze_prompt, cloze_subsets, fingerprint,
+                            index_entry, pdf_name_key, write_index, write_reference)
 from .plain_text import field_text
 
 
@@ -339,6 +339,7 @@ class AnkiExporter:
         self._cloze_prompts = {}
         self._cloze_assignments = {}
         self._cloze_subsets = {}
+        self._cloze_pairs = {}
         self._partial_pages = {}
         self._pdf_sources = {}
         self.export_timestamp = None
@@ -386,6 +387,8 @@ class AnkiExporter:
                     self._cloze_assignments[note.guid] = pair
                     if subsets := cloze_subsets(card.front, note.guid):
                         self._cloze_subsets[note.guid] = subsets
+                    if pairs := cloze_pairs(card.front, note.guid):
+                        self._cloze_pairs[note.guid] = pairs
             self._seen.add(card.note_key)
 
     def _index_for_export(self, previous_index):
@@ -445,7 +448,8 @@ class AnkiExporter:
                             note_versions=versions, no_previous=previous_index is None,
                             cloze_prompts=self._cloze_prompts, batch_edits=edited,
                             cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
-                            partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
+                            cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages,
+                            pdf_sources=self._pdf_sources)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
@@ -454,7 +458,7 @@ class AnkiExporter:
                     int(self.export_timestamp), concepts, note_versions=versions,
                     cloze_prompts=self._cloze_prompts, batch_edits=edited,
                     cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
-                    partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
+                    cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
         return output_path
     
     def get_stats(self) -> Dict:
