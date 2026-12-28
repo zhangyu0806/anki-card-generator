@@ -961,6 +961,19 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
+    if isinstance(index, PackageIndex):
+        # 旧卡按编号保存复习记录。先保留当前成品的精确匹配，再核对整条旧题和背面。
+        occupied = None
+        for card in _card_inputs(cards, progress, "prepare"):
+            if not card.prior_blank_front or index.exact(card):
+                continue
+            prior = (card.prior_blank_front, card.back)
+            if index.find_note("cloze", prior):
+                if occupied is None:
+                    occupied = {c.note_key for c in cards}
+                if prior not in occupied:
+                    card.front = card.prior_blank_front
+                    occupied.add(prior)
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()
     candidates = {}

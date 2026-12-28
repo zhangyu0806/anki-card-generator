@@ -73,6 +73,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
         'bidirectional': reverse,
         'card_count': card.review_count(bidirectional),
     }
+    if card.kept_blank_numbers:
+        note['kept_blank_numbers'] = True
     if warning:
         note['cloze_warning'] = warning
     if manual:
@@ -624,6 +626,8 @@ def upload(editing, checking=False, progress=None):
             wait_for_newer_timestamp(cards, previous_index, updates, previous_mod)
         except BatchReadError as error:
             return jsonify(error=str(error)), 422
+    if kept := sum(card.kept_blank_numbers for card in cards):
+        stats['kept_blank_numbers'] = kept
     counts = Counter(card.source_index for card in cards)
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]

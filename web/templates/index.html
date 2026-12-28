@@ -1980,6 +1980,7 @@
                     info += omittedPageWarning(stats);
                     if (stats.unverified_edits) info += `另有 ${stats.unverified_edits} 条分批改题无法核对，将单独保留。`;
                 }
+                info += keptBlankNumbers(stats);
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
@@ -2069,6 +2070,7 @@
             const masked = data.stats.choices_masked || 0;
             if (masked) summary.textContent += masked + ' 条选择题已隐藏题干预填答案。';
             const prompts = data.stats.ocr_prompts_repaired || 0;
+            summary.textContent += keptBlankNumbers(data.stats);
             if (prompts) summary.textContent += prompts + ' 条问答已修正问标，沿用旧卡标识。';
             const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked - prompts;
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';

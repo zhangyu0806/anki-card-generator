@@ -1619,6 +1619,49 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data.status_code, 400)
             self.assertIn("修正问标", data.get_json()["error"])
 
+    def test_legacy_blank_numbers_require_both_original_sides_and_never_displace_explicit_clozes(self):
+        from core.package_index import PackageIndex
+
+        earlier = ("功率 {{c1::MW}} 和 {{c1::mW}}、{{c2::ＭＷ}}\n"
+                   "读数 {{c1::µA}} 与 {{c2::μA}}\n"
+                   "单位 {{c1::MW}} 与 {{c1::mW}}")
+        raw = ("功率 ___ 和 ___、___ 答案：MW、mW、ＭＷ\n"
+               "读数 ___ 与 ___ 答案：µA、μA\n"
+               "单位 ___ 与 ___ 答案：MW、mW")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            initial = self.client.post("/upload", data={"text": earlier}).get_json()
+        old = self.download(initial, "apkg")
+
+        def compare(source, route="/upload", **options):
+            data = dict(text=source, previous_pdf=(io.BytesIO(old), "旧.apkg"), full_preview="1", **options)
+            response = self.client.post(route, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for route in ("/check", "/upload"):
+            result = compare(raw, route, update_cloze_answers="true")
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["kept_blank_numbers"]), (3, 0, 3))
+            self.assertEqual(stats["cards_generated"], 5)
+            self.assertNotIn("mW", str(result))
+        self.assertTrue(all(c["kept_blank_numbers"] for c in result["preview"]))
+        path = self.root / "output" / result["files"]["apkg"]
+        old_path = self.root / "original.apkg"
+        old_path.write_bytes(old)
+        self.assertEqual(PackageIndex(path).guids, PackageIndex(old_path).guids)
+        self.assertEqual(compare(raw, export_indices="[1]")["stats"]["kept_blank_numbers"], 1)
+
+        # 另有手写旧题时，自动编号的新题不得占用其标识。背面改动也不能据此跨编号套用旧卡。
+        for source in (raw + "\n" + earlier.splitlines()[1], earlier.splitlines()[1] + "\n" + raw):
+            result = compare(source)
+            self.assertEqual((result["stats"]["notes_generated"], result["stats"]["previous_matches"]), (4, 3))
+            self.assertEqual(result["stats"]["kept_blank_numbers"], 2)
+            self.assertEqual([c["card_count"] for c in result["preview"] if c["front"].startswith("读数")].count(1), 1)
+        changed = compare("单位 ___ 与 ___ 答案：MW、mW。解析：新备注")
+        self.assertEqual(changed["stats"]["previous_matches"], 0)
+        self.assertNotIn("kept_blank_numbers", changed["stats"])
+        self.assertEqual(changed["preview"][0]["card_count"], 2)
+
     def test_old_prefilled_choice_matches_only_complete_original_and_can_be_exported_alone(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

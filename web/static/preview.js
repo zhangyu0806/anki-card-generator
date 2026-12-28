@@ -44,6 +44,11 @@ function revisionWarning(stats, checking = false) {
         + (checking ? '请先对照原页校对。' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。');
 }
 
+function keptBlankNumbers(stats) {
+    return stats.kept_blank_numbers ? stats.kept_blank_numbers
+        + ' 条下划线填空沿用旧编号以保留复习记录，请逐张核对遮盖范围。' : '';
+}
+
 function omittedPageWarning(stats) {
     return stats.omitted_page_answers ? '其中 ' + stats.omitted_page_answers
         + ' 条旧题所在页未选，已单独保留。若确实移页改答，请在导入前选齐新旧页重新检查。' : '';
@@ -125,7 +130,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
             status.textContent += sourceConflictWarning(result.stats) + metadataWarning(result.stats)
-                + revisionWarning(result.stats);
+                + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
@@ -198,6 +203,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
             if (card.review_revision) badge.textContent += ' · 需核对字符';
+            if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') {
                 badge.textContent += card.unverified_edit ? ' · 分批改题未合并'

@@ -58,13 +58,27 @@ def fill_blanks(prompt, key, *, previous=False):
     numbers = {}
     parts = [segments[0]]
     for value, tail in zip(values, segments[1:]):
-        number = numbers.setdefault(value if previous else _answer_key(value), len(numbers) + 1)
+        number = numbers.setdefault(value if previous else _repeat_key(value), len(numbers) + 1)
         parts.extend(("{{c" + str(number) + "::" + value + "}}", tail))
     front = "".join(parts)
     if ("::" in answers or not cloze_numbers(front) or CLOZE_START.search(extra)
             or BLANK.search(answers)):
         raise ValueError("请检查下划线答案，避免混用填空标记或双冒号，编号不能超过 500。")
     return front, extra or reveal_cloze(front)
+
+
+def previous_blank_front(front):
+    """只从程序生成的下划线题还原上一版的分组，供旧卡包完整核对。"""
+    if front.count("{{c") < 2:
+        return None
+    numbers = {}
+
+    def prior(match):
+        number = numbers.setdefault(_answer_key(match[2]), len(numbers) + 1)
+        return "{{c" + str(number) + "::" + match[2] + "}}"
+
+    old = _CLOZE.sub(prior, front)
+    return old if front != old and len(numbers) <= 500 else None
 
 
 def cloze_numbers(text: str) -> set:
@@ -259,7 +273,7 @@ def _unit_key(unit):
 
 
 def _repeat_key(value):
-    # 仅用于查重，不重排下划线题或旧包中已有的编号。
+    # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
         return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])

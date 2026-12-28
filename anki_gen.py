@@ -412,6 +412,8 @@ def main():
     if not args.check:
         print(f"   ✅ 生成笔记 {len(cards)} 条")
     if args.format in ("apkg", "all"):
+        if kept := sum(card.kept_blank_numbers for card in cards):
+            print(f"   {kept} 条下划线填空沿用旧编号以保留复习记录，请逐张核对遮盖范围。")
         warnings = [(i, reason) for i, card in enumerate(cards, 1)
                     if card.card_type == "cloze" and (reason := cloze_warning(card.front))]
         if warnings:

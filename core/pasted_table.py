@@ -8,7 +8,7 @@ from itertools import chain
 
 from .card_generator import AnkiCard, AnkiCardGenerator
 from .choices import EXPLANATION, QUESTION_LABEL, choice_block, tabbed_options
-from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, reveal_cloze
+from .cloze import BLANK, CLOZE_START, cloze_back, cloze_numbers, previous_blank_front, reveal_cloze
 from .package_index import cloze_prompt, fingerprint
 from .pdf_parser import CHAPTER
 from .plain_text import field_text, material_text, normalize_newlines
@@ -108,7 +108,8 @@ def _plain_note(front, back, *, choice=None):
     filled = None if choice else blank_sides(front, back)
     if filled:
         question, answer, original = filled
-        return AnkiCard(question, answer, "cloze", ["未知章节"], "", original_sides=original)
+        return AnkiCard(question, answer, "cloze", ["未知章节"], "", original_sides=original,
+                        prior_blank_front=previous_blank_front(question))
     kind = "qa"
     original = None
     if marked or CLOZE_START.search(back):

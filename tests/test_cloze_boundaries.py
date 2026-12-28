@@ -722,6 +722,24 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(preview_note(card, True, 0, True)["card_count"], 3)
         self.assertFalse(generate_batch([], ["qa"], text=text)[0])
 
+    def test_automatic_blank_numbers_follow_visible_equivalents_and_unit_case(self):
+        prompt = "比较 ___ 与 ___ 以及 ___，还有 ___ 和 ___，词 ___ 与 ___。"
+        keys = "MW、mW、ＭＷ、−5 ℃、-5°C、office、oﬃce"
+        expected = ("比较 {{c1::MW}} 与 {{c2::mW}} 以及 {{c1::ＭＷ}}，还有 {{c3::−5 ℃}} 和 {{c3::-5°C}}，"
+                    "词 {{c4::office}} 与 {{c4::oﬃce}}。")
+        for source, fmt in ((prompt + "答案：" + keys, "auto"), (prompt + "\n答案：" + keys, "auto"),
+                            (prompt + "\t" + keys, "auto"), ("Front,Back\n" + prompt + "," + keys, "auto"),
+                            (prompt + "," + keys, "csv")):
+            cards, _ = generate_batch([], ["cloze"], text=source, paste_format=fmt)
+            self.assertEqual([c.front for c in cards], [expected])
+            self.assertEqual(cards[0].review_count(), 4)
+            self.assertFalse(cards[0].kept_blank_numbers)
+            self.assertEqual(cloze_warning(cards[0].front), "")
+        [explicit] = generate_batch([], ["cloze"], text="比较 {{c3::MW}} 与 {{c3::mW}}，词 {{c2::office}} 与 {{c5::oﬃce}}")[0]
+        self.assertEqual(explicit.review_count(), 3)
+        self.assertIsNone(explicit.prior_blank_front)
+        self.assertIn("不同编号", cloze_warning(explicit.front))
+
     def test_table_underscores_share_numbers_and_preserve_explanations(self):
         source = "题面\t答案\n___与___或___\t春、春、秋。解析：季节\n地名___\tParis, France"
         cards, _ = generate_batch([], ["qa", "cloze"], text=source)
