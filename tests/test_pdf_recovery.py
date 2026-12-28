@@ -3054,6 +3054,28 @@ class MixedPDFTests(unittest.TestCase):
                  "Q: Length of time? A: 2 pm\n问：缩写？答：15 pm\n问：功率？答：15 MW")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_resistance_scans_check_damaged_digits_and_units_even_before_tolerances(self):
+        from core.page_checks import symbol_checks, unit_variants
+
+        for value, old in [("IO kQ", "10 kΩ"), ("IO Q", "10 Ω"), ("1 .O MQ", "1.0 MΩ"),
+                           ("4.7 ICQ", "4.7 kΩ"), ("−1.O MΩ", "-1.0MΩ"), ("I0 kO", "10 kΩ"),
+                           ("1O Ω", "10Ω"), ("1.O k0", "1.0 kΩ")]:
+            with self.subTest(value=value):
+                self.assertIn(old, set(unit_variants(value)))
+                self.assertIn("Ω", str(symbol_checks("Q: Resistance 8? A: " + value)))
+        for text in ("问：总电阻？答：IO kQ ±5%", "问：阻值？答：R1 = 1 .O MQ，R2 = 15 kΩ",
+                     "问：电阻？答：４.７ ＩＣＱ（千欧）", "电阻 {{c2::IO}} kQ", "电阻 {{c5::4.7 ICQ}}",
+                     "Q: Resistance? A: 4.7 ICQ or 4700 Ω", "问：电阻 ___ MQ。答：1 .O"):
+            self.assertIn("Ω", str(symbol_checks(text)), text)
+        for text in ("Q: Resistance? A: 10 Ω", "问：电阻？答：1.0 MΩ", "问：电阻值？答：10 kΩ ±5%",
+                     "问：电阻型号？答：IO kQ", "问：电阻？答：4.7 ICQ2", "问：电阻？答：IO Q2",
+                     "问：电阻与热量？答：2Q", "问：电阻与电荷量？答：IO Q", "问：软件？答：4.7 ICQ",
+                     "Q: Resistance code? A: 4.7 ICQ", "问：电阻？答：R1 < 0", "问：电阻 ___ Ω。答：10"):
+            self.assertFalse(symbol_checks(text), text)
+        for value, old in (("1 .O MQ", "10 MΩ"), ("IO kQ", "10 MΩ"), ("IO Q", "10 kΩ"),
+                           ("−4.7 ICQ", "4.7 kΩ"), ("1 .O MQ", "1 MΩ"), ("IO Q2", "10 Ω")):
+            self.assertNotIn(old, set(unit_variants(value)))
+
     def test_damaged_electrical_readings_need_the_matching_quantity_and_a_complete_short_value(self):
         from core.page_checks import symbol_checks
 

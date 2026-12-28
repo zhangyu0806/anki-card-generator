@@ -104,9 +104,14 @@ _ELECTRICAL_READING = re.compile(
 _LENGTH_UNIT = re.compile(r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:长度的?单位|unitoflength|lengthunit)\?", re.I)
 _MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
 # 读数可在容差、单位注释或另一项读数前结束。不要截断 MOhm、Q2 或三位分组的 10 000。
+_OHM_END = r"(?=\s*(?:[。.]*$|[,;、(【\[±]|\+\s*/\s*[-−]|或|和|及|(?i:or|and)\b))"
 _OHM = re.compile(
-    r"\d(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))"
-    r"(?=\s*(?:[。.]*$|[,;、(【\[±]|\+\s*/\s*[-−]|或|和|及|(?i:or|and)\b))")
+    r"\d(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))" + _OHM_END)
+# 低清页曾将 10 kΩ、1.0 MΩ、4.7 kΩ 分别读成 IO kQ、1 .O MQ、4.7 ICQ。
+_SCANNED_OHM = re.compile(
+    r"(?<![A-Za-z0-9_.])(?P<sign>[+±−-]?)"
+    r"(?:(?P<number>(?:IO|I0|1O)(?=\s)|[0-9]{1,8}\s*\.\s*O)\s*(?P<unit>[kM]?[ΩQO]|[kM]0)|"
+    r"(?P<icq>[0-9]{1,8}(?:\.[0-9]{1,8})?)\s+ICQ)(?P<end>[。.]?)" + _OHM_END)
 # 电路图中的 R1、C10 可能被识别成 RI、CIO。只检查题面，避免把欧姆定律中的乘积 RI 当成编号。
 _COMPONENT = re.compile(r"(?<![A-Za-z0-9_])[RC]((?:\s*[0-9IOl]){1,4})(?![A-Za-z0-9_-])")
 _COMPONENT_BEFORE = re.compile(
@@ -298,6 +303,9 @@ def _ohm_issue(question, answer):
         return "请对照原页核对千欧单位 kΩ，留意字母和符号被拆成数字与小于号。"
     # 在发热量和电荷量题中，「2Q」可能只是变量的倍数。带 k、M 的可疑单位仍需核对。
     variable = _HEAT_OR_CHARGE.search(question) or _HEAT_OR_CHARGE.search(answer)
+    if not _CODE_CONTEXT.search(question) and not _EXPRESSION.search(question):
+        if any(not variable or match["unit"] != "Q" for match in _SCANNED_OHM.finditer(answer)):
+            return "电阻读数中的数字或单位可能识别有误，请对照原页核对 1、0、小数点和 Ω。"
     if any(not variable or not match["q"] for match in _OHM.finditer(answer)):
         return _OHM_HINT
     if re.search(r"\bR[Il]\s*\+\s*R[2-9]\s*=", answer):
@@ -795,12 +803,17 @@ def unit_variants(value):
     if len(value) > 64:
         return
     value = _compact_sign(value)
+    resistance = _SCANNED_OHM.fullmatch(value)
     scan = _SCANNED_ELECTRIC.fullmatch(value)
-    match = scan or _UNIT_READING.fullmatch(value)
+    match = resistance or scan or _UNIT_READING.fullmatch(value)
     if not match:
         return
     unit, number = match["unit"], match["number"]
-    if scan:
+    if resistance:
+        # 保留小数位、正负号和量级。只用于完整旧答案比对。
+        number = resistance["icq"] or "".join(number.split()).replace("I", "1").replace("O", "0")
+        unit = "kΩ" if resistance["icq"] else unit[:-1] + "Ω"
+    elif scan:
         unit, number = unit or scan["broken"], number or "10"
     numbers = {number}
     if scan and unit.startswith("rn"):
@@ -811,7 +824,7 @@ def unit_variants(value):
         units = ("μ" + symbol, "µ" + symbol)
         if unit in ("PA", "pF"):
             units += ("p" + symbol,)
-    elif scan:
+    elif scan or resistance:
         units = (unit,)
     elif not unit:
         units = _MISSING_UNITS
