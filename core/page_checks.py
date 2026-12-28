@@ -392,6 +392,30 @@ def _incomplete_reading(question, answer):
     return "读数只识别到单位或符号。若题目要求具体数值，请核对是否漏读。"
 
 
+def _tolerance_issue(question, answer, *, blank=False):
+    """容差可能丢失百分号，也可能遮住前一项原有的单位疑点。仅检查一个完整的短读数。"""
+    if ("±" not in answer or len(answer) > 64 or len(question) > 128
+            or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question)):
+        return
+    nominal, _, tolerance = answer.partition("±")
+    nominal, tolerance = nominal.strip(), tolerance.strip().rstrip("。.")
+    if not nominal or "±" in tolerance:
+        return
+    # 分开的两个空也可能正好以 ± 相连，不能断定丢失了后一个读数。
+    if (not tolerance and not blank) or re.fullmatch(r"%|\d+(?:\.\d+)?[0O]/[0O]", "".join(tolerance.split())):
+        if _MEASUREMENT.fullmatch(nominal):
+            return "读数可能不完整，请对照原页核对 ± 后的数值和百分号。"
+        return
+    if not _MEASUREMENT.fullmatch(tolerance):
+        return
+    if _degree_reading(question, nominal):
+        return _DEGREE_HINT
+    if issue := _unit_issue(question, nominal):
+        return issue
+    if _MEASUREMENT.fullmatch(nominal):
+        return _unit_issue(question, tolerance)
+
+
 def _parallel_reading_issue(question, answers):
     """只给完整的并列短读数共用题干，避免把单位借给另一道题或一段公式。"""
     if (not 2 <= len(answers) <= 8 or len(question) > 256
@@ -447,6 +471,8 @@ def _measurement_issue(row, previous, marker, raw):
         if issue := _parallel_reading_issue(question, [part.strip() for part in parts]):
             return issue
     if explicit and (issue := _incomplete_reading(question, answer)):
+        return issue
+    if explicit and (issue := _tolerance_issue(question, answer)):
         return issue
     if explicit and len(answer) <= 64 and len(question) <= 80:
         prompt = "".join(question.split())
@@ -513,6 +539,8 @@ def _blank_unit_issues(row, previous, marker):
         if _damaged_power(before, reading):
             yield _POWER_HINT
         question = before.rstrip("是为 ") + "?"
+        if issue := _tolerance_issue(question, answer + " " + after, blank=True):
+            yield issue
         if issue := _incomplete_reading(question, reading):
             yield issue
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
@@ -924,6 +952,30 @@ def reading_variants(value):
             yield from changed("prefix", ("M" if prefix == "m" else "m",))
     elif unit == "Ω" and prefix in ("", "k"):
         yield from changed("prefix", ("k" if not prefix else "",))
+
+
+def revision_variants(value, variants):
+    """只变动标称读数。容差需有明确数值和单位，且与完整旧答一致。"""
+    if "±" not in value or value.startswith("±"):
+        yield from variants(value)
+        return
+    if len(value) > 64 or "\n" in value or "\r" in value:
+        return
+    reading, _, tolerance = value.partition("±")
+    match = _REVISION_READING.fullmatch(tolerance.lstrip(" "))
+    if (not match or match["sign"] or match["exponent"] is not None or not match["unit"]
+            or (match["unit"] == "%" and match["prefix"])):
+        return
+    nominal = reading.rstrip(" ")
+    unit = match.string[match.start("prefix"):]
+    if variants is power_variants:
+        # 指数已有乘号、符号、上标和单位的多种组合。容差只核对原样和常用写法，避免逐空放大开销。
+        suffixes = {value[len(nominal):], " ±" + match["number"] + ("" if unit.startswith("%") else " ") + unit}
+    else:
+        suffixes = [pm + match["number"] + gap + unit for pm in _operator_spacing("±") for gap in ("", " ")]
+    for old in variants(nominal):
+        for suffix in suffixes:
+            yield old + suffix
 
 
 def symbol_checks(text):

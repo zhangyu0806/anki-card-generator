@@ -1452,6 +1452,61 @@ class MixedPDFTests(unittest.TestCase):
                        if row.get("review_revision")}
             self.assertEqual(flagged, {expected: dict(source_index=1, source_page=1)})
 
+    def test_transcribed_reading_with_tolerance_requires_a_complete_prior_answer(self):
+        from core.package_index import PackageIndex, recover_reference
+        from core.page_checks import power_variants, reading_variants, revision_variants
+
+        pairs = [
+            ("问：甲读数？答：47 μF ±5%", "问：甲读数？答：47 pF ±5%"),
+            ("乙 {{c2::22 µF ±10%::读数}}，复测 {{c2::22 µF ±10%}}，丙 {{c5::正常}}",
+             "乙 {{c2::22pF± 10 %::读数}}，复测 {{c2::22pF± 10 %}}，丙 {{c5::正常}}"),
+            ("问：丁读数？答：−1.28 V ±0.01 V", "问：丁读数？答：1.28V ± 0.01V"),
+            ("问：戊读数？答：4.7 kΩ ±5%", "问：戊读数？答：47 kΩ ±5%"),
+            ("问：己读数？答：30 °C ±2 °C", "问：己读数？答：300 C ±2 °C"),
+            ("庚 {{c4::5.0 ×10⁻³ V /m ±10%}}", "庚 {{c4::5.0 x 1003 V/m±10%}}"),
+            ("问：辛读数？答：10 µF ±5%", "问：辛读数？答：IO pF ±5%"),
+            ("问：壬读数？答：47 pF ±5%", "问：壬读数？答：47pF±5%"),
+            ("问：癸读数？答：22 μF ±10%", "问：癸读数？答：22 pF ±5%"),
+            ("问：另一读数？答：−1.28 V ±0.01 V", "问：另一读数？答：1.28 V ±0.01 mV"),
+            ("问：新读数？答：12 pF ±5%", "问：新读数？答：22 pF ±5%"),
+        ]
+        old, revised = ["\n".join(rows) for rows in zip(*pairs)]
+
+        def export(text, **options):
+            if "previous_pdf" in options:
+                options.update(update_answers="true", update_cloze_answers="true")
+            result = self.upload([SCAN], full_preview="1",
+                                 page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        output = self.root / "output"
+        package = output / export(old)["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for path in (package, ref):
+            result = export(revised, previous_pdf=(io.BytesIO(path.read_bytes()), path.name))
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (11, 11, 12))
+            self.assertEqual((stats["review_revisions"], stats["review_required"]), (7, 7))
+            for key, indices in (("reading", [0, 1, 2]), ("decimal", [3]), ("temperature", [4]),
+                                 ("power", [5]), ("unit", [6])):
+                self.assertEqual([r["index"] for r in result["preview"] if r.get(key + "_revision")], indices)
+            self.assertEqual(PackageIndex(output / result["files"]["apkg"]).guids, PackageIndex(path).guids)
+            for value in ("47 μF", "22pF", "47 pF", "1.28", "IO pF", "1003 V/m"):
+                self.assertNotIn(value, str(result))
+        fixed = export(revised, previous_pdf=(io.BytesIO(ref.read_bytes()), ref.name), export_indices="[0,7,8]",
+                       edits=json.dumps({"0": {"front": "甲读数？", "back": "47 μF ±5%"}}))
+        self.assertNotIn("review_required", fixed["stats"])
+        for suffix in ("±", "±5", "±−5%", "±5% ±2%", "±5%\n", "±10² V", "±5% extra", "±" + "1" * 60 + "%"):
+            self.assertFalse(list(revision_variants("47 pF " + suffix, reading_variants)))
+        # 避免把上标、负号、乘号、单位空格的组合逐空再放大八倍。
+        base = "−5.00 x 1000 V/m"
+        count = len(list(power_variants(base)))
+        self.assertGreater(count, 0)
+        for suffix in (" ±5%", "± 5 %"):
+            self.assertLessEqual(len(list(revision_variants(base + suffix, power_variants))), count * 2)
+
     def test_recheck_plausible_transcript_readings_only_when_a_sign_or_scale_matches_the_prior_note(self):
         from core.package_index import PackageIndex, recover_reference
 
@@ -3308,6 +3363,33 @@ class MixedPDFTests(unittest.TestCase):
                  "Q: Linear density? A: 1 g/m\nQ: What is the width of the area? A: 16 cm\n"
                  "问：面积？答：90\n问：体积为 40 m³，长是多少？答：10 m\nQ3: 面积？\nA4: 1 cm")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_tolerance_check_locates_damaged_percentages_and_preserves_unit_checks_on_both_sides(self):
+        from core.page_checks import symbol_checks
+
+        damaged = [
+            "Q: Meter 6? A: 3.2 mw ±50/0", "问：电阻？答：4.7 kΩ ±5O/O", "问：电压？答：1.8 V ±0.50/0",
+            "问：电容？答：4.7 μF ±", "电流为 {{c2::10 mA ± 1 0 / 0}}", "阻值是 {{c5::4.7}} kΩ ±50/0",
+            "问：温度？答：18 °C ±%", "Q: Power? A: 3.2 mw ±5%", "Q: Capacitance? A: IO pF ±5%",
+            "问：电压？答：12.8 mv ±1%", "电压为 {{c2::10 pv ±5%}}", "Q: Voltage? A: 12.8 mV ±0.1 mv",
+            "问：电流？答：1.8 mA ±0.05 ma", "问：电压？答：12.8 rnV ±1%", "Q: Current? A: 12 PA ±5%",
+        ]
+        response = self.client.post("/pdf/check-text", data={"text": "\n".join(damaged)}).get_json()
+        alerts = response["symbols"]
+        self.assertEqual(sorted({line for lines in alerts.values() for line in lines}), list(range(1, 16)))
+        self.assertEqual(next(lines for reason, lines in alerts.items() if "百分号" in reason), list(range(1, 8)))
+        for reading in ("3.2 mw", "IO pF", "50/0", "10 pv"):
+            self.assertNotIn(reading, str(response))
+        self.assertEqual(list(symbol_checks("Q: Meter 6?\nA: 3.2 mw ±50/0").values()), [[2]])
+        clean = [
+            "Q: Power? A: 3.2 mW ±5%", "问：电容是多少？答：47 pF ±5%", "问：电阻是多少？答：4.7 kΩ ±5%",
+            "问：电流？答：1.8 mA ±0.05 mA", "Q: Voltage? A: 12.8 mV ±0.1 mV", "温度为 {{c2::30°C ±2 °C}}",
+            "Q: Ratio? A: 10±5/10", "Q: Meter 6? A: 3.2 mW ±5/10", "问：公式怎么写？答：a ± b",
+            "问：电压公式？答：3 mv ±5%", "问：代码？答：1mV ±50/0", "问：数学符号？答：±",
+            "Q: Power? A: p ± 50/0", "电压是 {{c2::12 mV}} ±{{c3::0.1 mV}}", "Q: Current? A: 12 pA ±5%",
+            "问：电压是多少？答：1.8 V ±0.5%", "长度为 {{c2::10 mm}} ±0.2 mm", "问：电压 ___ ± ___？答：12 mV；0.1 mV",
+        ]
+        self.assertEqual(symbol_checks("\n".join(clean)), {})
 
     def test_incomplete_readings_on_scans_warn_until_repaired_without_marking_unit_questions(self):
         prior = ("Q: Charge? A: 1.6 × 10⁻¹⁹ C\nQ: Wavelength? A: 10⁻⁹ m\nQ: Voltage? A: 10⁻⁹ V\n"

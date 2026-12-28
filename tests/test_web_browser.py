@@ -1403,6 +1403,10 @@ class BrowserTests(unittest.TestCase):
         with page.expect_download():
             loc("#downloadButtons a").click()
 
+    def test_capacitance_change_with_tolerance_requires_review_without_disclosing_the_reading(self):
+        self._check_reading_comparison("47 μF ±5%", "47 pF ±5%", "1 条与旧题只差正负号、指数符号或单位前缀",
+                                       "核对正负号、指数或单位")
+
     def test_decimal_update_is_reviewable_before_download_without_exposing_numbers(self):
         self._check_reading_comparison("-1.28 V", "-128 V", "1 条需对照旧题核对小数点位置", "核对小数点位置")
 

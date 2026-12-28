@@ -17,7 +17,7 @@ from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, c
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
-                          symbol_checks, temperature_variants, unit_variants)
+                          revision_variants, symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -316,9 +316,10 @@ def _revised_reading(card, index, guid, variants):
     if len(card.front) + len(card.back) > 1024:
         return False
     if card.card_type != "cloze":
-        return any(index.find_note(card.card_type, (card.front, value)) == guid for value in variants(card.back))
+        return any(index.find_note(card.card_type, (card.front, value)) == guid
+                   for value in revision_variants(card.back, variants))
     repeat = reveal_cloze(card.front) == card.back
-    for front in cloze_answer_variants(card.front, variants, shared_style=True):
+    for front in cloze_answer_variants(card.front, lambda value: revision_variants(value, variants), shared_style=True):
         if index.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back)) == guid:
             return True
     return False
