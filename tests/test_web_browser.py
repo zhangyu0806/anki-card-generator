@@ -5483,6 +5483,132 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator(".preview-card-front").all_text_contents(), ["修订？", "补充？"])
         self.assertEqual(page.locator("#selectionDownloads a").count(), 0)
 
+    def test_downloaded_batch_keeps_the_way_back_to_the_latest_package_after_pdf_reorder(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        uploads, dialogs = [], []
+        page.on("request", lambda r: uploads.append(r.url) if r.url.endswith("/upload") else None)
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        pages = [QA, QA.replace(b"Italy", b"France").replace(b"Rome", b"Paris"),
+                 QA.replace(b"Italy", b"Spain").replace(b"Rome", b"Madrid")]
+
+        def load(items):
+            loc("#fileInput").set_input_files(dict(name="次序.pdf", mimeType="application/pdf",
+                                                    buffer=synthetic_pdf(items)))
+
+        def generate():
+            with page.expect_response("**/upload") as result:
+                loc("#generateBtn").click()
+            loc("#downloadButtons a").wait_for()
+            return result.value.json()["stats"]
+
+        load(pages[:1])
+        self.assertEqual(generate()["notes_generated"], 1)
+        loc("#previousLabel").click()
+        use = loc("#useLastPackage")
+        use.click()
+        loc("#packageHint").wait_for()
+        load(pages)
+        self.assertEqual(generate()["previous_matches"], 1)
+        first = loc("#previousNames").inner_text()
+        link = loc("#downloadButtons a")
+        previous = link.get_attribute("href")
+        with page.expect_download():
+            link.click()
+        loc("#previousLabel").click()
+        load(pages[::-1])
+        with page.expect_response("**/check"):
+            loc("#checkBtn").click()
+        self.assertEqual(dialogs, [])
+        loc("#generateBtn").click()
+        self.assertEqual(len(uploads), 2)
+        self.assertEqual(len(dialogs), 1)
+        self.assertIn("较早的对照", dialogs[0])
+        self.assertNotIn("Madrid", dialogs[0])
+        self.assertEqual(link.get_attribute("href"), previous)
+        self.assertEqual(loc("#previousNames").inner_text(), first)
+        self.assertTrue(use.evaluate("e => e === document.activeElement"))
+        self.assertIn("已暂停", loc("#lastPackageStatus").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        use.click()
+        use.wait_for(state="hidden")
+        self.assertEqual(generate()["previous_matches"], 3)
+        self.assertEqual(len(dialogs), 1)
+
+    def test_reordered_pdf_warning_needs_an_uncancelled_download_and_relevant_material(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page = self.page
+        loc = page.locator
+        dialogs = []
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+
+        def generate(filename=None):
+            if filename:
+                loc("#fileInput").set_input_files(dict(name=filename, mimeType="application/pdf", buffer=synthetic_pdf([QA])))
+            with page.expect_response("**/upload") as response:
+                loc("#generateBtn").click()
+            self.assertTrue(response.value.ok)
+            loc("#downloadButtons a").wait_for()
+
+        generate("复习.pdf")
+        link = loc("#downloadButtons a")
+        link.evaluate("a => a.addEventListener('click', e => e.preventDefault(), {once: true})")
+        link.click()
+        generate("复习.pdf")
+        with page.expect_download():
+            link.click()
+        generate()  # 同一材料原样重试
+        with page.expect_download():
+            link.click()
+        generate("另一份.pdf")
+        self.assertEqual(dialogs, [])
+        with page.expect_download():
+            link.click()
+        generate("另一份.pdf")
+        self.assertEqual(len(dialogs), 1)
+        self.assertIn("还没有选旧版对照", dialogs[0])
+        self.assertEqual(loc("#previousNames").inner_text(), "")
+
+    def test_downloaded_selection_warns_before_replacing_its_cumulative_reference(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：原题？答：旧值")
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        loc("#previousLabel").click()
+        use = loc("#useLastPackage")
+        use.click()
+        loc("#packageHint").wait_for()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：原题？答：旧值\n问：新题？答：新值\n问：其他？答：未导入")
+        loc("#generateBtn").click()
+        loc("#questionSearch").fill("新题")
+        loc("#saveSelection").click()
+        with page.expect_download():
+            loc("#selectionDownloads a").click()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：新题？答：新值\n问：其他？答：未导入")
+        dialogs = []
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        loc("#generateBtn").click()
+        self.assertEqual(len(dialogs), 1)
+        choice = loc("#lastPackageChoice")
+        self.assertTrue(choice.evaluate("e => e === document.activeElement"))
+        self.assertEqual(choice.input_value(), "")
+        self.assertTrue(use.is_disabled())
+        choice.select_option("filtered")
+        use.click()
+        use.wait_for(state="hidden")
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        stats = result.value.json()["stats"]
+        self.assertEqual((stats["previous_reference_count"], stats["previous_matches"]), (2, 1))
+        self.assertEqual(len(dialogs), 1)
+
     def test_last_package_can_follow_a_repaired_pdf_without_reuploading_a_saved_file(self):
         self._check_repaired_pdf_reference("1-11", ".apkg")
 

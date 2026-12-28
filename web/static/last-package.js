@@ -12,6 +12,29 @@ function createLastPackage(attach, enabled) {
     let batch, controller;
     const saved = [];
 
+    // 只记录本页未被取消的 APKG 下载点击。浏览器不能判断是否下载或导入成功。
+    document.getElementById('result').addEventListener('click', event => {
+        if (!batch || event.defaultPrevented) return;
+        const url = event.target.closest('a[download]')?.getAttribute('href');
+        if (url && (url === batch.packageUrl || saved.some(entry => entry.packageUrl === url))) {
+            batch.clicked = true;
+        }
+    });
+
+    function confirmReference(files, sameMaterials) {
+        if (!batch?.clicked || !available() || sameMaterials()) return true;
+        // 同名 PDF 只用于提醒，绝不根据文件名切换对照。
+        if (!selected.length && !files.some(file => batch.pdfNames.has(file.name))) return true;
+        const state = selected.length ? '仍在使用较早的对照' : '还没有选旧版对照';
+        if (confirm('材料已变动，你点过上批 APKG 的下载链接，当前' + state + '。'
+                + '若已导入上批，换页或改答可能产生重复卡。\n'
+                + '选「取消」核对上批并选择实际导入的版本，选「确定」按当前设置继续。')) return true;
+        document.getElementById('previousTools').open = true;
+        message.textContent = '已暂停生成。请核对实际导入的卡包，再继续。';
+        (choice.hidden ? use : choice).focus();
+        return false;
+    }
+
     function chosen() {
         if (!saved.length || choice.value === 'batch') return batch ? [batch] : [];
         if (choice.value === 'filtered') return [saved.at(-1)];
@@ -92,7 +115,7 @@ function createLastPackage(attach, enabled) {
         return latest;
     }
 
-    function remember(data, {bidirectional, previous}) {
+    function remember(data, {bidirectional, previous, files}) {
         if (!data.files.apkg) return;
         stop();
         choice.hidden = true;
@@ -102,7 +125,10 @@ function createLastPackage(attach, enabled) {
         batch = data.package_scope?.length && !data.reference ? null
             : describe(data, bidirectional ? '双向' : '单向', '整批');
         // 只允许接续生成本次整批时用过的同一个文件，不能用文件名判断。
-        if (batch && data.stats.previous_package) batch.previous = previous[0];
+        if (batch) {
+            if (data.stats.previous_package) batch.previous = previous[0];
+            batch.pdfNames = new Set(files.map(file => file.name).filter(name => /\.pdf$/i.test(name)));
+        }
         refresh();
     }
 
@@ -194,5 +220,5 @@ function createLastPackage(attach, enabled) {
         }
     };
 
-    return {remember, rememberSelection, refresh, setPrevious, reading: () => !!controller};
+    return {remember, rememberSelection, refresh, setPrevious, confirmReference, reading: () => !!controller};
 }

@@ -1851,6 +1851,7 @@
             }
             if (!cardTypes().length) return showError('请至少选择一种卡片类型。');
             if (!cardLimit.reportValidity()) return;
+            if (!checking && !lastPackage.confirmReference(selectedFiles, sameMaterials)) return;
             // 旧版笔记若稍后才读完，不能再弹出会被新结果关闭的编辑器。
             editor.cancelRead();
             pasteIssues.clear();
