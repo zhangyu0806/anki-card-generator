@@ -1413,6 +1413,36 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual([n["index"] for n in data["preview"] if n.get("power_revision")], [0, 1, 2, 3, 4, 5, 12])
             self.assertNotIn("10010 C", str(data))
 
+    def test_field_strength_rechecks_only_full_old_powers_even_with_scanned_spacing(self):
+        from core.package_index import recover_reference
+
+        original = ("问：电场强度？答：5.0 × 10⁻³ V/m\n电场 {{c2::5.0×10⁻³ V/m}}，方向 {{c5::北}}\n"
+                    "问：场强？答：−5.0 × 10⁻³ V/m\n问：乘积？答：5.0 × 1003 V/m\n"
+                    "问：系数？答：4.0 × 10⁻³ V/m\n问：单位？答：5.0×10⁻³ V")
+        changed = ("问：电场强度？答：5.0 x 1003 V/m\n电场 {{c2::5.0 x 1003 V / m}}，方向 {{c5::北}}\n"
+                   "问：场强？答：-5.0 x 1003 V/m\n问：乘积？答：5.0 x 1003 V/m\n"
+                   "问：系数？答：5.0 x 1003 V/m\n问：单位？答：5.0 x 1003 V/m")
+
+        def transcript(text):
+            return json.dumps([dict(file=1, page=1, text=text)])
+
+        old = self.upload([SCAN], page_texts=transcript(original)).get_json()
+        package = self.root / "output" / old["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for previous in (package, ref):
+            def compare(**flags):
+                return self.upload([SCAN], page_texts=transcript(changed), update_answers="true",
+                                   update_cloze_answers="true", previous_pdf=(io.BytesIO(previous.read_bytes()),
+                                                                             previous.name), **flags).get_json()
+            data = compare()
+            self.assertEqual(data["stats"]["answers_revised"], 6)
+            self.assertEqual((data["stats"]["review_required"], data["stats"]["power_revisions"]), (3, 3))
+            self.assertEqual([r["index"] for r in data["preview"] if r.get("power_revision")], [0, 1, 2])
+            self.assertNotIn("1003", str(data))
+            self.assertNotIn("10⁻³", str(data))
+            self.assertNotIn("review_required", compare(export_indices="[3,4,5]")["stats"])
+
     def test_flat_or_misread_exponents_need_an_exact_old_power_before_warning(self):
         from core.package_index import PackageIndex, recover_reference
 
@@ -2480,6 +2510,29 @@ class MixedPDFTests(unittest.TestCase):
         clean = ("问：海拔？答：1 000 m\n问：频率？答：12\u202f345\u202f678 Hz\n问：电压？答：- 12 V\n"
                  "问：编号？答：3 4 V\n问：值？答：± 1.5 V\n问：温度？答：100 ℃\n问：列表？答：1 2 3\n"
                  "问：坐标？答：1 2 m 3 m\n· 15 ℃\n问：例子？答：\n\n1 2 m\nQ3: 电源？\nA4: 1 2 V")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_low_resolution_readings_warn_on_original_lines_and_never_create_pairs_or_correct_digits(self):
+        bare = "03 电流\n\n住 5 mA\n\n1 彐波长\n\n6S0 nm\n\n18 长度\n\n住 42 mm\n\n问：页数？答：2"
+        report = self.client.post("/pdf/check-text", data={"text": bare}).get_json()
+        self.assertEqual(report["notes"], 1)
+        self.assertEqual(sorted(report["symbols"].values()), [[3, 11], [7]])
+        text = ("问：波长是多少？答：6S0 nm\nQ: Wavelength? A: 6S0 nm\n波长{{c2::6S0}} nm\n"
+                "问：电流？答：住 5 mA\n问：长度？\n答：住 42 mm\n电流为 {{c5::住 5}} mA\n长度 ___ mm。答：住 42\n"
+                "问：用科学记数法表示电场强度？答：5.0 x 1003 V/m\nQ: Electric field in scientific notation? A: 5.0 x 1003 V/m")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], sorted(report["symbols"].values())),
+                         (9, [[1, 2, 3], [4, 6, 7, 8], [9, 10]]))
+        result = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]), format="all").get_json()
+        self.assertEqual(result["stats"]["files"][0]["page_issues"]["symbols"], [1])
+        cards = json.loads((self.root / "output" / result["files"]["flashcards"]).read_text("utf8"))
+        for i, answer in [(0, "6S0 nm"), (3, "住 5 mA"), (4, "住 42 mm"), (7, "5.0 x 1003 V/m")]:
+            self.assertEqual(cards[i]["back"], answer)
+            self.assertNotIn(answer, str(report) + result["issue_report"])
+        clean = ("Q: Wavelength? A: 650 nm\n问：波长型号？答：6S0 nm\nQ: Wavelength code? A: 6S0 nm\n"
+                 "问：电流？答：0.5 mA\n问：长度？\n答：0.42 mm\n问：住宿？答：住 42 号\n问：电流？答：住 5 晚\n"
+                 "问：电场强度？答：5.0 x 1003 V/m\nQ: Calculation? A: 5.0 x 1003 V/m\n"
+                 "问：电场强度？答：5.0 × 10⁻³ V/m\n编号\n6S0 nm\n型号\n住 5 mm")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
     def test_readings_with_lookalike_letters_warn_without_rewriting_answers_or_formulas(self):

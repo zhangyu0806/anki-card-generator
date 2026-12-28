@@ -41,7 +41,7 @@ _KILO_ANSWER = re.compile(r"(?:^|答(?:案)?[:·])" + _NUMERAL + r"干[。.]*$")
 _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等于|是|有多)")
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
-    r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
+    r"(?:%|°\s*[CF]|[kcdmnμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
     r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|(?:[pnμm]\s*)?F|n[AC]|dB|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
@@ -53,7 +53,7 @@ _TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸
 _NOTATION = re.compile(r"科学[记计]数(?:法|氵去)|scientificnotation", re.I)
 _FLAT_POWER = re.compile(
     r"[+−-]?\d(?:\.\d+)?[×x*]10(?P<tail>[+−一-]?\d{0,3})"
-    r"(?P<unit>[kcmμn]?m[23]?|m/s2?|[kμm]?[gAVΩ]|k?Hz)?[。.]*", re.I)
+    r"(?P<unit>[kcmμn]?m[23]?|m/s2?|[kμm]?(?:[gAVΩ]|V/m)|k?Hz)?[。.]*", re.I)
 # 只核对直接询问物理量的短问答。保留常用写法 m2、m^2 和 m²，不能从裸数字反推单位。
 _UNIT_POWERS = (
     (r"(?:面积|体积|容积)", r"\b(?:area|volume)", r"[kcdmμun]?(?:m|ms|rn[23]?)"),
@@ -62,12 +62,12 @@ _UNIT_POWERS = (
 )
 # 扫描件中 10 km 可变成 IO km，150 mg 可变成「巧 0 mg」。只检查询问物理量的短读数。
 _QUANTITY = re.compile(
-    r"密度|长度|高度|海拔|宽度|深度|距离|面积|体积|容积|流量|速度|质量|重量|功率|电流|电压|电容|容量|频率|多长|多高|多宽|多深|多重"
-    r"|\b(?:density|length|height|altitude|width|depth|distance|area|volume|flow rate|speed|acceleration|mass|weight|power|"
+    r"密度|长度|波长|高度|海拔|宽度|深度|距离|面积|体积|容积|流量|速度|质量|重量|功率|电流|电压|电容|容量|频率|多长|多高|多宽|多深|多重"
+    r"|\b(?:density|length|wavelength|height|altitude|width|depth|distance|area|volume|flow rate|speed|acceleration|mass|weight|power|"
     r"current|voltage|capacitor|capacitance|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
 _READING = re.compile(
     r"[+±−–—-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
-    r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[pnμm]?F|[mμ]?L|k?Hz|"
+    r"(?:[kcdmnμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[pnμm]?F|[mμ]?L|k?Hz|"
     r"毫?升|[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
 # 扫描件中的 μ/µ 可能变成 P、p、g 或一小串字母。按题目的物理量核对，不能据此改写量级。
@@ -333,12 +333,30 @@ _SHORT_MEASUREMENT = re.compile(
 _READING_FRAGMENT = re.compile(
     r"(?P<partial>[+−-]?\d(?:[.,]\d+)?[×x](?:[IOD]{2,5})?|1[OD]{2,3})?"
     r"(?:[pμnmMk]?(?:[AVCJFΩWmg]|Hz)|m/s)")
+_DAMAGED_START = "读数开头的「住」可能是数字和小数点，请对照原页核对。"
+_LOOKALIKE_DIGIT = "读数中有形似数字的字母或汉字，请对照原页核对数值。"
+
+
+def _isolated_reading(row, previous):
+    # OCR 可能把表格中的短读数单独放在一行。只标明显异常的整行，不把它配给附近的题目。
+    if len(row) > 32 or ("住" not in row and "S" not in row):
+        return
+    if _IDENTIFIER.search(previous) or _CODE_CONTEXT.search(previous):
+        return
+    if re.fullmatch(r"住\s*\d{1,4}\s*(?:mm|nm|mA|mV)[。.]*", row):
+        return _DAMAGED_START
+    if re.fullmatch(r"\d{1,4}S\d{1,4}\s+nm[。.]*", row):
+        return _LOOKALIKE_DIGIT
 
 
 def _incomplete_reading(question, answer):
     if len(answer) > 48 or len(question) > 80:
         return
     value = "".join(answer.split()).rstrip("。.")
+    # 低清扫描的 0.5 mA、0.42 mm 可能读成「住 5 mA」「住 42 mm」。只核对有单位的短答。
+    if (value.startswith("住") and value[1:2].isdigit() and _MEASUREMENT.fullmatch(value[1:])
+            and _SHORT_MEASUREMENT.fullmatch("".join(question.split()))):
+        return _DAMAGED_START
     fragment = _READING_FRAGMENT.fullmatch(value)
     if not fragment and not re.fullmatch(r"±(?:\d+0/0)?", value):
         return
@@ -482,7 +500,7 @@ def _unit_issue(question, answer):
             # 全是字母时要求数值和单位之间有间隔。电学单位前至少两个疑似数字，避开 I V。
             if (re.search(r"\d", reading["number"]) or re.search(r"[IO]\s+[kcdmμu]?[mg]", answer)
                     or re.search(r"[IO]{2}\s+[kμm]?[AVWw]", answer)):
-                return "读数中有形似数字的字母或汉字，请对照原页核对数值。"
+                return _LOOKALIKE_DIGIT
         if _BROKEN_METRE.fullmatch(compact):
             return "单位中的 m 可能被读成连续的字母或数字，请对照原页核对单位。"
     if _missing_unit_power(question, answer):
@@ -595,14 +613,14 @@ def _choice_checks(rows, checks):
 # 补录值本身可能完全合法。仅核对短读数的一处符号或前缀差异，不替换原文。
 _REVISION_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
-    r"(?:\s*(?P<prefix>[pnµμmMk]?)(?P<unit>[AVFWΩmg]|(?<=n)C|Hz|dB|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
+    r"(?:\s*(?P<prefix>[pnµμmMk]?)(?P<unit>[AVFWΩmg]|V/m|(?<=n)C|Hz|dB|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
 
 
 # 英文识别可把 10⁻³ 读成 1003 或 1023，也会把 10^ 读成 IOA 或把上标负号读成等号。单看这些数字无法断定有错。
 _POWER_READING = re.compile(
     r"(?P<lead>[+−-]?[0-9](?:\.[0-9]+)?\s*[×x]\s*)?"
     r"(?P<base>10|IO)(?:\s*(?P<mark>[A=^])\s*)?(?P<sign>[+−一—–-]?)\s*(?P<digits>[0-9]{1,3})"
-    r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|Hz)|[kcdm]?m[23²³]|m/s[2²]?))?[。.]*)")
+    r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|V\s*/\s*m|Hz)|[kcdm]?m[23²³]|m/s[2²]?))?[。.]*)")
 _NORMAL_EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 _RAISED = str.maketrans("0123456789+-−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 
@@ -633,10 +651,16 @@ def power_variants(value):
     if tail.strip(" 。."):
         # 读数与单位之间的单个空格可能消失或新出现，单位及其大小写必须相同。
         suffixes.update((tail.lstrip(), " " + tail.lstrip()))
+        if "/" in tail:
+            suffixes.update(re.sub(r"\s*/\s*", "/", suffix) for suffix in tuple(suffixes))
     suffixes |= {suffix.translate(_RAISED) for suffix in suffixes}
     powers = {"^" + e for e in exponents} | {e.translate(_RAISED) for e in exponents}
     # 系数的负号可能换了字形。保留正负方向和数字，不用相反的系数核对指数。
     prefixes = {lead, lead.replace("x", "×")}
+    if lead:
+        # 识别时乘号两侧可能被加空格。仅调整分隔，不合并数字。
+        coefficient = lead.rstrip()[:-1].rstrip()
+        prefixes.update(coefficient + mark for mark in ("×", " × ", "x", " x "))
     if lead.startswith(("-", "−")):
         prefixes |= {("-" if p.startswith("−") else "−") + p[1:] for p in prefixes}
     for prefix in prefixes:
@@ -823,6 +847,8 @@ def symbol_checks(text):
             if _DECIMAL_COMMA.fullmatch(value):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
         if issue := _measurement_issue(row, previous, marker, raw_rows[number - 1]):
+            checks.setdefault(issue, []).append(number)
+        elif not marker and (issue := _isolated_reading(row, previous)):
             checks.setdefault(issue, []).append(number)
         for issue in _blank_unit_issues(row, previous, marker):
             checks.setdefault(issue, []).append(number)
