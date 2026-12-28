@@ -189,6 +189,32 @@ class ChoiceTests(unittest.TestCase):
             self.assertIn("安培", str(stats["files"][0]["issues"]))
             self.assertNotIn(text[-2:], str(stats))
 
+    def test_numeric_blanks_keep_charge_capacitance_inductance_and_temperature_units(self):
+        for prompt, unit in (("Temperature", "C"), ("Temperature is", "F"), ("Charge", "C"),
+                             ("Capacitance", "F"), ("Inductance", "H"), ("气温为", "Ｃ"),
+                             ("电荷量", "C"), ("电容是", "F"), ("电感量为", "H")):
+            for sep in (". A: ", "．\n答案："):
+                with self.subTest(prompt=prompt, unit=unit, sep=sep):
+                    text = f"Q: {prompt} ___ {unit}{sep}18.5"
+                    cards, stats = generate_batch([], TYPES, text=text)
+                    self.assertEqual([c.card_type for c in cards], ["cloze"])
+                    self.assertIn("{{c1::18.5}} " + unit, cards[0].front)
+                    self.assertFalse(stats["files"][0]["issues"])
+        native = "Q: Temperature {{c2::−18::reading}} C. A: −18"
+        self.assertIn("{{c2::−18::reading}} C.", generate_batch([], TYPES, text=native)[0][0].front)
+        for text in ("Q: Temperature___ C. A: 18", "Q: Temperature }} C. A: 18", "Q: Code ___ H. A: 18",
+                     "Q: Current ___ C. A: 18", "Q: Temperature ___ C. 10 Answer: C",
+                     "Q: Temperature ___ C. A: 1 B. 2 Answer: B", "Q: Charge ___ C. A: 1 A: 3",
+                     "Q: Temperature ___ C. B. 20 A: 15", "Q: Temperature sensor model ___ C. A: 18"):
+            self.assertFalse(generate_batch([], TYPES, text=text)[0], text)
+        for text, hint in (("问：电感 ___ H. 答：1O", "形似数字"), ("Q: Charge ___ C.\nAnswer: IO", "形似数字"),
+                           ("Q: Charge {{c2::18}} C. A: 17", "不一致")):
+            cards, stats = generate_batch([], TYPES, text=text + "\n问：保留？答：正常")
+            self.assertEqual([c.back for c in cards], ["正常"])
+            self.assertIn(hint, str(stats["files"][0]["issues"]))
+        options, _ = generate_batch([], TYPES, text="Q: Temperature ___ A. Low B. High C. Equal Answer: B")
+        self.assertEqual([c.back for c in options], ["B. High"])
+
     def test_signed_ampere_answers_stay_in_the_blank_without_swallowing_choices(self):
         for answer in ("− 10", "±5", "– 2.5", "—23"):
             with self.subTest(answer=answer):

@@ -3,7 +3,7 @@
 import re
 from unicodedata import normalize
 
-from .choices import CHOICE_SCORE, QUESTION, choice_block
+from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, temperature_prompt
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts
 from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
@@ -23,8 +23,9 @@ _DEGREE_HINT = "请核对温度数值及度数符号 °，留意数字 0、字�
 _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
 # 题干只有「范围」时仍可识别整段 oc / OF 读数。保留 300C、10 F 和普通英文 of 的其他含义。
 _DEGREE_NUMBER = r"[+±−一–—-]?\d+(?:[.,·]\d+)?"
-_DEGREE_READING = re.compile(
-    rf"(?:{_DEGREE_NUMBER}(?:to|至|到|~|–|—|-))?{_DEGREE_NUMBER}(?:[Oo。•][CcF]|[。•]f)[。.]*")
+_DEGREE_RANGE = rf"(?:{_DEGREE_NUMBER}(?:to|至|到|~|–|—|-))?{_DEGREE_NUMBER}"
+_DEGREE_READING = re.compile(_DEGREE_RANGE + r"(?:[Oo。•][CcF]|[。•]f)[。.]*")
+_BARE_DEGREE = re.compile(_DEGREE_RANGE + r"[CF][。.]*")
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
@@ -297,6 +298,8 @@ def _degree_reading(question, answer):
     value = "".join(answer.split())
     if _TEMPERATURE.search(question) and re.fullmatch(r"O[O。°][CF][。.]*", value, re.I):
         return True
+    if _BARE_DEGREE.fullmatch(value) and temperature_prompt(question):
+        return True
     return bool(_DEGREE_READING.fullmatch(value))
 
 
@@ -445,6 +448,8 @@ def _blank_unit_issues(row, previous, marker):
             yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
         reading = answer + " " + suffix if suffix else answer
+        if suffix in ("C", "F") and _degree_reading(before, reading):
+            yield _DEGREE_HINT
         if issue := _ohm_issue(before, reading):
             yield issue
         if _damaged_power(before, reading):
@@ -849,7 +854,7 @@ def symbol_checks(text):
         context = previous + "\n" + row if marker and marker.start() == 0 else row
         if _FORMULA.search(context) and _ZERO.search(compact):
             checks.setdefault(_FORMULA_ZERO, []).append(number)
-        if (_TEMPERATURE.search(context) and _DEGREE.search(compact)
+        if (_TEMPERATURE.search(context) and _DEGREE.search(compact) and not ELECTRICAL_CF.search(context)
                 and not _IDENTIFIER.search(context) and not _CODE_CONTEXT.search(context)):
             checks.setdefault(_DEGREE_HINT, []).append(number)
         if _kilo_issue(compact, previous):

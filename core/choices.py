@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from .cloze import CLOZE_START, bracketed_label, outside_cloze
+from .cloze import CLOZE_START, bracketed_label, outside_cloze, reveal_cloze
 
 
 QUESTION_LABEL = r"(?:问题?|Q(?:uestion)?)\s*[:：]\s*"
@@ -20,9 +20,21 @@ _NUMBERED = re.compile(r"^[0-9０-９]{1,4}[.．、)）]")
 _STEM = re.compile(r"[？?]|[（(]\s*[)）]|下列|以下|下述|哪[一几]?项|请(?:选择|选出)")
 _OPTION = re.compile(r"(?:(?<!\S)|(?<=[?？。;；)）]))(?:([A-HＡ-Ｈ])[.．、:：)）]|[（(]([A-HＡ-Ｈ])[)）])")
 _DAMAGED_OPTION = re.compile(r"(?<!\S)([A-HＡ-Ｈb-h])(?:[ \t]*·|[ \t]+[.．]|(?<=[b-h])[.．])(?=[ \t]*\S)")
-_CURRENT_BLANK = re.compile(r"(?:电流(?:强度)?(?:约?[为是])?|\bcurrent\b(?:\s+(?:is|equals))?)\s*"
-                            r"(?:[_＿]{3,}|}{2,})\s*$", re.I)
-_AMPERE_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*(?:[+±−–—-]\s*)?([\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
+_END_BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}$|(?<!})}{2,}$")
+_NUMERIC_KEY = re.compile(r"(?:A(?:ns(?:wer)?)?|答案?)\s*[:：]\s*(?P<reading>(?:[+±−–—-]\s*)?"
+                          r"[\dIO]+(?:[.,][\dIO]+)?)[。.]*", re.I)
+_MEASUREMENTS = {
+    "A": r"电流(?:强度)?|\bcurrent\b",
+    "C": r"电荷量?|电量|\bcharge\b",
+    "F": r"电容量?|\bcapacitance\b",
+    "H": r"电感量?|\binductance\b",
+}
+_QUANTITY_END = r"(?:约?[为是]|等于|\s+(?:is|equals))?$"
+_UNIT_PROMPTS = {key: re.compile(f"(?:{term})" + _QUANTITY_END, re.I) for key, term in _MEASUREMENTS.items()}
+ELECTRICAL_CF = re.compile(_MEASUREMENTS["C"] + "|" + _MEASUREMENTS["F"], re.I)
+_TEMP_QUANTITY = re.compile(
+    r"(?:(?:温度|温差|气温|体温|水温|室温|摄氏|华氏|沸点|熔点|冰点|凝固点)(?:范围|是多少|多少)?"
+    r"|\b(?:temperature(?: range)?|fahrenheit|celsius|(?:freezing|boiling|melting) point)\b)" + _QUANTITY_END, re.I)
 _ABBREVIATION = re.compile(r"(?<!\w)[A-H]\.(?:[A-Za-z]\.)+(?!\w)")
 _INITIALS = re.compile(r"[ \t]*(?:[A-Z]\.[ \t]*)+[A-Z][a-z]+")
 _ANSWER = re.compile(
@@ -134,6 +146,23 @@ def option_line(line):
 
 def _label(match):
     return (match[1] or match[2]).upper().translate(_ASCII)
+
+
+def temperature_prompt(text):
+    """只在明确询问温度时检查单独的 C 和 F，避开低温下的电荷量和电容。"""
+    return bool(_TEMP_QUANTITY.search(text.rstrip(" \t?？:：,，"))) and not ELECTRICAL_CF.search(text)
+
+
+def _measurement_blank(visible, block, option):
+    unit = _label(option)
+    if not option[0].endswith((".", "．")) or unit not in _UNIT_PROMPTS:
+        return None
+    blank = _END_BLANK.search(visible[:option.start()].rstrip())
+    if not blank or (blank[0].startswith("}") and not CLOZE_START.match(block, blank.start())):
+        return None
+    prompt = visible[:blank.start()].rstrip()
+    if _UNIT_PROMPTS[unit].search(prompt) or (unit in ("C", "F") and temperature_prompt(prompt)):
+        return blank
 
 
 def scored_choice_row(prompt, mark, score, following):
@@ -373,16 +402,21 @@ def _choice_block(lines, start, *, mask_abbreviations=False, keep_names=False):
             return missing
     if not first_option:
         return None
-    # 电流填空后的「A.」可能是安培和句号。仅接受紧跟明确数值答标、没有选项内容的题。
-    if (first_option and first_option[0] in ("A.", "A．") and not heading and not filled
-            and _CURRENT_BLANK.search(visible[:first_option.start()])):
+    # 「A.」「C.」等可能是单位和句号。须与填空前的物理量相符，紧跟数值答标且没有选项内容。
+    if not heading and not filled and (blank := _measurement_blank(visible, block, first_option)):
         tail = visible[first_option.end():].strip()
         extra = not tail and end < len(lines)
-        answer = _AMPERE_KEY.fullmatch(lines[end].strip() if extra else tail)
+        answer = _NUMERIC_KEY.fullmatch(lines[end].strip() if extra else tail)
         if answer:
-            if re.search(r"[IO]", answer[1], re.I):
-                return ChoiceBlock(end + int(extra), block, key="",
-                                   issue="电流读数含形似数字的字母，请对照原页核对安培数值。")
+            if re.search(r"[IO]", answer["reading"], re.I):
+                issue = ("电流读数含形似数字的字母，请对照原页核对安培数值。" if _label(first_option) == "A"
+                         else "填空读数含形似数字的字母，请对照原页核对数值和单位。")
+                return ChoiceBlock(end + int(extra), block, key="", issue=issue)
+            if blank[0].startswith("}"):
+                reading = reveal_cloze(block[blank.start():blank.end()]).strip()
+                if reading != answer["reading"]:
+                    return ChoiceBlock(end + int(extra), block, key="",
+                                       issue="填空内容与答标后的数值不一致，请对照原页核对。")
             return None
     key = _ANSWER.search(visible, first_option.end())
     if not key and end < len(lines) and _ANSWER.match(lines[end].strip()):

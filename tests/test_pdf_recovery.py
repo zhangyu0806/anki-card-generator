@@ -2559,6 +2559,19 @@ class MixedPDFTests(unittest.TestCase):
         report = self.client.post("/pdf/check-text", data={"text": clean}).get_json()
         self.assertFalse(any("度数符号" in key for key in report.get("symbols", {})))
 
+    def test_bare_c_and_f_need_a_temperature_prompt_and_keep_the_exact_answer_line(self):
+        raw = ("Q: Freezing temperature? A: -18 C\nQ: Melting point? A: 37F\n问：昨晚气温？\n答：- 18 C\n"
+               "水温 {{c2::25C::数值}}\n问：体温范围？答：36.5 to 37.5 C\nQ: Temperature ___ C. A: 18\n"
+               "气温 {{c1::−18}} F。\n问：室温 ___ Ｃ．\n答：18")
+        controls = ("问：温度表型号？答：317C\n问：低温时电荷量？答：300 C\nQ: Temperature sensor code? A: 47C\n"
+                    "Q: Temperature? A: 37 °C\n气温 {{c1::−18}} ℃。\n问：温度？答：18\n"
+                    "Q: Capacitance at room temperature? A: 300 F\nQ: Charge ___ C. A: 20\n问：电容 ___ F. 答：5")
+        report = self.client.post("/pdf/check-text", data={"text": raw + "\n" + controls}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (17, 17, {}))
+        self.assertEqual([nums for key, nums in report["symbols"].items() if "度数符号" in key],
+                         [[1, 2, 4, 5, 6, 7, 8, 10]])
+        self.assertNotIn("36.5", str(report))
+
     def test_revised_scan_temperatures_recheck_after_editing_and_exclusion(self):
         old = "Q: Rise? A: −1.5 °C\n差值 {{c2::± 0.5 °C}}\n问：电荷量？答：20 C"
         new = "Q: Rise? A: -1.5 oc\n差值 {{c2::± 0.5 oc}}\n问：电荷量？答：300 C"
