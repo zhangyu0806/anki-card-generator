@@ -11128,6 +11128,26 @@ class BrowserTests(unittest.TestCase):
         loc("#openEditor").click()
         self.assertEqual(loc("#noteFront").input_value(), corrected)
 
+    def test_cloze_swapped_readings_are_blocked_before_post_even_when_units_are_reformatted(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("甲 {{c2::5.0 × 10⁻³ mV}}，乙 {{c5::−18 ℃}}，丙 {{c9::3 000 m}}")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
+        for front in ("甲 {{c2::-18°C}}，乙 {{c5::5.0x10^-3㎷}}，丙 {{c9::3000m}}",
+                      "甲 {{c2::3000m}}，乙 {{c5::5.0x10^-3㎷}}，丙 {{c9::-18°C}}"):
+            loc("#noteFront").fill(front)
+            loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            self.assertEqual(posted, [])
+        loc("#noteFront").fill("乙 {{c5::-18°C}}，甲 {{c2::5.0x10^-3㎷}}，丙 {{c9::3100m}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
+
     def test_cloze_rotation_checks_each_answer_before_first_save(self):
         page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()

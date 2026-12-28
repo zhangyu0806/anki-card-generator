@@ -23,7 +23,7 @@ from zipfile import ZipFile
 import genanki
 
 from .card_generator import AnkiCard, unique_cards
-from .cloze import cloze_numbers, previous_blank_fronts, reveal_cloze
+from .cloze import cloze_numbers, cloze_reading_front, previous_blank_fronts, reveal_cloze
 from .output_files import publish_files
 from .package_index import (PackageIndex, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
                             cloze_subsets, fingerprint, index_entry, pdf_name_key, write_index, write_reference)
@@ -386,11 +386,12 @@ class AnkiExporter:
                 self._concept_prompts[note.guid] = fingerprint(card.front)
             elif card.card_type == "cloze":
                 self._cloze_prompts[note.guid] = cloze_prompt(card.front)
-                if self._cloze_prompts[note.guid] and (pair := cloze_assignment(card.front, note.guid)):
+                checked = cloze_reading_front(card.front)
+                if self._cloze_prompts[note.guid] and (pair := cloze_assignment(checked, note.guid)):
                     self._cloze_assignments[note.guid] = pair
-                    if subsets := cloze_subsets(card.front, note.guid):
+                    if subsets := cloze_subsets(checked, note.guid):
                         self._cloze_subsets[note.guid] = subsets
-                    if pairs := cloze_pairs(card.front, note.guid) or cloze_neighbors(card.front, note.guid):
+                    if pairs := cloze_pairs(checked, note.guid) or cloze_neighbors(checked, note.guid):
                         self._cloze_pairs[note.guid] = pairs
             self._seen.add(card.note_key)
 

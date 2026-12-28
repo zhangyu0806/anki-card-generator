@@ -11,7 +11,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
+from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front, moved_cloze_answers,
                     outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, fingerprint, incompatible_repeats, index_entry, pdf_name_key)
@@ -254,10 +254,11 @@ def _reassigned_cloze(card, index, guid):
         # 只用于否决已经唯一匹配的修订，不能靠答案集合推断两题相同。
         # 旧版摘要保留答案里的排版字符，必要时再按原写法核对一次。
         checked = None
-        for literal in (False, True):
-            current = cloze_assignment(card.front, guid, literal=literal)
+        readings = cloze_reading_front(card.front)
+        for front, literal in ((readings, False), (card.front, False), (card.front, True)):
+            current = cloze_assignment(front, guid, literal=literal)
             if not current or current == checked:
-                break
+                continue
             if prior[0] == current[0]:
                 return prior[1] != current[1]
             checked = current
@@ -268,16 +269,22 @@ def _reassigned_cloze(card, index, guid):
                 if checks[current[0]] != current[1]:
                     return True
                 status = False
-            for group, labels in cloze_subsets(card.front, guid, literal=literal).items():
+            for group, labels in cloze_subsets(front, guid, literal=literal).items():
                 known = checks.get(group)
                 if known and labels != known:
                     return True
-            result = compare_cloze_pairs(card.front, guid, checks, literal=literal)
+            result = compare_cloze_pairs(front, guid, checks, literal=literal)
             if result or (result is None and incompatible_repeats(
-                    card.front, guid, checks, len(subsets), literal=literal)):
+                    front, guid, checks, len(subsets), literal=literal)):
                 return True
             if result is False:
                 status = False
+        if readings != card.front:
+            # 旧包按原写法记录。只核对整组紧排、单位前留空、印刷三种写法，不逐空枚举。
+            for style in ("", " ", "printed"):
+                old = cloze_reading_front(card.front, legacy=style)
+                if old != card.front and (pair := cloze_assignment(old, guid)) and prior[0] == pair[0]:
+                    return prior[1] != pair[1]
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return status

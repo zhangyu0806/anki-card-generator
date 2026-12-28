@@ -265,6 +265,62 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                 self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_reading_swaps_survive_format_changes_and_legacy_assignment_digests(self):
+        from core.cloze import moved_cloze_answers
+        from core.package_index import cloze_assignment
+
+        def line(a, b):
+            return "读数 {{c2::" + a + "::甲}} 和 {{c5::" + b + "::乙}}"
+
+        for initial, revised in (
+                (("12 mV", "24 mV"), ("24mV", "12mV")),
+                (("12mV", "24mV"), ("２４ ㎷", "１２ ㎷")),
+                (("−18 ℃", "−12 ℃"), ("-12°C", "-18°C")),
+                (("5.0 × 10⁻³ mV", "6.0 × 10⁻³ mV"), ("6.0x10^-3mV", "5.0x10^-3mV")),
+                (("3 000 m", "4 000 m"), ("4000m", "3000m")),
+                (("1/3 kg", "2/3 kg"), ("2 ／ 3㎏", "1 ／ 3㎏"))):
+            old = line(*initial)
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=old + " 答：旧注")[0])
+            exporter.export(str(self.path))
+            with ZipFile(self.path) as package:
+                index = json.loads(package.read(INDEX_FILE))
+            guid, = index["cloze_assignments"]
+            self.assertNotIn(initial[0], json.dumps(index, ensure_ascii=False))
+            for legacy in (False, True):
+                if legacy:
+                    index["cloze_assignments"][guid] = cloze_assignment(old, guid)
+                    with ZipFile(self.path, "w") as package:
+                        package.writestr(INDEX_FILE, json.dumps(index))
+                        package.writestr("collection.anki2", b"unused")
+                for pair, blocked in ((revised, True), (revised[::-1], False), (("另一个值", revised[0]), False)):
+                    with self.subTest(old=old, pair=pair, legacy=legacy):
+                        new = line(*pair)
+                        self.assertEqual(moved_cloze_answers(old, new), blocked)
+                        updates = AnswerUpdates(cloze=True)
+                        cards, _ = generate_batch([], self.types, text=new + " 答：新注", answer_updates=updates)
+                        self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                        self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
+    def test_reading_assignment_checks_do_not_conflate_distinct_units_or_repeated_values(self):
+        from core.cloze import moved_cloze_answers
+
+        for old, revised, blocked in (
+                ("{{c2::1 mW}} {{c5::2 m²}}", "{{c2::2m2}} {{c5::1MW}}", False),
+                ("{{c2::12 mV}} {{c5::12mV}}", "{{c2::12 mV}} {{c5::14mV}}", False),
+                ("{{c2::12 mV}} {{c5::12mV}}", "{{c2::14 mV}} {{c5::12mV}}", False),
+                ("{{c2::−18 ℃}} {{c5::6 °C}}", "{{c2::6°F}} {{c5::18℃}}", False),
+                ("{{c2::12 mV}} {{c5::24 mV}} {{c8::A}}", "{{c2::24mV}} {{c5::12mV}} {{c8::B}}", True)):
+            with self.subTest(old=old, revised=revised):
+                self.assertEqual(moved_cloze_answers(old, revised), blocked)
+                exporter = AnkiExporter()
+                exporter.add_cards(generate_batch([], self.types, text="读数 " + old)[0])
+                exporter.export(str(self.path))
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text="读数 " + revised, answer_updates=updates)
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
     def test_older_card_with_unusual_spacing_keeps_its_literal_assignment_check(self):
         from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
 

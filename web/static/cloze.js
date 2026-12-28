@@ -46,6 +46,40 @@ function clozeMarkers() {
     return /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 }
 
+// 选词和编号核对共用读数规则，只有选词时会忽略多字母单词的大小写。
+const clozeAnswerKey = (() => {
+    const field = document.getElementById('sourceText');
+    const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
+    const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
+    const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
+    const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
+    const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
+    return function (value, readingOnly = false) {
+        // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
+        const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
+            .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
+            .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
+            .replace(/[\u3380-\u33ff]/g, c => printedUnits[c] || c)
+            .replace(/[∕⁄]/g, '/')
+            .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
+        const reading = measurement && measurement.exec(plain);
+        const power = scientific && scientific.exec(plain);
+        if (power || reading || (!readingOnly && unit?.test(plain))) {
+            const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
+                .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
+            if (power) {
+                const base = power[1].replaceAll(' ', '').replace('−', '-').replace(/[xX]/, '×');
+                const exponent = power[2].normalize('NFKC').replace('^', '').replaceAll(' ', '').replace('−', '-');
+                return base + '^' + exponent + symbol;
+            }
+            return reading ? reading[1].replaceAll(' ', '').replace('−', '-') + symbol : symbol;
+        }
+        if (numeric?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
+        if (readingOnly) return null;
+        return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
+    };
+})();
+
 // 比较答案的编号归属，整空移动和单独增减重复空不算换号。与 moved_cloze_answers 同步。
 function movedClozeAnswers(before, after) {
     function groups(text) {
@@ -64,12 +98,18 @@ function movedClozeAnswers(before, after) {
         }
         return {numbers, answers};
     }
-    function comparable(answers) {
+    function comparable(answers, readings = false) {
         const result = new Map();
         for (const [answer, numbers] of answers) {
             // 与 Python 的 _comparison_groups 一致，保留单位大小写、上下标和文字连接符。
-            const key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
-                .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
+            let key = answer;
+            if (readings) {
+                const reading = clozeAnswerKey(answer, true);
+                if (reading) key = '\0' + reading;
+            } else {
+                key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
+                    .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
+            }
             if (!key || result.has(key)) return answers;
             result.set(key, numbers);
         }
@@ -86,18 +126,14 @@ function movedClozeAnswers(before, after) {
         }
         return false;
     }
-    return moved(old.answers, next.answers) || moved(comparable(old.answers), comparable(next.answers));
+    return moved(old.answers, next.answers) || moved(comparable(old.answers), comparable(next.answers))
+        || moved(comparable(old.answers, true), comparable(next.answers, true));
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
 function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorrect}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
-    const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
-    const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
-    const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
-    const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
-    const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const same = tools.querySelector('[data-same]');
     const undo = tools.querySelector('[data-undo]');
     const fill = tools.querySelector('[data-fill]');
@@ -139,30 +175,6 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorre
         field.dispatchEvent(new Event('input', {bubbles: true}));
     }
 
-    function answerKey(value) {
-        // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
-        const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
-            .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
-            .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
-            .replace(/[\u3380-\u33ff]/g, c => printedUnits[c] || c)
-            .replace(/[∕⁄]/g, '/')
-            .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
-        const reading = measurement && measurement.exec(plain);
-        const power = scientific && scientific.exec(plain);
-        if (power || reading || unit?.test(plain)) {
-            const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
-                .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
-            if (power) {
-                const base = power[1].replaceAll(' ', '').replace('−', '-').replace(/[xX]/, '×');
-                const exponent = power[2].normalize('NFKC').replace('^', '').replaceAll(' ', '').replace('−', '-');
-                return base + '^' + exponent + symbol;
-            }
-            return reading ? reading[1].replaceAll(' ', '').replace('−', '-') + symbol : symbol;
-        }
-        if (numeric?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
-        return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
-    }
-
     function mark(reuse) {
         // 把焦点还给输入框，这样编号选错后仍可沿用同一个选区。
         const left = field.selectionStart, right = field.selectionEnd;
@@ -196,8 +208,8 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorre
             if (!number) return '请先在本行前面挖一个空。';
         } else if (!select) {
             // 同一个答案一起隐藏，避免另一处把答案提示出来。
-            const key = answerKey(word);
-            const matching = new Set(blanks.filter(m => answerKey(m[2].split('::', 1)[0]) === key).map(m => m[1]));
+            const key = clozeAnswerKey(word);
+            const matching = new Set(blanks.filter(m => clozeAnswerKey(m[2].split('::', 1)[0]) === key).map(m => m[1]));
             if (matching.size > 1) return '相同答案已有多个编号，请先统一编号或点「与前一空同号」。';
             [number] = matching;
             if (!number) {

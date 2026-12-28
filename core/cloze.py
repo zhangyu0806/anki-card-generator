@@ -126,6 +126,61 @@ def _comparison_groups(answers):
     return comparable if len(comparable) == len(answers) and "" not in comparable else answers
 
 
+def _reading_parts(plain, rules=None):
+    """仅比较完整读数，不折叠普通单词的大小写或把上标改成行内数字。"""
+    if rules is None and (power := SCIENTIFIC.fullmatch(plain)):
+        return _power_key(power), _unit_key(power[3] or "")
+    measurement, _, number = rules or _FIELD_RULES
+    if reading := measurement.fullmatch(plain):
+        return reading[1].replace(" ", "").replace("−", "-"), _unit_key(reading[2])
+    if number.fullmatch(plain):
+        return plain.replace(" ", "").replace("−", "-"), ""
+    return None
+
+
+_RAISED = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+
+def _printed_reading(number, unit):
+    if "^" in number:
+        base, power = number.split("^")
+        number = base.replace("×", " × ") + power.translate(_RAISED)
+    elif "/" not in number:
+        # 旧印刷稿的三位分组，只取一种写法，不枚举各位的间隔。
+        number = re.sub(r"^([+±-]?)([0-9]{4,})", lambda m: m[1] + _number_forms(m[2])[-1], number)
+    return number.replace("-", "−") + (" " + _TEMPERATURE_FORMS.get(unit, unit) if unit else "")
+
+
+def cloze_reading_front(text, *, legacy=None):
+    """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
+    keys = {}
+    used = set()
+    for answer in cloze_answer_groups(text, literal=True):
+        parts = _reading_parts(_repeat_text(answer).strip())
+        if not parts:
+            continue
+        number, unit = parts
+        # 区别于旧版逐字摘要，防止把旧题中两个不同写法误当成一个答案。
+        if legacy is None:
+            key = "\0" + number + unit
+        elif legacy == "printed":
+            key = _printed_reading(number, unit)
+        else:
+            key = number + (legacy if unit else "") + unit
+        if key in used:
+            return text
+        keys[answer] = key
+        used.add(key)
+    if not keys:
+        return text
+
+    def replace(match):
+        value, sep, hint = match[2].partition("::")
+        return "{{c" + match[1] + "::" + keys.get(value.strip(), value) + sep + hint + "}}"
+
+    return _CLOZE.sub(replace, text)
+
+
 def moved_cloze_answers(before, after):
     """检查同一答案是否失去原编号又得到其他编号，不依赖空位的出现顺序。"""
     def moved(old, new):
@@ -134,7 +189,10 @@ def moved_cloze_answers(before, after):
                    for key in old.keys() & new.keys())
 
     old, new = (cloze_answer_groups(text, literal=True) for text in (before, after))
-    return moved(old, new) or moved(_comparison_groups(old), _comparison_groups(new))
+    if moved(old, new) or moved(_comparison_groups(old), _comparison_groups(new)):
+        return True
+    return moved(cloze_answer_groups(cloze_reading_front(before), literal=True),
+                 cloze_answer_groups(cloze_reading_front(after), literal=True))
 
 
 def reordered_cloze_fronts(text):
@@ -487,15 +545,11 @@ def _power_spellings(plain):
 def _repeat_key(value, *, previous=None):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
-    if previous is None and (power := SCIENTIFIC.fullmatch(value)):
-        return _power_key(power) + _unit_key(power[3] or "")
-    measurement, unit, number = previous or _FIELD_RULES
-    if reading := measurement.fullmatch(value):
-        return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
+    if parts := _reading_parts(value, previous):
+        return "".join(parts)
+    _, unit, _ = previous or _FIELD_RULES
     if unit.fullmatch(value):
         return _unit_key(value)
-    if number.fullmatch(value):
-        return value.replace(" ", "").replace("−", "-")
     return _answer_key(value)
 
 
