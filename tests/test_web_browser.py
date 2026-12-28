@@ -6080,6 +6080,48 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(info["stats"]["answer_conflicts"], 1)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_original_match_can_be_kept_before_or_after_export_without_enabling_prompt_updates(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        text = "问：bank？答：银行\n地名 {{c2::Paris}} 和 {{c5::London}}"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(text)
+        loc("#previousLabel").click()
+
+        def previous(body):
+            loc("#previousFiles").set_input_files({"name": "旧.txt", "mimeType": "text/plain", "buffer": body.encode()})
+
+        previous(text)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteInfo").filter(has_text="原稿已匹配旧卡").wait_for()
+        self.assertTrue(loc("#oldAnswerBlock").is_hidden())
+        self.assertFalse(loc("#separateAnswer").is_checked())
+        loc("#noteBack").fill("河岸")
+        loc("#nextNote").click()
+        self.assertIn("原稿已匹配旧卡", loc("#noteInfo").inner_text())
+        loc("#noteFront").fill("地名 {{c2::Oslo}} 和 {{c5::Kyoto}}")
+        loc("#separateAnswer").check()
+        loc("#saveNotes").click()
+        loc(".preview-footer").filter(has_text="手工修改将更新旧卡").wait_for()
+        loc("#openEditor").click()
+        loc("#previousNote").click()
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        self.assertEqual(response.value.json()["stats"]["separate_answers"], 2)
+        self.assertNotIn("银行", loc("#result").inner_text())
+        loc("#clearPrevious").click()
+        previous("问：其他？答：旧答")
+        with page.expect_response("**/upload"):
+            loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").wait_for()
+        self.assertNotIn("原稿已匹配旧卡", loc("#noteInfo").inner_text())
+        self.assertTrue(loc("#separateAnswer").is_checked())
+        loc("#resetNote").click()
+        self.assertTrue(loc("#separateAnswerBlock").is_hidden())
+
     def test_reinclude_two_manual_matches_and_choose_which_one_keeps_the_old_scores(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

@@ -40,6 +40,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         for (const [i, risk] of Object.entries(data.source_conflicts ?? {})) {
             result[i] = {...result[i], source_conflict: risk};
         }
+        for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
         return result;
     }
     let refreshBlankGroups = false;
@@ -227,9 +228,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         body.delete('previous_mod');
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
-        previousAnswers = body.get('update_answers') === 'true' || body.get('update_cloze_answers') === 'true'
-            || hasPackage(body)
-            ? null : {};
+        previousAnswers = body.has('previous_pdf') ? null : {};
         modified = timestamp ?? modified;
     }
 
@@ -402,11 +401,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('clozeHint').hidden = note.type !== 'cloze';
         // 已应用的完整匹配优先于编辑前的判断。刚恢复的草稿还要等服务端核实。
         const verified = !candidate && matchedEdits.has(index);
-        const pending = !verified && restoredEdits.has(index) && hasPackage(activeSource());
         const prior = verified ? null : (candidate?.previousAnswers ?? previousAnswers)[index];
+        const originalMatch = prior?.original_match;
+        if (originalMatch) byId('noteInfo').textContent += ' · 原稿已匹配旧卡，手工修改可能更新旧卡并沿用复习记录。';
+        const pending = !verified && !originalMatch && restoredEdits.has(index) && hasPackage(activeSource());
         const unmerged = prior?.answer_status === 'ambiguous';
         const old = prior?.package || prior?.back !== undefined ? prior : null;
-        byId('oldAnswerBlock').hidden = !prior && !verified && !pending;
+        byId('oldAnswerBlock').hidden = (!prior || !!originalMatch) && !verified && !pending;
         byId('oldAnswerSource').textContent = verified
             ? '上次编辑已完整匹配旧卡。继续修改或还原本条都可能更新这张旧卡，沿用它的复习记录。请在应用后核对匹配结果。'
             : old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
@@ -440,7 +441,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             byId('oldAnswerSource').textContent += '恢复的编辑尚待核对。若与旧卡完整匹配，继续修改可能更新旧卡。请在应用后核对匹配结果。';
         }
         byId('separateAnswerBlock').hidden = !note.separate && (note.type === 'concept'
-            || (!old && !verified && !pending) || !!old?.cloze_conflict);
+            || (!old && !originalMatch && !verified && !pending) || !!old?.cloze_conflict);
         separate.checked = !!note.separate;
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';

@@ -1272,6 +1272,9 @@ class WebExportTests(unittest.TestCase):
         for route in ("/check", "/upload"):
             self.assertEqual(compare(route), {"0": "overwrite", "1": "duplicate", "2": "duplicate"})
             self.assertIsNone(compare(route, edits=edits))
+            # 若同一原稿的旧改动尚未恢复，即使选择另存也不能消除原有的风险提示。
+            self.assertEqual(compare(route, edits="{}", separate_answers="[0,2]"),
+                             {"0": "duplicate", "1": "duplicate", "2": "duplicate"})
         for flag, first_risk in (("true", "overwrite"), ("", "duplicate")):
             data = dict(**fields, previous_pdf=(io.BytesIO(previous), "上次.apkg"), update_answers=flag)
             editor = self.client.post("/editor", data=data).get_json()
@@ -1286,6 +1289,45 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(compare(edits='{"0":null,"1":null}'), {"2": "duplicate"})
         self.assertEqual(compare(update_answers="", card_limit="1"), {"0": "duplicate"})
         self.assertIsNone(compare(export_indices="[3]"))
+
+    def test_exact_originals_can_be_separated_without_confusing_them_with_missing_edits(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old_text = "问：bank？答：银行\n地名 {{c2::Paris}} 和 {{c5::London}}\n问：旧版独有？答：保密"
+        text = old_text.rsplit("\n", 1)[0] + "\n问：新增？答：别的题"
+        changes = json.dumps({"0": dict(front="bank？", back="河岸"),
+                              "1": dict(front="地名 {{c2::Oslo}} 和 {{c5::Kyoto}}", back="")})
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            prev = self.client.post("/upload", data={"text": old_text}).get_json()
+        old = self.root / "old.apkg"
+        old.write_bytes(self.download(prev, "apkg"))
+        raw = self.root / "old.txt"
+        raw.write_text(old_text, encoding="utf8")
+        ref = self.root / "old.ankiref"
+        ref.write_bytes(recover_reference([old], compact=True)[0])
+        before = PackageIndex(old).guids
+        for prior in (old, ref, raw):
+            def compare(path, **opts):
+                data = dict(text=text, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), **opts)
+                result = self.client.post(path, data=data).get_json()
+                self.assertNotIn("保密", str(result))
+                self.assertNotIn("旧版独有", str(result))
+                return result
+
+            editor = compare("/editor")
+            self.assertEqual(editor["original_matches"], [0, 1])
+            self.assertNotIn("original_match", str(editor["notes"]))
+            self.assertNotIn("previous_answers", editor)
+            self.assertEqual(compare("/editor", card_limit="1")["original_matches"], [0])
+            result = compare("/upload", edits=changes, separate_answers="[0,1]", export_indices="[0,1]")
+            self.assertNotIn("source_conflicts", result["stats"])
+            self.assertEqual(result["stats"]["separate_answers"], 2)
+            self.assertTrue(before.isdisjoint(PackageIndex(self.root / "output" / result["files"]["apkg"]).guids))
+            for edits, separate in ((changes, {}), ("{}", {"separate_answers": "[0,1]"})):
+                result = compare("/upload", edits=edits, export_indices="[0,1]", **separate)
+                self.assertEqual(result["stats"]["previous_matches"], 2)
+                self.assertNotIn("separate_answers", result["stats"])
+                self.assertTrue(PackageIndex(self.root / "output" / result["files"]["apkg"]).guids <= before)
 
     def test_verified_manual_versions_survive_further_edits_but_cannot_claim_another_exact_note(self):
         from core.package_index import INDEX_FILE

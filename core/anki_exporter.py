@@ -94,7 +94,7 @@ def _source_seen(card, model, previous):
     return False
 
 
-def source_conflicts(cards, previous, *, indices=None, originals=None):
+def source_conflicts(cards, previous, *, indices=None, originals=None, separate=()):
     """原材料的标识曾以其他内容导出。只提示本次可能重复或回退的笔记，不据此推断匹配。"""
     conflicts = {}
     if not isinstance(previous, PackageIndex):
@@ -104,6 +104,9 @@ def source_conflicts(cards, previous, *, indices=None, originals=None):
     for i, card in zip(indices, cards):
         original = originals[i] if originals is not None else card
         model, guid = card.anki_identity
+        if i in separate and guid not in previous.guids and previous.exact(original):
+            # 原稿本身已完整匹配，另存是主动保留两条。原稿曾被改过却未恢复时仍须提示。
+            continue
         if guid in previous.guids:
             # 跳过完整匹配、旧填空格式迁移和用户已主动编辑的内容。
             if card.note_key != original.note_key or previous.exact(card):

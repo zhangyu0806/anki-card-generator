@@ -528,8 +528,8 @@ def upload(editing, checking=False, progress=None):
                                           page_texts=page_texts, check_pages=checking, progress=progress,
                                           table_parts=table_parts, plan_table=True,
                                           pasted_table=pasted[0].stream if pasted else None)
-            # 即使未打开改答，原稿也可能与上次手改过的卡重复。编辑器按成品规则核对旧包和填空编号。
-            if cards and references and (not editing or updates is not None or package):
+            # 即使未开启按题面修订，手改原稿仍可能沿用旧卡。编辑器和导出须核对同一份对照。
+            if cards and references:
                 if progress:
                     progress(stage='compare', previous=True)
                 previous = save_materials(references, folder, 'previous-')
@@ -589,6 +589,11 @@ def upload(editing, checking=False, progress=None):
         batch = [[row['name'] for row in stats['files']], notes]
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
         data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
+        if matched:
+            # 只回传序号，不把旧标识或旧答写进编辑草稿。按题面推断的修订已有单独的对照提示。
+            original_matches = matched.difference(updates.revised) if updates else matched
+            if original_matches:
+                data['original_matches'] = sorted(original_matches)
         # 原页只供编辑器按本次文件序号定位，不参与旧草稿的整批校验。
         for card, note in zip(cards, notes):
             if card.partial_page:
@@ -719,7 +724,8 @@ def upload(editing, checking=False, progress=None):
             metadata_only = metadata_only_changes(cards, previous_index, indices=indices, checkpoint=progress)
             if metadata_only:
                 stats['metadata_only'] = len(metadata_only)
-            conflicts = source_conflicts(cards, previous_index, indices=indices, originals=originals)
+            conflicts = source_conflicts(cards, previous_index, indices=indices, originals=originals,
+                                         separate=separate)
             if conflicts:
                 stats['source_conflicts'] = conflicts
             if previous_index.is_reference:
