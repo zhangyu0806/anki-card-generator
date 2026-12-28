@@ -1985,6 +1985,40 @@ class MixedPDFTests(unittest.TestCase):
                  "问：年份？答：2018—2020\n问：标点？答：——\n问：符号？答：—3.5\n问：型号？答：—23 A")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_scanned_degree_symbols_inside_short_readings_are_not_silently_treated_as_letters(self):
+        text = ("Q: Rise? A: -1.5 oc\nQ: Range? A: —5 to +10 oc\nQ: Ice? A: 32 OF\n"
+                "Q: Freezing point? A: OOC\n问：读数？答：30 。 C\n问：冰点？答：32 0F\n"
+                "问：室温？答：２００Ｃ\n差值 {{c2::± 0.5 oc}}\n问：范围？\n答：－５ 至 ＋１０ ＯＣ")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (9, 9))
+        self.assertEqual([ns for key, ns in report["symbols"].items() if "度数符号" in key],
+                         [[1, 2, 3, 4, 5, 6, 7, 8, 10]])
+        self.assertNotIn("1.5 oc", str(report))
+        clean = ("问：电容量？答：300 F\n问：电荷量？答：300 C\n问：温度表型号？答：300C\n"
+                 "Q: Reading B? A: 300C\nQ: Ratio? A: 5 of 10\nQ: Words? A: 3 of\n"
+                 "Q: Model? A: 2OC\nQ: Reading? A: 32 °F\n问：气温？答：-10.5 ℃\n"
+                 "问：室温？答：20\n问：单词 ___ OF。答：15\nQ: Range? A: −5 to +10 °C")
+        report = self.client.post("/pdf/check-text", data={"text": clean}).get_json()
+        self.assertFalse(any("度数符号" in key for key in report.get("symbols", {})))
+
+    def test_revised_scan_temperatures_recheck_after_editing_and_exclusion(self):
+        old = "Q: Rise? A: −1.5 °C\n差值 {{c2::± 0.5 °C}}\n问：电荷量？答：20 C"
+        new = "Q: Rise? A: -1.5 oc\n差值 {{c2::± 0.5 oc}}\n问：电荷量？答：300 C"
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(**extra):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "v1.apkg"),
+                               update_answers="true", update_cloze_answers="true",
+                               page_texts=json.dumps([dict(file=1, page=1, text=new)]), **extra).get_json()
+
+        data = export()
+        self.assertEqual((data["stats"]["answers_revised"], data["stats"]["review_revisions"]), (3, 2))
+        self.assertEqual(export(export_indices="[1]")["stats"]["review_revisions"], 1)
+        safe = export(edits=json.dumps({"0": None, "1": {"front": "差值 {{c2::± 0.5 ℃}}", "back": ""}}))
+        self.assertNotIn("review_revisions", safe["stats"])
+        self.assertEqual(safe["stats"]["notes_generated"], 2)
+
     def test_temperature_unit_after_the_blank_is_checked_without_confusing_english_of(self):
         text = ("Q: Temperature ___ OF. A: -20\nQ: Low temperature ___ oc.\nA: —5\n"
                 "气温{{c1::一 5}} 。 C。\n问：水的沸点 ___ 0 C。答：100\n室内温度{{c2::20::读数}} O C。")

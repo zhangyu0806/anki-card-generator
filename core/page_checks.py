@@ -16,10 +16,15 @@ _FORMULA_SUBJECT = re.compile(
     r"\b(?:water|oxygen|ozone|hydrogen|salt|methane|ammonia|glucose|limestone|acid|"
     r"(?:[a-z]+)?(?:oxide|chloride|carbonate|sulfate|sulphate|nitrate))\b", re.I)
 _CHLORIDE = re.compile(r"氯|食盐|盐酸|\b(?:salt|[a-z]*chloride|hydrochloric acid)\b", re.I)
-_TEMPERATURE = re.compile(r"温度|温差|气温|常温|低温|高温|摄氏|华氏|沸点|熔点|temperature", re.I)
+_TEMPERATURE = re.compile(r"温度|温差|气温|常温|低温|高温|室温|体温|水温|摄氏|华氏|沸点|熔点|冰点|凝固点|temperature|"
+                          r"\b(?:celsius|fahrenheit|(?:freezing|boiling|melting) point)\b", re.I)
 _ZERO = re.compile(r"(?<![A-Za-z])(?!(?:Q|A)\d+:)[A-Z][a-z]?\d*0")
 _DEGREE_HINT = "请核对温度数值及度数符号 °，留意数字 0、字母 O 和句号。"
 _DEGREE = re.compile(r"\d[0O。]{1,2}[CF](?![A-Za-z])", re.I)
+# 题干只有「范围」时仍可识别整段 oc / OF 读数。保留 300C、10 F 和普通英文 of 的其他含义。
+_DEGREE_NUMBER = r"[+±−一–—-]?\d+(?:[.,·]\d+)?"
+_DEGREE_READING = re.compile(
+    rf"(?:{_DEGREE_NUMBER}(?:to|至|到|~|–|—|-))?{_DEGREE_NUMBER}(?:[Oo。][CcF]|。f)[。.]*")
 _POINT = re.compile(r"\d(?:\s*[·∙⋅]\s*|\s+\.\s*|\.\s+)\d")
 _MINUS = re.compile(r"(?:^|[=(+×÷*/−-])一\d")
 _DECIMAL_COMMA = re.compile(r"(?:[+±−一-]\d+,\d{1,2}|[+±−一-]?\d+,\d{1,2}(?:%|°[CF]|[kcmμ]?m|m/s))", re.I)
@@ -247,6 +252,15 @@ def _ohm_issue(question, answer):
         return "请核对电阻编号中的数字 1 与字母 I、l，并检查等式后的读数和单位。"
 
 
+def _degree_reading(question, answer):
+    if len(answer) > 64 or _CODE_CONTEXT.search(question):
+        return False
+    value = "".join(answer.split())
+    if _TEMPERATURE.search(question) and re.fullmatch(r"O[O。°][CF][。.]*", value, re.I):
+        return True
+    return bool(_DEGREE_READING.fullmatch(value))
+
+
 def _measurement_issue(row, previous, marker, raw):
     # 问句后「答 ·」等仍由制卡流程拦截。在同一行或紧接的答案行上提前提示读数疑点。
     if not marker and (damaged := _DAMAGED_ANSWER.search(row)):
@@ -266,6 +280,8 @@ def _measurement_issue(row, previous, marker, raw):
         return
     if _IDENTIFIER.search(question):
         return
+    if explicit and _degree_reading(question, answer):
+        return _DEGREE_HINT
     if issue := _ohm_issue(question, answer):
         return issue
     if explicit and len(answer) <= 64 and len(question) <= 80:
@@ -309,6 +325,8 @@ def _blank_unit_issues(row, previous, marker):
     for before, answer, after in cloze_contexts(row):
         if not answer or len(answer) > 64 or _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
             continue
+        if _degree_reading(before, answer):
+            yield _DEGREE_HINT
         # 温度单位在空外时，答标和填空编号会隔断数字和度数符号。「。C」也要先于分句检查。
         if (_TEMPERATURE.search(before) and re.fullmatch(r"[+±−一–—-]?\d+(?:[.,·]\d+)?", "".join(answer.split()))
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
@@ -542,7 +560,8 @@ def symbol_checks(text):
         context = previous + "\n" + row if marker and marker.start() == 0 else row
         if _FORMULA.search(context) and _ZERO.search(compact):
             checks.setdefault(_FORMULA_ZERO, []).append(number)
-        if _TEMPERATURE.search(context) and _DEGREE.search(compact):
+        if (_TEMPERATURE.search(context) and _DEGREE.search(compact)
+                and not _IDENTIFIER.search(context) and not _CODE_CONTEXT.search(context)):
             checks.setdefault(_DEGREE_HINT, []).append(number)
         if _kilo_issue(compact, previous):
             checks.setdefault("数字或单位中的「干」可能是「千」，请对照原页核对。", []).append(number)
