@@ -161,6 +161,45 @@ _ANSWER_CUE = re.compile(r"(?:(?:参考|正确|标准)?答案|答|[:·])\s*\S")
 _DAMAGED_ANSWER = re.compile(r"(?:^|(?<=\?))\s*(?:(?:参考|正确|标准)?答案|答)\s*[·•.,、]\s*(?=\S)")
 
 
+# Windows OCR 可能把「Sample 11」读成「Sample II」。单独的罗马数字也可能完全正确。
+_SERIES_QUESTION = re.compile(
+    r"^(?i:Q(?:uestion)?|问题?)\s*:\s*([A-Za-z]{2,24}\s+|[\u3400-\u9fff]{1,12}\s*)([0-9IOol|]{1,6})\s*\?")
+_SERIES_DIGITS = str.maketrans("IOol|", "10011")
+
+
+def _series_checks(rows, checks):
+    """同名的三道连续短问答中有两道用数字编号，另一道恰好能接上才提示。"""
+    window = []
+    answer_line = -1
+    for i, row in enumerate(rows):
+        if i == answer_line:
+            continue
+        prompt = _SERIES_QUESTION.match(row)
+        if not prompt:
+            window.clear()
+            continue
+        tail = row[prompt.end():].strip()
+        if not tail and i + 1 < len(rows):
+            tail = rows[i + 1]
+        marker = ANSWER.match(tail)
+        if not marker or not tail[marker.end():].strip() or "?" in tail:
+            window.clear()
+            continue
+        if prompt.end() == len(row):
+            answer_line = i + 1
+        name, token = prompt[1].strip().lower(), prompt[2]
+        if window and window[-1][0] != name:
+            window.clear()
+        window = window[-2:] + [(name, token, i + 1)]
+        if len(window) != 3:
+            continue
+        suspect = [n for _, label, n in window if not label.isdigit()]
+        if len(suspect) == 1:
+            a, b, c = (int(label.translate(_SERIES_DIGITS)) for _, label, _ in window)
+            if b - a == c - b and abs(b - a) == 1:
+                checks.setdefault("连续题目的编号可能混淆了数字和字母。请对照原页核对题干，避免重导时新增卡片。", []).extend(suspect)
+
+
 def _label_checks(rows, checks):
     # 单独的 Q 或 0 也可能是题意的一部分。仅在同页有相同起首词的 Q: 问句时提示漏冒号。
     starts = {m[1].lower() for row in rows if "?" in row and (m := _INTACT_Q.match(row))}
@@ -758,6 +797,7 @@ def symbol_checks(text):
     raw_rows = text.rstrip().splitlines()
     rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in raw_rows]
     _label_checks(rows, checks)
+    _series_checks(rows, checks)
     _choice_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())

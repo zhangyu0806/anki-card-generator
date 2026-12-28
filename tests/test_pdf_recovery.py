@@ -1920,6 +1920,41 @@ class MixedPDFTests(unittest.TestCase):
                  "Q What?\n\nA: gap\nQ. Where? Why? A: unsure\nQ1: Plain? A1: normal")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": other}).get_json())
 
+    def test_scanned_series_number_needs_two_numeric_neighbors_and_does_not_change_card_matching(self):
+        from core.page_checks import symbol_checks
+
+        rows = ["Q: Sample II? A: amber", "Q: Sample 12? A: red", "Q: Sample 13? A: blue"]
+        text = "\n".join(rows)
+        for sample, line in ((text, 1), ("\n".join(reversed(rows)), 3),
+                             ("问：样本9？答：甲\n问：样本IO？答：乙\n问：样本11？答：丙", 2),
+                             ("Q: Meter 09?\nA: one\nQ: Meter 10?\nA: two\nQ: Meter Il?\nA: three", 5),
+                             ("Q: Sample 10? A: white\n" + text + "\nQ: Sample 14? A: gold", 2)):
+            report = self.client.post("/pdf/check-text", data={"text": sample}).get_json()
+            self.assertEqual(list(report["symbols"].values()), [[line]])
+            self.assertIn("连续题目", str(report["symbols"]))
+            self.assertNotIn("amber", str(report))
+        for sample in ("\n".join(rows[:2]), text.replace("Sample II", "Model II"), text.replace("13", "14"),
+                       text.replace("12", "II"), text.replace("12", "I").replace("13", "III"),
+                       text.replace(" A: red", ""), text.replace("\n", "\n其他章节\n"), text.replace("II", "11")):
+            self.assertNotIn("连续题目", str(symbol_checks(sample)))
+
+        original = text.replace("II", "11")
+        old = self.client.post("/upload", data={"text": original}).get_json()
+        raw = (self.root / "output" / old["files"]["apkg"]).read_bytes()
+
+        def generate(source):
+            return self.upload([SCAN], update_answers="true", previous_pdf=(io.BytesIO(raw), "old.apkg"),
+                               page_texts=json.dumps([dict(file=1, page=1, text=source)])).get_json()
+
+        warning = generate(text)
+        self.assertEqual(warning["stats"]["previous_matches"], 2)
+        self.assertEqual(warning["stats"]["notes_generated"], 3)
+        self.assertIn("连续题目", warning["issue_report"])
+        self.assertNotIn("amber", warning["issue_report"])
+        corrected = generate(original)
+        self.assertEqual(corrected["stats"]["previous_matches"], 3)
+        self.assertNotIn("连续题目", str(corrected))
+
     def test_adjacent_numbered_questions_reveal_silent_ocr_omissions_without_guessing_content(self):
         for first in ("QI ：地球的卫星？\nAI: 月球", "Ql: 地球的卫星？ A|: 月球"):
             text = first + "\nQ2: 中国首都？\nA2: 北京\nQ3: 法国首都？ A3: 巴黎\nQ4 ：昆虫的足有几对？\n\n"
