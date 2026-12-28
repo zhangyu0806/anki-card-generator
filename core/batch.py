@@ -334,7 +334,7 @@ class AnswerUpdates:
         if conflicts := self.reassigned_clozes.intersection(indices):
             i = min(conflicts)
             return i, (f"第 {i + 1} 条笔记的填空答案与旧版相比换了编号，复习记录可能对应到其他答案。"
-                       "请回原材料核对并保留答案原来的编号，或排除这条笔记。")
+                       "请核对原编号或先排除这条笔记。网页中可将题面和补充说明完整改回旧版并应用。")
 
     def match_answer(self, i, card, index, claimed=()):
         if card.card_type == "cloze" and self.cloze:

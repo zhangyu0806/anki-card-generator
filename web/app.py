@@ -30,7 +30,7 @@ from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, UNIT, cloze_preview
                         remove_revealing_hints)
 from core.console import prepare_console
 from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
-                              editable_note, matched_edit_ids, restore_blank_bases, review_side)
+                              confirmed_cloze_bases, editable_note, matched_edit_ids, restore_blank_bases, review_side)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.package_index import fingerprint, recover_reference
@@ -555,6 +555,8 @@ def upload(editing, checking=False, progress=None):
                     back = old.front + ('\n' + extra if extra else '')
                 answers[str(i)] = {'back': back, 'source': old.display_source}
             data['previous_answers'] = answers
+            for i in updates.reassigned_clozes:
+                answers[str(i)]['cloze_conflict'] = True
             if conflict := updates.cloze_conflict(range(len(notes))):
                 data['cloze_conflict'] = {'index': conflict[0], 'message': conflict[1]}
         response = jsonify(data)
@@ -578,16 +580,24 @@ def upload(editing, checking=False, progress=None):
             edits = json.loads(request.form.get('edits', '{}'))
             if 'blank_bases' in request.form:
                 originals = restore_blank_bases(originals, alternatives, edits, json.loads(request.form['blank_bases']))
-            cards = apply_edits(originals, edits, bidirectional=bidirectional)
+            matched_versions = json.loads(request.form['matched_edits']) if 'matched_edits' in request.form else {}
+            restored_versions = {}
+            if package and 'restored_edits' in request.form:
+                restored_versions = json.loads(request.form['restored_edits'])
+            bases = {}
+            if updates and updates.reassigned_clozes:
+                bases = confirmed_cloze_bases(originals, updates.reassigned_clozes, previous_index,
+                                              edits, matched_versions, restored_versions)
+            cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:
                 prior_clozes = {}
                 if 'matched_edits' in request.form:
-                    prior_edits = matched_edit_ids(originals, indices, json.loads(request.form['matched_edits']),
-                                                   previous_index, cloze_fronts=prior_clozes)
+                    prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
+                                                   cloze_fronts=prior_clozes, cloze_bases=bases)
                 if package and 'restored_edits' in request.form:
-                    candidates = matched_edit_ids(originals, indices, json.loads(request.form['restored_edits']),
-                                                  previous_index, cloze_fronts=prior_clozes, restored=True)
+                    candidates = matched_edit_ids(originals, indices, restored_versions, previous_index,
+                                                  cloze_fronts=prior_clozes, restored=True, cloze_bases=bases)
                     # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
                     original_matches = matched.difference(updates.revised) if updates else matched
                     taken = set(prior_edits.values())

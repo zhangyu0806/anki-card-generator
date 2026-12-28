@@ -832,6 +832,36 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(PackageIndex(ref).cloze_assignments, expected)
         self.assertEqual(recover_reference([original, part]), (ref.read_bytes(), 2))
 
+    def test_conflicting_source_can_be_corrected_only_against_its_own_complete_prior_note(self):
+        from core.package_index import recover_reference
+
+        old = "两地 {{c2::亚洲}} 和 {{c5::台北}}"
+        swapped = "两地 {{c2::台北}} 和 {{c5::亚洲}}"
+        other = old.replace("两地", "另一题")
+        original = old + " 答：旧注\n" + other + " 答：旧注"
+        first = self.client.post("/upload", data={"text": original}).get_json()
+        package = self.root / "output" / first["files"]["apkg"]
+        reference = recover_reference([package])[0]
+        for name, raw in (("旧.txt", original.encode()), ("旧.apkg", package.read_bytes()), ("旧.ankiref", reference)):
+            def send(front, back="旧注", **options):
+                data = dict(text=swapped + " 答：旧注", previous_pdf=(io.BytesIO(raw), name),
+                            update_cloze_answers="true", edits=json.dumps({"0": dict(front=front, back=back)}))
+                return self.client.post("/check", data=dict(data, **options))
+
+            for front, back in ((other, "旧注"), (old, "改注"), (old, ""), (old.replace("亚洲", "亚洲::洲名"), "旧注")):
+                result = send(front, back)
+                self.assertEqual(result.status_code, 400, (name, front))
+                self.assertIn("复习记录", result.get_json()["error"])
+            fixed = send(old).get_json()["stats"]
+            self.assertEqual((fixed["previous_matches"], fixed["matched_changes"]), (1, 0))
+            for key in (["matched_edits"] if name.endswith(".txt") else ["matched_edits", "restored_edits"]):
+                base = {key: json.dumps({"0": dict(front=old, back="旧注")})}
+                corrected = send(old.replace("台北", "台中"), **base).get_json()["stats"]
+                self.assertEqual((corrected["previous_matches"], corrected["matched_changes"]), (1, 1))
+                self.assertEqual(send(swapped, **base).status_code, 400)
+                fake = {key: json.dumps({"0": dict(front=old, back="改注")})}
+                self.assertEqual(send(old, "改注", **fake).status_code, 400)
+
     def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
         old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
         new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")

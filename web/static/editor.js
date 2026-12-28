@@ -549,11 +549,22 @@ function createNoteEditor(showResult, readyToEdit) {
         review.study(filename, items, cursor, onReturn);
     }
 
-    function movedAppliedCloze(i) {
+    function sourceClozeConflict(i) {
+        return (candidate?.previousAnswers ?? previousAnswers)?.[i]?.cloze_conflict;
+    }
+
+    function movedAppliedCloze(i, applying = false) {
         const prior = baseline()[i], note = draft[i];
         if (note.type !== 'cloze' || !note.include || prior.front === note.front) return false;
         const before = prior.front === originals()[i].front && note.blank_base ? note.blank_base : prior.front;
         if (!movedClozeAnswers(before, note.front)) return false;
+        if (sourceClozeConflict(i) && prior.front === originals()[i].front) {
+            // 原稿本身换错号时，由服务端核对完整旧题。未经核对不能把改动当作正确的试看基准。
+            if (applying) return false;
+            showEditError({noteIndex: i, field: 'front', message:
+                '原材料和旧版的填空编号冲突。请先将题面和补充说明完整改回旧版，应用后再试看。'});
+            return true;
+        }
         showEditError({noteIndex: i, field: 'front', message: '第 ' + (i + 1)
             + ' 条笔记的填空答案换了编号，复习记录可能对应到其他答案。请连同原编号一起移动。'});
         return true;
@@ -564,7 +575,8 @@ function createNoteEditor(showResult, readyToEdit) {
         if (movedAppliedCloze(index)) return;
         review.draft({
             type: originals()[index].type,
-            original_front: originalForReview().front,
+            original_front: !candidate && sourceClozeConflict(index) && matchedEdits.has(index)
+                ? matchedEdits.get(index).front : originalForReview().front,
             edit: {front: front.value, back: back.value},
             bidirectional: activeSource().get('bidirectional') === 'true'
         }, showEditError);
@@ -900,7 +912,7 @@ function createNoteEditor(showResult, readyToEdit) {
         return false;
     }
     save.onclick = async () => {
-        if (draft.some((_, i) => movedAppliedCloze(i))) return;
+        if (draft.some((_, i) => movedAppliedCloze(i, true))) return;
         const included = [...reviewExclusions].filter(i => draft[i].include).length;
         if (included && !(await confirmExclusions(included))) return;
         const body = copySource(activeSource());

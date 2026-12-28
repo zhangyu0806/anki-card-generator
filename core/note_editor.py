@@ -70,6 +70,24 @@ def restore_blank_bases(cards, alternatives, edits, bases):
     return originals
 
 
+def confirmed_cloze_bases(cards, conflicts, previous, *versions):
+    """原材料本身换错号时，只接受同一旧标识完整匹配过的题答作为编号依据。"""
+    bases = {}
+    for i in conflicts:
+        guid = cards[i].anki_identity[1]
+        for version in versions:
+            edit = version.get(str(i)) if isinstance(version, dict) else None
+            if not isinstance(edit, dict) or set(edit) != {"front", "back"}:
+                continue
+            if not all(isinstance(value, str) and not has_surrogate(value) for value in edit.values()):
+                continue
+            front, back = (field_text(edit[key]).strip() for key in ("front", "back"))
+            if previous.find_note("cloze", (front, back or reveal_cloze(front))) == guid:
+                bases[i] = front
+                break
+    return bases
+
+
 def check_cloze_assignment(before, after, index):
     if moved_cloze_answers(before, after):
         label = f"第 {index + 1} 条" if index is not None else "当前"
@@ -77,7 +95,7 @@ def check_cloze_assignment(before, after, index):
                             "请保留答案原来的编号，调整语序时连同标记一起移动。", index)
 
 
-def _revise(card, edit, index=None):
+def _revise(card, edit, index=None, *, cloze_bases=None):
     label = f"第 {index + 1} 条" if index is not None else "当前"
     if (not isinstance(edit, dict) or set(edit) != {"front", "back"}
             or not all(isinstance(value, str) for value in edit.values())):
@@ -99,7 +117,8 @@ def _revise(card, edit, index=None):
         if not numbers or numbers != cloze_numbers(card.front):
             raise NoteEditError(f"{label}笔记请保留原填空编号，检查每处是否使用半角双花括号并填写完整答案。", index)
         if len(numbers) > 1:
-            check_cloze_assignment(card.front, front, index)
+            before = (cloze_bases or {}).get(index, card.front)
+            check_cloze_assignment(before, front, index)
         try:
             pair = split_qa(single_cloze_prompt(front))
         except ValueError as error:
@@ -142,7 +161,7 @@ def card_side(card, position, bidirectional, reveal):
     return result
 
 
-def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False):
+def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False, cloze_bases=None):
     """已应用的版本必须完整匹配。刚恢复的草稿可能尚未导入，只采用唯一的完整匹配。"""
     error = "上次编辑的内容与当前对照不符，请重新生成后再修改。"
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in indices}:
@@ -151,7 +170,7 @@ def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, res
     for key, edit in edits.items():
         i = int(key)
         try:
-            prior = _revise(originals[i], edit, i)
+            prior = _revise(originals[i], edit, i, cloze_bases=cloze_bases)
             guid = index.exact(prior)
         except NoteEditError:
             if restored:  # 恢复后才改对的旧稿不能作为匹配依据。
@@ -170,7 +189,7 @@ def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, res
     return matched
 
 
-def apply_edits(cards, edits, *, bidirectional=False):
+def apply_edits(cards, edits, *, bidirectional=False, cloze_bases=None):
     """按最初生成的顺序应用变更，null 代表本次不导出。"""
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in range(len(cards))}:
         raise ValueError("笔记序号无效，请重新生成。")
@@ -182,7 +201,7 @@ def apply_edits(cards, edits, *, bidirectional=False):
         if key in edits:
             if edits[key] is None:
                 continue
-            card = _revise(card, edits[key], i)
+            card = _revise(card, edits[key], i, cloze_bases=cloze_bases)
         if card.note_key in seen:
             first = seen[card.note_key]
             # 若较早的一条被改成了原本就有的题，回到被修改的那一条。

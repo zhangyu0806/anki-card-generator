@@ -4913,6 +4913,54 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
 
+    def test_repair_a_swapped_source_from_draft_then_review_and_revise_the_confirmed_note(self):
+        page, loc = self.page, self.page.locator
+        old = "地区 {{c2::亚洲}} 和 {{c5::台北}}"
+        new = "地区 {{c2::台北}} 和 {{c5::亚洲}}"
+        backup = self.root / "纠正.json"
+
+        def open_conflict():
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(new)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files({
+                "name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+            loc("#updateClozeAnswers").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+
+        open_conflict()
+        loc("#noteFront").fill(old)
+        loc("#tryNote").click()
+        loc("#editorError").filter(has_text="应用后再试看").wait_for()
+        loc("#draftTools summary").click()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        item.value.save_as(backup)
+        page.reload()
+        open_conflict()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="已恢复 1 条修改").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), old)
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        result = response.value.json()["stats"]
+        self.assertEqual((result["previous_matches"], result["matched_changes"]), (1, 0))
+        loc("#openEditor").click()
+        loc("#tryNote").click()
+        loc("#reviewQuestion").filter(has_text="地区 [...] 和 台北").wait_for()
+        loc("#closeReview").click()
+        loc("#noteFront").fill(new)
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        loc("#noteFront").fill(old.replace("台北", "台中"))
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        result = response.value.json()["stats"]
+        self.assertEqual((result["previous_matches"], result["matched_changes"]), (1, 1))
+
     def test_swapped_cloze_input_opens_on_the_conflict_before_first_export(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 568})
