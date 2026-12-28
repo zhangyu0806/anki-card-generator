@@ -9585,6 +9585,79 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#noteFront").input_value(), second)
         self.assertEqual(loc("#noteBack").input_value(), "核对后修改")
 
+    def test_recover_failed_blank_after_changing_reference_keeps_other_edits_exclusions_and_the_old_download(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        source = ("单位 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh\n"
+                  "复查 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh\n"
+                  "沿用 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh\n"
+                  "问：保留内容？答：原答案\n问：排除内容？答：保密答案")
+        first = "单位 {{c1::MW}} 和 {{c1::mW}} 及 {{c2::MWh}} 与 {{c2::mWh}}"
+        second = "单位 {{c1::MW}} 和 {{c2::mW}} 及 {{c3::MWh}} 与 {{c3::mWh}}"
+        prior, changed = self.root / "原题.txt", self.root / "新对照.txt"
+
+        def both(text):
+            return text + "\n" + text.replace("单位", "复查")
+
+        prior.write_text(both(first + "\n" + second) + "\n" + (first + "\n" + second).replace("单位", "沿用"),
+                         encoding="utf8")
+        changed.write_text(both(second.replace("c3::mWh", "c4::mWh")) + "\n" + first.replace("单位", "沿用"),
+                           encoding="utf8")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(prior)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#blankChoice").select_option("0")
+        loc("#noteBack").fill("旧分组说明")
+        loc("#nextNote").click()
+        loc("#blankChoice").select_option("0")
+        loc("#noteBack").fill("分组复查")
+        loc("#nextNote").click()
+        loc("#blankChoice").select_option("0")
+        loc("#noteBack").fill("仍可核实")
+        loc("#nextNote").click()
+        loc("#noteBack").fill("其他修改")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        old = loc("#downloadButtons a").first.get_attribute("href")
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(changed)
+        for trigger in ("#generateBtn", "#checkBtn"):
+            loc(trigger).click()
+            loc("#editBeforeExport").filter(has_text="先排除第 1、2 条").click()
+            loc("#editorError").filter(has_text="暂时排除第 1、2 条").wait_for()
+            self.assertFalse(loc("#includeNote").is_checked())
+            loc("#nextNote").click()
+            self.assertFalse(loc("#includeNote").is_checked())
+            loc("#nextNote").click()
+            self.assertTrue(loc("#includeNote").is_checked())
+            self.assertEqual(loc("#noteBack").input_value(), "仍可核实")
+            self.assertEqual(loc("#noteFront").input_value(), first.replace("单位", "沿用"))
+            loc("#nextNote").click()
+            self.assertEqual(loc("#noteBack").input_value(), "其他修改")
+            loc("#nextNote").click()
+            self.assertFalse(loc("#includeNote").is_checked())
+            if trigger == "#generateBtn":
+                loc("#cancelEdit").click()
+                self.assertEqual(loc("#downloadButtons a").first.get_attribute("href"), old)
+                with page.expect_download() as backup:
+                    loc("#backupApplied").click()
+                entries = json.loads(backup.value.path().read_bytes())["entries"]
+                self.assertEqual(entries[0]["back"], "旧分组说明")
+                self.assertEqual(entries[1]["back"], "分组复查")
+                self.assertFalse(entries[4]["include"])
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        data = response.value.json()
+        self.assertEqual([n["index"] for n in data["preview"]], [2, 3])
+        self.assertNotIn("旧分组说明", str(data))
+        self.assertNotIn("分组复查", str(data))
+        self.assertNotIn("保密答案", str(data))
+
     def test_old_automatic_blank_draft_recovers_edited_notes_and_exclusions_without_dropping_numbers(self):
         page = self.page
         loc = page.locator

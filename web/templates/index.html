@@ -1847,7 +1847,7 @@
             generateBtn.focus();
         };
 
-        async function generateCards(action) {
+        async function generateCards(action, failedBlanks) {
             const checking = action === 'check';
             const editing = action === 'match' || action === 'edit';
             if (lastPackage.reading()) return showError('正在读取上次卡包，请等待读取完成或取消后再生成。');
@@ -1927,7 +1927,7 @@
                 if (editing) {
                     progress.classList.remove('show');
                     result.classList.toggle('show', hadResult);
-                    editor.editBatch(formData, data, action === 'match');
+                    editor.editBatch(formData, data, action === 'match', failedBlanks);
                     return;
                 }
                 if (reuse && !sameComparison(options, previous)) preview.clearComparison();
@@ -1947,6 +1947,11 @@
                 if (!editing && Number.isInteger(err.noteIndex) && !editor.hasEdits()) {
                     // 重新读取当前材料定位问题，不沿用上次请求的序号，也不自动排除。
                     offerBeforeExport('查看答案，核对或排除问题笔记');
+                    checkResult.hidden = false;
+                } else if (reuse && err.locations?.blank_base_errors?.length && !sameComparison(options, previous)) {
+                    const rows = err.locations.blank_base_errors;
+                    checkResult.replaceChildren();
+                    offerBeforeExport('用新对照核对其余编辑，先排除' + editor.blankRows(rows), rows);
                     checkResult.hidden = false;
                 }
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
@@ -2002,13 +2007,13 @@
             container.appendChild(button);
         }
 
-        function offerBeforeExport(label) {
+        function offerBeforeExport(label, failedBlanks) {
             const edit = document.createElement('button');
             edit.type = 'button';
             edit.id = 'editBeforeExport';
             edit.className = 'editor-button';
             edit.textContent = label;
-            edit.onclick = () => generateCards('edit');
+            edit.onclick = () => generateCards(failedBlanks ? 'match' : 'edit', failedBlanks);
             checkResult.append(edit);
         }
 

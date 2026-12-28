@@ -19,6 +19,13 @@ class NoteEditError(ValueError):
         self.duplicate_index = duplicate_index
 
 
+class BlankBaseError(NoteEditError):
+    """旧填空编号未能核实。允许用户选择先排除这些笔记，其余编辑仍需完整匹配。"""
+    def __init__(self, message, indices):
+        super().__init__(message, indices[0])
+        self.indices = indices
+
+
 def editable_note(card):
     back = card.back
     if card.card_type == "cloze" and back == reveal_cloze(card.front):
@@ -68,10 +75,13 @@ def restore_blank_bases(cards, alternatives, edits, bases):
             continue
         front = bases[key]
         if front not in fronts or edits[key] is None:
-            raise NoteEditError(error, i)
+            continue
         originals[i] = replace(cards[i], front=front, prior_blank_front=front)
         pending.remove(key)
     if pending:
+        indices = [i for i in range(len(cards)) if str(i) in pending]
+        if len(indices) == len(pending):
+            raise BlankBaseError(error, indices)
         raise ValueError(error)
     return originals
 

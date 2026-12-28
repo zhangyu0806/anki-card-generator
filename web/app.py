@@ -31,7 +31,7 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, SCIENTIFIC, UNIT, cloze_preview, cloze_warning,
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
-from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
+from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
                               confirmed_cloze_bases, editable_note, matched_edit_ids, restore_blank_bases, review_side)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
@@ -338,6 +338,8 @@ def ocr_pages(from_layer):
 def edit_error(error):
     if isinstance(error, NoteEditError):
         data = dict(error=str(error), note_index=error.index, field=error.field)
+        if isinstance(error, BlankBaseError):
+            data['blank_base_errors'] = error.indices
         if error.duplicate_index is not None:
             data['duplicate_index'] = error.duplicate_index
         return jsonify(data), 400
@@ -735,12 +737,15 @@ def upload(editing, checking=False, progress=None):
                 # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
                 if switched:
                     # 本次原稿命中的另一旧组不能借给草稿，必须命中草稿成品或经完整核实的旧版本。
+                    failed = []
                     for i, card in zip(indices, cards):
                         if i not in switched or i in separate or previous_index.exact(card):
                             continue
                         guid = card.anki_identity[1]
                         if prior_edits.get(i) != guid or guid == originals[i].anki_identity[1]:
-                            raise NoteEditError('无法核对草稿中的旧填空编号，请使用上次导入的完整对照和对应草稿。', i)
+                            failed.append(i)
+                    if failed:
+                        raise BlankBaseError('无法核对草稿中的旧填空编号，请使用上次导入的完整对照和对应草稿。', failed)
                 if prior_clozes:
                     for i, card in zip(indices, cards):
                         if i in changed and (front := prior_clozes.get(card.anki_identity[1])):

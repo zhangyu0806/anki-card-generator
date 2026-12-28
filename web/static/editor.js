@@ -223,11 +223,15 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return data;
     }
 
+    function matchesBatch(body) {
+        return matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '',
+                                body.get('paste_format'), body.get('page_texts') || '[]', body.get('paste_table'))
+            && matchesSelection(body.get('card_types'), body.get('card_limit'));
+    }
+
     function prepare(body) {
         // 是否沿用预览范围只取决于本批笔记，不依赖用户是否打开过编辑器。
-        if (!matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '',
-                              body.get('paste_format'), body.get('page_texts') || '[]', body.get('paste_table'))
-            || !matchesSelection(body.get('card_types'), body.get('card_limit'))) return false;
+        if (!matchesBatch(body)) return false;
         if (saved || sessionVersions.size) appendEdits(body, saved);
         return true;
     }
@@ -1020,14 +1024,59 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return null;
     }
 
-    function editBatch(body, data, match) {
+    function blankRows(rows) {
+        const numbers = rows.slice(0, 6).map(i => i + 1).join('、');
+        return '第 ' + numbers + (rows.length > 6 ? ' 等 ' + rows.length : '') + ' 条';
+    }
+
+    function editBatch(body, data, match, failedBlanks) {
         const initial = data.notes.map(note => ({...note, include: true}));
-        const merged = match ? mergeDraft(draftData(saved), initial, initial, true) : null;
-        candidate = {source: body, notes: initial, initialDraft: merged?.next ?? initial, batchKey: data.batch_key,
+        const file = match ? draftData(saved) : null;
+        const failed = new Set(failedBlanks);
+        const mismatch = '无法完整核对其余编辑。请先备份上次的草稿并检查材料、题型和旧版对照。';
+        if (failed.size) {
+            // 换对照可能改变编号。只暂时排除用户确认的同批原题，保留答案与提示逐字核实。
+            if (!matchesBatch(body) || initial.length !== saved.length) throw new Error(mismatch);
+            const withoutNumbers = note => note.front.replace(clozeMarkers(), '{{c::$2}}');
+            for (const i of failed) {
+                const original = notes[i];
+                if (!saved[i]?.blank_base || initial[i]?.type !== 'cloze' || original.type !== 'cloze'
+                    || original.source !== initial[i].source || original.back !== initial[i].back
+                    || withoutNumbers(original) !== withoutNumbers(initial[i])) throw new Error(mismatch);
+            }
+            file.entries = file.entries.filter(e => !failed.has(e.index));
+            // 原材料未变，新对照可能已把另一条手选分组确认为原题。只接受整条旧题与所选分组完全相同的情况。
+            const matches = new Set(data.original_matches);
+            for (const entry of file.entries) {
+                const i = entry.index;
+                if (entry.blank_base && matches.has(i) && initial[i].front === entry.blank_base
+                    && notes[i].blank_fronts?.includes(entry.blank_base) && entry.original.back === initial[i].back
+                    && entry.original.source === initial[i].source && initial[i].type === 'cloze') {
+                    entry.original = initial[i];
+                    delete entry.blank_base;
+                }
+            }
+        }
+        const merged = file && (!failed.size || file.entries.length)
+            ? mergeDraft(file, initial, initial, true) : null;
+        const initialDraft = merged?.next ?? initial.slice();
+        if (failed.size) {
+            if (merged?.skipped.length) throw new Error(mismatch);
+            for (const i of failed) {
+                if (merged?.restored.has(i)) throw new Error(mismatch);
+                initialDraft[i] = {...initial[i], include: false};
+            }
+        }
+        candidate = {source: body, notes: initial, initialDraft, batchKey: data.batch_key,
                      previousIndex: index, previousAnswers: priorStatus(data)};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
         draft = candidate.initialDraft.map(note => ({...note}));
-        if (merged) {
+        if (failed.size) {
+            showDraft(failedBlanks[0], null, {
+                message: '其余编辑和排除项已带入。应用将替换暂时排除题的原有修改，取消可返回备份上次草稿。'
+            });
+            error.textContent = '旧编号未能核实，已按新对照显示原题并暂时排除' + blankRows(failedBlanks) + '。';
+        } else if (merged) {
             const first = merged.restored.values().next().value ?? merged.reviewItems[0];
             showDraft(first, null, {message: restoreMessage(merged), reviewItems: merged.reviewItems,
                                     skippedSeparate: merged.skippedSeparate});
@@ -1178,6 +1227,6 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         showResult(data, true, replacing);
         byId('downloadButtons').scrollIntoView({block: 'center'});
     };
-    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch,
+    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasPendingEdits, rememberMatches};
 }
