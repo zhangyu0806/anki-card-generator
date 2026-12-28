@@ -1231,6 +1231,49 @@ class MixedPDFTests(unittest.TestCase):
         issues = symbol_checks("\n".join(lines))
         self.assertEqual({i for group in issues.values() for i in group}, {1, 2, 3, 4, 11, 12})
 
+    def test_nanofarad_and_charge_scans_need_a_matching_quantity_or_previous_reading(self):
+        from core.page_checks import symbol_checks, unit_variants
+
+        for line, clue in (("问：电容值？答：5.6 nr-", "nF"), ("Q: Capacitance? A: 33 IIF", "nF"),
+                           ("电容 {{c2::0.47 nr-}}", "nF"), ("问：电荷量？答：−1.6 nc", "nC"),
+                           ("Q: Charge? A: -3.8 nc", "nC"), ("Q: Level? A: —12.8 dB", "长横线"),
+                           ("Q: Sample? A: —1.6 nC", "长横线"), ("Q: Sample? A: −0 5 nA", "分开的数字")):
+            self.assertIn(clue, "".join(symbol_checks(line)), line)
+        for line in ("问：电容值？答：5.6 nF", "Q: Charge? A: −1.6 nC", "Q: Sample? A: 33 IIF",
+                     "Q: Sample? A: -1.6 nc", "Q: Charge? A: 2 nc + 4", "Q: Code? A: 5.6 nr-"):
+            self.assertFalse(symbol_checks(line), line)
+        for old, new in (("5.6 μF", "5.6 nr-"), ("4.7 nF", "4.8 nr-"), ("3.3 nF", "33 IIF"),
+                         ("−0.5 nA", "0.6"), ("0.5 nA", "-0.5"), ("1.6 NC", "1.6 nc")):
+            self.assertNotIn(old, set(unit_variants(new)))
+
+    def test_scanned_readings_can_lose_both_sign_and_unit_without_changing_the_digits(self):
+        pairs = [("−1.6 nC", "-1.6 nc"), ("0.47 nF", "0.47 nr-"), ("33 nF", "33 IIF"),
+                 ("−0.5 nA", "0.5"), ("−12.8 dB", "12.8 dB"), ("−3.8 nC", "3.8 nC"),
+                 ("5.6 nF", "56 nF"), ("6.8 nC", "68nC"), ("−3.8 nC", "-3.8 nC"), ("4.8 nF", "4.7 nr-")]
+
+        def text(side):
+            examples = [f"Q: Sample {i}? A: {row[side]}" for i, row in enumerate(pairs, 11)]
+            return "\n".join(examples + ["读数 {{c2::" + ("−0.5 nA", "0.5")[side] + "}}，符号 {{c5::I}}"])
+
+        old = self.client.post("/upload", data={"text": text(0)}).get_json()
+        package = (self.root / "output" / old["files"]["apkg"]).read_bytes()
+
+        def export(**options):
+            r = self.upload([SCAN], full_preview="1", update_answers="true", update_cloze_answers="true",
+                            previous_pdf=(io.BytesIO(package), "old.apkg"),
+                            page_texts=json.dumps([dict(file=1, page=1, text=text(1))]), **options)
+            self.assertEqual(r.status_code, 200, r.get_json())
+            return r.get_json()
+
+        data = export()
+        self.assertEqual(data["stats"]["review_revisions"], 9)
+        for kind, expected in (("unit", [0, 1, 2, 3, 10]), ("reading", [4, 5]), ("decimal", [6, 7])):
+            self.assertEqual([n["index"] for n in data["preview"] if n.get(kind + "_revision")], expected)
+        for answer in ("−1.6 nC", "0.47 nr-", "33 IIF", "−0.5 nA"):
+            self.assertNotIn(answer, str(data))
+        fixed = export(export_indices="[3,8,9]", edits=json.dumps({"3": {"front": "Sample 14?", "back": "−0.5 nA"}}))
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_decimal_changes_use_all_digits_and_only_the_known_unit(self):
         from core.page_checks import decimal_variants
 

@@ -42,7 +42,7 @@ _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等�
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
-    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|(?:[pnμm]\s*)?F|[mμ]?L|k?Hz|"
+    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|(?:[pnμm]\s*)?F|n[AC]|dB|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
                           r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
@@ -412,6 +412,14 @@ def _unit_issue(question, answer):
         return "数值前的长横线可能是负号，请对照原页核对正负号、数字和小数点。"
     if value and _SPLIT_DIGITS.search(value["number"]):
         return "带单位的数值中有分开的数字，请对照原页核对数值和小数点。"
+    # 只有题干明确指出物理量，才把 nc、IIF 等当作可疑单位。
+    if len(answer) <= 64:
+        nano = re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?(nr-|IIF|nc)[。.]*", "".join(answer.split()))
+        if nano and not _CODE_CONTEXT.search(question):
+            if nano[1] == "nc" and re.search(r"电荷|\bcharge\b", question, re.I):
+                return "电荷读数的单位大小写可能有误，请对照原页核对 nC。"
+            if nano[1] != "nc" and _ELECTRICAL_QUANTITY["F"].search(question):
+                return "电容读数的单位可能识别有误，请对照原页核对 nF。"
     if len(answer) <= 64 and _QUANTITY.search(question) and not _CODE_CONTEXT.search(question):
         compact = "".join(answer.split())
         if (re.search(r"功率|\bpower\b", question, re.I)
@@ -548,7 +556,7 @@ def _choice_checks(rows, checks):
 # 补录值本身可能完全合法。仅核对短读数的一处符号或前缀差异，不替换原文。
 _REVISION_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
-    r"(?:\s*(?P<prefix>[pµμmMk]?)(?P<unit>[AVFWΩmg]|Hz|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
+    r"(?:\s*(?P<prefix>[pnµμmMk]?)(?P<unit>[AVFWΩmg]|(?<=n)C|Hz|dB|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
 
 
 # 英文识别可把 10⁻³ 读成 1003 或 1023，也会把 10^ 读成 IOA 或把上标负号读成等号。单看这些数字无法断定有错。
@@ -638,9 +646,9 @@ def _same_sign(sign):
 _UNIT_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)"
     r"(?:\s*(?P<unit>[kM]?[QO]|[kM]0|(?<=\s)(?:0|[1Il]<[0OQ]|1-IF)|[mkM]?v|"
-    r"(?P<micro>P[AF]|VIA|EIF|[pu]rn|[gw]m|pv|[pg]w|W[AV])))?(?P<end>[。.]?)")
+    r"(?P<nano>nr-|IIF|nc)|(?P<micro>P[AF]|VIA|EIF|[pu]rn|[gw]m|pv|[pg]w|W[AV])))?(?P<end>[。.]?)")
 _MISSING_UNITS = ("Ω", "kΩ", "MΩ", "V", "mV", "A", "mA", "μA", "µA", "F", "μF", "µF", "nF", "pF",
-                  "W", "kW", "Hz", "kHz", "%", "μm", "µm", "μV", "µV")
+                  "W", "kW", "Hz", "kHz", "%", "μm", "µm", "μV", "µV", "nC", "nA", "dB")
 
 
 def unit_variants(value):
@@ -658,6 +666,8 @@ def unit_variants(value):
         # 小图可能同时把 4.7 kΩ 读成 47 kQ。只复查数字顺序相同的读数。
         if "." not in number and 2 <= len(number) <= 8:
             numbers.update(number[:i] + "." + number[i:] for i in range(1, len(number)))
+    elif match["nano"]:
+        units = ("nC",) if unit == "nc" else ("nF",)
     elif match["micro"]:
         # 英文识别可把 μm 读成 prn，μV 读成 pv 或 WV，pA 也可能变成 PA。
         symbol = "m" if unit.endswith(("m", "rn")) else unit[-1].upper()
@@ -668,7 +678,11 @@ def unit_variants(value):
         units = (unit[:-1] + "V",)
     else:
         units = ("μ" + unit[-1], "µ" + unit[-1])
-    for sign in _same_sign(match["sign"]):
+    signs = _same_sign(match["sign"])
+    if not unit and not match["sign"]:
+        # 扫描件有时只留下数字，负号和单位一起消失。仍须逐字命中同题旧答案。
+        signs += ("-", "−")
+    for sign in signs:
         for reading in numbers:
             for symbol in units:
                 for space in ("", " "):
