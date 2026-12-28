@@ -35,9 +35,12 @@ _ATTACHED_LABEL = (r"(?:(?<=[a-zA-Z\d\u3400-\u9fff])(?<![请反提疑追访询�
                    r"|(?<=[a-z\d\u3400-\u9fff])Q(?:uestion)?)")
 _ATTACHED_QUESTION = re.compile(_ATTACHED_LABEL + r"\s*[:：]\s*")
 INLINE_INDEXED_QUESTION = re.compile(r"(?:(?i:" + _INDEX_START + r")|" + _ATTACHED_LABEL + r")(?i:" + _INDEX_SUFFIX + ")")
+# OCR 会把 A: 读作 A•。保留 A•B、A•3 等乘式和并列选项，只检查独立单词或带单位的读数。
+_BULLET_ANSWER = (r"[AＡ]•(?![^?？\n]*\b[BＢ][.．•、])"
+                  r"(?=\s+[a-zA-Z]{2,}\b|\s*[+−-]?\d+(?:\.\d+)?\s*[pµμmMk]?(?:[AVFCΩWmg]|Hz|m/s|°[CF])\b)")
 _SUSPECT_ANSWER = re.compile(
-    r"(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,、]|"
-    r"(?i:Ans(?:wers?)?)\s*(?:[·．，,、]|\.(?=\s|[\u3400-\u9fff])))\s*\S"
+    r"(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·•.．，,、]|"
+    r"(?i:Ans(?:wers?)?)\s*(?:[·•．，,、]|\.(?=\s|[\u3400-\u9fff]))|" + _BULLET_ANSWER + r")\s*\S"
 )
 # 填空题通常没有问号。只核对下划线后独立的残缺答标，避免匹配「回答，…」或 Answer.id。
 _BLANK_KEY_ISSUE = re.compile(

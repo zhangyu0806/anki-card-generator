@@ -158,7 +158,7 @@ _INTACT_Q = re.compile(r"^Q\s*:\s*([a-z]{2,})\b", re.I)
 _MISSING_COLON = re.compile(r"^[Q0]\s+([a-z]{2,})\b", re.I)
 _INTACT_A = re.compile(r"^A(?:nswer)?\s*:\s*\S", re.I)
 _ANSWER_CUE = re.compile(r"(?:(?:参考|正确|标准)?答案|答|[:·])\s*\S")
-_DAMAGED_ANSWER = re.compile(r"(?:^|(?<=\?))\s*(?:(?:参考|正确|标准)?答案|答)\s*[·.,、]\s*(?=\S)")
+_DAMAGED_ANSWER = re.compile(r"(?:^|(?<=\?))\s*(?:(?:参考|正确|标准)?答案|答)\s*[·•.,、]\s*(?=\S)")
 
 
 def _label_checks(rows, checks):

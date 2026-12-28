@@ -2761,6 +2761,51 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(field.input_value(), raw.replace("A1:", "Al:", 1))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_bullet_after_an_answer_letter_only_repairs_a_confirmed_reading(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc("#fileInput").set_input_files({"name": "记录.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, check = loc("#fixAnswerMark"), loc("#checkPageText")
+        original = ("Q: 📖 Sample 1? A: Other\nQ: Sample 2? A• 0.25 A\n"
+                    "Q: Sample 3?\n   A•   −1.28  mV\nQ: Keep? A: A•B")
+        field.fill(original)
+        check.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertIn("答标", loc("#pageCheckMessage").inner_text())
+        self.assertIn("第 2 行「A•」改为「A:」", fix.inner_text())
+        self.assertEqual(field.input_value(), original)
+        fix.click()
+        summary.filter(has_text="3 条笔记").wait_for()
+        self.assertIn("第 4 行", fix.inner_text())
+        self.assertEqual(field.input_value(), original.replace("A•", "A:", 1))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original)
+        fix.click()
+        summary.filter(has_text="3 条笔记").wait_for()
+        fix.click()
+        summary.filter(has_text="4 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("A•", "A:", 2))
+        self.assertTrue(fix.is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        field.fill("Q: Choices? A• 0.25 A\nB. 0.36 A\nQ: Missing? A• .25 A\n"
+                   "Q: Two? A• 0.25 A A: second\nQ: Unknown? A• 0.25\nQ: Integer? A• 25 A")
+        with page.expect_response("**/pdf/check-text"):
+            check.click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        issues = loc("#pageCheckLine")
+        numbers = issues.locator("option").evaluate_all("os => os.map(o => o.value)")
+        self.assertTrue({"3", "4", "5", "6"} <= set(numbers), numbers)
+        for item in numbers:
+            issues.select_option(item)
+            self.assertTrue(fix.is_hidden(), item)
+
     def test_confirm_english_answer_marks_without_rewriting_ocr_answers_or_choices(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

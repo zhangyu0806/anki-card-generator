@@ -1849,7 +1849,7 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((check["notes"], check["issues"]), (6, {}))
 
     def test_damaged_answer_words_do_not_expose_answers_or_generate_standalone_definitions(self):
-        for label in ("Answer. ", "Ans. ", "ANSWER · ", "答. ", "a. ", "A, ", "A - "):
+        for label in ("Answer. ", "Ans. ", "ANSWER · ", "答. ", "a. ", "A, ", "A - ", "A• ", "Answer• "):
             for separator in (" ", "\n"):
                 text = (f"Q: Capital? {label}Helsinki{separator}A: Ottawa\n"
                         "Q: Material?\nAnswer. 私密物质是常温下的透明液体\n"
@@ -1866,6 +1866,25 @@ class MixedPDFTests(unittest.TestCase):
                     self.assertEqual([row["back"] for row in json.loads(exported)], ["Yes"])
                     for value in ("Helsinki", "Ottawa", "私密物质", "透明液体"):
                         self.assertNotIn(value, str(check) + str(data) + exported + quizlet)
+
+    def test_ambiguous_bullet_readings_do_not_leak_into_another_question(self):
+        controls = ("Q: Product? A•B A: multiplication\nQ: Scale? A•3 A: number\n"
+                    "Q: Factor? A • B A: formula\nQ: Example? A: A• 0.25 A\n"
+                    "Q: Pair? A• Paris B• Rome Answer: A\nQ: Dot? {{c2::A•B}} = 3")
+        for separator in (" ", "\n"):
+            with self.subTest(separator=separator):
+                text = (f"Q: Reading? A• 9.25 A{separator}A: second\n"
+                        f"Q: Length? A•0.42 mm{separator}A: extra\n" + controls)
+                report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+                self.assertEqual(report["notes"], 6)
+                self.assertIn("另一处答标", str(report["issues"]))
+                result = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                                     full_preview="1", format="all").get_json()
+                path = self.root / "output" / result["files"]["flashcards"]
+                exported = path.read_text(encoding="utf8")
+                self.assertEqual(len(json.loads(exported)), 6)
+                for secret in ("9.25", "0.42", "second", "extra"):
+                    self.assertNotIn(secret, str(report) + str(result) + exported)
 
     def test_answer_word_checks_preserve_formulas_options_code_and_cloze(self):
         text = ("Q: Field? Answer.id A: value\nQ: Version? Ans.v2 A: code\n"

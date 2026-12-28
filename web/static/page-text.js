@@ -193,7 +193,7 @@ function createPageTexts(onChange, options, firstPage) {
             && !/^(?:答|问|参考|正确|标准|解析|说明|选项|请选择|请判断)/.test(value);
     }
 
-    // 仅在明确的英文问句旁提示。A. 可能是选择题，数字和符号也留给人工核对。
+    // 仅在明确的英文问句旁提示。A. 可能是选择题，缺少答标字母的数字也留给人工核对。
     function englishAnswerMark(rows, n, offset) {
         const question = rows[n - 1];
         const prefix = /^\s*Q(?:uestion)?\s*[:：]\s*/i;
@@ -204,8 +204,13 @@ function createPageTexts(onChange, options, firstPage) {
         const inline = !!tail.trim();
         if (inline && !/^\s/.test(tail)) return;  // 保留代码里的 ?:。
         const answer = inline ? tail : rows[n] || '';
-        const mark = /^(\s*)((Ans(?:wers?)?)\s*[.．·,，、]|[：:·])\s+(\S.*)$/i.exec(answer);
-        if (!mark || !/^[a-z]{2,}(?:[ \t'-]+[a-z]{2,}){0,5}$/i.test(mark[4].trimEnd())) return;
+        const mark = /^(\s*)((Ans(?:wers?)?)\s*[.．·•,，、]|[AＡ]•|[：:·])\s+(\S.*)$/i.exec(answer);
+        if (!mark) return;
+        const content = mark[4].trimEnd();
+        // 只有明确的 A• 后面跟完整的小数与单位，才允许核对后只改标记。保留数字、小数点及间距。
+        const reading = /^[AＡ]•$/.test(mark[2])
+            && /^[+−-]?\d+\.\d+[ \t]*[pµμmMk]?(?:[AVFCΩWmg]|Hz|m\/s|°[CF])$/.test(content);
+        if (!reading && !/^[a-z]{2,}(?:[ \t'-]+[a-z]{2,}){0,5}$/i.test(content)) return;
         const after = rows.slice(n + (inline ? 0 : 1)).find(row => row.trim());
         if (after && !prefix.test(after) && !/^\s*问题?\s*[:：]/.test(after)) return;
         if (n > 1 && /[?？]\s*$/.test(rows[n - 2])) return;
