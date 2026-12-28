@@ -9,7 +9,8 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import cloze_answer_groups, cloze_layout, previous_blank_fronts, single_reading_forms
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, previous_blank_fronts,
+                    printed_reading_forms, reveal_cloze, single_reading_forms)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -475,24 +476,43 @@ class NoteIndex:
             if original is not None:
                 self.originals[guid] = original
 
+    def _other_reading_form(self, card):
+        """只核对完整旧题答。即使找到了另一种排版，也不能据此沿用标识。"""
+        if card.card_type == "qa" and fingerprint(card.front) in self.by_question:
+            return any((guid := self.find_note("qa", (card.front, back))) and guid not in self.concept_guids
+                       for back in printed_reading_forms(card.back))
+        if (card.card_type != "cloze" or len(card.front) + len(card.back) > 1024
+                or card.front.count("{{c") > 16 or cloze_prompt(card.front) not in self.by_cloze):
+            return False
+        # 只改填空里的读数写法。题干、编号、提示和手写说明都要与旧题一致。
+        repeat = reveal_cloze(card.front) == card.back
+        return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
+                   for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
+
     def material_warning(self, cards, *, affected=None, separate=()):
         """只提示成品中可能因来源、分组或补录差异而重复的笔记。"""
         if not self.guids:
             return ""
-        pages = blanks = conflicts = initials = 0
+        pages = blanks = conflicts = initials = readings = 0
         for i, card in enumerate(cards):
             if not card.anki_identity:
                 continue
             guid = card.anki_identity[1]
-            if (card.has_transcript and card.card_type == "qa" and guid not in self.guids and i not in separate
-                    and re.fullmatch(r"[A-Za-z][a-z]{2,} [^\r\n]+[?？]", card.front)):
-                # 英文 OCR 有时只改了首字母大小写。必须连同余下题面和答案逐字核对，绝不据此沿用旧标识。
-                alternative = card.front[0].swapcase() + card.front[1:]
-                prior = self.find_note("qa", (alternative, card.back))
-                if prior and prior not in self.concept_guids:
-                    initials += 1
+            if (card.has_transcript and guid not in self.guids and i not in separate
+                    and not card.blank_conflict and not card.prior_blank_front):
+                if card.card_type == "qa" and re.fullmatch(r"[A-Za-z][a-z]{2,} [^\r\n]+[?？]", card.front):
+                    # 英文 OCR 有时只改了首字母大小写。必须连同余下题面和答案逐字核对。
+                    alternative = card.front[0].swapcase() + card.front[1:]
+                    prior = self.find_note("qa", (alternative, card.back))
+                    if prior and prior not in self.concept_guids:
+                        initials += 1
+                        if affected is not None:
+                            affected[i] = "initial"
+                        continue
+                if self._other_reading_form(card):
+                    readings += 1
                     if affected is not None:
-                        affected[i] = "initial"
+                        affected[i] = "reading_format"
                     continue
             if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
@@ -523,6 +543,9 @@ class NoteIndex:
         if initials:
             warnings.append(f"{initials} 条补录问答与旧题只差首字母大小写，答案相同。原样导入会新增笔记。"
                             "请查看原页，若是同一道题，请把题面改回旧写法或排除本条。")
+        if readings:
+            warnings.append(f"{readings} 条补录笔记与旧题同题面，读数写法不同。原样导入会新增笔记。"
+                            "请核对负号、单位和间距，若是同一读数，请改回旧写法或排除本条。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

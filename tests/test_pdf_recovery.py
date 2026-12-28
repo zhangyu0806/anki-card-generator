@@ -1216,6 +1216,44 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_two_readings_of_different_widths_require_one_matching_old_note_including_both_hints(self):
+        from core.package_index import recover_reference
+
+        readings = [
+            (("22 μF", "0.2 μF"), ("22 pF", "0.2 pF")),
+            (("−3.3 V", "−12.8 V"), ("3.3 V", "12.8 V")),
+            (("2.2 mV", "24 mV"), ("2.2 MV", "24 MV")),
+            (("3.3 V", "12.8 V"), ("33 V", "128 V")),
+            (("4.7 kΩ", "150 kΩ"), ("4.7 Ω", "150 Ω")),
+            (("12 mV ±0.5 mV", "3 mV ±1 mV"), ("12 MV ±0.5 MV", "3 MV ±1 MV")),
+            (("22 μF", "0.2 μF"), ("22 pF", "0.3 pF")),
+            (("22 μF", "0.2 μF"), ("22 pF", "0.2 pA")),
+            (("3.3 V", "12.8 V"), ("33 V", "129 V")),
+            (("21 ℃", "1 ℃"), ("21 °C", "1 °C")),
+        ]
+
+        def pair(i, a, b):
+            return f"仪表 {i} 甲 " + "{{c2::" + a + "::一号}}，乙 {{c2::" + b + "::二号}}。"
+
+        def scan(v, **options):
+            text = "\n".join(pair(i, *values[v]) for i, values in enumerate(readings))
+            res = self.upload([SCAN], full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                              **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            base = self.root / "output" / scan(0)["files"]["apkg"]
+        ref = self.root / "重建.ankiref"
+        ref.write_bytes(recover_reference([base], compact=True)[0])
+        for path in (base, ref):
+            data = scan(1, previous_pdf=(io.BytesIO(path.read_bytes()), path.name), update_cloze_answers="true")
+            self.assertEqual(data["stats"]["answers_revised"], 10)
+            self.assertEqual([r["index"] for r in data["preview"] if r.get("review_revision")], list(range(6)))
+            self.assertEqual((data["stats"]["reading_revisions"], data["stats"]["decimal_revisions"]), (5, 1))
+            self.assertNotIn("22 μF", str(data))
+            self.assertNotIn("0.2 pF", str(data))
+
     def test_repeated_cloze_readings_recheck_sign_power_decimal_and_unit_only_against_whole_old_notes(self):
         from core.package_index import PackageIndex, recover_reference
 
@@ -1580,6 +1618,87 @@ class MixedPDFTests(unittest.TestCase):
         for value in ("1 V ±+05%", "1 V ±05²%", "1 V ±05%\n", "1 V ±05% ±03%", "1 ±05%"):
             for kind in (decimal_variants, reading_variants, unit_variants):
                 self.assertNotIn("1 V ±0.5%", revision_variants(value, kind))
+
+    def test_transcribed_reading_formats_can_warn_of_duplicates_but_never_supply_note_identity(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("−1.28 V ±0.02 V", "-1.28 V ±0.02 V"), ("-1.28 V ±0.02 V", "−1.28 V ±0.02 V"),
+            ("−1.28 V", "-1.28V"), ("12mV", "12 mV"), ("4.7 kΩ ±5%", "4.7kΩ±5%"),
+            ("47 µF", "47 μF"), ("−18 ℃", "-18°C"), ("3 m/s", "3m/s"),
+            ("12 mV", "12 MV"), ("−1.28 V", "1.28 V"), ("−1.28 V", "-1.29 V"), ("47 μF", "47 pF"),
+            ("−1.28 V ±0.02 V", "-1.28V±0.02mV"), ("12.8 V", "12.80 V"), ("3 m/s", "3m/s²"),
+            ("4.7 kΩ ±0.5%", "4.7kΩ±5%"), ("编号 2 022", "编号 2022"), ("12 mV", "12 mV"),
+        ]
+        old, new = ("\n".join(f"问：仪表 {i}？答：{pair[v]}" for i, pair in enumerate(pairs)) for v in (0, 1))
+
+        def scan(text, previous=None, **options):
+            if previous:
+                options.update(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name))
+            res = self.upload([SCAN], bidirectional="true", full_preview="1",
+                              page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            base = output / scan(old)["files"]["apkg"]
+        prior = PackageIndex(base).guids
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([base], compact=True)[0])
+        for path in (base, ref):
+            data = scan(new, path)
+            stats = data["stats"]
+            self.assertEqual(stats["material_checks"], {str(i): "reading_format" for i in range(8)})
+            self.assertEqual(stats["previous_matches"], 1)
+            self.assertEqual(len(prior & PackageIndex(output / data["files"]["apkg"]).guids), 1)
+            self.assertNotIn("1.28", stats["material_warning"])
+            self.assertNotIn("仪表", stats["material_warning"])
+            fixed = scan(new, path, edits=json.dumps({"0": dict(front="仪表 0？", back=pairs[0][0])}),
+                         export_indices="[0,17]")
+            self.assertEqual(fixed["stats"]["previous_matches"], 2)
+            self.assertNotIn("material_checks", fixed["stats"])
+            self.assertLess(PackageIndex(output / fixed["files"]["apkg"]).guids, prior)
+            revised = scan(new, path, update_answers="true")["stats"]
+            self.assertEqual(revised["previous_matches"], len(pairs))
+            self.assertNotIn("material_warning", revised)
+            pasted = self.client.post("/check", data=dict(text=new, bidirectional="true",
+                                      previous_pdf=(io.BytesIO(path.read_bytes()), path.name))).get_json()
+            self.assertNotIn("material_warning", pasted["stats"])
+
+    def test_transcribed_cloze_formats_need_the_same_hints_numbers_and_notes(self):
+        old = ("测量 {{c2::−1.28 V ±0.02 V::电压}}\n"
+               "单位 {{c2::12 mV}} 和 {{c5::24 mV}}\n"
+               "电容 {{c2::22 μF}}、{{c2::0.2 μF}}\n"
+               "甲 {{c2::12 mV}}、{{c5::24 mV}}\n"
+               "乙 {{c2::12 mV::电压}}、{{c5::24 mV}}\n"
+               "丙 {{c2::12 mV}}、{{c5::24 mV}}\n"
+               "丁 {{c2::12 mV}}、{{c5::24 mV}}")
+        new = ("测量 {{c2::-1.28 V ±0.02 V::电压}}\n"
+               "单位 {{c2::12mV}} 和 {{c5::24mV}}\n"
+               "电容 {{c2::22μF}}、{{c2::0.2μF}}\n"
+               "甲 {{c2::24mV}}、{{c5::12mV}}\n"
+               "乙 {{c2::12mV::提示}}、{{c5::24mV}}\n"
+               "丙 {{c2::12mV}}、{{c5::24MV}}\n"
+               "丁 {{c5::12mV}}、{{c2::24mV}}")
+
+        def scan(text, previous=None, **options):
+            if previous:
+                options.update(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name))
+            res = self.upload([SCAN], full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                              **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        base = self.root / "output" / scan(old)["files"]["apkg"]
+        result = scan(new, base)["stats"]
+        self.assertEqual(result["previous_matches"], 0)
+        self.assertEqual(result["material_checks"], {str(i): "reading_format" for i in range(3)})
+        edited = {"0": dict(front=old.splitlines()[0], back=""), "1": None,
+                  "2": dict(front=new.splitlines()[2], back="另一份手写说明")}
+        fixed = scan(new, base, edits=json.dumps(edited))
+        self.assertEqual(fixed["stats"]["previous_matches"], 1)
+        self.assertNotIn("material_warning", fixed["stats"])
 
     def test_transcribed_initial_changes_warn_only_for_unmatched_full_answers_without_guessing_a_match(self):
         from core.package_index import PackageIndex, recover_reference

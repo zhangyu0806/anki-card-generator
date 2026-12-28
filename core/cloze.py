@@ -204,6 +204,24 @@ def _reading_form(parts, style, operator=None, percent_gap=""):
     return reading + (operator or (" ±" if style else "±")) + suffix
 
 
+def printed_reading_forms(answer):
+    """供补录问答核对同一完整读数的其他写法。不转换单位，不推断缺失的正负号。"""
+    if len(answer) > 64 or "\n" in answer or "\r" in answer:
+        return
+    parts = _assignment_reading(answer)
+    if not parts or not parts[0][1]:
+        return
+    layouts = _SHARED_TOLERANCES if parts[1] else (("",), (" ",), ("printed",), ("micro",))
+    forms = {_reading_form(parts, *layout) for layout in layouts if layout}
+    forms.add(answer)
+    if parts[0][0].startswith("-"):
+        forms.update(sign + value[1:] for value in tuple(forms) if value.startswith(("−", "-"))
+                     for sign in ("−", "-"))
+    for value in sorted(forms):
+        if value != answer and _assignment_reading(value) == parts:
+            yield value
+
+
 def single_reading_forms(text):
     """独占一个编号且只出现一次的读数。普通读数最多四种完整写法，含容差的最多八种。"""
     if len(text) > 4096 or not 2 <= text.count("{{c") <= 28:
@@ -315,6 +333,33 @@ def cloze_contexts(text):
 _DIGIT_STYLE = str.maketrans("0123456789⁰¹²³⁴⁵⁶⁷⁸⁹", "#" * 10 + "@" * 10)
 
 
+def _shared_reading_styles(styles):
+    """保留逐位相符的组合，再核对整数位数不同、或小数格式也不同的短读数。"""
+    yield from styles.values()
+    if not 2 <= len(styles) <= 512:
+        return
+    # 每个新组合至少合并两种原格式。两轮合计最多增加 len(styles) 组，仍不超过 1024。
+    seen = set()
+    for pattern in (r"(?<![.#])#+", r"#+(?:\.#+)?"):
+        buckets = {}
+        for style, entries in styles.items():
+            buckets.setdefault(re.sub(pattern, "#", style), []).append(entries)
+        for rows in buckets.values():
+            if len(rows) < 2:
+                continue
+            changes = {}
+            for row in rows:
+                for answer, value in row.items():
+                    if changes.setdefault(answer, value) != value:
+                        changes[answer] = None
+            # 一种原格式已覆盖的答案不再核对。有两个可能的旧值时不能擅选其中一个。
+            if len(changes) > max(map(len, rows)) and all(changes.values()):
+                key = frozenset(changes.items())
+                if key not in seen:
+                    seen.add(key)
+                    yield changes
+
+
 def cloze_answer_variants(text, alternatives, *, shared_style=False):
     """逐空、逐组核对。扫描读数可额外核对同一种旧写法，不做候选的排列组合。"""
     groups = {}
@@ -355,7 +400,7 @@ def cloze_answer_variants(text, alternatives, *, shared_style=False):
         answer, sep, hint = match[2].partition("::")
         return "{{c" + match[1] + "::" + changes.get(answer, answer) + sep + hint + "}}"
 
-    for changes in (styles or {}).values():
+    for changes in _shared_reading_styles(styles or {}):
         if len(changes) > 1 and all(changes.values()):
             yield _CLOZE.sub(substitute, text)
 

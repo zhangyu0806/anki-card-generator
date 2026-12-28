@@ -52,6 +52,29 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(list(cloze_answer_variants(source, options, shared_style=True)),
                              list(cloze_answer_variants(source, options)))
 
+    def test_mixed_digit_counts_never_guess_between_ambiguous_candidates_or_exceed_the_limit(self):
+        from core.cloze import cloze_answer_variants
+
+        raw = "电容 {{c2::22 pF::标称}}，容差 {{c5::0.2 pF}}，复测 {{c2::22 pF}}。"
+
+        def change(value):
+            return [value.replace("p", "μ")]
+
+        base = list(cloze_answer_variants(raw, change))
+        self.assertEqual(list(cloze_answer_variants(raw, change, shared_style=True)), base + [raw.replace("p", "μ")])
+
+        def ambiguous(value):
+            return ["0.2 μF"] if value.startswith("0") else ["2 μF", "22 μF"]
+
+        self.assertEqual(list(cloze_answer_variants(raw, ambiguous, shared_style=True)),
+                         list(cloze_answer_variants(raw, ambiguous)))
+        for count, expected in ((512, 768), (514, 514)):
+            def many(value):
+                return [value + chr(0x3400 + i) for i in range(count // 2)]
+
+            pair = "电容 {{c2::22 pF}}，容差 {{c5::0.2 pF}}"
+            self.assertEqual(sum(1 for _ in cloze_answer_variants(pair, many, shared_style=True)), expected)
+
     def test_plain_front_masks_unmarked_repeats_without_changing_the_anki_note(self):
         cases = [
             ("{{c1::巴黎}}是法国首都，巴黎位于塞纳河畔", "［…］是法国首都，［…］位于塞纳河畔"),
