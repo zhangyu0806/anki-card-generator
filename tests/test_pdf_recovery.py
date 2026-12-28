@@ -1132,6 +1132,72 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("其中 7 条与旧题只差正负号、指数符号或单位前缀", log.getvalue())
         self.assertNotIn("4.7 pF", log.getvalue())
 
+    def test_decimal_changes_use_all_digits_and_only_the_known_unit(self):
+        from core.page_checks import decimal_variants
+
+        for a, b in [("47 kΩ", "4.7 kΩ"), ("−128V", "-1.28 V"), ("047", "0.47"),
+                     ("7.2 W", "72W"), ("3.14", "31.4"), ("12.8%", "1.28%"),
+                     ("126 × 10⁻³ m", "1.26 × 10⁻³ m"), ("12.3 ℃", "1.23℃"), ("21.5 mm", "2.15mm")]:
+            with self.subTest(a=a, b=b):
+                self.assertIn(a, set(decimal_variants(b)))
+                self.assertIn(b, set(decimal_variants(a)))
+        for value in ("00.0", "V2.3", "3.14.2", "1,000 V", "2Q", "2024-03-02", "0.0%", "8", "1e-3",
+                      "128.6 Ω / 34 V", "1234567890123"):
+            self.assertFalse(list(decimal_variants(value)), value)
+        self.assertFalse({"72 kW", "7.2 W", "-7.2 kW", "7.3 kW"} & set(decimal_variants("72 kW")))
+
+    def test_recheck_decimal_readings_is_scoped_to_matched_transcribed_edits(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("问：测量？答：−1.28 V", "问：测量？答：-128V"),
+            ("问：频率？答：355 Hz", "问：频率？答：35.5 Hz"),
+            ("问：比例？答：3.14%", "问：比例？答：31.4%"),
+            ("电量 {{c2::0.47::读数}} A，时间 {{c5::5 min}}", "电量 {{c2::047::读数}} A，时间 {{c5::5 min}}"),
+            ("问：变化？答：3.7 m", "问：变化？答：3.8 m"),
+            ("问：另测？答：4.7 kW", "问：另测？答：47 V"),
+            ("问：序号？答：026", "问：序号？答：026"),
+        ]
+        old, revised = ["\n".join(rows) for rows in zip(*pairs)]
+        result = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=old)])).get_json()
+        output = self.root / "output"
+        previous = output / result["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([previous], compact=True)[0])
+
+        def export(path, **extra):
+            data = self.upload([SCAN], full_preview="1", update_answers="true", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(path.read_bytes()), path.name),
+                               page_texts=json.dumps([dict(file=1, page=1, text=revised)]), **extra)
+            self.assertEqual(data.status_code, 200, data.get_json())
+            return data.get_json()
+
+        for path in (previous, ref):
+            data = export(path)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (7, 6, 8))
+            self.assertEqual((stats["review_revisions"], stats["decimal_revisions"]), (4, 4))
+            self.assertEqual([n["index"] for n in data["preview"] if n.get("decimal_revision")], [0, 1, 2, 3])
+            self.assertEqual(PackageIndex(output / data["files"]["apkg"]).guids, PackageIndex(path).guids)
+            for value in ("−1.28", "-128V", "355 Hz", "31.4%", "0.47"):
+                self.assertNotIn(value, str(data))
+        selected = export(ref, export_indices="[3,4,5]")
+        self.assertEqual(selected["stats"]["decimal_revisions"], 1)
+        clean = export(ref, edits=json.dumps({"0": {"front": "测量？", "back": "−1.28 V"}}), export_indices="[0,4,5]")
+        self.assertNotIn("review_revisions", clean["stats"])
+        self.assertNotIn("decimal_revisions", clean["stats"])
+
+        pdf, draft = self.root / "readings.pdf", self.root / "page.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        draft.write_text(revised, encoding="utf8")
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(draft), "--previous-file", str(ref),
+                "--update-answers", "--update-cloze-answers", "--check", "--changes-only", "--limit", "3"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("3 条需对照旧题核对小数点位置", log.getvalue())
+        self.assertNotIn("31.4%", log.getvalue())
+
     def test_long_dashes_in_scanned_exponents_prompt_comparison_with_a_negative_power(self):
         from core.page_checks import power_variants, symbol_checks
 

@@ -374,12 +374,15 @@ def main():
                     numbers = "、".join(map(str, review[:10])) + ("…" if len(review) > 10 else "")
                     print(f"   ⚠️ {len(review)} 条来自补录页的答案修订仍有字符疑点，本次收录序号 {numbers}。"
                           "导入可能覆盖正确的旧答案，请先对照原页校对。")
-                    if readings := updates.reading_revisions.intersection(positions):
-                        print(f"   其中 {len(readings)} 条与旧题只差正负号、指数符号或单位前缀。")
-                    if powers := updates.power_revisions.intersection(positions):
-                        print(f"   {len(powers)} 条需对照旧题核对 10 的上标和指数正负号。")
-                    if temperatures := updates.temperature_revisions.intersection(positions):
-                        print(f"   {len(temperatures)} 条需对照旧题核对温度单位和度数符号。")
+                    messages = {
+                        "reading": "其中 {} 条与旧题只差正负号、指数符号或单位前缀。",
+                        "power": "{} 条需对照旧题核对 10 的上标和指数正负号。",
+                        "temperature": "{} 条需对照旧题核对温度单位和度数符号。",
+                        "decimal": "{} 条需对照旧题核对小数点位置。",
+                    }
+                    for kind, group in updates.revision_groups.items():
+                        if selected := group.intersection(positions):
+                            print("   " + messages[kind].format(len(selected)))
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"

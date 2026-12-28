@@ -92,12 +92,9 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['answer_status'] = 'revised'
             if index in updates.review_revisions:
                 note['review_revision'] = True
-            if index in updates.reading_revisions:
-                note['reading_revision'] = True
-            if index in updates.power_revisions:
-                note['power_revision'] = True
-            if index in updates.temperature_revisions:
-                note['temperature_revision'] = True
+            for kind, group in updates.revision_groups.items():
+                if index in group:
+                    note[f'{kind}_revision'] = True
         elif index in updates.ambiguous:
             note['answer_status'] = 'ambiguous'
             if index in updates.unverified_edits:
@@ -668,12 +665,9 @@ def upload(editing, checking=False, progress=None):
                 stats['omitted_page_answers'] = len(omitted)
             if review := updates.review_revisions.intersection(indices):
                 stats['review_revisions'] = len(review)
-            if readings := updates.reading_revisions.intersection(indices):
-                stats['reading_revisions'] = len(readings)
-            if powers := updates.power_revisions.intersection(indices):
-                stats['power_revisions'] = len(powers)
-            if temperatures := updates.temperature_revisions.intersection(indices):
-                stats['temperature_revisions'] = len(temperatures)
+            for kind, group in updates.revision_groups.items():
+                if selected := group.intersection(indices):
+                    stats[f'{kind}_revisions'] = len(selected)
     if output_format in {'apkg', 'all'}:
         try:
             previous_mod = request.form.get('previous_mod', type=int)

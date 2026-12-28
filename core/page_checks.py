@@ -543,7 +543,7 @@ def _choice_checks(rows, checks):
 
 # 补录值本身可能完全合法。仅核对短读数的一处符号或前缀差异，不替换原文。
 _REVISION_READING = re.compile(
-    r"(?P<sign>[+−-]?)\d+(?:\.\d+)?(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
+    r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
     r"(?:\s*(?P<prefix>[pµμmMk]?)(?P<unit>[AVFWΩmg]|Hz|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
 
 
@@ -618,6 +618,28 @@ def temperature_variants(value):
                 for reading in values:
                     for gap in ("", " "):
                         yield prefix + m["space"] + reading + gap + symbol + m["end"]
+
+
+def decimal_variants(value):
+    """只变动小数点位置，数字次序、正负方向和单位须与整条旧答案相符。"""
+    if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):
+        return
+    number = match["number"]
+    digits = number.replace(".", "")
+    if not 2 <= len(digits) <= 12 or not digits.isascii() or not digits.strip("0"):
+        return
+    signs = ("−", "-") if match["sign"] in ("−", "-") else (match["sign"],)
+    tails = {value[match.end("number"):]}
+    if match["unit"]:
+        prefix = value[match.end("number"):match.start("prefix")].rstrip()
+        unit = value[match.start("prefix"):]
+        tails.update((prefix + unit, prefix + " " + unit))
+    for i in range(1, len(digits) + 1):
+        reading = digits if i == len(digits) else digits[:i] + "." + digits[i:]
+        if reading != number:
+            for sign in signs:
+                for tail in tails:
+                    yield sign + reading + tail
 
 
 def reading_variants(value):

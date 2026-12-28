@@ -1109,6 +1109,34 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_decimal_update_is_reviewable_before_download_without_exposing_numbers(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: Sample? A: -128 V\nQ: Other? A: 77 V")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "old.txt", "mimeType": "text/plain",
+                                               "buffer": b"Q: Sample? A: -1.28 V\nQ: Other? A: 78 V"})
+        loc("#updateAnswers").check()
+        warning = "1 条需对照旧题核对小数点位置"
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text=warning).wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text=warning).wait_for()
+        loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Sample?"])
+        self.assertIn("核对小数点位置", loc(".preview-card-type").inner_text())
+        self.assertNotIn("128 V", loc("#result").inner_text())
+        self.assertNotIn("1.28 V", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text=warning).wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_lost_temperature_unit_is_reviewable_without_disclosing_the_reading(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
