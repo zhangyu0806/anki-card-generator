@@ -767,7 +767,11 @@ def upload(editing, checking=False, progress=None):
         if updates is not None:
             review = updates.from_pdf_revisions.keys() & indices
             if review:
-                stats['from_pdf_revisions'] = len(review)
+                across = sum(1 for i, card in zip(indices, cards) if i in review and card.partial_page)
+                if across:
+                    stats['cross_page_revisions'] = across
+                if len(review) > across:
+                    stats['from_pdf_revisions'] = len(review) - across
             for key in ('review_revisions', 'unverified_clozes', 'unlocated_revisions'):
                 if selected := getattr(updates, key).intersection(indices):
                     stats[key] = len(selected)

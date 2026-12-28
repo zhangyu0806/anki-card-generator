@@ -6210,6 +6210,47 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").first.click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_raw_pdf_cross_page_review_supports_cancel_then_separate_on_mobile(self):
+        from test_pdf_recovery import synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = dict(name="词表.pdf", mimeType="application/pdf", buffer=synthetic_pdf([
+            b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj ET",
+            b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Riverside) Tj ET"]))
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pageRange").fill("2")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+        loc("#previousPages").fill("1")
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="1 条按原材料跨页改答").wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="保留旧卡").wait_for()
+        loc("#previousMatchFilter").select_option("review")
+        loc("#previewCards").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        for word in ("Money", "Riverside"):
+            self.assertNotIn(word, loc("#result").inner_text())
+        messages, downloads = [], []
+        page.on("download", lambda item: downloads.append(item))
+        page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("按原材料跨页改答", messages[0])
+        self.assertFalse(downloads)
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        stats = response.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["separate_answers"]), (0, 1))
+        self.assertNotIn("review_required", stats)
+        self.assertNotIn("cross_page_revisions", stats)
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})
@@ -8176,6 +8217,9 @@ class BrowserTests(unittest.TestCase):
         page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
         page.on("download", lambda d: saved.append(d.suggested_filename))
         back, front = loc("#noteBack"), loc("#noteFront")
+        # evaluate 能操作隐藏的文本框。等 /editor 载入原稿再模拟粘入受损内容。
+        back.wait_for()
+        self.assertEqual(back.input_value(), "4.7 kΩ")
         back.evaluate(r"el => { el.value = '3\u00007 kΩ'; el.dispatchEvent(new Event('input')); }")
         loc("#draftTools summary").click()
         loc("#nextNote").click()
@@ -8213,6 +8257,8 @@ class BrowserTests(unittest.TestCase):
         loc("#sourceText").fill("问：读数？答：原稿\n问：保留？答：是")
         loc("#generateBtn").click()
         loc("#openEditor").click()
+        loc("#noteBack").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "原稿")
         loc("#noteBack").evaluate(r"e => {e.value = '4\u00007'; e.dispatchEvent(new Event('input'));}")
         loc("#includeNote").uncheck()
         loc("#draftTools summary").click()

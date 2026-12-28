@@ -400,6 +400,7 @@ class NoteIndex:
         self.cloze_prompts = {}
         self.batch_edits = {}  # 已导入的分批手改笔记。标识对应当时的成品摘要。
         self.pdf_sources = {}  # 标识 -> 多材料制卡时已印在卡片上的 PDF 文件名摘要。
+        self.raw_pdfs = {}  # 仅本次原稿对照使用，原文件序号 -> 唯一文件名摘要，重名为 None。
         self.partial_pages = {}  # 仅来自带页码的包或累计对照。旧版完整包可能没有此字段。
         self.cloze_count = 0
         self.originals = {}

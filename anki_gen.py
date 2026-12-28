@@ -355,8 +355,18 @@ def main():
                             or updates.omitted_pages or updates.unverified_pages
                             or updates.other_pdfs or updates.unknown_pdfs):
                 positions = sorted(included) if args.changes_only else range(len(cards))
-                moved = [(n, updates.from_pdf_revisions[i]) for n, i in enumerate(positions, 1)
-                         if i in updates.from_pdf_revisions]
+                moved, across = [], []
+                for n, (i, card) in enumerate(zip(positions, cards), 1):
+                    if old_page := updates.from_pdf_revisions.get(i):
+                        if card.partial_page:
+                            across.append((n, old_page, card.partial_page))
+                        else:
+                            moved.append((n, old_page))
+                if across:
+                    numbers = "、".join(f"{n}（旧第 {old} 页，本次第 {new} 页）" for n, old, new in across[:10])
+                    print(f"   ⚠️ {len(across)} 条按原材料跨页改答，本次收录序号 "
+                          f"{numbers}{'…' if len(across) > 10 else ''}。导入会沿用旧卡的复习记录。"
+                          "若题目含义不同，请关闭相应的答案修订再导出。")
                 if moved:
                     numbers = "、".join(f"{n}（旧第 {page} 页）" for n, page in moved[:10])
                     print(f"   ⚠️ {len(moved)} 条将用文本或表格修订旧 PDF 卡片，本次收录序号 "

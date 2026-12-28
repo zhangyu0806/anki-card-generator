@@ -336,7 +336,7 @@ class AnswerUpdates:
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
-        self.from_pdf_revisions = {}  # 非 PDF 原题拟修订旧 PDF 的笔记，需逐条确认旧页。
+        self.from_pdf_revisions = {}  # 用文字、表格或另一页的原材料修订旧 PDF，需逐条确认旧页。
         self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -398,6 +398,14 @@ class AnswerUpdates:
     def _can_revise_page(self, i, card, index, guid):
         """同批的文本和表格也不能越过 PDF 的选页、漏页和文件名检查。"""
         if not isinstance(index, PackageIndex):
+            # 两边各一份原稿时允许改名和移页。混合多本时不按上传顺序或同一页码推断来自同一本。
+            if card.partial_page and (len(index.raw_pdfs) > 1 or len(self.pdf_names) > 1):
+                original = index.originals.get(guid)
+                if original and original.partial_page:
+                    name = index.raw_pdfs.get(original.source_index)
+                    if not name or self.pdf_by_name.get(name) != card.source_index:
+                        self.other_pdfs.add(i)
+                        return False
             return True
         old_name = index.pdf_sources.get(guid)
         old_page = index.partial_pages.get(guid)
@@ -454,11 +462,15 @@ class AnswerUpdates:
                 self.ambiguous.add(i)
                 self.unverified_edits.add(i)
                 return None
-        self.revised[i] = index.originals.get(guid)
+        original = index.originals.get(guid)
+        self.revised[i] = original
         old_page = index.partial_pages.get(guid)
         if isinstance(index, PackageIndex) and card.partial_page and not old_page:
             self.unlocated_revisions.add(i)
-        if old_page and not card.partial_page:
+        # 明确提供新旧原稿允许跨页改答。提示复核不同词义，不把页码不一致当作确定换题。
+        if original and original.partial_page and original.partial_page != card.partial_page:
+            self.from_pdf_revisions[i] = original.partial_page
+        elif old_page and not card.partial_page:
             self.from_pdf_revisions[i] = old_page
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)
@@ -1354,6 +1366,11 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
                                                "旧版对照材料（请核对是否有遗漏）\n" + stats["issue_report"])
     identities = assign_note_ids(previous, bidirectional)
     index = NoteIndex(bidirectional)
+    # 原稿单独制卡时卡面没有文件名。只在内存核对，不能写入共享包或累计对照。
+    names = {i: pdf_name_key(name) for i, (_, name) in enumerate(previous_documents)
+             if Path(name).suffix.lower() == ".pdf"}
+    counts = Counter(names.values())
+    index.raw_pdfs = {i: name if counts[name] == 1 else None for i, name in names.items()}
     for card in previous:
         index.add(*index_entry(card, identities[card.note_key][1]), original=card)
     index.protect_concepts(fingerprint(card.front) for card in previous if card.card_type == "concept")

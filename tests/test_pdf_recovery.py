@@ -2019,6 +2019,94 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertIn(warning + "。", messages[0])
             self.assertNotIn("56+7=8", out.getvalue())
 
+    def test_raw_pdf_revisions_require_unique_matching_sources_when_either_batch_has_multiple_pdfs(self):
+        from core.package_index import PackageIndex, pdf_name_key
+
+        bank = "问：bank？答：银行\n词义 {{c2::银行}} 和 {{c5::金融机构}}。"
+        shore = bank.replace("银行", "河岸").replace("金融机构", "河边")
+        loan, river = "问：loan？答：贷款", "问：river？答：河流"
+        a, b = "金融.pdf", "地理.pdf"
+        old = [(a, bank + "\n" + loan), (b, river)]
+        changed = [(b, shore + "\n" + river), (a, loan)]
+
+        def materials(rows):
+            return ([(io.BytesIO(synthetic_pdf([SCAN])), name) for name, _ in rows],
+                    json.dumps([dict(file=i, page=1, text=text) for i, (_, text) in enumerate(rows, 1)]))
+
+        def generate(rows, previous=old, **options):
+            files, texts = materials(rows)
+            prior, past = materials(previous)
+            response = self.upload([SCAN], file=files, page_texts=texts, previous_pdf=prior,
+                                   previous_page_texts=past, full_preview="1", update_answers="true",
+                                   update_cloze_answers="true", bidirectional="true", **options)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        data = generate(changed)
+        self.assertEqual((data["stats"]["previous_matches"], data["stats"]["other_pdf_answers"],
+                          data["stats"]["answers_revised"]), (2, 2, 0))
+        self.assertEqual([row.get("other_pdf", False) for row in data["preview"]], [True, True, False, False])
+        part = generate(changed, edits=json.dumps({"0": {"front": "bank？", "back": "岸边"}}),
+                        export_indices="[0]")
+        self.assertEqual((part["stats"]["other_pdf_answers"], part["stats"]["cards_generated"]), (1, 2))
+        package = PackageIndex(self.root / "output" / part["files"]["apkg"])
+        self.assertEqual(package.pdf_sources, dict.fromkeys(package.guids, pdf_name_key(b)))
+        for before, after in ((old, [(b, shore)]), ([(a, bank)], changed),
+                              ([(a, bank), (a, river)], [(a, shore)]), (old, [(a, shore), (a, river)])):
+            with self.subTest(before=before, after=after):
+                stats = generate(after, before)["stats"]
+                self.assertEqual((stats["other_pdf_answers"], stats["answers_revised"]), (2, 0))
+        for before, after in ((old, [(b, river), (a, shore)]), (old, [(a, shore)]),
+                              ([(a, bank)], [(b, river), (a, shore)])):
+            stats = generate(after, before)["stats"]
+            self.assertEqual(stats["answers_revised"], 2)
+            self.assertNotIn("other_pdf_answers", stats)
+        exact = generate([(b, bank)])["stats"]
+        self.assertEqual(exact["previous_matches"], 2)
+        self.assertNotIn("other_pdf_answers", exact)
+
+    def test_raw_pdf_cross_page_revisions_keep_explicit_matches_but_warn_until_separated(self):
+        bank = "问：bank？答：银行\n词义 {{c2::银行}} 和 {{c5::金融机构}}。"
+        river = bank.replace("银行", "河岸").replace("金融机构", "河边")
+        pdf = synthetic_pdf([SCAN, SCAN])
+
+        def generate(page, text, **extra):
+            return self.upload([SCAN, SCAN], previous_pdf=(io.BytesIO(pdf), "旧名.pdf"),
+                               previous_page_texts=json.dumps([dict(file=1, page=1, text=bank)]),
+                               previous_pages="1", page_texts=json.dumps([dict(file=1, page=page, text=text)]),
+                               pages=str(page), update_answers="true", update_cloze_answers="true",
+                               bidirectional="true", full_preview="1", **extra).get_json()
+
+        for options in ({}, {"edits": json.dumps({"0": {"front": "bank？", "back": "河岸旁"}})}):
+            data = generate(2, river, **options)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cross_page_revisions"],
+                              stats["review_required"], stats["cards_generated"]), (2, 2, 2, 2, 4))
+            self.assertEqual([row["old_pdf_page"] for row in data["preview"]], [1, 1])
+            self.assertNotIn("银行", str(data))
+        part = generate(2, river, export_indices="[1]")
+        self.assertEqual((part["stats"]["cross_page_revisions"], part["stats"]["review_required"]), (1, 1))
+        kept = generate(2, river, edits="{}", separate_answers="[0,1]")
+        self.assertEqual((kept["stats"]["previous_matches"], kept["stats"]["separate_answers"]), (0, 2))
+        for data in (kept, generate(1, river), generate(2, bank)):
+            self.assertNotIn("cross_page_revisions", data["stats"])
+            self.assertNotIn("review_required", data["stats"])
+            self.assertFalse(any("old_pdf_page" in row for row in data["preview"]))
+
+    def test_cli_cross_page_revision_reports_selected_positions_and_both_pages_without_answers(self):
+        source = self.root / "book.pdf"
+        a = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj 0 -50 Td (Word {{c2::finance}} and {{c5::cash}}.) Tj ET"
+        b = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: River) Tj 0 -50 Td (Word {{c2::shore}} and {{c5::water}}.) Tj ET"
+        source.write_bytes(synthetic_pdf([a, b]))
+        args = ["anki_gen.py", str(source), "--previous-file", str(source), "--previous-pages", "1", "--pages", "2",
+                "--update-answers", "--update-cloze-answers", "--changes-only", "--check", "--limit", "1"]
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertIn("1 条按原材料跨页改答，本次收录序号 1（旧第 1 页，本次第 2 页）", output.getvalue())
+        self.assertNotIn("Money", output.getvalue())
+        self.assertNotIn("River", output.getvalue())
+
     def test_web_revision_reuses_previous_pdf_with_different_page_text_and_page_number(self):
         data = self.upload([QA, SCAN], pages="2", previous_pdf=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"),
                            page_texts=json.dumps([dict(file=1, page=2, text="问：题目？答：修订")]),
