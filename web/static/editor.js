@@ -45,6 +45,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
     let refreshBlankGroups = false;
     let matchedEdits = new Map();
+    const manualReadings = new Map();
     // 同一组材料和对照下已导出的修订。只用于修改时间，不代替用户确认的导入历史。
     const sessionVersions = new Map();
     const restoredEdits = new Map();
@@ -79,6 +80,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         previousAnswers = {};
         refreshBlankGroups = false;
         matchedEdits.clear();
+        manualReadings.clear();
         sessionVersions.clear();
         edited = false;
         front.value = back.value = '';
@@ -134,6 +136,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
     function rememberMatches(data) {
         for (const [guid, version] of Object.entries(data.session_versions || {})) sessionVersions.set(guid, version);
+        manualReadings.clear();
         const next = new Map();
         if (!saved) return matchedEdits.clear();
         // 临时排除不会删除已经导入的笔记。仍在本页保留其匹配依据，排除期间不提交。
@@ -143,6 +146,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         for (const note of data.preview) {
             if (!note.previous_match || note.answer_status) continue;
             const i = note.index;
+            if (note.review_revision) manualReadings.set(i, note.transcript);
             if (!note.previous_changed && note.manual_edit) {
                 const {front, back} = saved[i];
                 next.set(i, {front, back});
@@ -381,7 +385,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('editorBody').scrollTop = 0;
         const note = draft[index];
         const originalStatus = (candidate?.previousAnswers ?? previousAnswers)?.[index];
-        noteImage.select(activeSource(), originals()[index], originalStatus?.transcript);
+        const checkReading = !candidate && manualReadings.has(index);
+        noteImage.select(activeSource(), originals()[index],
+            checkReading ? manualReadings.get(index) : originalStatus?.transcript);
         indexField.max = draft.length;
         indexField.value = index + 1;
         byId('noteTotal').textContent = draft.length;
@@ -399,6 +405,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const type = {qa: '问答', concept: '概念', cloze: '填空'}[note.type];
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
+        if (checkReading) byId('noteInfo').textContent += ' · 上次应用的读数有疑点，请对照原页和旧答案。';
         byId('clozeHint').hidden = note.type !== 'cloze';
         // 已应用的完整匹配优先于编辑前的判断。刚恢复的草稿还要等服务端核实。
         const verified = !candidate && matchedEdits.has(index);

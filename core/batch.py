@@ -302,8 +302,8 @@ def _revised_reading(card, index, guid, variants):
     """仅对已确认的修订提示符号变化，不能用读数相似性分配旧标识。"""
     if len(card.front) + len(card.back) > 1024:
         return False
-    if card.card_type == "qa":
-        return any(index.find_note("qa", (card.front, value)) == guid for value in variants(card.back))
+    if card.card_type != "cloze":
+        return any(index.find_note(card.card_type, (card.front, value)) == guid for value in variants(card.back))
     repeat = reveal_cloze(card.front) == card.back
     for front in cloze_answer_variants(card.front, variants):
         if index.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back)) == guid:
@@ -455,21 +455,25 @@ class AnswerUpdates:
                 self.reassigned_clozes.add(i)
             elif reassigned is None:
                 self.unverified_clozes.add(i)
-        # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
-        if i in self.transcribed_notes:
+        self.review_transcription(i, card, index, guid)
+        return guid
+
+    def review_transcription(self, i, card, index, guid, *, manual=False):
+        # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
+        if i not in self.transcribed_notes:
+            return
+        for kind, variants in _READING_CHECKS.items():
+            if _revised_reading(card, index, guid, variants):
+                self.revision_groups[kind].add(i)
+                self.review_revisions.add(i)
+                return
+        if not manual:
+            # 手工修改也可能只动了题面或备注。没有旧读数依据时不把原有字符疑点说成改答。
             text = f"{card.front}\n答：{card.back}"
             if card.card_type == "cloze":
                 text += "\n" + reveal_cloze(card.front)
-            # 一条修订最多归入一个具体类别，通用字符提醒仅作补充。
-            for kind, variants in _READING_CHECKS.items():
-                if _revised_reading(card, index, guid, variants):
-                    self.revision_groups[kind].add(i)
-                    self.review_revisions.add(i)
-                    break
-            else:
-                if symbol_checks(text):
-                    self.review_revisions.add(i)
-        return guid
+            if symbol_checks(text):
+                self.review_revisions.add(i)
 
 
 def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None):
@@ -1279,7 +1283,9 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     displaced = []
     for i, card in zip(indices, cards):
         guid = exact.get(i) or retained.get(i)
-        if not guid and updates is not None and i not in separate:
+        if i in retained and updates is not None:
+            updates.review_transcription(i, card, index, guid, manual=True)
+        elif not guid and updates is not None and i not in separate:
             guid = updates.match_answer(i, card, index, claimed)
         if guid:
             card.anki_identity = card.anki_identity[0], guid

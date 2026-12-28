@@ -1358,6 +1358,51 @@ class BrowserTests(unittest.TestCase):
             page.wait_for_function("() => !document.getElementById('note-pageImage').hasAttribute('src')")
             self.assertEqual(seen, [(0, 2, 0), (0, 2, 90), (1, 2, 0), (1, 3, 0), (0, 2, 0)])
 
+    def test_manual_transcript_revision_warns_on_both_downloads_with_prompt_updates_off(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        original = "Q: Meter? A: -1.28 V\nQ: Other? A: Stable"
+        loc("#fileInput").set_input_files(dict(name="讲义.pdf", mimeType="application/pdf", buffer=synthetic_pdf([SCAN])))
+        loc(".page-text-open").click()
+        loc("#pageTextValue").fill(original)
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer=original.encode()))
+        self.assertFalse(loc("#updateAnswers").is_checked())
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("-128V")
+        loc("#saveNotes").click()
+        loc("#previousSummary").filter(has_text="核对小数点位置").wait_for()
+        loc("#previousMatchFilter").select_option("review")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Meter?"])
+        self.assertNotIn("128V", loc("#result").inner_text())
+        self.assertNotIn("1.28 V", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text="核对小数点位置").wait_for()
+        cancelled, downloads = [], []
+
+        def reject(dialog):
+            cancelled.append(dialog.message)
+            dialog.dismiss()
+
+        page.on("download", lambda item: downloads.append(item))
+        for link in ("#downloadButtons a", "#selectionDownloads a"):
+            page.once("dialog", reject)
+            loc(link).click()
+        self.assertEqual(len(cancelled), 2)
+        self.assertTrue(all("小数点" in message for message in cancelled))
+        self.assertFalse(downloads)
+        loc("#batchEdit").click()
+        loc("#noteInfo").filter(has_text="上次应用的读数有疑点").wait_for()
+        loc("#noteBack").fill("-1.28 V")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("核对小数点位置", loc("#previousSummary").inner_text())
+        with page.expect_download():
+            loc("#downloadButtons a").click()
+
     def test_decimal_update_is_reviewable_before_download_without_exposing_numbers(self):
         self._check_reading_comparison("-1.28 V", "-128 V", "1 条需对照旧题核对小数点位置", "核对小数点位置")
 

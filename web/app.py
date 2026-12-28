@@ -78,6 +78,13 @@ def unmerged_answer(updates, index):
     return note
 
 
+def review_transcript_location(note, updates, i, card):
+    """仅供本批对图，重复的补录页不能取代成品原先的来源。"""
+    source, page = updates.transcribed_notes[i]
+    if (source, page) != (card.source_index, card.partial_page):
+        note['transcript'] = {'source_index': source, 'source_page': page}
+
+
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
                  metadata_only=False, separate=False, prior_edit=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
@@ -112,19 +119,21 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
-            if index in updates.review_revisions:
-                note['review_revision'] = True
             if index in updates.unverified_clozes:
                 note['unverified_cloze'] = True
             if index in updates.unlocated_revisions:
                 note['unlocated_revision'] = True
             if index in updates.from_pdf_revisions:
                 note['old_pdf_page'] = updates.from_pdf_revisions[index]
+        elif index in updates.ambiguous:
+            note.update(unmerged_answer(updates, index))
+        if index in updates.review_revisions:
+            note['review_revision'] = True
+            if index not in updates.revised:
+                review_transcript_location(note, updates, index, card)
             for kind, group in updates.revision_groups.items():
                 if index in group:
                     note[f'{kind}_revision'] = True
-        elif index in updates.ambiguous:
-            note.update(unmerged_answer(updates, index))
     return note
 
 
@@ -495,7 +504,10 @@ def upload(editing, checking=False, progress=None):
     update_cloze = request.form.get('update_cloze_answers', '').lower() in {'1', 'true', 'on'}
     if update_cloze and (not references or 'cloze' not in card_types):
         return jsonify(error='修订填空答案需要添加旧版材料并选择填空卡。'), 400
-    updates = AnswerUpdates(qa=update_answers, cloze=update_cloze) if update_answers or update_cloze else None
+    # 关闭按题面修订时，编辑原稿或继续上次匹配的修改仍可能更新已评分的旧卡。
+    manual_readings = references and page_texts and 'edits' in request.form
+    updates = (AnswerUpdates(qa=update_answers, cloze=update_cloze)
+               if update_answers or update_cloze or manual_readings else None)
     try:
         card_limit = int(request.form.get('card_limit', '').strip() or 0)
         if card_limit < 0:
@@ -626,9 +638,7 @@ def upload(editing, checking=False, progress=None):
             for i in updates.review_revisions:
                 answer = answers[str(i)]
                 answer['review_revision'] = True
-                source, page = updates.transcribed_notes[i]
-                if (source, page) != (cards[i].source_index, cards[i].partial_page):
-                    answer['transcript'] = {'source_index': source, 'source_page': page}
+                review_transcript_location(answer, updates, i, cards[i])
             for i, page in updates.from_pdf_revisions.items():
                 answers[str(i)]['old_pdf_page'] = page
             if conflict := updates.cloze_conflict(range(len(notes))):
@@ -738,7 +748,7 @@ def upload(editing, checking=False, progress=None):
                 stats['previous_reference_count'] = len(previous_index.guids)
         if previous_pages:
             stats['previous_pages'] = previous_pages
-        if updates is not None:
+        if update_answers or update_cloze:
             stats['answers_revised'] = len(updates.revised.keys() & indices)
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
             stats['answer_conflicts'] = len(updates.answer_conflicts.intersection(indices))
@@ -752,6 +762,7 @@ def upload(editing, checking=False, progress=None):
                 stats['unknown_pdf_answers'] = len(unknown)
             if omitted := updates.omitted_pages.intersection(indices):
                 stats['omitted_page_answers'] = len(omitted)
+        if updates is not None:
             review = updates.from_pdf_revisions.keys() & indices
             if review:
                 stats['from_pdf_revisions'] = len(review)

@@ -1163,6 +1163,49 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_transcribed_manual_changes_check_only_the_final_retained_identity(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "Q: Reading? A: -1.28 V\nQ: Temp? A: 20 °C\nField {{c2::5.0 x 10^-3 V/m}}."
+        other = "Q: Meter? A: Input\nQ: Normal? A: OK\nSymbol {{c2::X}}."
+        before = json.dumps({"0": dict(front="Reading?", back="-1.28 V"), "1": dict(front="Temp?", back="20 °C"),
+                             "2": dict(front="Field {{c2::5.0 x 10^-3 V/m}}.", back="")})
+        edits = {"0": dict(front="Reading?", back="-128V"), "1": dict(front="Temp?", back="22 °C"),
+                 "2": dict(front="Field {{c2::5.0 x 1003 V/m}}.", back="")}
+
+        def submit(text, **options):
+            result = self.upload([SCAN], full_preview="1", bidirectional="true",
+                                 page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1757000000):
+            package = output / submit(old)["files"]["apkg"]
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+
+        def revise(path, text=old, **options):
+            return submit(text, previous_pdf=(io.BytesIO(path.read_bytes()), path.name), edits=json.dumps(edits), **options)
+
+        for path in (package, ref):
+            for base in ("", "matched_edits", "restored_edits"):
+                extra = {base: before} if base else {}
+                result = revise(path, other if base else old, **extra)
+                stats = result["stats"]
+                self.assertEqual((stats["matched_changes"], stats["review_required"], stats["cards_generated"]), (3, 2, 5))
+                self.assertNotIn("answers_revised", stats)
+                self.assertEqual([n["index"] for n in result["preview"] if n.get("review_revision")], [0, 2])
+                self.assertEqual((stats["decimal_revisions"], stats["power_revisions"]), (1, 1))
+                self.assertEqual(PackageIndex(output / result["files"]["apkg"]).guids, PackageIndex(package).guids)
+                for value in ("-1.28", "-128V", "1003 V/m"):
+                    self.assertNotIn(value, str(result))
+        enabled = revise(ref, update_answers="true", update_cloze_answers="true", export_indices="[0,1]")
+        self.assertEqual((enabled["stats"]["answers_revised"], enabled["stats"]["review_required"]), (0, 1))
+        self.assertNotIn("review_required", revise(ref, separate_answers="[0,2]")["stats"])
+        self.assertNotIn("review_required", revise(ref, export_indices="[1]")["stats"])
+        self.assertNotIn("review_required", revise(ref, other)["stats"])
+
     def test_repeated_transcripts_keep_reading_checks_without_changing_the_first_source(self):
         from core.package_index import PackageIndex, recover_reference
 
