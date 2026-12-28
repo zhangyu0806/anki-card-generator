@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from itertools import combinations, permutations, product
+from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
@@ -42,6 +42,10 @@ def cloze_prompt(front):
     return fingerprint(layout) if layout else ""
 
 
+def _assignment_key(items, guid):
+    return fingerprint([guid, [(a, len(labels)) for a, labels in items]])
+
+
 def _assignment_labels(items, guid):
     return fingerprint([guid, [(a, sorted(labels)) for a, labels in items]])
 
@@ -50,8 +54,7 @@ def _assignment_pair(items, guid):
     """只比较至少两种答案、两个编号的组合。编号数不变且归属改变才可确认换号。"""
     if len(items) < 2 or len({n for _, labels in items for n in labels}) < 2:
         return None
-    return [fingerprint([guid, [(a, len(labels)) for a, labels in items]]),
-            _assignment_labels(items, guid)]
+    return [_assignment_key(items, guid), _assignment_labels(items, guid)]
 
 
 def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
@@ -144,30 +147,61 @@ def cloze_neighbors(front, guid):
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
 
 
-def compare_legacy_readings(front, guid, checks):
+def compare_legacy_readings(front, guid, checks, *, neighbors=None):
     """只认能逐对核实的换号循环。所有空都能确认原编号才可单独解除提醒。"""
+    slots = front.count("{{c")
+    long_note = slots > 8
+    if long_note:
+        # 长题只看完整的相邻组合，且每空须有自己的读数和编号。
+        if not neighbors or len(neighbors) != slots:
+            return None
+        checks = neighbors
     forms = dict(single_reading_forms(front))
-    if len(forms) < 2:
+    if len(forms) < 2 or (long_note and len(forms) != slots):
         return None
     previous = {label: set() for label in forms}
+    spellings = {}
+    pending = []
     for (left, a), (right, b) in combinations(forms.items(), 2):
-        # 最多 28 对，每对至多 16 种写法。仅对确实收录的那对读数检查两个编号。
+        # 每对至多 16 种写法。只在旧包确实收录这对读数时核对编号。
         for x, y in product(a, b):
             if x == y:
                 continue
-            group, reversed_labels = _assignment_pair(sorted(((x, {right}), (y, {left}))), guid)
+            group = _assignment_key(sorted(((x, {left}), (y, {right}))), guid)
             expected = checks.get(group)
             if not expected:
                 continue
-            if expected == reversed_labels:
+            if long_note and (spellings.setdefault(left, x) != x or spellings.setdefault(right, y) != y):
+                return None
+            if _assignment_labels(sorted(((x, {right}), (y, {left}))), guid) == expected:
                 return True
-            # 只核对这两个空的编号，最多 8 × 7 次，不排列整道题。
-            for i, j in permutations(forms, 2):
-                if _assignment_labels(sorted(((x, {i}), (y, {j}))), guid) == expected:
-                    previous[left].add(i)
-                    previous[right].add(j)
-                    break
-    if len(forms) == front.count("{{c") and all(old == {label} for label, old in previous.items()):
+            if _assignment_labels(sorted(((x, {left}), (y, {right}))), guid) == expected:
+                previous[left].add(left)
+                previous[right].add(right)
+                continue
+            pending.append((left, right, x, y, expected))
+
+    # 优先从已核实的一端沿相邻组合继续查，避免材料乱序时每对都从头尝试所有编号。
+    remaining = 2048
+    while pending:
+        pos = next((i for i, (a, b, *_) in enumerate(pending) if previous[a] or previous[b]), 0)
+        left, right, x, y, expected = pending.pop(pos)
+        first = previous[left] if long_note and previous[left] else forms
+        second = previous[right] if long_note and previous[right] else forms
+        for i, j in product(first, second):
+            if i == j:
+                continue
+            if not remaining:
+                return None
+            remaining -= 1
+            if _assignment_labels(sorted(((x, {i}), (y, {j}))), guid) == expected:
+                previous[left].add(i)
+                previous[right].add(j)
+                break
+        else:
+            if long_note:
+                return None
+    if len(forms) == slots and all(old == {label} for label, old in previous.items()):
         return False
     # 甲→乙→丙→甲能确认换号。只有甲→乙→丙或某处有多种可能时，仍提示人工核对。
     moves = {label: next(iter(old)) for label, old in previous.items() if len(old) == 1 and label not in old}

@@ -440,6 +440,74 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
                 self.assertEqual(updates.unverified_clozes, {0} if unknown else set())
 
+    def test_legacy_neighbor_checks_guard_long_reading_swaps_and_cycles_after_reformatting(self):
+        from core.package_index import cloze_assignment, cloze_neighbors
+
+        def line(words):
+            return "读数 " + "、".join("{{c%d::%s}}" % pair for pair in enumerate(words, 1))
+
+        for size in (9, 12, 28):
+            old = line([str(11 + i) + ("mV" if i % 2 else " mV") for i in range(size)])
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=old)[0])
+            exporter.export(str(self.path))
+            with ZipFile(self.path) as archive:
+                data = json.loads(archive.read(INDEX_FILE))
+            guid, = data["cloze_assignments"]
+            # 旧索引能核对按原写法排序的相邻读数，但没有统一单位空格。
+            data["cloze_assignments"][guid] = cloze_assignment(old, guid)
+            data["cloze_pairs"][guid] = cloze_neighbors(old, guid)
+            self.assertEqual(len(data["cloze_pairs"][guid]), size)
+            with ZipFile(self.path, "w") as package:
+                package.writestr(INDEX_FILE, json.dumps(data))
+                package.writestr("collection.anki2", b"unused")
+            values = [f"{i + 11}mV" for i in range(size)]
+            for prefix, blocked, unknown in (
+                    (["１１㎷", "１２ ｍＶ"], False, False),
+                    (["11mV", "12mV", "98mV"], False, True),
+                    (["12MV", "11MV"], False, True),
+                    (["−12mV", "−11mV"], False, True),
+                    (["12mV", "11mV", "98mV"], True, False),
+                    (["13mV", "12mV", "15mV", "14mV", "11mV"], True, False),
+                    (values[1:] + values[:1], True, False)):
+                with self.subTest(size=size, prefix=prefix):
+                    updates = AnswerUpdates(cloze=True)
+                    new = line(prefix + values[len(prefix):])
+                    cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
+                    self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                    self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+                    self.assertEqual(updates.unverified_clozes, {0} if unknown else set())
+
+    def test_shuffled_long_readings_follow_verified_neighbors_with_a_bounded_number_of_checks(self):
+        from core import package_index
+
+        old = " ".join("{{c%d::%d%s}}" % (i + 1, i + 11, "mV" if i % 2 else " mV") for i in range(28))
+        neighbors = package_index.cloze_neighbors(old, "g")
+        # 每隔三个读数取一个，先验证单纯打乱顺序，再将编号整体错开一位。
+        order = [i * 3 % 28 for i in range(28)]
+        for offset in (0, 1):
+            front = " ".join("{{c%d::%dmV}}" % ((i + offset) % 28 + 1, i + 11) for i in order)
+            with patch.object(package_index, "_assignment_labels", wraps=package_index._assignment_labels) as labels:
+                self.assertIs(package_index.compare_legacy_readings(front, "g", {}, neighbors=neighbors),
+                              bool(offset))
+                self.assertLessEqual(labels.call_count, 2048 + 2 * len(neighbors))
+
+    def test_long_reading_comparison_leaves_ambiguous_or_incomplete_neighbors_for_review(self):
+        from core.package_index import cloze_neighbors, compare_legacy_readings
+
+        old = " ".join("{{c%d::%d mV}}" % (i, i) for i in range(1, 10))
+        pairs = cloze_neighbors(old, "g")
+        changed = old.replace(" mV", "mV").replace("::1mV", "::2mV").replace("c2::2mV", "c2::1mV")
+
+        def compare(front, prior):
+            return compare_legacy_readings(front, "g", {}, neighbors=prior)
+
+        self.assertTrue(compare(changed, pairs))
+        self.assertIsNone(compare(changed, dict(list(pairs.items())[1:])))
+        for new in (changed.replace("c3::", "c2::"), changed.replace("::4mV", "::3 mV"),
+                    changed.replace("::4mV", "::未知"), "长" * 4096 + changed):
+            self.assertIsNone(compare(new, pairs))
+
     def test_older_card_with_unusual_spacing_keeps_its_literal_assignment_check(self):
         from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
 

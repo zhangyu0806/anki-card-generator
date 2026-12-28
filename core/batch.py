@@ -286,7 +286,9 @@ def _reassigned_cloze(card, index, guid):
                 old = cloze_reading_front(card.front, legacy=style)
                 if old != card.front and (pair := cloze_assignment(old, guid)) and prior[0] == pair[0]:
                     return prior[1] != pair[1]
-            result = compare_legacy_readings(card.front, guid, checks)
+            # 长题已从新版记录核实编号时，无需再逐对尝试旧写法。
+            neighbors = index.cloze_pairs.get(guid) if status is None else None
+            result = compare_legacy_readings(card.front, guid, checks, neighbors=neighbors)
             if result is not None:
                 return result
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。

@@ -168,8 +168,8 @@ def _reading_form(number, unit, style):
 
 
 def single_reading_forms(text):
-    """小题中独占一个编号且只出现一次的读数。每项最多四种完整写法。"""
-    if len(text) > 4096 or not 2 <= text.count("{{c") <= 8:
+    """独占一个编号且只出现一次的读数。每项最多四种完整写法。"""
+    if len(text) > 4096 or not 2 <= text.count("{{c") <= 28:
         return
     labels = Counter()
     readings = {}
