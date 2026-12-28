@@ -137,6 +137,23 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertEqual(reveal_cloze(repaired), reveal_cloze(raw))
         self.assertEqual(cloze_preview(raw)[0].count("［…］"), 200)
 
+    def test_field_strength_requires_whole_readings_with_matching_sign_and_both_prefixes(self):
+        for answer, same, different in [
+            ("12 V/m", "12V/m、１２ V ／ m、12 V/ m、12V /m",
+             "12 v/m、−12 V/m、- 12 V/m、2.12 V/m、12 V/m²、12 V/m/s、12 V/m·h、12 mV/m、12 V/mm"),
+            ("−12 mV/cm", "- 12㎷ /cm、−12mV/cm", "12mV/cm、−12 MV/cm、−12mV/m、−12 mV/cm^2"),
+            ("12 μV/μm", "12µV / µm、12㎶/㎛", "12 μV/mm、12 mV/μm、12 μV/μm³"),
+            ("V/m", "V /m、V/ m", "v/m、kV/m、V/mm、V/m²、V / m / s")
+        ]:
+            raw = "{{c3::" + answer + "}} 再见 " + same + "。另见 " + different
+            marked = "、".join("{{c3::" + part + "}}" for part in same.split("、"))
+            with self.subTest(answer=answer):
+                self.assertEqual(fill_repeated_clozes(raw), (raw.replace(same, marked), same.count("、") + 1, 0))
+                preview, warning = cloze_preview(raw)
+                self.assertTrue(preview.endswith(different))
+                self.assertNotIn(same, preview)
+                self.assertIn("未挖空", warning)
+
     def test_grouped_digits_match_only_complete_readings_and_keep_the_printed_spacing(self):
         raw = "标称 {{c2::3 000 m::３０００ｍ}}，3000m、３\u202f０００m、3 000 M、3 000 m/s、13 000 m"
         front, warning = cloze_preview(raw)

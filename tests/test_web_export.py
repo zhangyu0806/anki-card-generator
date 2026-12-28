@@ -2430,6 +2430,23 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_field_strength_restores_only_the_complete_previously_grouped_blanks(self):
+        raw = "比较 ___ 和 ___、___、___ 与 ___ 答案：3 000 m、3000m、12mV/m、12 mV /m、12MV/m"
+        prior = "比较 {{c1::3 000 m}} 和 {{c1::3000m}}、{{c2::12mV/m}}、{{c3::12 mV /m}} 与 {{c2::12MV/m}}"
+        fresh = "比较 {{c1::3 000 m}} 和 {{c1::3000m}}、{{c2::12mV/m}}、{{c2::12 mV /m}} 与 {{c3::12MV/m}}"
+        self.assertEqual(self.client.post("/editor", data=dict(text=raw)).get_json()["notes"][0]["front"], fresh)
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.client.post("/upload", data=dict(text=prior)).get_json()
+        for source, expected in ((raw, prior), (fresh, fresh)):
+            ref = io.BytesIO(self.download(old, "apkg"))
+            data = self.client.post("/editor", data=dict(text=source, previous_pdf=(ref, "旧.apkg"))).get_json()
+            self.assertEqual(data["notes"][0]["front"], expected)
+            self.assertEqual(data.get("original_matches", []), [0] if source == raw else [])
+        ref = io.BytesIO(self.download(old, "apkg"))
+        result = self.client.post("/upload", data=dict(text=raw, previous_pdf=(ref, "旧.apkg"))).get_json()
+        stats = result["stats"]
+        self.assertEqual((stats["cards_generated"], stats["kept_blank_numbers"], stats["matched_changes"]), (3, 1, 0))
+
     def test_grouped_readings_preserve_verified_older_fraction_and_unit_numbers(self):
         raw = "比较 ___ 和 ___ 与 ___ 及 ___ 答案：1/3 kg、1 ／ 3㎏、3 000 m、3000m"
         prior = "比较 {{c1::1/3 kg}} 和 {{c1::1 ／ 3㎏}} 与 {{c2::3 000 m}} 及 {{c3::3000m}}"

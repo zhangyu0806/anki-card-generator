@@ -82,9 +82,12 @@ def previous_blank_fronts(front):
             lambda v: _repeat_key(v, previous=_ENERGY_RULES)]
     if re.search(r"[/／∕⁄]", front):
         keys.append(lambda v: _repeat_key(v, previous=_PRINTED_RULES))
-    # 上一版已能区分分数，但尚未识别按三位分组的数值。
-    if re.search(r"[0-9] [0-9]{3}", _repeat_text(front)):
+    plain = _repeat_text(front)
+    if re.search(r"[0-9] [0-9]{3}", plain):
         keys.append(lambda v: _repeat_key(v, previous=_FRACTION_RULES))
+    # 已能处理三位分组的旧版仍把 V/m 当作普通词。只在完整旧题匹配时沿用旧编号。
+    if re.search(r"V ?/", plain, re.I):
+        keys.append(lambda v: _repeat_key(v, previous=_GROUPED_RULES))
     for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
@@ -241,7 +244,8 @@ _BASE = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
 _ENERGY = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
            r"[kMGmμu]?W ?/ ?[kcmμu]?m(?: ?²|2)|"
            r"[kMGT](?:i?B(?: ?/ ?s|ps)?|bit(?: ?/ ?s)?))")
-_UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
+_PRINTED_UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
+_UNIT = rf"(?:{_PRINTED_UNIT}|[pnμumkMG]?V ?/ ?[μumckn]?m)"
 
 
 def _unit_rules(pattern, number=_DECIMAL):
@@ -250,8 +254,9 @@ def _unit_rules(pattern, number=_DECIMAL):
 
 _BASE_RULES = _unit_rules(_BASE)
 _ENERGY_RULES = _unit_rules(_ENERGY)
-_PRINTED_RULES = _unit_rules(_UNIT)
-_FRACTION_RULES = _unit_rules(_UNIT, _FRACTION_READING)
+_PRINTED_RULES = _unit_rules(_PRINTED_UNIT)
+_FRACTION_RULES = _unit_rules(_PRINTED_UNIT, _FRACTION_READING)
+_GROUPED_RULES = _unit_rules(_PRINTED_UNIT, _READING)
 MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
@@ -300,9 +305,9 @@ def _search_text(text, *, previous=None):
         text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
     if _PRINTED.search(text):
         text = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", text.translate(_PLAIN))
-    if previous in (None, _PRINTED_RULES, _FRACTION_RULES) and _SQUARE.search(text):
+    if previous in (None, _PRINTED_RULES, _FRACTION_RULES, _GROUPED_RULES) and _SQUARE.search(text):
         text = _SQUARE.sub(lambda m: PRINTED_UNITS[m[0]], text)
-    if previous is None or previous is _FRACTION_RULES:
+    if previous in (None, _FRACTION_RULES, _GROUPED_RULES):
         text = text.replace("∕", "/").replace("⁄", "/")
     return text
 

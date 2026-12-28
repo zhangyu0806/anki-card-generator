@@ -10053,6 +10053,30 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
 
+    def test_field_strength_keeps_scale_and_sign_in_selection_preview_and_fill(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "场强 {{c4::12mV/m}}，参照 １２ ㎷ ／ m、12MV/m，重复 12 mV/ m，另有 −12mV/m、12mV/m²、12mV/m/s"
+        field.fill(raw)
+        for word, number in (("１２ ㎷ ／ m", 4), ("12MV/m", 1)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        self.assertNotIn("12 mV/ m", loc("#previewCards").inner_text())
+        self.assertIn("−12mV/m、12mV/m²、12mV/m/s", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("12 mV/ m", "{{c4::12 mV/ m}}"))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+
     def test_grouped_readings_share_numbers_without_matching_shorter_values_or_different_units(self):
         loc = self.page.locator
         loc("#pasteSummary").click()
