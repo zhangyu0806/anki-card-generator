@@ -338,6 +338,7 @@ class AnswerUpdates:
         self.cloze = cloze
         self.started = int(time())
         self.questions = {}  # 包括排除项和超限题。按最初序号替换编辑后的题面。
+        self.period_prompts = {}  # 仅按句提取的原题可另核对句末标点，显式手改不补标点。
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
@@ -369,11 +370,16 @@ class AnswerUpdates:
             if card.card_type == "cloze":
                 if self.cloze:
                     self.questions[i] = cloze_prompt(card.front)
+                    self.period_prompts.pop(i, None)
+                    if card.cloze_sentence and card.front == card.cloze_sentence[:-1] and not card.original_sides:
+                        if alternative := cloze_prompt(card.cloze_sentence):
+                            self.period_prompts[i] = alternative
             elif self.qa:
                 self.questions[i] = fingerprint(card.front)
             if self.table_batch and i in self.questions:
                 self.before_edits.setdefault(i, (self.questions[i], card.note_key))
         self.current = Counter(self.questions.values())
+        self.current.update(self.period_prompts.values())
         self.revised.clear()
         self.ambiguous.clear()
         self.reassigned_clozes.clear()
@@ -455,6 +461,13 @@ class AnswerUpdates:
         else:
             return None
         key = self.questions[i]
+        period = self.period_prompts.get(i)
+        if period and period in prompts:
+            # 两种题面都在旧库，或同题另有答案时不能按句号选一条。限量和排除前的题也要计入。
+            if key in prompts or self.current[key] != 1 or key in self.multiple_answers:
+                self.ambiguous.add(i)
+                return None
+            key = period
         if key not in prompts:
             return None
         guid = prompts[key]
@@ -472,8 +485,10 @@ class AnswerUpdates:
                 self.ambiguous.add(i)
                 self.unverified_edits.add(i)
                 return None
-        original = index.originals.get(guid)
-        self.revised[i] = original
+        if key == period:
+            # 仍然需要核对来源和编号。先还原已核实的完整题面，旧版整句对照才能发现换位。
+            card.front, card.back = _cloze_sentence_sides(card)
+        self.revised[i] = index.originals.get(guid)
         self.review_pdf_revision(i, card, index, guid)
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)
@@ -1243,6 +1258,12 @@ def _repaired_prompt_match(card, index, current):
     return match
 
 
+def _cloze_sentence_sides(card):
+    front = card.cloze_sentence
+    back = reveal_cloze(front) if card.back == reveal_cloze(card.front) else card.back
+    return front, back
+
+
 def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None,
                       prompt_changes=None, progress=None):
     if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
@@ -1257,9 +1278,7 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
                 continue
             if card.cloze_sentence:
                 # 编辑器会保留末尾句号，按句提取时会切掉。只恢复与旧卡完整匹配的原句。
-                front = card.cloze_sentence
-                back = reveal_cloze(front) if card.back == reveal_cloze(card.front) else card.back
-                prior = (front, back)
+                prior = _cloze_sentence_sides(card)
                 if not index.find_note("cloze", prior):
                     continue
             else:

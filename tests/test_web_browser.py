@@ -11445,19 +11445,42 @@ class BrowserTests(unittest.TestCase):
         loc("#pasteSummary").click()
         loc("#sourceText").fill("电阻 {{c2::4.7 kΩ}}，电阻 {{c5::47 kΩ}}")
         loc("#generateBtn").click()
-        loc("#openEditor").click()
+        # 打开编辑器本身要 POST /editor。确认已读到原题，再监控互换答案后的全部请求。
+        with page.expect_response("**/editor") as opened:
+            loc("#openEditor").click()
+        self.assertTrue(opened.value.ok)
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "电阻 {{c2::4.7 kΩ}}，电阻 {{c5::47 kΩ}}")
         posted = []
-        page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+        polls = []
+
+        def record(request):
+            if request.method == "POST":
+                (polls if request.url.endswith("/batch/progress") else posted).append(request)
+
+        page.on("request", record)
         loc("#noteFront").fill("电阻 {{c2::47\u202fkΩ}}，电阻 {{c5::4.7\xa0kΩ}}")
         for action in ("#tryNote", "#saveNotes"):
             loc(action).click()
             loc("#editorError").filter(has_text="复习记录").wait_for()
         self.assertFalse(posted)
+        self.assertFalse(polls)
         corrected = "电阻 {{c5::47\u202fkΩ}}，电阻 {{c2::4.7\xa0kΩ}}"
         loc("#noteFront").fill(corrected)
-        loc("#saveNotes").click()
+        # 慢保存会查询本批进度。挂起一次上传，核实查询不携带题目，也不会重发材料。
+        pending = []
+        page.route("**/upload", lambda route: route.continue_() if polls else pending.append(route))
+        with page.expect_request("**/batch/progress"):
+            loc("#saveNotes").click()
+        for route in pending:
+            route.continue_()
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(len(posted), 1)
+        self.assertTrue(posted[0].url.endswith("/upload"))
+        self.assertTrue(polls)
+        for request in polls:
+            self.assertFalse(request.post_data_buffer)
+            self.assertEqual(request.headers["x-anki-batch"], posted[0].headers["x-anki-batch"])
         loc("#openEditor").click()
         self.assertEqual(loc("#noteFront").input_value(), corrected)
 

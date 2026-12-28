@@ -2439,6 +2439,66 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(only["stats"]["previous_matches"], 1)
             self.assertFalse(only["preview"][0]["front"].endswith("。"))
 
+    def test_cloze_revision_can_use_a_verified_sentence_stop_but_not_choose_between_two_prompts(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "词义 {{c2::河边::地点}}，同义 {{c2::岸边}}，英文 {{c5::bank}}。"
+        revised, other = old.replace("河边", "湖边"), old.replace("河边", "对岸")
+        moved = old.replace("河边", "bank").replace("c5::bank", "c5::河边")
+
+        def table(*lines):
+            return ("Front\tBack\n" + "".join(row + "\t\n" for row in lines)).encode()
+
+        def package(*lines):
+            with patch("core.anki_exporter.time", return_value=1759900000):
+                result = self.client.post("/upload", data={"file": (io.BytesIO(table(*lines)), "旧.tsv")})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return self.root / "output" / result.get_json()["files"]["apkg"]
+
+        pkg = package(old)
+        ref = recover_reference([pkg], compact=True)[0]
+        plain = self.client.post("/editor", data={"text": revised}).get_json()
+        for raw, name in ((table(old), "旧.tsv"), (pkg.read_bytes(), pkg.name), (ref, "旧.ankiref")):
+            def request(text=revised, route="/upload", status=200, **options):
+                form = dict(text=text, previous_pdf=(io.BytesIO(raw), name), update_cloze_answers="true")
+                result = self.client.post(route, data={**form, **options})
+                self.assertEqual(result.status_code, status, result.get_json())
+                return result.get_json()
+
+            editor = request(route="/editor")
+            self.assertEqual(editor["batch_key"], plain["batch_key"])
+            self.assertEqual(editor["notes"][0]["front"], revised)
+            self.assertTrue(editor["notes"][0]["restored_period"])
+            result = request()
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (1, 1, 2))
+            self.assertEqual(PackageIndex(self.root / "output" / result["files"]["apkg"]).guids, PackageIndex(pkg).guids)
+            for word in ("河边", "湖边", "岸边", "bank"):
+                self.assertNotIn(word, str(result))
+            self.assertEqual(request(update_cloze_answers="false")["stats"]["previous_matches"], 0)
+            for route in ("/check", "/upload"):
+                self.assertIn("换了编号", request(moved, route, 400)["error"])
+            separate = request(edits="{}", separate_answers="[0]")
+            self.assertEqual(separate["stats"]["separate_answers"], 1)
+            self.assertTrue(PackageIndex(self.root / "output" / separate["files"]["apkg"]).guids.isdisjoint(
+                PackageIndex(pkg).guids))
+            for changed in (revised[:-1], revised.replace("地点", "提示"), revised.replace("c5", "c6")):
+                self.assertEqual(request(changed)["stats"]["previous_matches"], 0)
+            removed = request(edits=json.dumps({"0": {"front": revised[:-1], "back": ""}}))
+            self.assertEqual(removed["stats"]["previous_matches"], 0)
+            for second in (other, other[:-1]):
+                for options in ({"card_limit": "1"}, {"export_indices": "[0]", "edits": "{}"}):
+                    data = request(revised + "\n" + second, **options)
+                    self.assertEqual(data["stats"]["previous_matches"], 0)
+                    self.assertEqual(data["preview"][0]["answer_status"], "ambiguous")
+
+        for previous in (package(old, other), package(old, other[:-1])):
+            result = self.client.post("/upload", data={"text": revised, "update_cloze_answers": "true",
+                                                       "previous_pdf": (io.BytesIO(previous.read_bytes()), previous.name)})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            self.assertEqual(result.get_json()["stats"]["answer_conflicts"], 1)
+            self.assertEqual(result.get_json()["stats"]["previous_matches"], 0)
+
     def test_legacy_blank_numbers_require_both_original_sides_and_never_displace_explicit_clozes(self):
         from core.package_index import PackageIndex
 
