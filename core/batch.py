@@ -13,8 +13,8 @@ from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
                     outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
-from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_pairs, cloze_prompt,
-                            cloze_subsets, fingerprint, incompatible_repeats, index_entry, pdf_name_key)
+from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
+                            compare_cloze_pairs, fingerprint, incompatible_repeats, index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -243,8 +243,12 @@ def _issue_lines(issues, is_pdf):
 
 
 def _reassigned_cloze(card, index, guid):
+    """True 表示已确认换号，None 表示仍要对照原稿，单编号不会发生跨号修订。"""
     if old := index.originals.get(guid):
         return moved_cloze_answers(old.front, card.front)
+    if len(cloze_numbers(card.front)) < 2:
+        return False
+    status = None
     if isinstance(index, PackageIndex) and (prior := index.cloze_assignments.get(guid)):
         # 只用于否决已经唯一匹配的修订，不能靠答案集合推断两题相同。
         # 旧版摘要保留答案里的排版字符，必要时再按原写法核对一次。
@@ -258,26 +262,29 @@ def _reassigned_cloze(card, index, guid):
             checked = current
             # 一处重复空改成新答案时，旧版整组也可能与新版略去该答案的分组相同。
             subsets = index.cloze_subsets.get(guid, {})
-            checks = {**subsets, **index.cloze_pairs.get(guid, {})}
-            if current[0] in checks and checks[current[0]] != current[1]:
-                return True
-            candidates = cloze_subsets(card.front, guid, literal=literal)
-            candidates.update(cloze_pairs(card.front, guid, literal=literal))
-            for group, labels in candidates.items():
-                known = prior[1] if group == prior[0] else checks.get(group)
+            checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
+            if current[0] in checks:
+                if checks[current[0]] != current[1]:
+                    return True
+                status = False
+            for group, labels in cloze_subsets(card.front, guid, literal=literal).items():
+                known = checks.get(group)
                 if known and labels != known:
                     return True
-            if incompatible_repeats(card.front, guid, {prior[0]: prior[1], **checks}, len(subsets), literal=literal):
+            result = compare_cloze_pairs(card.front, guid, checks, literal=literal)
+            if result or incompatible_repeats(card.front, guid, checks, len(subsets), literal=literal):
                 return True
+            if result is False:
+                status = False
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
-        return False
+        return status
     repeat = reveal_cloze(card.front) == card.back
     for front in reordered_cloze_fronts(card.front):
         back = reveal_cloze(front) if repeat else card.back
         if index.find_note("cloze", (front, back)) == guid and moved_cloze_answers(front, card.front):
             return True
-    return False
+    return status
 
 
 _READING_CHECKS = {
@@ -314,6 +321,7 @@ class AnswerUpdates:
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
         self.reassigned_clozes = set()
+        self.unverified_clozes = set()
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -345,6 +353,7 @@ class AnswerUpdates:
         self.revised.clear()
         self.ambiguous.clear()
         self.reassigned_clozes.clear()
+        self.unverified_clozes.clear()
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
@@ -413,8 +422,12 @@ class AnswerUpdates:
                 self.unverified_edits.add(i)
                 return None
         self.revised[i] = index.originals.get(guid)
-        if card.card_type == "cloze" and _reassigned_cloze(card, index, guid):
-            self.reassigned_clozes.add(i)
+        if card.card_type == "cloze":
+            reassigned = _reassigned_cloze(card, index, guid)
+            if reassigned:
+                self.reassigned_clozes.add(i)
+            elif reassigned is None:
+                self.unverified_clozes.add(i)
         # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
         if i in self.transcribed_notes:
             text = f"{card.front}\n答：{card.back}"
@@ -970,6 +983,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
         updates.reassigned_clozes.intersection_update(range(limit))
+        updates.unverified_clozes.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
         for group in updates.revision_groups.values():
             group.intersection_update(range(limit))

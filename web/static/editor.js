@@ -380,6 +380,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('oldAnswerBlock').hidden = !old;
         byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
+        if (old?.unverified_cloze) {
+            byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
+        }
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;

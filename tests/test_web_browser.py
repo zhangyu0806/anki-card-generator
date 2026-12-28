@@ -1430,6 +1430,58 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_uncertain_cloze_numbering_can_be_reviewed_and_excluded_before_download(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        old = "地点 {{c2::旧地}} 与 {{c5::旧站}}\n问：保留？答：不变"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old)
+        loc("#generateBtn").click()
+        previous = self.root / "旧版.apkg"
+        with page.expect_download() as download:
+            loc("#downloadButtons a").first.click()
+        download.value.save_as(previous)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old.replace("旧地", "新站").replace("旧站", "旧地"))
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(previous)
+        loc("#updateClozeAnswers").check()
+        warning = "1 条填空修订无法核实全部编号"
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text=warning).wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text=warning).wait_for()
+        loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
+        self.assertEqual(loc(".preview-card").count(), 1)
+        self.assertIn("需核对旧编号", loc(".preview-card").inner_text())
+        self.assertNotIn("旧地", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text=warning).wait_for()
+        messages, downloads = [], []
+
+        def cancel(dialog):
+            messages.append(dialog.message)
+            dialog.dismiss()
+
+        page.on("download", lambda d: downloads.append(d))
+        for link in ("#downloadButtons a", "#selectionDownloads a"):
+            page.once("dialog", cancel)
+            loc(link).first.click()
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(all(warning in m and "旧地" not in m for m in messages))
+        self.assertFalse(downloads)
+        loc("#batchEdit").click()
+        loc("#oldAnswerSource").filter(has_text="保留旧卡").wait_for()
+        self.assertIn("{{c5::旧地}}", loc("#noteFront").input_value())
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn(warning, loc("#previousSummary").inner_text())
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_page_batches_confirm_before_carrying_answer_updates_to_a_subset(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

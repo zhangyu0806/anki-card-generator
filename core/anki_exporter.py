@@ -25,8 +25,8 @@ import genanki
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, previous_blank_fronts, reveal_cloze
 from .output_files import publish_files
-from .package_index import (PackageIndex, cloze_assignment, cloze_pairs, cloze_prompt, cloze_subsets, fingerprint,
-                            index_entry, pdf_name_key, write_index, write_reference)
+from .package_index import (PackageIndex, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
+                            cloze_subsets, fingerprint, index_entry, pdf_name_key, write_index, write_reference)
 from .plain_text import field_text
 
 
@@ -387,7 +387,7 @@ class AnkiExporter:
                     self._cloze_assignments[note.guid] = pair
                     if subsets := cloze_subsets(card.front, note.guid):
                         self._cloze_subsets[note.guid] = subsets
-                    if pairs := cloze_pairs(card.front, note.guid):
+                    if pairs := cloze_pairs(card.front, note.guid) or cloze_neighbors(card.front, note.guid):
                         self._cloze_pairs[note.guid] = pairs
             self._seen.add(card.note_key)
 

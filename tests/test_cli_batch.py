@@ -537,6 +537,46 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(len(notes), 1)
             self.assertIn("保留", next(iter(notes)))
 
+    def test_long_cloze_corrections_check_bounded_pairs_and_warn_for_unverified_history(self):
+        from core.package_index import recover_reference
+
+        def line(n, values):
+            return f"地名表{n} " + "、".join("{{c%d::%s::地名}}" % (i, v) for i, v in enumerate(values, 1))
+
+        size = (9, 12, 28, 29)
+        names = ["Paris", "Berlin", "Seoul"] + [f"Town{i}" for i in range(26)]
+        old = self.root / "原文.txt"
+        current = self.root / "新版.txt"
+        old.write_text("问：保留？答：原文\n" + "\n".join(line(n, names[:n]) for n in size), encoding="utf8")
+        self.export_notes("base", old)
+        package, = self.output.glob("*.apkg")
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([package])[0])
+        self.assertEqual(sorted(map(len, PackageIndex(ref).cloze_pairs.values())), [9, 12, 28])
+        legacy = json.loads(ref.read_bytes())
+        del legacy["cloze_pairs"]
+        previous = self.root / "较早.ankiref"
+        previous.write_text(json.dumps(legacy), encoding="utf8")
+        self.output = self.root / "check"
+        for n in size:
+            fixed = names[:n]
+            fixed[2] = "Oslo"
+            for swap in (False, True):
+                if swap:
+                    fixed[0], fixed[1] = fixed[1], fixed[0]
+                current.write_text("问：保留？答：原文\n问：新增？答：另题\n" + line(n, fixed), encoding="utf8")
+                for prior in (package, ref, previous):
+                    args = (current, "--previous-file", prior, "--update-cloze-answers", "--changes-only")
+                    status, log = self.run_cli(*args, "--check")
+                    uncertain = prior == previous or n == 29
+                    self.assertEqual(status != 0, swap and not uncertain, log)
+                    self.assertEqual("无法核实全部编号，本次收录序号 2" in log, uncertain, log)
+                    self.assertNotIn("Berlin", log)
+        status, log = self.run_cli(*args, "--limit", "1", "--check")
+        self.assertEqual(status, 0, log)
+        self.assertNotIn("无法核实", log)
+        self.assertFalse(self.output.exists())
+
     def test_cloze_revisions_keep_one_identity_through_limited_deltas_and_recovered_history(self):
         from core.package_index import recover_reference
 

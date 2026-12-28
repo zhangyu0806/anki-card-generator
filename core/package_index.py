@@ -111,6 +111,42 @@ def cloze_pairs(front, guid, *, literal=False):
                 if (pair := _assignment_pair(items, guid)))
 
 
+def _neighbors(groups, *, checking=False):
+    """按答案排序并首尾相接。单独改答后，原来相邻的两项之间最多插入一个新答案。"""
+    items = sorted(groups.items())
+    for i, item in enumerate(items):
+        for distance in ((1, 2) if checking else (1,)):
+            yield sorted((item, items[(i + distance) % len(items)]))
+
+
+def cloze_neighbors(front, guid):
+    """长题沿用最多 28 对的索引。每种答案与左右邻居核对，无需保存所有两两组合。"""
+    groups = cloze_answer_groups(front)
+    if not 9 <= len(groups) <= 28:
+        return {}
+    return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
+
+
+def compare_cloze_pairs(front, guid, checks, *, literal=False):
+    """返回已证实的换号、已排除的换号或证据不足（None）。不能用组合推断笔记身份。"""
+    groups = cloze_answer_groups(front, literal=literal)
+    if not 2 <= len(groups) <= 28:
+        return None
+    candidates = (combinations(sorted(groups.items()), 2) if len(groups) <= 8
+                  else _neighbors(groups, checking=True))
+    confirmed = set()
+    for items in candidates:
+        pair = _assignment_pair(items, guid)
+        if pair and pair[0] in checks:
+            if checks[pair[0]] != pair[1]:
+                return True
+            confirmed.update(answer for answer, _ in items)
+    # 每个已核实的「答案、编号」至少占用一处空。仅剩一空时不可能再跨号挪动。
+    if front.count("{{c") - sum(len(groups[a]) for a in confirmed) <= 1:
+        return False
+    return None
+
+
 def index_entry(card, guid):
     # 填空直接核对含完整编号的原题面，不能使用遮盖后的 CSV 题面。
     prompt = fingerprint(card.front) if card.card_type == "qa" else ""
@@ -436,7 +472,7 @@ class PackageIndex(NoteIndex):
             return records
 
         self.cloze_subsets = grouped_checks("cloze_subsets", 8)
-        self.cloze_pairs = grouped_checks("cloze_pairs", 28)  # 最多 8 种答案中取 2 种。
+        self.cloze_pairs = grouped_checks("cloze_pairs", 28)  # 8 种答案两两核对，长题最多 28 对相邻项。
         pages = data.get("partial_pages", {})
         if (not isinstance(pages, dict) or any(guid not in self.guids or type(page) is not int
                                                or not 1 <= page <= 999999999 for guid, page in pages.items())):

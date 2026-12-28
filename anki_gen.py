@@ -348,9 +348,15 @@ def main():
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
-            if updates and (updates.review_revisions or updates.omitted_pages or updates.unverified_pages
+            if updates and (updates.review_revisions or updates.unverified_clozes
+                            or updates.omitted_pages or updates.unverified_pages
                             or updates.other_pdfs or updates.unknown_pdfs):
                 positions = sorted(included) if args.changes_only else range(len(cards))
+                unchecked = [n for n, i in enumerate(positions, 1) if i in updates.unverified_clozes]
+                if unchecked:
+                    numbers = "、".join(map(str, unchecked[:10])) + ("…" if len(unchecked) > 10 else "")
+                    print(f"   ⚠️ {len(unchecked)} 条填空修订无法核实全部编号，本次收录序号 {numbers}。"
+                          "换号会让复习记录对应到其他答案。请先对照旧原文逐空核对，无法确认时请勿导入。")
                 unknown = [n for n, i in enumerate(positions, 1) if i in updates.unknown_pdfs]
                 if unknown:
                     numbers = "、".join(map(str, unknown[:10])) + ("…" if len(unknown) > 10 else "")
