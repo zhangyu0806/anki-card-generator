@@ -106,20 +106,30 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
-def cloze_answer_groups(text):
+def cloze_answer_groups(text, *, literal=False):
     answers = {}
     for match in _CLOZE.finditer(text):
         answer = match[2].partition("::")[0].strip()
         answers.setdefault(answer, set()).add(match[1])
-    return answers
+    return answers if literal else _comparison_groups(answers)
+
+
+def _comparison_groups(answers):
+    """核对编号时消除复制排版痕迹。不同答案若被折叠为同一项，保留逐字比较。"""
+    comparable = {normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", key).split())): numbers
+                  for key, numbers in answers.items()}
+    return comparable if len(comparable) == len(answers) and "" not in comparable else answers
 
 
 def moved_cloze_answers(before, after):
     """检查同一答案是否失去原编号又得到其他编号，不依赖空位的出现顺序。"""
-    old, new = cloze_answer_groups(before), cloze_answer_groups(after)
-    # 单独增减重复空不算换号。即使还留有一个共同编号，也可能交换了其余编号。
-    return any(not old[key].issubset(new[key]) and not new[key].issubset(old[key])
-               for key in old.keys() & new.keys())
+    def moved(old, new):
+        # 单独增减重复空不算换号。即使还留有一个共同编号，也可能交换了其余编号。
+        return any(not old[key].issubset(new[key]) and not new[key].issubset(old[key])
+                   for key in old.keys() & new.keys())
+
+    old, new = (cloze_answer_groups(text, literal=True) for text in (before, after))
+    return moved(old, new) or moved(_comparison_groups(old), _comparison_groups(new))
 
 
 def reordered_cloze_fronts(text):

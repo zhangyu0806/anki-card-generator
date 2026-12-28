@@ -186,6 +186,50 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                 self.assertEqual(updates.reassigned_clozes, {0} if conflict else set())
 
+    def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
+        from core.cloze import moved_cloze_answers
+
+        for old, new, blocked in (
+                ("{{c2::亚洲}} 和 {{c5::台北}}", "{{c2::台\u200b北}} 和 {{c5::亚\u00ad洲}}", True),
+                ("{{c2::47\u202fkΩ}} 和 {{c5::4.7\xa0kΩ}}", "{{c2::4.7 kΩ}} 和 {{c5::47  kΩ}}", True),
+                ("{{c2::São Paulo}} 和 {{c5::New York}}", "{{c2::New York}} 和 {{c5::Sã\u2060o Paulo}}", True),
+                ("{{c2::甲}} 和 {{c5::甲\u200b}}", "{{c2::甲\u200b}} 和 {{c5::甲}}", True),
+                ("{{c2::亚洲}} 和 {{c5::台北}}", "{{c2::亚\u200b洲}} 和 {{c5::高雄}}", False),
+                ("{{c2::1 mW}} 和 {{c5::3 m²}}", "{{c2::3 m2}} 和 {{c5::1 MW}}", False),
+                ("{{c2::👩‍🔬}} 和 {{c5::👨‍🔬}}", "{{c2::👨🔬}} 和 {{c5::👩🔬}}", False)):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(moved_cloze_answers(old, new), blocked)
+                exporter = AnkiExporter()
+                exporter.add_cards(generate_batch([], self.types, text="两项 " + old + " 答：旧注")[0])
+                exporter.export(str(self.path))
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text="两项 " + new + " 答：新注", answer_updates=updates)
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
+    def test_older_card_with_unusual_spacing_keeps_its_literal_assignment_check(self):
+        from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
+
+        old = "四季 {{c2::春\u200b天}}、{{c5::夏 天}}、{{c8::秋天}}、{{c9::冬天}}"
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=old)[0])
+        exporter.export(str(self.path))
+        with ZipFile(self.path) as package:
+            data = json.loads(package.read(INDEX_FILE))
+        guid, = data["cloze_assignments"]
+        for key, fn in (("cloze_assignments", cloze_assignment), ("cloze_subsets", cloze_subsets),
+                        ("cloze_pairs", cloze_pairs)):
+            data[key][guid] = fn(old, guid, literal=True)
+        with ZipFile(self.path, "w") as package:
+            package.writestr(INDEX_FILE, json.dumps(data))
+            package.writestr("collection.anki2", b"unused")
+        for suffix in ("秋天}}、{{c9::冬天}}", "秋季}}、{{c9::冬季}}"):
+            swapped = "四季 {{c2::夏 天}}、{{c5::春\u200b天}}、{{c8::" + suffix
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text=swapped + " 答：新注", answer_updates=updates)
+            self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+            self.assertEqual(updates.reassigned_clozes, {0})
+
     def test_missing_or_invalid_cloze_keys_cannot_match_a_new_answer_by_guessing(self):
         with ZipFile(self.path) as archive:
             data = json.loads(archive.read(INDEX_FILE))

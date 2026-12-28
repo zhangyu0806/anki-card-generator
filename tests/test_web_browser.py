@@ -10337,6 +10337,27 @@ class BrowserTests(unittest.TestCase):
         self.assertNotEqual(link.get_attribute("href"), previous)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_pasted_spacing_cannot_bypass_cloze_assignment_check_or_change_saved_notation(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("电阻 {{c2::4.7 kΩ}}，电阻 {{c5::47 kΩ}}")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+        loc("#noteFront").fill("电阻 {{c2::47\u202fkΩ}}，电阻 {{c5::4.7\xa0kΩ}}")
+        for action in ("#tryNote", "#saveNotes"):
+            loc(action).click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertFalse(posted)
+        corrected = "电阻 {{c5::47\u202fkΩ}}，电阻 {{c2::4.7\xa0kΩ}}"
+        loc("#noteFront").fill(corrected)
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        loc("#openEditor").click()
+        self.assertEqual(loc("#noteFront").input_value(), corrected)
+
     def test_cloze_rotation_checks_each_answer_before_first_save(self):
         page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()

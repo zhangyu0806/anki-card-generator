@@ -50,13 +50,13 @@ def _assignment_pair(items, guid):
             fingerprint([guid, [(a, sorted(labels)) for a, labels in items]])]
 
 
-def cloze_assignment(front, guid):
-    return _assignment_pair(sorted(cloze_answer_groups(front).items()), guid)
+def cloze_assignment(front, guid, *, literal=False):
+    return _assignment_pair(sorted(cloze_answer_groups(front, literal=literal).items()), guid)
 
 
-def cloze_subsets(front, guid):
+def cloze_subsets(front, guid, *, literal=False):
     """每次略去一种答案。其余答案若仍能整组核对，可识别换号与改答同时发生的情况。"""
-    groups = cloze_answer_groups(front)
+    groups = cloze_answer_groups(front, literal=literal)
     if not 3 <= len(groups) <= 8:
         return {}
     items = sorted(groups.items())
@@ -64,9 +64,9 @@ def cloze_subsets(front, guid):
                 if (pair := _assignment_pair(items[:i] + items[i + 1:], guid)))
 
 
-def cloze_pairs(front, guid):
+def cloze_pairs(front, guid, *, literal=False):
     """同时修改多空时，剩下任意两种答案也可核对。三种答案的两两组合已在 cloze_subsets。"""
-    groups = cloze_answer_groups(front)
+    groups = cloze_answer_groups(front, literal=literal)
     if not 4 <= len(groups) <= 8:
         return {}
     return dict(pair for items in combinations(sorted(groups.items()), 2)

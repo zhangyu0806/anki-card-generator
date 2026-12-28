@@ -51,22 +51,42 @@ function movedClozeAnswers(before, after) {
     function groups(text) {
         const numbers = new Set(), answers = new Map();
         for (const [, number, content] of text.matchAll(clozeMarkers())) {
-            const answer = content.split('::', 1)[0].trim();
+            // 与 Python 的 strip 一致，U+FEFF 只在核对排版差异时忽略。
+            const text = content.split('::', 1)[0];
+            const space = /[\p{White_Space}\x1c-\x1f]/u;
+            let start = 0, end = text.length;
+            while (start < end && space.test(text[start])) start++;
+            while (start < end && space.test(text[end - 1])) end--;
+            const answer = text.slice(start, end);
             numbers.add(number);
             if (!answers.has(answer)) answers.set(answer, new Set());
             answers.get(answer).add(number);
         }
         return {numbers, answers};
     }
+    function comparable(answers) {
+        const result = new Map();
+        for (const [answer, numbers] of answers) {
+            // 与 Python 的 _comparison_groups 一致，保留单位大小写、上下标和文字连接符。
+            const key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
+                .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
+            if (!key || result.has(key)) return answers;
+            result.set(key, numbers);
+        }
+        return result;
+    }
     const old = groups(before), next = groups(after);
     const lost = (a, b) => Array.from(a).some(n => !b.has(n));
     // 缺号或多出编号仍由服务端给出完整标记的校验提示。
     if (old.numbers.size !== next.numbers.size || lost(old.numbers, next.numbers)) return false;
-    for (const [answer, numbers] of old.answers) {
-        const current = next.answers.get(answer);
-        if (current && lost(numbers, current) && lost(current, numbers)) return true;
+    function moved(a, b) {
+        for (const [answer, numbers] of a) {
+            const current = b.get(answer);
+            if (current && lost(numbers, current) && lost(current, numbers)) return true;
+        }
+        return false;
     }
-    return false;
+    return moved(old.answers, next.answers) || moved(comparable(old.answers), comparable(next.answers));
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。

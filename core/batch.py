@@ -246,17 +246,22 @@ def _reassigned_cloze(card, index, guid):
     if old := index.originals.get(guid):
         return moved_cloze_answers(old.front, card.front)
     if isinstance(index, PackageIndex) and (prior := index.cloze_assignments.get(guid)):
-        current = cloze_assignment(card.front, guid)
         # 只用于否决已经唯一匹配的修订，不能靠答案集合推断两题相同。
-        if current and prior[0] == current[0]:
-            return prior[1] != current[1]
-        if current:
+        # 旧版摘要保留答案里的排版字符，必要时再按原写法核对一次。
+        checked = None
+        for literal in (False, True):
+            current = cloze_assignment(card.front, guid, literal=literal)
+            if not current or current == checked:
+                break
+            if prior[0] == current[0]:
+                return prior[1] != current[1]
+            checked = current
             # 一处重复空改成新答案时，旧版整组也可能与新版略去该答案的分组相同。
             checks = {**index.cloze_subsets.get(guid, {}), **index.cloze_pairs.get(guid, {})}
             if current[0] in checks and checks[current[0]] != current[1]:
                 return True
-            candidates = cloze_subsets(card.front, guid)
-            candidates.update(cloze_pairs(card.front, guid))
+            candidates = cloze_subsets(card.front, guid, literal=literal)
+            candidates.update(cloze_pairs(card.front, guid, literal=literal))
             for group, labels in candidates.items():
                 known = prior[1] if group == prior[0] else checks.get(group)
                 if known and labels != known:
