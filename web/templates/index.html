@@ -46,6 +46,9 @@
             box-shadow: 0 20px 60px rgba(0,0,0,0.3);
         }
         
+        #startupPanel:not([hidden]) ~ .features { display: none; }
+        #startupPanel p { line-height: 1.6; margin: 8px 0 16px; color: #475569; }
+        #startupPanel a { display: inline-block; text-decoration: none; line-height: 26px; }
         .upload-area {
             width: 100%;
             background: white;
@@ -750,7 +753,13 @@
             <p>上传教材、题库或粘贴文本，生成 Anki 学习卡片</p>
         </div>
         
-        <div class="card">
+        <div class="card" id="startupPanel">
+            <strong id="startupStatus" role="status">正在载入制卡工具…</strong>
+            <noscript><p>此页需要 JavaScript。请启用后重新载入。</p></noscript>
+            <p>若页面未能打开，请确认启动窗口仍在运行，并使用窗口显示的本机地址。</p>
+            <a class="editor-button primary" href="{{ url_for('index') }}">重新载入</a>
+        </div>
+        <div class="card" id="workspace" hidden>
             <button type="button" class="upload-area" id="uploadArea">
                 <span class="upload-icon" aria-hidden="true">📄</span>
                 <span class="upload-text">点击或拖入 PDF、TXT、CSV、TSV</span>
@@ -1382,20 +1391,22 @@
             <button type="button" class="editor-button" id="nextReview">下一张</button>
         </div>
     </dialog>
-    <script src="{{ url_for('static', filename='paste.js') }}"></script>
-    <script src="{{ url_for('static', filename='cloze.js') }}"></script>
-    <script src="{{ url_for('static', filename='review.js') }}"></script>
-    <script src="{{ url_for('static', filename='batch-progress.js') }}"></script>
-    <script src="{{ url_for('static', filename='edit-drafts.js') }}"></script>
-    <script src="{{ url_for('static', filename='editor.js') }}"></script>
-    <script src="{{ url_for('static', filename='preview.js') }}"></script>
-    <script src="{{ url_for('static', filename='page-ranges.js') }}"></script>
-    <script src="{{ url_for('static', filename='page-image.js') }}"></script>
-    <script src="{{ url_for('static', filename='page-comparison.js') }}"></script>
-    <script src="{{ url_for('static', filename='page-text.js') }}"></script>
-    <script src="{{ url_for('static', filename='last-package.js') }}"></script>
-    <script src="{{ url_for('static', filename='reference-recovery.js') }}"></script>
     <script>
+        // 先保持输入区关闭，防止断线时用户在还不能备份或制卡的页面里开始编辑。
+        const startupPanel = document.getElementById('startupPanel');
+        function startupFailed(event) {
+            if (event.target !== window && event.target.tagName !== 'SCRIPT') return;
+            startupPanel.dataset.failed = 'true';
+            document.getElementById('startupStatus').textContent = '制卡工具没有完整载入，请重试。';
+        }
+        window.addEventListener('error', startupFailed, true);
+        document.addEventListener('DOMContentLoaded', () => window.removeEventListener('error', startupFailed, true));
+    </script>
+    {% for name, integrity in scripts.items() %}
+    <script src="{{ url_for('static', filename=name) }}" integrity="{{ integrity }}"></script>
+    {% endfor %}
+    <script>
+    function startCardMaker() {
         const uploadArea = document.getElementById('uploadArea');
         const fileInput = document.getElementById('fileInput');
         const fileInfo = document.getElementById('fileInfo');
@@ -1409,15 +1420,6 @@
         attachClozeTools(sourceText, document.getElementById('pasteCloze'), {pasteFormat});
         const pasteTracker = trackPaste(sourceText, pasteFormat, document.getElementById('pasteBackup'));
         const pastedText = () => sourceText.value.trim() ? sourceText.value : '';
-        function pastedLength(value) {
-            // textarea 已统一为 LF。与服务端一致，按码点计数，只忽略末尾空格和换行。
-            let count = 0, used = 0;
-            for (const char of value) {
-                count++;
-                if (char !== ' ' && char !== '\n') used = count;
-            }
-            return used;
-        }
         const pasteArea = document.getElementById('pasteArea');
         const pasteIssues = createPasteIssues(pasteArea, sourceText);
         const generateBtn = document.getElementById('generateBtn');
@@ -1479,7 +1481,7 @@
         });
         let lastTitle = '';
         const comparisonNotice = document.getElementById('comparisonNotice');
-        const editor = createNoteEditor(showResult, readyToEdit);
+        const editor = createNoteEditor(showResult, readyToEdit, showError);
         window.addEventListener('beforeunload', event => {
             if (!pasteTracker.pending() && !editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
                 && !references.some(pageTexts.unbacked)) return;
@@ -2265,6 +2267,11 @@
             offerIssueReport(error, report);
             error.classList.add('show');
         }
+
+        startupPanel.hidden = true;
+        document.getElementById('workspace').hidden = false;
+    }
+    if (!startupPanel.dataset.failed) startCardMaker();
     </script>
 </body>
 </html>

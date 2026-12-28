@@ -90,6 +90,58 @@ class BrowserTests(unittest.TestCase):
         self.page.set_default_timeout(6000)
         self.addCleanup(open_local_app(self.page).close)
 
+    def test_startup_requires_all_local_scripts_before_accepting_materials_and_can_retry(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        self.assertTrue(loc("#startupPanel").is_hidden())
+        scripts = loc("script[src]").evaluate_all("items => items.map(s => new URL(s.src).pathname)")
+        self.assertIn("/static/batch-progress.js", scripts)
+        errors, posted = [], []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+
+        def unavailable():
+            page.reload()
+            self.assertIn("没有完整载入", loc("#startupStatus").inner_text())
+            self.assertTrue(loc("#startupPanel").is_visible())
+            self.assertTrue(loc("#uploadArea").is_hidden())
+            self.assertTrue(loc("#pasteSummary").is_hidden())
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            retry = loc("#startupPanel a").bounding_box()
+            hint = loc("#startupPanel > p").bounding_box()
+            self.assertGreaterEqual(retry["y"], hint["y"] + hint["height"])
+            self.assertGreaterEqual(retry["height"], 44)
+
+        for path in scripts:
+            with self.subTest(path=path):
+                page.route("**" + path, lambda route: route.abort(), times=1)
+                unavailable()
+        # 网络返回成功，但实际脚本被替换为一段可运行的旧内容。
+        page.route("**/static/batch-progress.js", lambda route: route.fulfill(
+            content_type="application/javascript", body="window.wrongVersion = true;"), times=1)
+        unavailable()
+        self.assertFalse(page.evaluate("window.wrongVersion"))
+        self.assertFalse(posted)
+        loc("#startupPanel a").click()
+        loc("#uploadArea").wait_for()
+        self.assertTrue(loc("#startupPanel").is_hidden())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：重新载入？答：成功")
+        with page.expect_response("**/check") as result:
+            loc("#checkBtn").click()
+        self.assertEqual(result.value.json()["stats"]["notes_generated"], 1)
+        self.assertEqual(len(posted), 1)
+        self.assertFalse(errors)
+
+    def test_disabled_javascript_shows_instructions_before_any_material_is_selected(self):
+        with closing(self.page.context.browser.new_context(java_script_enabled=False)) as context:
+            page = context.new_page()
+            with open_local_app(page):
+                self.assertTrue(page.locator("#startupPanel").is_visible())
+                self.assertIn("JavaScript", page.locator("#startupPanel").inner_text())
+                self.assertTrue(page.locator("#uploadArea").is_hidden())
+                self.assertTrue(page.locator("#pasteSummary").is_hidden())
+
     def can_leave(self):
         return self.page.evaluate("() => dispatchEvent(new Event('beforeunload', {cancelable:true}))")
 

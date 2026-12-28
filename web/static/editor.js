@@ -1,5 +1,5 @@
 // 编辑始终使用生成当前结果时选定的文件和参数，草稿仅保留在此页面。
-function createNoteEditor(showResult, readyToEdit) {
+function createNoteEditor(showResult, readyToEdit, showError) {
     const byId = id => document.getElementById(id);
     const dialog = byId('editor');
     const open = byId('openEditor');

@@ -5,6 +5,7 @@ Anki学习卡片生成器 - Web界面
 上传PDF → 下载.apkg文件
 """
 
+from base64 import b64encode
 import hashlib
 import json
 import os
@@ -114,7 +115,18 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
 @app.route('/')
 def index():
     """首页"""
-    return render_template('index.html', table_headers=sorted(','.join(h) for h in HEADERS),
+    scripts = {}
+    for name in ("paste.js", "cloze.js", "review.js", "batch-progress.js", "edit-drafts.js", "editor.js",
+                 "preview.js", "page-ranges.js", "page-image.js", "page-comparison.js", "page-text.js",
+                 "last-package.js", "reference-recovery.js"):
+        try:
+            with app.open_resource("static/" + name) as source:
+                digest = hashlib.sha256(source.read()).digest()
+        except OSError:
+            # 仍引用缺失文件，让启动自检报告具体文件名，浏览器也能给出重试入口。
+            digest = b""
+        scripts[name] = "sha256-" + b64encode(digest).decode("ascii") if digest else ""
+    return render_template('index.html', scripts=scripts, table_headers=sorted(','.join(h) for h in HEADERS),
                            ocr_limits=ocr.EDGE_LIMITS, measurement=MEASUREMENT.pattern,
                            unit=UNIT.pattern, reading=READING.pattern,
                            printed_units=PRINTED_UNITS)

@@ -1,6 +1,16 @@
 // textarea 已将 CR 和 CRLF 统一为 LF，其余正文换行符与 Python splitlines() 对齐。
 const plainLineBreak = /[\n\v\f\x1c-\x1e\x85\u2028\u2029]/;
 
+function pastedLength(value) {
+    // textarea 已统一为 LF。与服务端一致，按码点计数，只忽略末尾空格和换行。
+    let count = 0, used = 0;
+    for (const char of value) {
+        count++;
+        if (char !== ' ' && char !== '\n') used = count;
+    }
+    return used;
+}
+
 // setSelectionRange 不保证滚到选区。用同宽文本框测量前文软换行后的高度，
 // 不改动原文，也不清除原输入框的撤销记录。
 function scrollToPasteLine(field, start) {
