@@ -9,7 +9,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, previous_blank_fronts,
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, legacy_reading_fronts, previous_blank_fronts,
                     printed_reading_forms, reveal_cloze, single_reading_forms)
 
 
@@ -56,6 +56,29 @@ def _assignment_pair(items, guid):
     if len(items) < 2:
         return None
     return [_assignment_key(items, guid), _assignment_labels(items, guid)]
+
+
+def legacy_assignments(front, guid, checks, subset_count):
+    """只根据已有的双答案摘要识别旧稿里并列的等价写法，不推断它们的编号。"""
+    slots = front.count("{{c")
+    # 短题先给其他答案各预留一空。长题只查两种写法合计最多占三个编号的情况。
+    limit = slots - max(0, subset_count - 2) if slots <= 8 else 3
+    remaining = 2048
+
+    def coexist(forms):
+        nonlocal remaining
+        forms = sorted(forms)
+        for total in range(2, limit + 1):
+            for left, right in combinations(forms, 2):
+                for size in range(1, total):
+                    if not remaining:
+                        return True  # 超限后继续按原写法比较，不再尝试旧版的其他间隔。
+                    remaining -= 1
+                    if fingerprint([guid, [(left, size), (right, total - size)]]) in checks:
+                        return True
+        return False
+
+    yield from legacy_reading_fronts(front, coexist)
 
 
 def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):

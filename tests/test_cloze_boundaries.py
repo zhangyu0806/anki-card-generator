@@ -333,6 +333,24 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(cloze_preview(raw), ("［…］ 和 " + rest, ""))
             self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
 
+    def test_inductance_and_signal_level_keep_scale_and_grouping_across_repeat_edits(self):
+        from core.cloze import fill_blanks, moved_cloze_answers, previous_blank_fronts
+        for value, same, other in (("12 μH", "12µH", "12pH"), ("3 mH", "3mH", "3 MH"),
+                                   ("12 pH", "12pH", "12 PH"), ("−3.5 dBm", "-3.5dBm", "-3.5 dB")):
+            original = "{{c2::" + value + "}}"
+            source = original + " 与 " + same + "，另有 " + other
+            self.assertEqual(cloze_preview(source)[0], "［…］ 与 ［…］，另有 " + other)
+            self.assertEqual(fill_repeated_clozes(source),
+                             (original + " 与 {{c2::" + same + "}}，另有 " + other, 1, 0))
+            new, _ = fill_blanks("甲 ___，乙 ___，丙 ___", "、".join((value, same, other)))
+            self.assertEqual(new, "甲 {{c1::" + value + "}}，乙 {{c1::" + same + "}}，丙 {{c2::" + other + "}}")
+        old = "线圈 {{c2::12 μH}} 和 {{c5::24 μH}}"
+        self.assertTrue(moved_cloze_answers(old, "线圈 {{c2::24μH}} 和 {{c5::12μH}}"))
+        self.assertFalse(moved_cloze_answers(old, "线圈 {{c5::24μH}} 和 {{c2::12μH}}"))
+        new, _ = fill_blanks("次序 ___、___、___、___", "12 μH、12μH、2 mV ±5%、2mV±5%")
+        self.assertIn("次序 {{c1::12 μH}}、{{c2::12μH}}、{{c3::2 mV ±5%}}、{{c3::2mV±5%}}",
+                      list(previous_blank_fronts(new)))
+
     def test_small_unit_prefixes_keep_their_case_with_or_without_a_printed_unit(self):
         for symbol, printed, other in (("nm", "㎚", "Nm、3 nM、3 nm²"), ("nA", "㎁", "NA、3 μA"),
                                        ("pF", "㎊", "PF、3 nF"), ("Pa", "㎩", "pA、3㎀")):

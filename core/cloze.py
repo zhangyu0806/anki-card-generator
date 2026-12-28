@@ -92,7 +92,9 @@ def previous_blank_fronts(front):
     if _POWER_NUMBER.search(plain):
         keys.append(lambda v: _repeat_key(v, previous=_FIELD_RULES))
     if "±" in plain:
-        keys.append(lambda v: _repeat_key(v, tolerance=False))
+        keys.append(lambda v: _repeat_key(v, tolerance=False, old_meters=True))
+    if _NEW_METER.search(plain):
+        keys.append(lambda v: _repeat_key(v, old_meters=True))
     for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
@@ -139,7 +141,7 @@ def _reading_parts(plain, rules=None):
     """仅比较完整读数，不折叠普通单词的大小写或把上标改成行内数字。"""
     if rules is None and (power := SCIENTIFIC.fullmatch(plain)):
         return _power_key(power), _unit_key(power[3] or "")
-    measurement, _, number = rules or _FIELD_RULES
+    measurement, _, number = rules or _CURRENT_RULES
     if reading := measurement.fullmatch(plain):
         return reading[1].replace(" ", "").replace("−", "-"), _unit_key(reading[2])
     if number.fullmatch(plain):
@@ -243,16 +245,21 @@ def single_reading_forms(text):
             yield label, sorted(forms | {answer})
 
 
-def cloze_reading_front(text, *, legacy=None, tolerance_style=None):
+def cloze_reading_front(text, *, legacy=None, tolerance_style=None, meter_style=None, keep_literal=()):
     """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
     keys = {}
     for answer in cloze_answer_groups(text, literal=True):
+        if answer in keep_literal:
+            continue
         parts = _assignment_reading(answer)
         if not parts:
             continue
-        if parts[1] and tolerance_style is not None:
-            if tolerance_style:
-                keys[answer] = _reading_form(parts, *tolerance_style)
+        style = tolerance_style if parts[1] else None
+        if meter_style is not None and _NEW_METER.search(_repeat_text(answer)):
+            style = meter_style
+        if style is not None:
+            if style:
+                keys[answer] = _reading_form(parts, *style)
         else:
             keys[answer] = _reading_form(parts, legacy)
     # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
@@ -268,16 +275,38 @@ def cloze_reading_front(text, *, legacy=None, tolerance_style=None):
     return _CLOZE.sub(replace, text)
 
 
-def legacy_tolerance_fronts(text):
-    """早期卡包对普通读数消除了间隔，容差则按原文记录。只试整题共用的写法。"""
-    if "±" not in text or len(text) > 4096 or text.count("{{c") > 28:
+def legacy_reading_fronts(text, coexist):
+    """早期卡包只对已识别的单位消除间隔。每个版本仅试整题共用的写法，不组合枚举。"""
+    if len(text) > 4096 or text.count("{{c") > 28:
         return
     seen = {text}
-    for layout in _SHARED_TOLERANCES:
-        old = cloze_reading_front(text, tolerance_style=layout)
-        if old not in seen:
-            seen.add(old)
-            yield old
+    meter = _NEW_METER.search(_repeat_text(text))
+    if not meter and "±" not in text:
+        return
+    # 旧题若曾同时使用紧排和带空格的两种写法，改掉其中一项后不能把另一项套到它的编号上。
+    literal = set()
+    meter_styles = ((), ("",), (" ",), ("printed",), ("micro",))
+    for answer in cloze_answer_groups(text, literal=True):
+        if "±" not in answer and not _NEW_METER.search(_repeat_text(answer)):
+            continue
+        if parts := _assignment_reading(answer):
+            layouts = _SHARED_TOLERANCES if parts[1] else meter_styles
+            forms = {_reading_form(parts, *style) for style in layouts if style}
+            if coexist(forms | {answer}):
+                literal.add(answer)
+    if meter:
+        for layout in meter_styles:
+            old = cloze_reading_front(text, meter_style=layout, keep_literal=literal)
+            if old not in seen:
+                seen.add(old)
+                yield old
+    if "±" in text:
+        for layout in _SHARED_TOLERANCES:
+            old = cloze_reading_front(text, tolerance_style=layout, meter_style=layout if meter else None,
+                                      keep_literal=literal)
+            if old not in seen:
+                seen.add(old)
+                yield old
 
 
 def moved_cloze_answers(before, after):
@@ -451,7 +480,10 @@ _ENERGY = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
            r"[kMGmμu]?W ?/ ?[kcmμu]?m(?: ?²|2)|"
            r"[kMGT](?:i?B(?: ?/ ?s|ps)?|bit(?: ?/ ?s)?))")
 _PRINTED_UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
-_UNIT = rf"(?:{_PRINTED_UNIT}|[pnμumkMG]?V ?/ ?[μumckn]?m)"
+_FIELD_UNIT = rf"(?:{_PRINTED_UNIT}|[pnμumkMG]?V ?/ ?[μumckn]?m)"
+_METER = r"(?:[pnμumk]H|dBm)"
+_NEW_METER = re.compile(rf"(?<![A-Za-z]){_METER}(?![A-Za-z])", re.I)
+_UNIT = rf"(?:{_FIELD_UNIT}|{_METER})"
 
 
 def _unit_rules(pattern, number=_DECIMAL):
@@ -463,7 +495,8 @@ _ENERGY_RULES = _unit_rules(_ENERGY)
 _PRINTED_RULES = _unit_rules(_PRINTED_UNIT)
 _FRACTION_RULES = _unit_rules(_PRINTED_UNIT, _FRACTION_READING)
 _GROUPED_RULES = _unit_rules(_PRINTED_UNIT, _READING)
-_FIELD_RULES = MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
+_FIELD_RULES = _unit_rules(_FIELD_UNIT, _READING)
+_CURRENT_RULES = MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
 # 必须明确写出十的幂。1003 等扁平数字不能推断成 10⁻³。
 _TEN = (r"((?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+)? ?[×xX] ?)?10) ?"
         r"([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^ ?(?:[+−-] ?)?[0-9]+)")
@@ -693,14 +726,16 @@ def _power_spellings(plain):
     return forms
 
 
-def _repeat_key(value, *, previous=None, tolerance=True):
+def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
+    if old_meters and _NEW_METER.search(value):
+        return _answer_key(value)
     if previous is None and tolerance and (parts := _tolerance_parts(value)):
         return "".join(parts[0]) + "±" + "".join(parts[1])
     if parts := _reading_parts(value, previous):
         return "".join(parts)
-    _, unit, _ = previous or _FIELD_RULES
+    _, unit, _ = previous or _CURRENT_RULES
     if unit.fullmatch(value):
         return _unit_key(value)
     return _answer_key(value)

@@ -447,6 +447,24 @@ class PackageIndexTests(unittest.TestCase):
                     self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                     self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_removing_one_of_two_old_spellings_does_not_move_the_other_answer(self):
+        def line(a, b, c):
+            return "一 {{c2::" + a + "}} 二 {{c5::" + b + "}} 三 {{c8::" + c + "}}"
+
+        for left, right, other in (("12 μH", "12μH", "24μH"), ("12 mV ±5%", "12mV±5%", "24mV±5%")):
+            current = line(left, right, "3 mV")
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=current)[0])
+            exporter.export(str(self.path))
+            for new, blocked in ((line(left, other, "3mV"), False), (line(other, right, "3mV"), False),
+                                 (line(left, "3 mV", "3 mV"), False), (line(right, left, "3mV"), True),
+                                 (line("3mV", right, left), True)):
+                with self.subTest(new=new):
+                    updates = AnswerUpdates(cloze=True)
+                    cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
+                    self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                    self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
     def test_tolerance_swaps_compare_both_readings_and_keep_ambiguous_or_invalid_values_distinct(self):
         from core.cloze import cloze_reading_front, moved_cloze_answers, single_reading_forms
 

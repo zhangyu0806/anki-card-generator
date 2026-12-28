@@ -1125,6 +1125,39 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["answers_revised"], 1)
                 self.assertNotIn("mV", str(result))
 
+    def test_mixed_inductance_and_voltage_keep_scores_with_old_and_new_reading_rules(self):
+        from core.cloze import cloze_reading_front
+        from core.package_index import recover_reference
+
+        old = "电感 {{c2::12 μH}}，电压 {{c5::24 mV}}，复测 {{c2::12 μH}}，功率 {{c9::−3.5 dBm}}"
+        swap = "电感 {{c2::24mV}}，电压 {{c5::12μH}}，复测 {{c2::24mV}}，功率 {{c9::-3.6dBm}}"
+        safe = "电感 {{c2::12μH}}，电压 {{c5::24mV}}，复测 {{c2::12μH}}，功率 {{c9::-3.6dBm}}"
+        inputs = [("原稿.txt", old.encode())]
+        for label, style in (("旧", ()), ("新", None)):
+            with patch("core.anki_exporter.cloze_reading_front",
+                       side_effect=lambda front: cloze_reading_front(front, meter_style=style)), \
+                    patch("core.anki_exporter.time", return_value=1759900000):
+                base = self.client.post("/upload", data=dict(text=old)).get_json()
+            pkg = self.root / (label + ".apkg")
+            pkg.write_bytes(self.download(base, "apkg"))
+            inputs.extend([(pkg.name, pkg.read_bytes()), (label + ".ankiref", recover_reference([pkg], compact=True)[0])])
+
+        for name, raw in inputs:
+            def upload(path, text):
+                return self.client.post(path, data=dict(text=text, update_cloze_answers="true", changes_only="true",
+                                                        previous_pdf=(io.BytesIO(raw), name)))
+
+            with self.subTest(name=name):
+                for path in ("/check", "/upload"):
+                    refused = upload(path, swap)
+                    self.assertEqual(refused.status_code, 400)
+                    self.assertIn("换了编号", refused.get_json()["error"])
+                    self.assertNotIn("μH", str(refused.get_json()))
+                revised = upload("/upload", safe)
+                self.assertEqual(revised.status_code, 200, revised.get_json())
+                stats = revised.get_json()["stats"]
+                self.assertEqual((stats["answers_revised"], stats["cards_generated"]), (1, 3))
+
     def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
         old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
         new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")

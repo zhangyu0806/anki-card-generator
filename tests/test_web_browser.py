@@ -11744,6 +11744,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
 
+    def test_inductance_and_signal_swaps_are_blocked_before_saving_even_with_tight_units(self):
+        self.check_independent_clozes("甲 {{c2::12 μH}}，乙 {{c5::24 μH}}，丙 {{c8::−3.5 dBm}}，丁 {{c9::6 mV}}。",
+                                       "甲 {{c2::24μH}}，乙 {{c5::12µH}}，丙 {{c8::-3.5dBm}}，丁 {{c9::6mV}}。",
+                                       "甲 {{c2::12µH}}，乙 {{c5::24μH}}，丙 {{c8::-3.5dBm}}，丁 {{c9::6mV}}。")
+
     def test_ambiguous_reading_spelling_preserves_independent_cloze_checks(self):
         repeated = "甲 {{c2::12 mV}}，乙 {{c3::12mV}}，"
         self.check_independent_clozes(repeated + "丙 {{c5::24 mV}}，丁 {{c8::36 mV}}。",

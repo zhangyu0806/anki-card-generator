@@ -12,11 +12,11 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
-                    legacy_tolerance_fronts, moved_cloze_answers, outside_cloze, previous_blank_fronts,
+                    moved_cloze_answers, outside_cloze, previous_blank_fronts,
                     reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
-                            index_entry, pdf_name_key)
+                            index_entry, legacy_assignments, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           revision_variants, symbol_checks, temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -245,11 +245,11 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
-def _assignment_fronts(front, readings):
+def _assignment_fronts(front, readings, guid, checks, subset_count):
     yield readings, False
     yield front, False
     yield front, True
-    for old in legacy_tolerance_fronts(front):
+    for old in legacy_assignments(front, guid, checks, subset_count):
         yield old, False
 
 
@@ -267,7 +267,7 @@ def _reassigned_cloze(card, index, guid):
         readings = cloze_reading_front(card.front)
         subsets = index.cloze_subsets.get(guid, {})
         checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
-        for front, literal in _assignment_fronts(card.front, readings):
+        for front, literal in _assignment_fronts(card.front, readings, guid, checks, len(subsets)):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or tuple(current) in checked:
                 continue
