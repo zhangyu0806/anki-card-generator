@@ -9520,6 +9520,65 @@ class BrowserTests(unittest.TestCase):
         notes = json.loads(event.value.path().read_bytes())
         self.assertEqual([n["back"] for n in notes], ["公开同文", "其他公开"])
 
+    def test_restore_chosen_blank_group_after_reordering_when_only_that_group_remains(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        source = "单位 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh"
+        first = "单位 {{c1::MW}} 和 {{c1::mW}} 及 {{c2::MWh}} 与 {{c2::mWh}}"
+        second = "单位 {{c1::MW}} 和 {{c2::mW}} 及 {{c3::MWh}} 与 {{c3::mWh}}"
+        original = "问：留在本机？答：仅校对"
+        prior, sole = self.root / "两组.txt", self.root / "一组.txt"
+        prior.write_text(first + "\n" + second, encoding="utf8")
+        sole.write_text(first, encoding="utf8")
+
+        def start(text, path):
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(text)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(path)
+            loc("#updateClozeAnswers").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+            loc("#draftTools summary").click()
+
+        start(source + "\n" + original, prior)
+        loc("#blankChoice").select_option("0")
+        self.assertEqual(loc("#noteFront").input_value(), first)
+        loc("#noteBack").fill("所选说明")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        draft = self.root / "手选.json"
+        saved.value.save_as(draft)
+        loc("#cancelEdit").click()
+        page.reload()
+        start(original + "\n" + source, sole)
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(draft)
+        loc("#draftStatus").filter(has_text="已恢复 2 条修改").wait_for()
+        self.assertEqual(loc("#noteIndex").input_value(), "2")
+        self.assertEqual(loc("#noteFront").input_value(), first)
+        self.assertEqual(loc("#noteBack").input_value(), "所选说明")
+        self.assertTrue(loc("#includeNote").is_checked())
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteIndex").input_value(), "1")
+        self.assertEqual(loc("#noteFront").input_value(), "留在本机？")
+        self.assertFalse(loc("#includeNote").is_checked())
+        with page.expect_download() as updated:
+            loc("#exportDraft").click()
+        raw = updated.value.path().read_text(encoding="utf8")
+        for field in ("blank_base", "blank_origin", "blank_fronts"):
+            self.assertNotIn(field, raw)
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        data = response.value.json()
+        self.assertTrue(response.value.ok, data)
+        stats = data["stats"]
+        self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 2))
+        self.assertNotIn("仅校对", str(data))
+
     def test_choose_old_blank_numbers_then_restore_a_draft_and_refresh_without_losing_the_match(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

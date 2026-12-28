@@ -42,6 +42,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             result[i] = {...result[i], source_conflict: risk};
         }
         for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
+        for (const [i, front] of Object.entries(data.blank_origins ?? {})) {
+            if (result[i]?.original_match) result[i].blank_origin = front;
+        }
         for (const [i, positions] of Object.entries(data.blank_choices ?? {})) {
             result[i] = {...result[i], blank_choices: positions};
         }
@@ -885,7 +888,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return (cloze ? 'cloze:' : 'plain:') + prompt.normalize('NFC').trim();
     }
 
-    function mergeDraft(file, initial, currentDraft, match) {
+    function mergeDraft(file, initial, currentDraft, match, prior) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
         const legacy = file?.format === 'anki-card-generator/edits-v1';
         const guarded = file?.format === separateFormat;
@@ -928,10 +931,21 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             seen.add(entry.index);
             const key = originalKey(entry.original);
             // 精确匹配优先。只用当前原题推导出的完整旧编号，绝不按遮挡后的题面猜测。
-            const historical = match && !positions.has(key) && alternatives.has(key);
-            const target = historical ? alternatives.get(key) : match ? positions.get(key) : entry.index;
+            let target = match ? positions.get(key) : entry.index;
+            let base = entry.blank_base;
+            if (match && !positions.has(key)) {
+                target = alternatives.get(key);
+                if (base === undefined) base = entry.original.front;
+                else if (entry.original.type === 'cloze' && typeof base === 'string') {
+                    // 若手选分组已是唯一匹配，须核实分组前的原题和选定后的整条题答。
+                    const selected = positions.get(originalKey({...entry.original, front: base}));
+                    if (selected != null && prior?.[selected]?.blank_origin === entry.original.front) {
+                        target = selected;
+                        base = undefined;
+                    }
+                }
+            }
             const original = initial[target];
-            const base = historical && entry.blank_base === undefined ? entry.original.front : entry.blank_base;
             const unknown = base !== undefined && !original?.blank_fronts?.includes(base);
             if (match) {
                 const current = currentDraft[target];
@@ -1057,8 +1071,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 }
             }
         }
+        const prior = priorStatus(data);
         const merged = file && (!failed.size || file.entries.length)
-            ? mergeDraft(file, initial, initial, true) : null;
+            ? mergeDraft(file, initial, initial, true, prior) : null;
         const initialDraft = merged?.next ?? initial.slice();
         if (failed.size) {
             if (merged?.skipped.length) throw new Error(mismatch);
@@ -1068,7 +1083,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             }
         }
         candidate = {source: body, notes: initial, initialDraft, batchKey: data.batch_key,
-                     previousIndex: index, previousAnswers: priorStatus(data)};
+                     previousIndex: index, previousAnswers: prior};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
         draft = candidate.initialDraft.map(note => ({...note}));
         if (failed.size) {
@@ -1097,7 +1112,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         dialog.inert = true;
         try {
             const file = await draftFiles.read(files);
-            const merged = mergeDraft(file, originals(), draft, byId('matchDraft').checked);
+            const merged = mergeDraft(file, originals(), draft, byId('matchDraft').checked,
+                                      candidate?.previousAnswers ?? previousAnswers);
             const selected = await selectRestored(merged);
             if (!selected) return;
             parts.replaceChildren();

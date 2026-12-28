@@ -548,7 +548,7 @@ def upload(editing, checking=False, progress=None):
             # 即使未开启按题面修订，手改原稿仍可能沿用旧卡。编辑器和导出须核对同一份对照。
             need_groups = editing or 'blank_bases' in request.form
             automatic = ({i: c.front for i, c in enumerate(cards) if c.automatic_blanks}
-                         if package and need_groups else {})
+                         if (package and need_groups) or (references and editing) else {})
             if cards and references:
                 if progress:
                     progress(stage='compare', previous=True)
@@ -625,6 +625,10 @@ def upload(editing, checking=False, progress=None):
             original_matches = matched.difference(updates.revised) if updates else matched
             if original_matches:
                 data['original_matches'] = sorted(original_matches)
+                # 仅供编辑器核对草稿原题，不允许把旧文本里没有的分组当成可切换的旧卡。
+                origins = {i: automatic[i] for i in original_matches if i in automatic and cards[i].kept_blank_numbers}
+                if origins:
+                    data['blank_origins'] = origins
         # 原页只供编辑器按本次文件序号定位，不参与旧草稿的整批校验。
         for card, note in zip(cards, notes):
             if card.partial_page:

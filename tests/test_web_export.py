@@ -2407,6 +2407,35 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(restored["stats"]["matched_changes"], 0)
         self.assertEqual(PackageIndex(self.root / "output" / restored["files"]["apkg"]).guids, PackageIndex(path).guids)
 
+    def test_draft_origin_is_only_available_for_exact_automatic_blank_matches_in_the_editor(self):
+        old = "单位 {{c1::MW}} 和 {{c1::mW}} 及 {{c2::MWh}} 与 {{c2::mWh}}"
+        other = "单位 {{c1::MW}} 和 {{c2::mW}} 及 {{c3::MWh}} 与 {{c3::mWh}}"
+        current = other.replace("c3::mWh", "c4::mWh")
+        source = "单位 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh"
+        data = self.client.post("/upload", data=dict(text=old)).get_json()
+        package = self.download(data, "apkg")
+
+        def compare(prior, text=source, route="/editor", **kwargs):
+            response = self.client.post(route, data=dict(text=text, previous_pdf=prior, **kwargs))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        def explicit(text=old):
+            return io.BytesIO(text.encode("utf8")), "旧题.txt"
+
+        for prior in (explicit(), (io.BytesIO(package), "旧题.apkg")):
+            editor = compare(prior)
+            self.assertEqual(editor["blank_origins"], {"0": current})
+            self.assertEqual(editor["notes"][0]["front"], old)
+            self.assertNotIn("blank_origin", editor["notes"][0])
+            self.assertNotIn("blank_choices", editor)
+        for route in ("/check", "/upload"):
+            self.assertNotIn("blank_origins", str(compare(explicit(), route=route)))
+        for text in (old, source.replace("MW、", "GW、"), "问：练习？答：继续\n" + source):
+            self.assertNotIn("blank_origins", compare(explicit(), text, card_limit="1"))
+        self.assertNotIn("blank_origins", compare(explicit(old + "\n" + other)))
+        self.assertNotIn("blank_origins", compare(explicit(current)))
+
     def test_editor_checks_the_package_numbering_even_without_answer_updates(self):
         prior = "面积 {{c1::12 m²}} 与 {{c2::12㎡}}"
         source = "面积 ___ 与 ___ 答案：12 m²、12㎡"
