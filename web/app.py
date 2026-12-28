@@ -92,6 +92,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['answer_status'] = 'revised'
             if index in updates.review_revisions:
                 note['review_revision'] = True
+            if index in updates.reading_revisions:
+                note['reading_revision'] = True
         elif index in updates.ambiguous:
             note['answer_status'] = 'ambiguous'
             if index in updates.unverified_edits:
@@ -639,6 +641,8 @@ def upload(editing, checking=False, progress=None):
                 stats['omitted_page_answers'] = len(omitted)
             if review := updates.review_revisions.intersection(indices):
                 stats['review_revisions'] = len(review)
+            if readings := updates.reading_revisions.intersection(indices):
+                stats['reading_revisions'] = len(readings)
     if output_format in {'apkg', 'all'}:
         try:
             previous_mod = request.form.get('previous_mod', type=int)

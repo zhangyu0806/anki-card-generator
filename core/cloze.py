@@ -116,6 +116,15 @@ def cloze_contexts(text):
         start = match.end()
 
 
+def cloze_answer_variants(text, alternatives):
+    """一次只对照一个空。保留提示、编号、其他空和原句，避免给同题的其他答案误报。"""
+    for match in _CLOZE.finditer(text):
+        answer = match[2].partition("::")[0]
+        start = match.start(2)
+        for value in alternatives(answer):
+            yield text[:start] + value + text[start + len(answer):]
+
+
 def cloze_layout(text):
     """保留每个空的位置、编号和提示。无固定文字的题不能仅凭编号推断是同一道题。"""
     parts = []

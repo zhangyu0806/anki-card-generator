@@ -1073,6 +1073,65 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_recheck_plausible_transcript_readings_only_when_a_sign_or_scale_matches_the_prior_note(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("问：低温？答：−18 ℃", "问：低温？答：18 ℃"),
+            ("问：海拔？答：-125 m", "问：海拔？答：125 m"),
+            ("问：电容？答：4.7 µF", "问：电容？答：4.7 pF"),
+            ("问：电压？答：3.3 mV", "问：电压？答：3.3 MV"),
+            ("问：幂？答：10⁻³", "问：幂？答：10³"),
+            ("电容值 {{c2::4.7 μF}}，误差 {{c5::5%}}", "电容值 {{c2::4.7 pF}}，误差 {{c5::5%}}"),
+            ("温度 {{c4::−15::读数}} ℃", "温度 {{c4::15::读数}} ℃"),
+            ("问：寄生电容？答：12 pF", "问：寄生电容？答：16 pF"),
+            ("问：水温？答：13 ℃", "问：水温？答：18 ℃"),
+            ("问：编号？答：026", "问：编号？答：026"),
+            ("问：指数？答：10³", "问：指数？答：10⁻³"),
+        ]
+        old, revised = ["\n".join(rows) for rows in zip(*pairs)]
+        result = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=old)])).get_json()
+        output = self.root / "output"
+        previous = output / result["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([previous], compact=True)[0])
+
+        def export(path, **options):
+            data = self.upload([SCAN], full_preview="1", update_answers="true", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(path.read_bytes()), path.name),
+                               page_texts=json.dumps([dict(file=1, page=1, text=revised)]), **options)
+            self.assertEqual(data.status_code, 200, data.get_json())
+            return data.get_json()
+
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": revised}).get_json())
+        for path in (previous, ref):
+            data = export(path)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (11, 10, 12))
+            self.assertEqual((stats["review_revisions"], stats["reading_revisions"]), (8, 8))
+            self.assertEqual([i for i, row in enumerate(data["preview"]) if row.get("reading_revision")],
+                             [0, 1, 2, 3, 4, 5, 6, 10])
+            self.assertEqual(PackageIndex(output / data["files"]["apkg"]).guids, PackageIndex(path).guids)
+            for value in ("−18", "125 m", "4.7 pF", "3.3 MV", "10⁻³"):
+                self.assertNotIn(value, str(data))
+        selected = export(ref, export_indices="[5,7,8]")
+        self.assertEqual((selected["stats"]["reading_revisions"], selected["stats"]["review_revisions"]), (1, 1))
+        clean = export(ref, edits=json.dumps({"0": {"front": "低温？", "back": "−18 ℃"}}),
+                       export_indices="[0,7,8]")
+        self.assertNotIn("review_revisions", clean["stats"])
+        self.assertNotIn("reading_revisions", clean["stats"])
+
+        pdf, draft = self.root / "readings.pdf", self.root / "page.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        draft.write_text(revised, encoding="utf8")
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(draft), "--previous-file", str(ref),
+                "--update-answers", "--update-cloze-answers", "--check", "--changes-only", "--limit", "8"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("其中 7 条与旧题只差正负号、指数符号或单位前缀", log.getvalue())
+        self.assertNotIn("4.7 pF", log.getvalue())
+
     def test_transcript_review_uses_final_notes_independently_of_neighbors(self):
         prior = "问：Room area? 答：20 m²\n问：功率？答：150 mW"
         for tail, expected in [("", 1), ("\n问：功率？答：200 W", 1), ("\n问：功率？答：150 mw", 2)]:

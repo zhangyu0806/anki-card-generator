@@ -440,6 +440,35 @@ def _choice_checks(rows, checks):
                 checks.setdefault("选项中有分开的数字，请对照原页核对数值和小数点。", []).append(number + offset)
 
 
+# 补录值本身可能完全合法。仅核对短读数的一处符号或前缀差异，不替换原文。
+_REVISION_READING = re.compile(
+    r"(?P<sign>[+−-]?)\d+(?:\.\d+)?(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
+    r"(?:\s*(?P<prefix>[pµμmMk]?)(?P<unit>[AVFWΩmg]|Hz|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
+
+
+def reading_variants(value):
+    """只用于与同题的完整旧题答核对。不会将候选值加入导出或传给网页。"""
+    if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):
+        return
+
+    def changed(group, replacements):
+        start, end = match.span(group)
+        for symbol in replacements:
+            yield value[:start] + symbol + value[end:]
+
+    yield from changed("sign", ("", "+") if match["sign"] in ("-", "−") else ("-", "−"))
+    if match["exponent"] is not None:
+        yield from changed("exponent", ("", "⁺") if match["exponent"] == "⁻" else ("⁻",))
+    prefix, unit = match["prefix"], match["unit"]
+    if unit in ("F", "A", "V", "W", "m"):
+        if prefix in ("μ", "µ", "p"):
+            yield from changed("prefix", ("μ", "µ") if prefix == "p" else ("p",))
+        elif unit != "m" and prefix in ("m", "M"):
+            yield from changed("prefix", ("M" if prefix == "m" else "m",))
+    elif unit == "Ω" and prefix in ("", "k"):
+        yield from changed("prefix", ("k" if not prefix else "",))
+
+
 def symbol_checks(text):
     """提示原行供人核实。数字 0、乘点本身也可能正确，不提供一键替换。"""
     checks = {}

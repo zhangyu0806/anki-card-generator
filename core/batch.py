@@ -11,9 +11,9 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import cloze_back, cloze_numbers, previous_blank_fronts, reveal_cloze
+from .cloze import cloze_answer_variants, cloze_back, cloze_numbers, previous_blank_fronts, reveal_cloze
 from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key
-from .page_checks import ocr_language_warning, possible_columns, symbol_checks
+from .page_checks import ocr_language_warning, possible_columns, reading_variants, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -238,6 +238,19 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
+def _revised_reading(card, index, guid):
+    """仅对已确认的修订提示符号变化，不能用读数相似性分配旧标识。"""
+    if len(card.front) + len(card.back) > 1024:
+        return False
+    if card.card_type == "qa":
+        return any(index.find_note("qa", (card.front, value)) == guid for value in reading_variants(card.back))
+    repeat = reveal_cloze(card.front) == card.back
+    for front in cloze_answer_variants(card.front, reading_variants):
+        if index.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back)) == guid:
+            return True
+    return False
+
+
 class AnswerUpdates:
     """本次自选的答案修订。歧义判断在去重后、限量和手工排除前完成。"""
 
@@ -251,6 +264,7 @@ class AnswerUpdates:
         self.ambiguous = set()
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
+        self.reading_revisions = set()
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
@@ -285,6 +299,7 @@ class AnswerUpdates:
         self.unknown_pdfs.clear()
         self.pdf_counts = Counter(self.pdf_names.values())
         self.review_revisions.clear()
+        self.reading_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
         if card.card_type == "cloze" and self.cloze:
@@ -342,7 +357,9 @@ class AnswerUpdates:
             text = f"{card.front}\n答：{card.back}"
             if card.card_type == "cloze":
                 text += "\n" + reveal_cloze(card.front)
-            if symbol_checks(text):
+            if _revised_reading(card, index, guid):
+                self.reading_revisions.add(i)
+            if i in self.reading_revisions or symbol_checks(text):
                 self.review_revisions.add(i)
         return guid
 
@@ -881,6 +898,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
+        updates.reading_revisions.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}
         updates.omitted_pages.intersection_update(range(limit))
         updates.other_pdfs.intersection_update(range(limit))
