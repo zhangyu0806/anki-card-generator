@@ -2222,6 +2222,47 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("A. 1 B. 5 答案 B"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_split_choice_score_needs_location_then_confirmation_and_preserves_raw_spaces_on_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc = page.locator
+        loc("#fileInput").set_input_files({"name": "分栏.pdf", "mimeType": "application/pdf",
+                                            "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        field, fix, locate = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#gotoPageLine")
+        summary, line = loc("#pageCheckSummary"), loc("#pageCheckLine")
+        body = "问：哪个数更大？ B\n　\n （共 1.5 分）\n  \nA. 1 4\nB. 33\n答案：B"
+        original = "问：𠀀首题？答：保留\n\n" + body + "\n问：后题？答：保留"
+        field.fill(original)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(line.input_value(), "3")
+        self.assertIn("分值", loc("#pageCheckMessage").inner_text())
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"), body)
+        self.assertIn("第 3 至 9 行", fix.inner_text())
+        self.assertNotIn("答案：B", loc("#pageCheckResult").inner_text())
+        self.assertEqual(field.input_value(), original)
+        fix.click()
+        summary.filter(has_text="3 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original.replace("\n　\n", " ").replace("\n  \n", "\n"))
+        self.assertEqual(line.input_value(), "4")  # 数字仍须核对，合并未改动选项。
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), original)
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        field.fill(original.replace("答案：B", "答案：A"))
+        self.assertTrue(fix.is_hidden())
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        locate.click()
+        self.assertTrue(fix.is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_blank_key_only_leaves_scanned_numbers_and_units_for_review(self):
         self.page.set_viewport_size({"width": 320, "height": 568})
         loc = self.page.locator

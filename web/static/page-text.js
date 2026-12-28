@@ -107,6 +107,11 @@ function createPageTexts(onChange, options, firstPage) {
             const mark = rows.has(Number(line.value)) && candidate;
             needsLocation = mark?.insert || mark?.gap ? mark : null;
             fixMark.hidden = !mark || !!needsLocation;
+            if (mark?.scoreEnd) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」核对预填字母和选项，谨防串栏。';
+                fixMark.textContent = '确认第 ' + mark.number + ' 至 ' + mark.scoreEnd + ' 行是同一题，合并分值并去掉空行';
+                return;
+            }
             if (mark?.gap) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，确认两行属于同一题，谨防串栏。';
                 fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 2) + ' 行是同一题，去掉空行';
@@ -226,6 +231,16 @@ function createPageTexts(onChange, options, firstPage) {
             gap: true, selectionEnd: end + gap.length + answer.length};
     }
 
+    function scoreGap(rows, n, offset, end) {
+        // 只改两处空行和题干末尾的换行。选中整道题供核对，撤销时还原间距。
+        if (!Number.isInteger(end) || end < n + 4 || end > rows.length) return;
+        const start = offset + rows[n - 1].length;
+        const before = text.value.slice(start, start + rows[n].length + rows[n + 1].length + rows[n + 2].length + 4);
+        if (!/^[\n\u2028][ \t　]*[\n\u2028][^\n\u2028]+[\n\u2028][ \t　]*[\n\u2028]$/.test(before)) return;
+        return {number: n, start, before, after: ' ' + rows[n + 1] + before.slice(-1), label: '分值位置',
+            gap: true, scoreEnd: end, selectionEnd: offset + rows.slice(n - 1, end).join('\n').length};
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
@@ -233,6 +248,8 @@ function createPageTexts(onChange, options, firstPage) {
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
+        if (end) return scoreGap(rows, n, offset, end);
         if (active.checks.get(page.valueAsNumber)?.blank_marks?.includes(n)) {
             // 只在试算通过后提示确认冒号，数字、单位和其余符号一律留给原页核对。
             const key = /((?:参考|正确|标准)?答案|答) *· */.exec(question);

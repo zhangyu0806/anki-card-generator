@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 from .equations import continues_equation
 from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXPLANATION,
-                      QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line)
+                      QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, option_line, split_score_end)
 from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
                     outside_cloze, reveal_cloze, split_sentences)
 
@@ -37,6 +37,8 @@ _BLANK_KEY_ISSUE = re.compile(
     r"(?<=[\s_＿。.!！?？;；,，）)】])" + _SUSPECT_ANSWER.pattern
     + r"|(?<![回解作问抢简应对])(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．]\s*\S"
 )
+_UNPAIRED_QUESTION = "请补全问答，答案应标在同一行或紧接的下一行。"
+_INCOMPLETE_CHOICE = "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。"
 BLANK_KEY_ISSUE = "下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。"
 _BLANK_DOT = re.compile(r"(?<![回解作问抢简应对])(" + ANSWER_KEYWORD + r"|答) *· *(?=[0-9０-９A-Za-z\u3400-\u9fff])")
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
@@ -997,6 +999,23 @@ def _detached_answers(lines):
     return groups
 
 
+def group_split_scores(text, issues):
+    """将整题试算通过的题干和选项两条通用提示合并，返回可供手动确认的原文行号。"""
+    questions = issues.get(_UNPAIRED_QUESTION)
+    options = set(issues.get(_INCOMPLETE_CHOICE, ()))
+    if not questions or not options or re.search(r"[\v\f\x1c-\x1e\x85\u2029]", text):
+        return {}
+    lines = text.splitlines()
+    gaps = {n: end for n in questions if n + 4 in options and (end := split_score_end(lines, n - 1))}
+    if gaps:
+        for reason, offset in ((_UNPAIRED_QUESTION, 0), (_INCOMPLETE_CHOICE, 4)):
+            keep = [n for n in issues.pop(reason) if n - offset not in gaps]
+            if keep:
+                issues[reason] = keep
+        issues["分值可能把题干和选项隔开了，请对照原页核对是否为同一道题。"] = sorted(gaps)
+    return gaps
+
+
 def numbered_rows(rows, report=None, *, with_previous=False):
     """正文按 splitlines 分行，表格由 csv.reader 提供物理行。"""
     lines, numbers, previous = [], [], {}
@@ -1049,7 +1068,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                         report(numbers[index], CHOICE_KEY_ISSUE)
                     continue
                 if report:
-                    report(numbers[i], choice.issue or "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。")
+                    report(numbers[i], choice.issue or _INCOMPLETE_CHOICE)
             else:
                 # 旧选择题曾把整行解析（含下一题）写在背面，沿用其标识以便重导更正。
                 last = choice.end - 1
@@ -1142,7 +1161,7 @@ def numbered_rows(rows, report=None, *, with_previous=False):
                 continue
             if not pair and not CLOZE_START.search(line):
                 if report:
-                    report(number, warning or "请补全问答，答案应标在同一行或紧接的下一行。")
+                    report(number, warning or _UNPAIRED_QUESTION)
                 continue
             entries = [line]
         elif ANSWER.match(line) and not CLOZE_START.search(line):

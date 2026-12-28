@@ -143,6 +143,36 @@ def scored_choice_row(prompt, mark, score, following):
                 and filled and re.fullmatch(_PICK, filled[1]) and re.fullmatch(_SCORE, score, re.I))
 
 
+def split_score_end(lines, start):
+    """只为明确的「题干、空行、分值、空行、选项」试算一次合并，返回整题末行的下一位置。"""
+    if start < 0 or start + 4 >= len(lines):
+        return
+    prompt, gap, score, other = lines[start:start + 4]
+    if gap.strip(" \t　") or other.strip(" \t　") or not re.fullmatch(_SCORE, score.strip(), re.I):
+        return
+    option = _OPTION.match(lines[start + 4].strip())
+    if not option or _label(option) != "A" or option[0][-1] in ":：":
+        return
+    prompt = prompt.strip()
+    prefix = QUESTION.match(prompt)
+    if (not prefix or not re.fullmatch(r"[^?？:：]+[?？][^?？:：]*", prompt[prefix.end():])
+            or _ANSWER.search(prompt) or re.search(r"[_＿]{3}", prompt)):
+        return
+    previous = next((lines[i].strip() for i in range(start - 1, -1, -1) if lines[i].strip()), "")
+    if previous.endswith(("?", "？")) or (QUESTION.match(previous) and not _ANSWER.search(previous)):
+        return
+    # 最多八项，再检查答标、解析及后续行。不得跨空行继续找答案。
+    block = choice_block([prompt + " " + score.strip(), *lines[start + 4:start + 15]])
+    if not block or not block.sides or (not block.filled and not prompt.endswith(("?", "？"))):
+        return
+    end = start + 3 + block.end
+    if any("\t" in line for line in lines[start:end]):
+        return
+    following = next((lines[i].strip() for i in range(end, len(lines)) if lines[i].strip()), "")
+    if not following or QUESTION.match(following):
+        return end
+
+
 def _misplaced_option(lines, end, question, options, labels, key):
     """只将紧接的下一编号视作线索，不用不确定的分隔符拆分答案。"""
     if (not labels or len(labels) >= 8 or "".join(labels) != "ABCDEFGH"[:len(labels)]

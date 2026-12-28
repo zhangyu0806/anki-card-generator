@@ -344,6 +344,30 @@ class ChoiceTests(unittest.TestCase):
             [card], _ = generate_batch([], TYPES, text=f"Q: {stem}\nA. 1\nB. 2\nAnswer: B")
             self.assertEqual(card.front, stem + "\nA. 1\nB. 2")
 
+    def test_split_score_requires_a_self_contained_choice_before_suggesting_a_join(self):
+        from core.batch import check_page_text
+
+        raw = "问：哪个数更大？ B\n\n（共 2 分）\n\nA. 14\nB. 33\n答案：B"
+        for case in (raw, raw.replace("？ B", "？"), raw.replace("？ B", "？（Ｂ）"),
+                     raw.replace("（共 2 分）", "(1.5 points)"), raw.replace("\n\n", "\n　\n")):
+            page = "问：首题？答：保留\n\n" + case + "\n问：后题？答：保留"
+            report = check_page_text(page, TYPES)
+            self.assertEqual(report["notes"], 2)
+            self.assertEqual(report["score_gaps"], {3: 9})
+            self.assertEqual(list(report["issues"].values()), [[3]])
+            self.assertNotIn("33", str(report))
+            self.assertNotIn("答案：B", str(report))
+        for case in (raw.replace("？ B", "？ A"), raw.replace("？ B", "？ 4 A"),
+                     raw.replace("2 分", "2 米"), raw.replace("（共", "共"),
+                     raw.replace("A. 14", "A: 14"), raw.replace("B. 33", "C. 33"),
+                     raw.replace("答案：B", "答案 B"), raw.replace("答案：B", ""),
+                     raw.replace("答案：B", "答案：A"), raw + "\n\n答案：A",
+                     raw.replace("A. 14", "A.\t14"), raw.replace("\n\n", "\f\n"),
+                     raw.replace("\n\n", "\n\n\n"), raw + "\n另一栏",
+                     "问：另一题？\n\n" + raw, "问：左？\n问：右？\n答：甲\n答：乙\n" + raw):
+            self.assertNotIn("score_gaps", check_page_text(case, TYPES), case)
+        self.assertNotIn("score_gaps", check_page_text(raw, ["cloze"]))
+
     def test_missing_scored_options_do_not_make_qa_or_definitions(self):
         for first, key in (("问：我国首都是（B）（2分）", "答案：B"), ("我国首都是【B】（2分）", "答案：A"),
                            ("Q: Choose capital [B] [1 point]", "Answer: B"), ("问：选出一个（B）", "答案：B"),
