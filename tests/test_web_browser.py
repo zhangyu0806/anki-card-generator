@@ -3930,6 +3930,74 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(check.is_hidden())
         self.assertFalse((self.root / "output").exists())
 
+    def test_incomplete_page_counts_never_clear_a_missing_question_or_commit_a_partial_group(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        pdf, draft = self.root / "补录.pdf", self.root / "补录.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 40))
+        write_draft(pdf, draft, [{"page": i, "text": f"问：题号{i:03}？" + ("" if i == 39 else "答：已填")}
+                                 for i in range(1, 41)])
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        status = loc("#pageTextStatus")
+        status.filter(has_text="已读取").wait_for()
+        sizes = []
+
+        def incomplete(route):
+            data = route.fetch().json()
+            reports = data["checks"]
+            sizes.append(len(reports))
+            if len(sizes) == 2:
+                reports[6] = {"warnings": [], "issues": {}}
+            elif len(sizes) == 3:
+                reports[6]["issues"] = {"不可信的行号": [2]}
+            route.fulfill(json=data)
+
+        page.route("**/pdf/check-texts", incomplete)
+        run = loc("#checkPendingPages")
+        for remaining in (40, 8):
+            run.filter(has_text=f"剩余补录 {remaining} 页").click()
+            status.filter(has_text="第 39 页检查失败").wait_for()
+        run.filter(has_text="剩余补录 8 页").click()
+        status.filter(has_text="本次检查 8 页，其中 1 页待校对").wait_for()
+        self.assertEqual(sizes, [32, 8, 8, 8])
+        loc("#pageProblems").select_option("39")
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：题号039？")
+        self.assertFalse((self.root / "output").exists())
+
+    def test_incomplete_check_data_from_the_text_layer_does_not_replace_or_poison_page_state(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        loc("#fileInput").set_input_files({"name": "原文.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([QA] * 3)})
+        loc("#fileList .page-text-open").click()
+        field, status = loc("#pageTextValue"), loc("#pageTextStatus")
+        field.fill("问：手写？答：保留")
+        bad = dict(notes=1, cards=0, warnings=[], issues={})
+        page.route("**/pdf/page-text", lambda r: r.fulfill(json={"text": "新稿", "check": bad}), times=1)
+        loc("#loadPageText").click()
+        status.filter(has_text="检查结果不完整").wait_for()
+        self.assertEqual(field.input_value(), "问：手写？答：保留")
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-3")
+        loc("#setReviewRange").click()
+        run = loc("#batchPageText")
+        rows = [{"page": 2, "text": "Q: B? A: Two", "check": dict(notes=1, cards=1, warnings=[], issues={})},
+                {"page": 3, "text": "损坏", "check": {"notes": 1, "cards": 1, "issues": {}}}, {"done": True}]
+        page.route("**/pdf/page-texts", lambda r: r.fulfill(content_type="application/x-ndjson",
+                   body="".join(json.dumps(row) + "\n" for row in rows)), times=1)
+        run.filter(has_text="2 页").click()
+        status.filter(has_text="载入中断").wait_for()
+        run.filter(has_text="1 页").click()
+        status.filter(has_text="已填入 1 页").wait_for()
+        for number, value in (("1", "问：手写？答：保留"), ("2", "Q: B? A: Two"), ("3", "Rome")):
+            loc("#pageTextList").select_option(number)
+            self.assertIn(value, field.input_value())
+
     def test_grouped_checks_and_export_count_the_normalized_text_without_rewriting_the_draft(self):
         from core.page_draft import write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
@@ -4032,6 +4100,46 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(problems.is_hidden())
         self.assertTrue(loc("#batchOcr").is_hidden())
         self.assertEqual(loc("#pageTextList option").count(), 5)
+
+    def test_invalid_utf8_retries_from_the_corrupt_page_even_in_a_shared_network_chunk(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        loc("#fileInput").set_input_files({"name": "跨块.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([QA] * 3)})
+        loc("#fileList .page-text-open").click()
+        run, status, field = loc("#batchPageText"), loc("#pageTextStatus"), loc("#pageTextValue")
+        broken = b'{"text":"Q: Test? A: A\xffB"}'
+        page.route("**/pdf/page-text", lambda r: r.fulfill(body=broken, content_type="application/json"), times=1)
+        loc("#loadPageText").click()
+        status.filter(has_text="无法读取原页文字").wait_for()
+        self.assertEqual(field.input_value(), "")
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-3")
+        loc("#setReviewRange").click()
+        first = "问：完整？答：跨块𠀀"
+        complete = (json.dumps({"page": 1, "text": first}, ensure_ascii=False) + "\n").encode()
+        offset = complete.index("𠀀".encode()) + 2
+        partial = b'{"page":2,"text":"Q: Test? A: A\xffB"}\n{"page":3,"text":"Later"}\n{"done":true}\n'
+        page.evaluate("""chunks => {
+            const fetch = window.fetch;
+            window.fetch = (path, options) => {
+                if (path !== '/pdf/page-texts') return fetch(path, options);
+                window.fetch = fetch;
+                return Promise.resolve(new Response(new ReadableStream({start(controller) {
+                    for (const bytes of chunks) controller.enqueue(new Uint8Array(bytes));
+                    controller.close();
+                }})));
+            };
+        }""", [list(complete[:offset]), list(complete[offset:] + partial)])
+        run.filter(has_text="3 页").click()
+        status.filter(has_text="载入中断").wait_for()
+        self.assertEqual(field.input_value(), first)
+        run.filter(has_text="2 页").click()
+        status.filter(has_text="已填入 2 页").wait_for()
+        for n, value in (("1", first), ("2", "Rome"), ("3", "Rome")):
+            loc("#pageTextList").select_option(n)
+            self.assertIn(value, field.input_value())
 
     def test_fast_page_stream_groups_list_repaints_and_flushes_on_stop_and_completion(self):
         from test_pdf_recovery import QA, synthetic_pdf

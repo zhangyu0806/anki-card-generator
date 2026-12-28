@@ -48,6 +48,29 @@ function createPageTexts(onChange, options, firstPage) {
         for (const [name, value] of Object.entries(options())) body.append(name, value);
     }
 
+    async function readPageJSON(response) {
+        const bytes = await response.arrayBuffer();
+        return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    }
+
+    function validCheck(report, value) {
+        // 先核对整组再记入进度。缺少统计或行号越界时不能把漏题标为已通过。
+        const dictionary = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj);
+        if (!Array.isArray(report?.warnings) || !report.warnings.every(s => typeof s === 'string' && s.trim())) return false;
+        const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}} = report;
+        const total = value.replace(/\r\n?/g, '\n').split(plainLineBreak).length;
+        const line = n => Number.isSafeInteger(n) && n > 0 && n <= total;
+        const lines = rows => Array.isArray(rows) && rows.length && rows.every(line);
+        const valid = group => dictionary(group) && Object.entries(group).every(([label, rows]) => label.trim() && lines(rows));
+        if (!valid(issues) || !valid(symbols) || !dictionary(gaps)
+            || !Object.entries(gaps).every(([n, end]) => line(Number(n)) && line(end) && end > Number(n))
+            || ![report.choice_marks, report.blank_marks].every(rows => rows === undefined || lines(rows))) return false;
+        // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
+        if (notes === undefined && cards === undefined) return report.warnings.length > 0;
+        return Number.isSafeInteger(notes) && notes >= 0 && Number.isSafeInteger(cards)
+            && cards >= notes && (notes > 0 || cards === 0);
+    }
+
     function needsReview(report) {
         return report && (report.warnings.length || Object.keys(report.issues).length || Object.keys(report.symbols || {}).length);
     }
@@ -363,7 +386,7 @@ function createPageTexts(onChange, options, firstPage) {
         const current = new AbortController();
         controller = current;
         updateActions();
-        let checked = 0, flagged = 0;
+        let checked = 0, flagged = 0, invalidPage;
         // 少量手改保留逐页进度。长稿分组，但仍按页独立检查，整组返回后才记录完成。
         const groupSize = numbers.length < 8 ? 1 : 32;
         try {
@@ -386,11 +409,16 @@ function createPageTexts(onChange, options, firstPage) {
                 const response = await fetch(grouped ? '/pdf/check-texts' : '/pdf/check-text',
                     {method: 'POST', body, signal: current.signal});
                 if (!response.ok) throw new Error();
-                const data = await response.json();
+                const data = await readPageJSON(response);
                 if (controller !== current) return;
                 const reports = grouped ? data.checks : [data];
-                if (!Array.isArray(reports) || reports.length !== end - checked
-                    || reports.some(r => !Array.isArray(r?.warnings) || !r.issues)) throw new Error();
+                if (!Array.isArray(reports) || reports.length !== end - checked) throw new Error();
+                const invalid = reports.findIndex((r, i) =>
+                    !validCheck(r, multiple ? pending.get(numbers[checked + i]) : text.value));
+                if (invalid >= 0) {
+                    invalidPage = numbers[checked + invalid];
+                    throw new Error();
+                }
                 for (const report of reports) {
                     active.checks.set(numbers[checked], report);
                     if (needsReview(report)) flagged++;
@@ -403,7 +431,8 @@ function createPageTexts(onChange, options, firstPage) {
                 : flagged ? '请核对本页提示。' : '检查完成，请核对实际题面和答案。';
         } catch {
             if (controller === current) status.textContent = multiple
-                ? '第 ' + numbers[checked] + ' 页检查失败，已保留完成的检查，可继续检查剩余页。' : '本页检查失败，请重试。';
+                ? '第 ' + (invalidPage ?? numbers[checked]) + ' 页检查失败，已保留完成的检查，可继续检查剩余页。'
+                : '本页检查失败，请重试。';
         } finally {
             if (controller === current) {
                 controller = null;
@@ -566,7 +595,7 @@ function createPageTexts(onChange, options, firstPage) {
             const response = await fetch(url, {
                 method: body ? 'POST' : 'GET', body, signal: current.signal, cache: 'no-store'
             });
-            const data = await response.json();
+            const data = await readPageJSON(response);
             if (controller !== current) return;
             if (!response.ok) {
                 status.textContent = data.error || '读取失败，请重试或手动补录。';
@@ -577,6 +606,8 @@ function createPageTexts(onChange, options, firstPage) {
                 status.textContent = '请选择与原文相符的识别语言。';
             } else if (!validPage({page: page.valueAsNumber, text: data.text})) {
                 status.textContent = '没有读到有效的整页文字，已保留原稿。请重试或手动补录。';
+            } else if (data.check !== undefined && !validCheck(data.check, data.text)) {
+                status.textContent = '本页检查结果不完整，已保留原稿。请重试或手动补录。';
             } else if (text.value.trim() || (!fromLayer && active.mixed.has(page.valueAsNumber))) {
                 showCandidate(data.text, source, data.check, {fromOcr: !fromLayer});
             } else {
@@ -697,20 +728,29 @@ function createPageTexts(onChange, options, firstPage) {
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
     async function* readPages(response) {
         if (!response.ok) {
-            yield await response.json();
+            yield await readPageJSON(response);
             return;
         }
         const reader = response.body.getReader();
-        const decoder = new TextDecoder();
+        const decoder = new TextDecoder('utf-8', {fatal: true});
         let buffer = '';
         try {
             while (true) {
                 const {value, done} = await reader.read();
-                buffer += decoder.decode(value, {stream: !done});
-                const rows = buffer.split('\n');
-                buffer = rows.pop();
-                for (const row of rows) if (row) yield JSON.parse(row);
-                if (done) break;
+                if (done) {
+                    buffer += decoder.decode();
+                    if (buffer.trim()) yield JSON.parse(buffer);
+                    break;
+                }
+                // 先切分换行再解码，同一块中后页坏掉时，前面已收齐的页仍可保留。
+                let start = 0;
+                for (let end = value.indexOf(10); end >= 0; end = value.indexOf(10, start)) {
+                    buffer += decoder.decode(value.subarray(start, end));
+                    if (buffer.trim()) yield JSON.parse(buffer);
+                    buffer = '';
+                    start = end + 1;
+                }
+                buffer += decoder.decode(value.subarray(start), {stream: true});
             }
         } finally {
             reader.releaseLock();
@@ -791,7 +831,7 @@ function createPageTexts(onChange, options, firstPage) {
                     if (!comparing) active.errors.set(row.page, row.error);
                     failed.push(row.page);
                 } else {
-                    if (!validPage(row)) throw new Error();
+                    if (!validPage(row) || (row.check !== undefined && !validCheck(row.check, row.text))) throw new Error();
                     if (comparing) {
                         const before = pending.get(row.page);
                         active.comparison.done.set(row.page, {text: before, angle: active.rotations.get(row.page) || 0});
