@@ -647,6 +647,8 @@ def upload(editing, checking=False, progress=None):
             for i in updates.review_revisions:
                 answer = answers[str(i)]
                 answer['review_revision'] = True
+                if i in updates.revision_groups['tolerance']:
+                    answer['tolerance_revision'] = True
                 review_transcript_location(answer, updates, i, cards[i])
             for i, page in updates.from_pdf_revisions.items():
                 answers[str(i)]['old_pdf_page'] = page

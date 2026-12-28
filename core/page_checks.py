@@ -954,11 +954,7 @@ def reading_variants(value):
         yield from changed("prefix", ("k" if not prefix else "",))
 
 
-def revision_variants(value, variants):
-    """只变动标称读数。容差需有明确数值和单位，且与完整旧答一致。"""
-    if "±" not in value or value.startswith("±"):
-        yield from variants(value)
-        return
+def _reading_with_tolerance(value):
     if len(value) > 64 or "\n" in value or "\r" in value:
         return
     reading, _, tolerance = value.partition("±")
@@ -966,7 +962,34 @@ def revision_variants(value, variants):
     if (not match or match["sign"] or match["exponent"] is not None or not match["unit"]
             or (match["unit"] == "%" and match["prefix"])):
         return
-    nominal = reading.rstrip(" ")
+    return reading.rstrip(" "), match
+
+
+def tolerance_count(card, *, include_partial=False):
+    """只数问答的背面或每处填空的答案。不统计题干、提示、背面解析或整句重复。"""
+    cloze = card.card_type == "cloze"
+    if "±" not in (card.front if cloze else card.back):
+        return 0
+    answers = (a for _, a, _ in cloze_contexts(card.front)) if cloze else (card.back,)
+    if include_partial:
+        # 新稿只要仍有 ± 就不据此断言整段漏读，残缺的百分号等另作检查。
+        return sum("±" in value for value in answers)
+    count = 0
+    for value in answers:
+        parts = _reading_with_tolerance(value)
+        if parts and (reading := _REVISION_READING.fullmatch(parts[0])) and reading["unit"]:
+            count += 1
+    return count
+
+
+def revision_variants(value, variants):
+    """只变动标称读数。容差需有明确数值和单位，且与完整旧答一致。"""
+    if "±" not in value or value.startswith("±"):
+        yield from variants(value)
+        return
+    if not (parts := _reading_with_tolerance(value)):
+        return
+    nominal, match = parts
     unit = match.string[match.start("prefix"):]
     if variants is power_variants:
         # 指数已有乘号、符号、上标和单位的多种组合。容差只核对原样和常用写法，避免逐空放大开销。

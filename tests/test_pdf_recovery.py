@@ -1452,6 +1452,58 @@ class MixedPDFTests(unittest.TestCase):
                        if row.get("review_revision")}
             self.assertEqual(flagged, {expected: dict(source_index=1, source_page=1)})
 
+    def test_missing_tolerances_follow_included_revisions_without_exposing_the_previous_reading(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = ("Q: Meter? A: 10 μF ±5%\n问：电阻？答：4.7 kΩ ±5%\n"
+               "电路 {{c2::10 μF ±5%}}，额定 {{c5::3.3 V ±0.1 V}}\n问：编号？答：12")
+        current = old.replace("10 μF ±5%", "10 pF").replace("kΩ ±5%", "kΩ").replace("12", "13")
+
+        def run(text, path=None, **extra):
+            if path:
+                extra.update(previous_pdf=(io.BytesIO(path.read_bytes()), path.name),
+                             update_answers="true", update_cloze_answers="true")
+            res = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                              full_preview="1", **extra)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            pkg = output / run(old)["files"]["apkg"]
+        ref, src = self.root / "旧.ankiref", self.root / "旧.txt"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        src.write_text(old, encoding="utf8")
+        for prior in (src, pkg, ref):
+            data = run(current, prior)
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["tolerance_revisions"]), (4, 4, 3))
+            self.assertEqual([r["index"] for r in data["preview"] if r.get("tolerance_revision")], [0, 1, 2])
+            for value in ("10 μF", "10 pF", "4.7 kΩ", "±5%", "±0.1 V"):
+                self.assertNotIn(value, str(data))
+            clean = run(current, prior, export_indices="[0,3]",
+                        edits=json.dumps({"0": {"front": "Meter?", "back": "10 μF ±5%"}}))
+            self.assertNotIn("review_revisions", clean["stats"])
+            self.assertNotIn("tolerance_revisions", clean["stats"])
+
+        changed = run(current, ref, export_indices="[0,2]")
+        self.assertEqual(changed["stats"]["tolerance_revisions"], 2)
+        delta = output / changed["files"]["apkg"]
+        partial = PackageIndex(delta)
+        self.assertEqual(len(partial.guids), 2)
+        self.assertEqual(list(partial.tolerance_counts.values()), [1])
+        combined, restored = self.root / "累计.ankiref", self.root / "恢复.ankiref"
+        with self.client.get(changed["reference"]["url"]) as response:
+            self.assertEqual(response.status_code, 200)
+            combined.write_bytes(response.get_data())
+        restored.write_bytes(recover_reference([ref, delta], compact=True)[0])
+        for prev in (combined, restored):
+            self.assertEqual(list(PackageIndex(prev).tolerance_counts.values()), [1, 1])
+            again = run(current, prev)
+            self.assertEqual([r["index"] for r in again["preview"] if r.get("tolerance_revision")], [1])
+            without = run(current.replace("3.3 V ±0.1 V", "3.3 V"), prev)
+            self.assertEqual([r["index"] for r in without["preview"] if r.get("tolerance_revision")], [1, 2])
+
     def test_transcribed_reading_with_tolerance_requires_a_complete_prior_answer(self):
         from core.package_index import PackageIndex, recover_reference
         from core.page_checks import power_variants, reading_variants, revision_variants

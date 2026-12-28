@@ -244,7 +244,8 @@ def index_entry(card, guid):
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
                   note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False,
-                  partial_pages=None, pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None):
+                  partial_pages=None, pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None,
+                  tolerance_counts=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -264,6 +265,9 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     for key, checks in (("cloze_subsets", cloze_subsets), ("cloze_pairs", cloze_pairs)):
         if checks:
             index[key] = {g: checks[g] for g in index.get("cloze_assignments", {}) if g in checks}
+    if tolerance_counts:
+        # 仅限本索引收录的成品。只标明有几处读数带容差，不写入答案、单位或具体数值。
+        index["tolerance_counts"] = {g: tolerance_counts[g] for g, *_ in entries if g in tolerance_counts}
     if partial_pages:
         # 只记录本索引中实际收录的题目页码，不保存原文件摘要或未选页内容。
         index["partial_pages"] = {row[0]: partial_pages[row[0]] for row in entries if row[0] in partial_pages}
@@ -300,13 +304,14 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
                 note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None,
-                pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None):
+                pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None,
+                tolerance_counts=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
                             no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits,
                             partial_pages=partial_pages, pdf_sources=pdf_sources, cloze_assignments=cloze_assignments,
-                            cloze_subsets=cloze_subsets, cloze_pairs=cloze_pairs)
+                            cloze_subsets=cloze_subsets, cloze_pairs=cloze_pairs, tolerance_counts=tolerance_counts)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
@@ -323,7 +328,7 @@ def _update_pdf_location(guid, pages, sources, new_pages, new_sources):
 
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
                     note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None,
-                    cloze_assignments=None, cloze_subsets=None, cloze_pairs=None):
+                    cloze_assignments=None, cloze_subsets=None, cloze_pairs=None, tolerance_counts=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
@@ -336,7 +341,9 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     edited = set()
     pages = {}
     sources = {}
+    counts = {}
     if previous is not None:
+        counts.update(previous.tolerance_counts)
         pages.update(previous.partial_pages)
         sources.update(previous.pdf_sources)
         edited.update(previous.batch_edits)
@@ -353,6 +360,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
             bidirectional = previous.bidirectional
     for row in entries:
         if row[0] in merged and merged[row[0]][2] != row[2]:
+            counts.pop(row[0], None)
             clozes.pop(row[0], None)
             assignments.pop(row[0], None)
             checks.pop(row[0], None)
@@ -364,6 +372,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     assignments.update(cloze_assignments or {})
     checks.update(cloze_subsets or {})
     pairs.update(cloze_pairs or {})
+    counts.update(tolerance_counts or {})
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
@@ -373,7 +382,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=previous is not None and previous.compact,
                             partial_pages=pages, pdf_sources=sources, cloze_assignments=assignments,
-                            cloze_subsets=checks, cloze_pairs=pairs)
+                            cloze_subsets=checks, cloze_pairs=pairs, tolerance_counts=counts)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -436,6 +445,7 @@ class NoteIndex:
         self.pdf_sources = {}  # 标识 -> 多材料制卡时已印在卡片上的 PDF 文件名摘要。
         self.raw_pdfs = {}  # 仅本次原稿对照使用，原文件序号 -> 唯一文件名摘要，重名为 None。
         self.partial_pages = {}  # 仅来自带页码的包或累计对照。旧版完整包可能没有此字段。
+        self.tolerance_counts = {}  # 仅供补录后校对，不用于分配旧卡标识。
         self.cloze_count = 0
         self.originals = {}
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
@@ -578,6 +588,13 @@ class PackageIndex(NoteIndex):
 
         self.cloze_subsets = grouped_checks("cloze_subsets", 8)
         self.cloze_pairs = grouped_checks("cloze_pairs", 28)  # 8 种答案两两核对，长题最多 28 对相邻项。
+        counts = data.get("tolerance_counts", {})
+        if (not isinstance(counts, dict)
+                or any(g not in self.guids or type(n) is not int or not 1 <= n <= 999999999
+                       for g, n in counts.items())
+                or (counts and any(kind != "cloze" and counts.get(g, 0) > 1 for g, kind, *_ in self.entries))):
+            raise ValueError(invalid)
+        self.tolerance_counts = counts
         pages = data.get("partial_pages", {})
         if (not isinstance(pages, dict) or any(guid not in self.guids or type(page) is not int
                                                or not 1 <= page <= 999999999 for guid, page in pages.items())):
@@ -632,6 +649,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
     rows, timestamps, owners, concepts = {}, {}, {}, {}
     pages = {}
     sources = {}
+    counts = {}
     clozes = {}
     assignments = {}
     checks = {}
@@ -675,6 +693,8 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                 if (kind == "cloze") != (old[1] == "cloze"):
                     raise ValueError(f"第 {number} 份的笔记类型与旧标识冲突，请核对原包。")
                 changed = sides != old[2] or (version and guid in versions and version[0] != versions[guid][0])
+                if sides != old[2]:
+                    counts.pop(guid, None)
                 if changed and timestamps[guid] > modified:
                     raise ValueError(f"第 {number} 份含有更早的笔记版本，请核对导入顺序和当时的对照文件。")
                 if changed and timestamps[guid] == modified:
@@ -712,6 +732,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         assignments.update(package.cloze_assignments)
         checks.update(package.cloze_subsets)
         pairs.update(package.cloze_pairs)
+        counts.update(package.tolerance_counts)
     if not rows:
         raise ValueError("请选择已导入的完整卡包。")
     if direction is None:
@@ -719,5 +740,6 @@ def recover_reference(paths, *, from_empty=False, compact=False):
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=compact, partial_pages=pages, pdf_sources=sources,
-                            cloze_assignments=assignments, cloze_subsets=checks, cloze_pairs=pairs)
+                            cloze_assignments=assignments, cloze_subsets=checks, cloze_pairs=pairs,
+                            tolerance_counts=counts)
     return content, len(rows)

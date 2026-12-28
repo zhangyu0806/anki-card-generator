@@ -419,6 +419,7 @@ def main():
                         "temperature": "{} 条需对照旧题核对温度单位和度数符号，并留意负号是否漏读。",
                         "decimal": "{} 条需对照旧题核对小数点位置。",
                         "unit": "{} 条需对照旧题核对读数和单位。",
+                        "tolerance": "{} 条比旧读数少了 ±，请核对容差和单位。",
                     }
                     for kind, group in updates.revision_groups.items():
                         if selected := group.intersection(positions):

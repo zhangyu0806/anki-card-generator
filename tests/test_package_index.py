@@ -47,6 +47,45 @@ class PackageIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(BatchReadError, "单独"):
             reuse_previous_ids(cards, self.previous * 2, self.types)
 
+    def test_tolerance_counts_contain_only_exported_readings_and_no_answer_text(self):
+        from core.package_index import recover_reference
+
+        source = ("问：仪表？答：10 μF ±5%\n问：误差符号？答：±\n问：表达式？答：x ± y\n"
+                  "测点 {{c2::4.7 kΩ ±1%}}，复测 {{c2::4.7 kΩ ±1%}}，温度 {{c5::−18 ℃ ±0.5 ℃}}\n"
+                  "标志 {{c2::正常::10 V ±2%}}\n解析：100 V ±5%\n问：未选？答：128 mV ±0.25 mV")
+        notes, _ = generate_batch([], self.types, text=source)
+        self.assertEqual(len(notes), 6)
+        lookup = assign_note_ids(notes)
+        ids = [lookup[note.note_key][1] for note in notes]
+        export = AnkiExporter()
+        export.add_cards(notes[:-1])
+        path = self.path.with_name("仪表.apkg")
+        export.export(str(path))
+        with ZipFile(path) as package:
+            raw = package.read(INDEX_FILE).decode()
+        for word in ("仪表", "μF", "4.7 kΩ", "复测", "±", "0.5 ℃", "128 mV", ids[-1]):
+            self.assertNotIn(word, raw)
+        data = json.loads(raw)
+        known = {ids[0]: 1, ids[3]: 3}
+        self.assertEqual(data["tolerance_counts"], known)
+        self.assertEqual(PackageIndex(path).tolerance_counts, known)
+        reference = path.with_suffix(".ankiref")
+        reference.write_bytes(recover_reference([path], compact=True)[0])
+        self.assertEqual(PackageIndex(reference).tolerance_counts, known)
+        broken = self.path.with_name("bad.apkg")
+        for counts in ([], {ids[-1]: 1}, {ids[3]: "1"}, {ids[0]: True}, {ids[3]: -1}, {ids[0]: 2}, {ids[3]: 0}):
+            with ZipFile(broken, "w") as package:
+                package.writestr("collection.anki2", b"")
+                package.writestr(INDEX_FILE, json.dumps(dict(data, tolerance_counts=counts)))
+            with self.assertRaisesRegex(ValueError, "索引无效"):
+                PackageIndex(broken)
+        data.pop("tolerance_counts")
+        with ZipFile(broken, "w") as package:
+            package.writestr("collection.anki2", b"")
+            package.writestr(INDEX_FILE, json.dumps(data))
+        self.assertEqual(PackageIndex(broken).tolerance_counts, {})
+        self.assertEqual(PackageIndex(broken).guids, set(ids[:-1]))
+
     def test_pdf_name_index_requires_one_digest_per_included_paginated_note(self):
         from core.package_index import pdf_name_key
 
@@ -61,7 +100,8 @@ class PackageIndexTests(unittest.TestCase):
             with self.subTest(sources=invalid):
                 with ZipFile(self.path, "w") as archive:
                     archive.writestr(INDEX_FILE, json.dumps(dict(data, pdf_sources=invalid)))
-                with self.assertRaises(ValueError):
+                    archive.writestr("collection.anki2", b"unused")
+                with self.assertRaisesRegex(ValueError, "索引无效"):
                     PackageIndex(self.path)
 
     def test_old_concept_with_another_answer_blocks_prompt_only_updates_but_not_exact_matches(self):

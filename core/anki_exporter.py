@@ -27,6 +27,7 @@ from .cloze import cloze_numbers, cloze_reading_front, previous_blank_fronts, re
 from .output_files import publish_files
 from .package_index import (PackageIndex, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
                             cloze_subsets, fingerprint, index_entry, pdf_name_key, write_index, write_reference)
+from .page_checks import tolerance_count
 from .plain_text import field_text
 
 
@@ -345,6 +346,7 @@ class AnkiExporter:
         self._cloze_pairs = {}
         self._partial_pages = {}
         self._pdf_sources = {}
+        self._tolerance_counts = {}
         self.export_timestamp = None
         
     def _decks(self):
@@ -378,6 +380,8 @@ class AnkiExporter:
             target = self.subdecks[card.source_index] if self.subdecks else self.deck
             target.add_note(note)
             self._index.append(index_entry(card, note.guid))
+            if count := tolerance_count(card):
+                self._tolerance_counts[note.guid] = count
             if card.partial_page:
                 self._partial_pages[note.guid] = card.partial_page
                 if card.source_file:
@@ -453,7 +457,7 @@ class AnkiExporter:
                             cloze_prompts=self._cloze_prompts, batch_edits=edited,
                             cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
                             cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages,
-                            pdf_sources=self._pdf_sources)
+                            pdf_sources=self._pdf_sources, tolerance_counts=self._tolerance_counts)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
@@ -462,7 +466,8 @@ class AnkiExporter:
                     int(self.export_timestamp), concepts, note_versions=versions,
                     cloze_prompts=self._cloze_prompts, batch_edits=edited,
                     cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
-                    cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
+                    cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages, pdf_sources=self._pdf_sources,
+                    tolerance_counts=self._tolerance_counts)
         return output_path
     
     def get_stats(self) -> Dict:

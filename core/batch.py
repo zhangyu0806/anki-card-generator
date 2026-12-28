@@ -17,7 +17,7 @@ from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, c
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
-                          revision_variants, symbol_checks, temperature_variants, unit_variants)
+                          revision_variants, symbol_checks, temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -350,6 +350,7 @@ class AnswerUpdates:
         self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
+        self.revision_groups["tolerance"] = set()
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
@@ -520,6 +521,12 @@ class AnswerUpdates:
     def review_transcription(self, i, card, index, guid, *, manual=False):
         # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
         if i not in self.transcribed_notes:
+            return
+        original = index.originals.get(guid)
+        old_count = tolerance_count(original) if original else index.tolerance_counts.get(guid, 0)
+        if old_count and tolerance_count(card, include_partial=True) < old_count:
+            self.revision_groups["tolerance"].add(i)
+            self.review_revisions.add(i)
             return
         for kind, variants in _READING_CHECKS.items():
             if _revised_reading(card, index, guid, variants):
