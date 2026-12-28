@@ -275,12 +275,12 @@ def _damaged_power(question, answer):
             or re.search(r"读数|量级|指数|电荷|能量|\b(?:reading|charge|energy|exponent)\b", question, re.I)):
         return False
     if part["mark"] == "^":
-        return part["sign"] == "一" or part["base"] == "IO"
+        return part["sign"] in {"一", "—", "–"} or part["base"] == "IO"
     unit = part["tail"].strip(" 。.")
     if part["mark"] == "=":
         return bool(unit)
     # OCR 会将 ^ 认作 A。不要把 10 A 或 10A-3 mA 这样的电流运算当成指数。
-    return part["sign"] in {"-", "−", "一", "+"} and (
+    return bool(part["sign"]) and (
         part["base"] == "IO" or (bool(unit) and not unit.endswith("A")))
 
 
@@ -550,7 +550,7 @@ _REVISION_READING = re.compile(
 # 英文识别可把 10⁻³ 读成 1003 或 1023，也会把 10^ 读成 IOA 或把上标负号读成等号。单看这些数字无法断定有错。
 _POWER_READING = re.compile(
     r"(?P<lead>[+−-]?[0-9](?:\.[0-9]+)?\s*[×x]\s*)?"
-    r"(?P<base>10|IO)(?:\s*(?P<mark>[A=^])\s*)?(?P<sign>[+−一-]?)\s*(?P<digits>[0-9]{1,3})"
+    r"(?P<base>10|IO)(?:\s*(?P<mark>[A=^])\s*)?(?P<sign>[+−一—–-]?)\s*(?P<digits>[0-9]{1,3})"
     r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|Hz)|[kcdm]?m[23²³]|m/s[2²]?))?[。.]*)")
 _NORMAL_EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 _RAISED = str.maketrans("0123456789+-−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
@@ -564,7 +564,7 @@ def power_variants(value):
     if not (part := _POWER_READING.fullmatch(text)):
         return
     digits, sign = part["digits"], part["sign"]
-    if part["mark"] == "^" and part["base"] == "10" and sign != "一":
+    if part["mark"] == "^" and part["base"] == "10" and sign not in {"一", "—", "–"}:
         # 10^3 与 10³ 数值一致，正常转换记号无需提醒。
         signs = ("", "+") if sign in ("-", "−") else ("-", "−")
     elif sign:
@@ -574,10 +574,22 @@ def power_variants(value):
     exponents = {s + digits for s in signs}
     if not sign and not part["mark"] and len(digits) > 1 and digits[0] in "02":
         exponents.update(s + digits[1:] for s in ("-", "−"))
+        # 实测 10⁻⁶ 和 10⁻⁹ 都可变为 1000，10⁻¹⁹ 可变为 10010。只核对末位的 6 和 9。
+        if digits.startswith("0") and digits.endswith("0"):
+            exponents.update(s + digits[1:-1] + d for s in ("-", "−") for d in "69")
     lead, tail = part["lead"] or "", part["tail"]
+    suffixes = {tail}
+    if tail.strip(" 。."):
+        # 读数与单位之间的单个空格可能消失或新出现，单位及其大小写必须相同。
+        suffixes.update((tail.lstrip(), " " + tail.lstrip()))
+    suffixes |= {suffix.translate(_RAISED) for suffix in suffixes}
     powers = {"^" + e for e in exponents} | {e.translate(_RAISED) for e in exponents}
-    for prefix in {lead, lead.replace("x", "×")}:
-        for suffix in {tail, tail.translate(_RAISED)}:
+    # 系数的负号可能换了字形。保留正负方向和数字，不用相反的系数核对指数。
+    prefixes = {lead, lead.replace("x", "×")}
+    if lead.startswith(("-", "−")):
+        prefixes |= {("-" if p.startswith("−") else "−") + p[1:] for p in prefixes}
+    for prefix in prefixes:
+        for suffix in suffixes:
             for power in powers:
                 yield prefix + "10" + power + suffix
 

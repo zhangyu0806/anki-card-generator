@@ -1132,6 +1132,43 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("其中 7 条与旧题只差正负号、指数符号或单位前缀", log.getvalue())
         self.assertNotIn("4.7 pF", log.getvalue())
 
+    def test_long_dashes_in_scanned_exponents_prompt_comparison_with_a_negative_power(self):
+        from core.page_checks import power_variants, symbol_checks
+
+        for value in ("IOA—4", "IOA–4", "10^—4", "10^–4"):
+            self.assertIn("10^−4", set(power_variants(value)))
+            self.assertTrue(any("指数" in msg for msg in symbol_checks("Q: Small reading? A: " + value)))
+        charges = set(power_variants("-1.6 x 10010 C"))
+        self.assertIn("−1.6 × 10⁻¹⁹ C", charges)
+        self.assertNotIn("1.6 × 10⁻¹⁹ C", charges)
+        self.assertNotIn("10^−4", set(power_variants("10^-4")))
+        self.assertFalse(symbol_checks("问：范围？答：10—14 m"))
+
+    def test_zero_in_place_of_the_last_superscript_digit_still_needs_the_entire_previous_reading(self):
+        from core.package_index import recover_reference
+
+        pairs = [("10⁻⁶ m", "1000 m"), ("10⁻⁹ m", "1000m"), ("1.6 × 10⁻¹⁹ C", "1.6 x 10010 C"),
+                 ("10^-16 kg", "10010 kg"), ("10⁻¹ m", "1001m"), ("10⁻⁶ m²", "1000m2"),
+                 ("1001 m", "1000 m"), ("10⁻⁶ kg", "1000 m"), ("10⁻⁶ m", "10⁰ m"), ("10⁻¹⁸", "10010"),
+                 ("1.7 × 10⁻¹⁹ C", "1.6 x 10010 C"), ("10⁻⁶ m", "1000 M")]
+
+        def pages(version):
+            rows = [f"问：题{i}？答：{p[version]}" for i, p in enumerate(pairs)]
+            rows += ["距离 {{c2::" + ("10⁻⁶ m", "1000 m")[version] + "}}，标记 {{c5::保持}}"]
+            return json.dumps([dict(file=1, page=1, text="\n".join(rows))])
+
+        data = self.upload([SCAN], page_texts=pages(0)).get_json()
+        pkg = self.root / "output" / data["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for path in (pkg, ref):
+            result = self.upload([SCAN], page_texts=pages(1), full_preview="1", update_answers="true",
+                                 update_cloze_answers="true", previous_pdf=(io.BytesIO(path.read_bytes()), path.name))
+            data = result.get_json()
+            self.assertEqual((data["stats"]["previous_matches"], data["stats"]["power_revisions"]), (13, 7))
+            self.assertEqual([n["index"] for n in data["preview"] if n.get("power_revision")], [0, 1, 2, 3, 4, 5, 12])
+            self.assertNotIn("10010 C", str(data))
+
     def test_flat_or_misread_exponents_need_an_exact_old_power_before_warning(self):
         from core.package_index import PackageIndex, recover_reference
 
