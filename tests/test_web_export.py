@@ -799,6 +799,33 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(different["companion_answers"], [cloze_prompt("温度 {{c1::12}} 度")])
         self.assertNotEqual(same["companion_key"], different["companion_key"])
 
+    def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
+        old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
+        new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")
+        package = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+
+        def check(endpoint, text=new, **options):
+            return self.client.post(endpoint, data=dict(text=text, update_cloze_answers="true",
+                                                        previous_pdf=(io.BytesIO(package), "旧.apkg"), **options))
+
+        self.assertEqual(check("/editor").status_code, 200)
+        for endpoint in ("/check", "/upload"):
+            for extra in ({}, {"edits": "{}"}, {"export_indices": "[0]"}):
+                response = check(endpoint, **extra)
+                self.assertEqual(response.status_code, 400)
+                data = response.get_json()
+                self.assertEqual((data["note_index"], data["field"]), (0, "front"))
+                self.assertIn("复习记录", data["error"])
+                self.assertNotIn("台北", str(data))
+            for extra in ({"edits": '{"0":null}'}, {"export_indices": "[1]"}):
+                safe = check(endpoint, **extra).get_json()
+                self.assertEqual(safe["stats"]["notes_generated"], 1)
+                self.assertEqual(safe["stats"]["answers_revised"], 0)
+            repaired = check(endpoint, old.replace("亚洲", "东亚")).get_json()
+            self.assertEqual(repaired["stats"]["answers_revised"], 1)
+            edited = check(endpoint, edits=json.dumps({"0": {"front": "词对 {{c2::东亚}} 和 {{c5::华北}}", "back": ""}}))
+            self.assertEqual(edited.status_code, 200, edited.get_json())
+
     def test_cloze_changes_require_fixed_text_and_a_unique_prior_and_keep_answers_in_the_editor(self):
         old = "站名{{c2::旧站::地点}} 答：旧注\n地区{{c1::甲城}}\n地区{{c1::乙城}}\n{{c1::旧词}}"
         new = "站名{{c2::新站::地点}} 答：新注\n地区{{c1::丙城}}\n{{c1::新词}}"

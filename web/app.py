@@ -553,6 +553,8 @@ def upload(editing, checking=False, progress=None):
                     back = old.front + ('\n' + extra if extra else '')
                 answers[str(i)] = {'back': back, 'source': old.display_source}
             data['previous_answers'] = answers
+            if conflict := updates.cloze_conflict(range(len(notes))):
+                data['cloze_conflict'] = {'index': conflict[0], 'message': conflict[1]}
         response = jsonify(data)
         response.cache_control.no_store = True
         return response
@@ -609,6 +611,10 @@ def upload(editing, checking=False, progress=None):
                 return jsonify(error='筛选包含已排除或不存在的笔记，请重新筛选。'), 400
             cards = [card for i, card in zip(indices, cards) if i in selection]
             indices = [i for i in indices if i in selection]
+
+    if updates and (conflict := updates.cloze_conflict(indices)):
+        i, message = conflict
+        return edit_error(NoteEditError(message, i))
 
     metadata_only = set()
     if references:

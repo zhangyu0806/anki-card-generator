@@ -121,6 +121,32 @@ def moved_cloze_answers(before, after):
                for key in old.keys() & new.keys())
 
 
+def reordered_cloze_fronts(text):
+    """旧卡包只给出整题摘要。用本次材料中的答案核对常见两两交换和循环移位。"""
+    matches = list(_CLOZE.finditer(text))
+    if not 2 <= len(matches) <= 8 or len({m[1] for m in matches}) == 1:
+        return
+    answers = [m[2].partition("::")[0] for m in matches]
+    parts = []
+    offset = 0
+    for m, answer in zip(matches, answers):
+        parts.append(text[offset:m.start(2)])
+        offset = m.start(2) + len(answer)
+
+    def fill(values):
+        return "".join(p + v for p, v in zip(parts, values)) + text[offset:]
+
+    for i, m in enumerate(matches):
+        for j in range(i):
+            if matches[j][1] != m[1] and answers[i] != answers[j]:
+                swapped = answers.copy()
+                swapped[i], swapped[j] = answers[j], answers[i]
+                yield fill(swapped)
+    if len(matches) > 2:
+        for i in range(1, len(matches)):
+            yield fill(answers[i:] + answers[:i])
+
+
 def cloze_contexts(text):
     """给扫描稿校对提供每处空附近的文字。提示和相邻空不属于这个答案。"""
     start = 0

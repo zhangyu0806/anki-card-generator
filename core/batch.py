@@ -11,7 +11,8 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import cloze_answer_variants, cloze_back, cloze_numbers, previous_blank_fronts, reveal_cloze
+from .cloze import (cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
+                    previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key
 from .page_checks import ocr_language_warning, possible_columns, power_variants, reading_variants, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
@@ -238,6 +239,19 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
+def _reassigned_cloze(card, index, guid):
+    if old := index.originals.get(guid):
+        return moved_cloze_answers(old.front, card.front)
+    if len(card.front) + len(card.back) > 1024:
+        return False
+    repeat = reveal_cloze(card.front) == card.back
+    for front in reordered_cloze_fronts(card.front):
+        back = reveal_cloze(front) if repeat else card.back
+        if index.find_note("cloze", (front, back)) == guid and moved_cloze_answers(front, card.front):
+            return True
+    return False
+
+
 def _revised_reading(card, index, guid, variants):
     """仅对已确认的修订提示符号变化，不能用读数相似性分配旧标识。"""
     if len(card.front) + len(card.back) > 1024:
@@ -262,6 +276,7 @@ class AnswerUpdates:
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
         self.ambiguous = set()
+        self.reassigned_clozes = set()
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
         self.reading_revisions = set()
@@ -293,6 +308,7 @@ class AnswerUpdates:
         self.current = Counter(self.questions.values())
         self.revised.clear()
         self.ambiguous.clear()
+        self.reassigned_clozes.clear()
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
@@ -302,6 +318,13 @@ class AnswerUpdates:
         self.review_revisions.clear()
         self.reading_revisions.clear()
         self.power_revisions.clear()
+
+    def cloze_conflict(self, indices):
+        # 最终入选后再拦截，保留在编辑器中核对、排除及单独导出其他题的机会。
+        if conflicts := self.reassigned_clozes.intersection(indices):
+            i = min(conflicts)
+            return i, (f"第 {i + 1} 条笔记的填空答案与旧版相比换了编号，复习记录可能对应到其他答案。"
+                       "请回原材料核对并保留答案原来的编号，或排除这条笔记。")
 
     def match_answer(self, i, card, index, claimed=()):
         if card.card_type == "cloze" and self.cloze:
@@ -354,6 +377,8 @@ class AnswerUpdates:
                 self.unverified_edits.add(i)
                 return None
         self.revised[i] = index.originals.get(guid)
+        if card.card_type == "cloze" and _reassigned_cloze(card, index, guid):
+            self.reassigned_clozes.add(i)
         # 整页警告也可能来自其他题。按成品题答复查，已改正或排除的行不触发下载提醒。
         if i in self.transcribed_notes:
             text = f"{card.front}\n答：{card.back}"
@@ -901,6 +926,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
     if updates is not None:
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
+        updates.reassigned_clozes.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
         updates.reading_revisions.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}

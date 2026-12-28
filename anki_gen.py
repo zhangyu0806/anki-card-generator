@@ -337,6 +337,8 @@ def main():
             if args.changes_only:
                 changes = cloze_changes | choice_changes | prompt_changes
                 cards, included = _select_changes(cards, stats["files"], matched, updates, args.limit, changes)
+            if updates and (conflict := updates.cloze_conflict(included)):
+                raise BatchReadError(conflict[1])
             if moved := len(cloze_changes & included):
                 print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
             if masked := len(choice_changes & included):

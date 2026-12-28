@@ -494,6 +494,34 @@ class CliBatchTests(unittest.TestCase):
             notes[front] = guid, back, source
         return notes
 
+    def test_cloze_answer_rotations_are_blocked_only_when_included(self):
+        from core.package_index import recover_reference
+
+        old = self.root / "旧版.txt"
+        current = self.root / "修订.txt"
+        triple = "词对 {{c2::亚洲::甲}} {{c5::台北::乙}} {{c9::东部}} 答：附注"
+        old.write_text(triple, encoding="utf8")
+        self.export_notes("before", old)
+        package, = self.output.glob("*.apkg")
+        reference = self.root / "旧版.ankiref"
+        reference.write_bytes(recover_reference([package])[0])
+        current.write_text("问：保留？答：是\n词对 {{c2::台北::甲}} {{c5::东部::乙}} {{c9::亚洲}} 答：附注",
+                           encoding="utf8")
+        self.output = self.root / "blocked"
+        for previous in (old, package, reference):
+            args = (current, "--previous-file", previous, "--update-cloze-answers")
+            for options in (("--check",), (), ("--changes-only",)):
+                status, log = self.run_cli(*args, *options)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn("第 2 条笔记的填空答案", log)
+                self.assertIn("复习记录", log)
+                self.assertNotIn("亚洲", log)
+                self.assertFalse(self.output.exists())
+        for i, options in enumerate(((), ("--changes-only",))):
+            notes = self.export_notes(f"limited{i}", *args, *options, "--limit", 1)
+            self.assertEqual(len(notes), 1)
+            self.assertIn("保留", next(iter(notes)))
+
     def test_cloze_revisions_keep_one_identity_through_limited_deltas_and_recovered_history(self):
         from core.package_index import recover_reference
 

@@ -4779,6 +4779,40 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(records[0]["front"], "第2题？")
         self.assertEqual(records[-1]["back"], "双空修改甲与修改乙")
 
+    def test_swapped_cloze_input_opens_on_the_conflict_before_first_export(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc = page.locator
+        old = "地区 {{c2::亚洲}} 和 {{c5::台北}}"
+        new = "地区 {{c2::台北}} 和 {{c5::亚洲}}"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：保留？答：是\n" + new)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({
+            "name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+        loc("#updateClozeAnswers").check()
+        for action in ("#checkBtn", "#generateBtn"):
+            loc(action).click()
+            loc("#error.show").filter(has_text="复习记录").wait_for()
+            self.assertNotIn("台北", loc("#error").inner_text())
+            self.assertTrue(loc("#result").is_hidden())
+            self.assertTrue(loc("#editBeforeExport").is_visible())
+            if action == "#checkBtn":
+                loc("#updateClozeAnswers").uncheck()
+                self.assertTrue(loc("#editBeforeExport").is_hidden())
+                loc("#updateClozeAnswers").check()
+        loc("#editBeforeExport").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertEqual(loc("#noteIndex").input_value(), "2")
+        self.assertEqual(loc("#noteFront").input_value(), new)
+        self.assertTrue(loc("#includeNote").is_checked())
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#result.show").wait_for()
+        self.assertEqual(loc(".preview-card-front").count(), 1)
+        self.assertIn("保留", loc(".preview-card-front").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_cloze_revision_is_independent_rechecked_after_edits_and_only_revealed_on_request(self):
         page = self.page
         page.locator("#pasteSummary").click()

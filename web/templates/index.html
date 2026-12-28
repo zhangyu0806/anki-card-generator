@@ -1898,6 +1898,11 @@
                     updateAction();
                 }
                 showError(err.message, err.report, err.locations);
+                if (!editing && Number.isInteger(err.noteIndex) && !editor.hasEdits()) {
+                    // 重新读取当前材料定位问题，不沿用上次请求的序号，也不自动排除。
+                    offerBeforeExport('查看答案，核对或排除问题笔记');
+                    checkResult.hidden = false;
+                }
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
                 if (err.batchSize && references === previous && previous.length === 1 && /\.apkg$/i.test(previous[0].name)) {
                     recovery.explain('本次总大小超限。若已导入这份完整卡包，可先恢复成较小的累计对照，再重新生成。');
@@ -1951,21 +1956,23 @@
             container.appendChild(button);
         }
 
+        function offerBeforeExport(label) {
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.id = 'editBeforeExport';
+            edit.className = 'editor-button';
+            edit.textContent = label;
+            edit.onclick = () => generateCards('edit');
+            checkResult.append(edit);
+        }
+
         function showCheck(data, source, reuse) {
             const {stats} = data;
             const count = stats.cards_generated === undefined ? '' : `，Anki 卡片 ${stats.cards_generated} 张`;
             const title = document.createElement('strong');
             title.textContent = `预计导出 ${stats.notes_generated} 条笔记${count}。本次仅检查，未生成文件。`;
             checkResult.replaceChildren(title);
-            if (!editor.hasEdits()) {
-                const edit = document.createElement('button');
-                edit.type = 'button';
-                edit.id = 'editBeforeExport';
-                edit.className = 'editor-button';
-                edit.textContent = '先查看答案、编辑或读取草稿';
-                edit.onclick = () => generateCards('edit');
-                checkResult.append(edit);
-            }
+            if (!editor.hasEdits()) offerBeforeExport('先查看答案、编辑或读取草稿');
             function note(message, warning = false) {
                 const p = document.createElement('p');
                 p.textContent = message;

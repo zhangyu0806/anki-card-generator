@@ -805,6 +805,9 @@ function createNoteEditor(showResult, readyToEdit) {
         if (merged) {
             const first = merged.restored.values().next().value ?? merged.reviewItems[0];
             showDraft(first, null, {message: restoreMessage(merged), reviewItems: merged.reviewItems});
+        } else if (data.cloze_conflict) {
+            showDraft(data.cloze_conflict.index, null, {beforeExport: true});
+            error.textContent = data.cloze_conflict.message;
         } else showDraft(0, null, {message: '确认前不会生成文件。', beforeExport: true});
     }
 
