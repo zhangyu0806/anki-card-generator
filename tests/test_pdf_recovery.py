@@ -1986,6 +1986,45 @@ class MixedPDFTests(unittest.TestCase):
                  "问：乘法？答：1 × 103\n问：等于多少？答：3 × 100 m\n问：编号？答：2X107")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_ocr_checks_lost_electrical_units_and_suspect_symbols_without_assuming_a_scale(self):
+        text = ("问：电阻是多少？答：470\nQ1. 总电阻为多少？\nA1. 4.7\n问：阻值是多少？答：1.0 MQ\n"
+                "电阻 {{c2::470 0}}\n电阻 {{c4::12}} kQ\n问：电阻 ___ Q。答：330\n"
+                "问：电流是多少？答：一 1 5\n问：长度单位？答：um\nQ: Unit of length? A: pm\n"
+                "Q: What is the resistance? A: 0.25\n问：电压是多少？答：\n−１２")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (11, 11, {}))
+        for term, lines in (("单位是否漏读", [1, 3, 8, 11, 13]), ("Ω", [4, 5, 6, 7]),
+                            ("微米", [9, 10]), ("负号", [8])):
+            self.assertEqual([rows for hint, rows in report["symbols"].items() if term in hint], [lines])
+        data = self.upload([SCAN], format="all", page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        notes = json.loads((self.root / "output" / data["files"]["flashcards"]).read_text("utf8"))
+        for raw in ("1.0 MQ", "470 0", "一 1 5", "0.25"):
+            self.assertIn(raw, str(notes))
+            self.assertNotIn(raw, str(report) + data["issue_report"])
+        clean = ("问：电阻是多少？答：470 Ω\n问：电阻？答：4700\n问：用欧姆表示电阻是多少？答：470\n"
+                 "问：电流是多少（只填数字）？答：15\n问：导线电压是多少伏？答：12\n问：电阻个数？答：3\n"
+                 "电阻 {{c2::470}} Ω\n问：电流 ___ μA。答：15\n问：长度单位？答：μm\nQ: Unit of length? A: µm\n"
+                 "Q: What is the resistance in ohms? A: 470\nQ: Current time? A: 15\n问：皮米符号？答：pm\n"
+                 "问：阻值编号？答：470 Q\nQ2. 电阻是多少？\nA3. 470")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
+    def test_review_lost_units_on_revised_scan_answers_until_corrected(self):
+        old = "问：电阻是多少？答：330 Ω\n电阻 {{c2::330 Ω}}\n问：长度单位？答：mm"
+        text = "问：电阻是多少？答：470\n电阻 {{c2::470 Q}}\n问：长度单位？答：pm"
+        prior = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=old)])).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def export(source):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "v1.apkg"),
+                               update_answers="true", update_cloze_answers="true",
+                               page_texts=json.dumps([dict(file=1, page=1, text=source)])).get_json()
+
+        result = export(text)
+        self.assertEqual((result["stats"]["answers_revised"], result["stats"]["review_revisions"]), (3, 3))
+        fixed = export("问：电阻是多少？答：470 Ω\n电阻 {{c2::470 Ω}}\n问：长度单位？答：µm")
+        self.assertEqual(fixed["stats"]["answers_revised"], 3)
+        self.assertNotIn("review_revisions", fixed["stats"])
+
     def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
         text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
                 "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")

@@ -76,7 +76,14 @@ _MICRO_ELECTRIC = {
 _PREFIX_REVIEW = re.compile(
     r"[+±−-]?\d+(?:[.,·]\d+)?(?:(?P<length>[pu]rn|gm|pm)|"
     r"(?P<electric>(?:[PgWHB]|[PVLY]I|1(?:-|\.\.)[IL])[AVW]|[py]v))[。.]*")
-_RESISTANCE = re.compile(r"电阻|\bresistance\b", re.I)
+_RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
+_OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
+# 只在题目直接问读数时提醒。题中写了单位、限填数字或只有「电阻？」时，裸数字也可能是完整答案。
+_ELECTRICAL_READING = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:(?:总|额定|输出|输入)?(?:电阻|阻值|电压|电流|电?功率)约?[是为]?(?:多少|多大)"
+    r"|whatis(?:the)?(?:resistance|voltage|electriccurrent|electricpower))\?", re.I)
+_LENGTH_UNIT = re.compile(r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:长度的?单位|unitoflength|lengthunit)\?", re.I)
+_MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
 _OHM = re.compile(r"\d(?:\s+0|\s*[OoQ]|\s*[kKMm]\s*[0OoQ])[。.]*$")
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
@@ -227,10 +234,17 @@ def _measurement_issue(row, previous, marker, raw):
         answer, question = row, row
     else:
         return
-    if _OHM.search(answer) and (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
-        return "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
     if _IDENTIFIER.search(question):
         return
+    if _OHM.search(answer) and (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
+        return _OHM_HINT
+    if explicit and len(answer) <= 64 and len(question) <= 80:
+        prompt = "".join(question.split())
+        value = "".join(answer.split())
+        if _ELECTRICAL_READING.fullmatch(prompt) and re.fullmatch(r"[+±−一-]?\d+(?:[.,·]\d+)?[。.]*", value):
+            return "电学读数只识别到数字和符号，请对照原页核对单位是否漏读。"
+        if _LENGTH_UNIT.fullmatch(prompt) and value.rstrip("。.") in {"um", "pm", "prn", "urn", "gm"}:
+            return _MICRO_HINT
     if explicit and not _CODE_CONTEXT.search(question) and (issue := _formula_issue(question, answer)):
         return issue
     if explicit and "=" in answer and _equation_issue(answer, question, raw):
@@ -270,6 +284,8 @@ def _blank_unit_issues(row, previous, marker):
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
+        if _RESISTANCE.search(before) and _OHM.search(answer + " " + suffix if suffix else answer):
+            yield _OHM_HINT
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
         issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
@@ -296,7 +312,7 @@ def _unit_issue(question, answer):
         if suspect := _PREFIX_REVIEW.fullmatch(compact):
             if suspect["length"] and _MICRO_LENGTH.search(question) and not re.search(
                     r"时[长间刻]|\b(?:duration|time|hours?)\b", question, re.I):
-                return "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
+                return _MICRO_HINT
             if (unit := suspect["electric"]) and _MICRO_ELECTRIC[unit[-1].upper()].search(question):
                 return "请对照原页核对电学单位，留意微符号 μ 及前缀大小写对量级的影响。"
         reading = _READING.fullmatch(compact)
