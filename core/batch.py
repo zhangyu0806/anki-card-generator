@@ -258,6 +258,8 @@ class AnswerUpdates:
         self.unverified_edits = set()
         self.pdf_names = {}  # 输入序号 -> PDF 文件名摘要。单份 PDF 也可与旧卡可见的文件名核对。
         self.other_pdfs = set()
+        self.incomplete_pdfs = set()  # 有未选、未读到题目或仍有漏题风险的页。
+        self.unknown_pdfs = set()  # 旧版缺文件名或页码，无法排除其他来源的同题。
         self.selected_pages = {}  # 分别记录各份 PDF 的本次选页。
         self.checked_pages = {}  # 每份 PDF 有题型匹配且无漏题迹象的页，选中扫描页不等于已读到题目。
         self.unverified_pages = {}  # 收录前序号 -> 跨页改答时未能核实的旧页码。
@@ -280,6 +282,7 @@ class AnswerUpdates:
         self.unverified_pages.clear()
         self.omitted_pages.clear()
         self.other_pdfs.clear()
+        self.unknown_pdfs.clear()
         self.pdf_counts = Counter(self.pdf_names.values())
         self.review_revisions.clear()
 
@@ -318,6 +321,13 @@ class AnswerUpdates:
                 self.ambiguous.add(i)
                 self.unverified_pages[i] = old_page
                 return None
+        # 旧版卡包与累计对照可能只记了部分来源。原材料对照仍按用户明确提供的两组范围匹配。
+        if (isinstance(index, PackageIndex) and card.partial_page
+                and ((not old_name and len(self.pdf_names) > 1)
+                     or (not old_page and card.source_index in self.incomplete_pdfs))):
+            self.ambiguous.add(i)
+            self.unknown_pdfs.add(i)
+            return None
         if self.table_batch:
             # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
             prompt, sides = self.before_edits[i]
@@ -776,6 +786,8 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 problems = row.get("page_issues", {})
                 answer_updates.checked_pages[index] = matched_pages.difference(
                     *(pages for kind, pages in problems.items() if kind != "symbols"))
+                if len(answer_updates.checked_pages[index]) < row["total_pages"]:
+                    answer_updates.incomplete_pdfs.add(index)
         row["warnings"] = list(_page_warnings(summary))
         if is_pdf and "page_issues" in row:
             review[index] = row
@@ -872,6 +884,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}
         updates.omitted_pages.intersection_update(range(limit))
         updates.other_pdfs.intersection_update(range(limit))
+        updates.unknown_pdfs.intersection_update(range(limit))
     for card in cards[limit:]:
         row = stats["files"][card.source_index]
         row["limited_notes"] += 1

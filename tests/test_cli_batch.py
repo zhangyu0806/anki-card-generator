@@ -550,6 +550,25 @@ class CliBatchTests(unittest.TestCase):
         self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(ref).guids))
         self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)
 
+    def test_changes_only_reports_missing_source_for_an_old_package_without_page_numbers(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        old = self.root / "old.tsv"
+        old.write_text("bank?\tmoney\n", encoding="utf-8")
+        self.export_notes("first", old)
+        [first] = self.output.glob("*.apkg")
+        path = self.root / "词义.pdf"
+        path.write_bytes(synthetic_pdf([QA, b"BT /F 16 Tf 20 420 Td (Q: bank? A: water) Tj ET"]))
+        self.output = self.root / "second"
+        status, log = self.run_cli(path, "--pages", "2", "--previous-file", first,
+                                   "--changes-only", "--update-answers", "--limit", 1)
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条旧题缺少可核对的 PDF 来源，已单独保留，本次收录序号 1", log)
+        self.assertNotIn("money", log)
+        [delta] = self.output.glob("*.apkg")
+        self.assertTrue(PackageIndex(first).guids.isdisjoint(PackageIndex(delta).guids))
+        self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 2)
+
     def test_changes_only_keeps_different_answers_from_disjoint_page_selections(self):
         from test_pdf_recovery import QA, synthetic_pdf
 

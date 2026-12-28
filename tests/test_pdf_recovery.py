@@ -176,6 +176,64 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(same["stats"]["previous_matches"], 2)
         self.assertNotIn("other_pdf_answers", same["stats"])
 
+    def test_missing_pdf_source_does_not_transfer_reviews_across_partial_or_mixed_materials(self):
+        from zipfile import ZipFile
+        from core.package_index import INDEX_FILE, PackageIndex, recover_reference
+
+        bank = "问：bank？答：银行\nbank 指 {{c2::银行}} 和 {{c5::金融机构}}。"
+        river = bank.replace("银行", "河岸").replace("金融机构", "河边")
+        loan = "问：loan？答：贷款"
+        original = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=bank)])).get_json()
+        output = self.root / "output"
+        full = output / original["files"]["apkg"]
+        legacy = self.root / "旧版.apkg"
+        with ZipFile(full) as src, ZipFile(legacy, "w") as dest:
+            for name in src.namelist():
+                payload = src.read(name)
+                if name == INDEX_FILE:
+                    index = json.loads(payload)
+                    del index["partial_pages"]
+                    payload = json.dumps(index).encode()
+                dest.writestr(name, payload)
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([legacy])[0])
+        old = PackageIndex(legacy)
+        self.assertFalse(old.partial_pages)
+
+        def generate(texts, prior=legacy, **extra):
+            sources = [(io.BytesIO(synthetic_pdf([SCAN] * len(pages))), name) for name, pages in texts]
+            values = [dict(file=i, page=j, text=t) for i, (_, pages) in enumerate(texts, 1)
+                      for j, t in enumerate(pages, 1) if t is not None]
+            result = self.upload([SCAN], file=sources, full_preview="1", page_texts=json.dumps(values),
+                                 previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                                 update_answers="true", update_cloze_answers="true", **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        split = [("词义.pdf", [None, river])]
+        mixed = [("地理.pdf", [river]), ("金融.pdf", [loan])]
+        data = generate(split, pages="2")
+        stats = data["stats"]
+        self.assertEqual((stats["answers_revised"], stats["unknown_pdf_answers"], stats["cards_generated"]), (0, 2, 3))
+        self.assertEqual([note["unknown_pdf"] for note in data["preview"]], [True, True])
+        delta = output / data["files"]["apkg"]
+        self.assertTrue(PackageIndex(delta).guids.isdisjoint(old.guids))
+        cumulative = output / Path(data["reference"]["url"]).name
+        self.assertEqual(recover_reference([legacy, delta]), (cumulative.read_bytes(), 4))
+        self.assertEqual(generate(split, cumulative, pages="2")["stats"]["previous_matches"], 2)
+        for materials, prior in ((split, ref), (mixed, legacy), (mixed[::-1], ref), (mixed, full)):
+            check = generate(materials, prior)["stats"]
+            self.assertEqual((check["answers_revised"], check["unknown_pdf_answers"]), (0, 2))
+        limited = generate(split, pages="2", card_limit="1")
+        self.assertEqual(limited["stats"]["unknown_pdf_answers"], 1)
+        exact = generate([("词义.pdf", [None, bank])], pages="2")["stats"]
+        self.assertEqual(exact["previous_matches"], 2)
+        self.assertNotIn("unknown_pdf_answers", exact)
+        # 整份、已读齐的单份 PDF 仍可明确要求按唯一题面修订，旧版原材料也可用来核对。
+        updated = generate([("词义.pdf", [loan, river])])["stats"]
+        self.assertEqual(updated["answers_revised"], 2)
+        self.assertNotIn("unknown_pdf_answers", updated)
+
     def test_paginated_answer_revisions_keep_other_meanings_and_only_export_selected_page_numbers(self):
         from core.package_index import PackageIndex, recover_reference
 

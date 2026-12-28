@@ -344,8 +344,13 @@ def main():
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
             if updates and (updates.review_revisions or updates.omitted_pages or updates.unverified_pages
-                            or updates.other_pdfs):
+                            or updates.other_pdfs or updates.unknown_pdfs):
                 positions = sorted(included) if args.changes_only else range(len(cards))
+                unknown = [n for n, i in enumerate(positions, 1) if i in updates.unknown_pdfs]
+                if unknown:
+                    numbers = "、".join(map(str, unknown[:10])) + ("…" if len(unknown) > 10 else "")
+                    print(f"   ⚠️ {len(unknown)} 条旧题缺少可核对的 PDF 来源，已单独保留，本次收录序号 {numbers}。"
+                          "若要修订，请先单独检查原 PDF，选齐并补录漏页后再导入。")
                 other = [n for n, i in enumerate(positions, 1) if i in updates.other_pdfs]
                 if other:
                     numbers = "、".join(map(str, other[:10])) + ("…" if len(other) > 10 else "")

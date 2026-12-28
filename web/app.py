@@ -100,6 +100,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 note['unverified_page'] = updates.unverified_pages[index]
             if index in updates.other_pdfs:
                 note['other_pdf'] = True
+            if index in updates.unknown_pdfs:
+                note['unknown_pdf'] = True
             if index in updates.omitted_pages:
                 note['omitted_page'] = True
     return note
@@ -631,6 +633,8 @@ def upload(editing, checking=False, progress=None):
                 stats['unverified_page_answers'] = len(unverified)
             if other := updates.other_pdfs.intersection(indices):
                 stats['other_pdf_answers'] = len(other)
+            if unknown := updates.unknown_pdfs.intersection(indices):
+                stats['unknown_pdf_answers'] = len(unknown)
             if omitted := updates.omitted_pages.intersection(indices):
                 stats['omitted_page_answers'] = len(omitted)
             if review := updates.review_revisions.intersection(indices):
