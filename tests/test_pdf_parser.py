@@ -355,6 +355,30 @@ class ParserTests(unittest.TestCase):
         self.assertIn("编号不一致", parser.issues[0]["message"])
         self.assertNotIn("保密", str(parser.issues))
 
+    def test_attached_numbered_pairs_need_answer_evidence_and_preserve_line_numbers(self):
+        text = ("问1：河流？答1：尼罗河问题２：城市{{c5::巴黎}}？答案２：补充\n"
+                "Q1. River? A1. NileQ2.City? A2. ParisQuestion 3: Country? Answer 3: France\n"
+                "问：来源？答：长江问2：河流乙？\n答2：辽河问3：河流丙？答3：淮河\n"
+                "问1：甲？答1：乙问2：丙？答3：保密\n"
+                "Q1: Quarter? A1: 2025Q2: 15%Q2. Time? A2. June\n"
+                "Q1: Code? A1: FAQ2: Is it open? A2: Yes\n"
+                "问1：例句？答1：例如问2：天气？答2：晴\n"
+                "问1：首都{{c1::新德里::提示问2：地点？答2：首都}}？答1：南亚")
+        expected = [("河流？", "尼罗河"), ("城市{{c5::巴黎}}？", "补充"), ("River?", "Nile"),
+                    ("City?", "Paris"), ("Country?", "France"), ("来源？", "长江"), ("河流乙？", "辽河"),
+                    ("河流丙？", "淮河"), ("甲？", "乙"), ("Quarter?", "2025Q2: 15%"), ("Time?", "June"),
+                    ("Code?", "FAQ2: Is it open? A2: Yes"), ("例句？", "例如问2：天气？答2：晴"),
+                    ("首都{{c1::新德里::提示问2：地点？答2：首都}}？", "南亚")]
+        parser = PDFParser("")
+        parser.parse_pages([text])
+        self.assertEqual([i["line"] for i in parser.issues], [5])
+        self.assertIn("编号不一致", parser.issues[0]["message"])
+        self.assertNotIn("保密", str(parser.issues))
+        generator = AnkiCardGenerator()
+        cards = generator.generate_from_keypoints([vars(p) for p in parser.key_points], ["qa", "cloze"])
+        self.assertEqual([card.note_key for card in cards], expected)
+        self.assertEqual([c.note_key for c in generator.generate_from_text(text, ["qa", "cloze"])], expected)
+
     def test_ranges_and_quarter_labels_in_numbered_answers_do_not_swallow_the_next_question(self):
         text = ("问1：表格？答1：=SUM(Q1:A2)+MAX(Q3:Z9)\n"
                 "Q1: Billing? A1: 2025 Q2: 12% Q2: Result? A2: Up\n"

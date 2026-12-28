@@ -1114,6 +1114,34 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(existing["stats"]["restored_matches"], [1])
         self.assertEqual(identities(existing), original_ids)
 
+    def test_separate_joined_numbered_cards_only_reuse_complete_old_cloze_fields(self):
+        from core import AnkiCard, AnkiExporter
+        from core.package_index import PackageIndex, recover_reference
+
+        lines = ["问1：河流？\n答1：尼罗河问2：城市{{c5::巴黎}}？答2：欧洲 问3：诗人？答3：杜甫",
+                 "问3：省份{{c2::江苏}}？答3：华东问4：省会？答4：南京",
+                 "问1：甲？答1：乙问2：丙？答2：丁问3：诗名{{c7::春望}}？答3：唐代"]
+        old = AnkiExporter()
+        old.add_cards([AnkiCard("问：河流？ 答案：尼罗河问2：城市{{c5::巴黎}}？", "欧洲", "cloze", [], ""),
+                       AnkiCard("省份{{c2::江苏}}？", "华东问4：省会？答4：南京", "cloze", [], ""),
+                       AnkiCard("问：甲？ 答案：乙问2：丙？答2：丁问3：诗名{{c7::春望}}？", "唐代", "cloze", [], "")])
+        pkg = self.root / "old.apkg"
+        old.export(str(pkg))
+        text = "\n".join(lines)
+        for name, raw in (("原.apkg", pkg.read_bytes()), ("原.ankiref", recover_reference([pkg])[0])):
+            def export(source):
+                data = dict(text=source, previous_pdf=(io.BytesIO(raw), name), full_preview="1")
+                return self.client.post("/upload", data=data).get_json()
+
+            full = export(text)
+            self.assertEqual((full["stats"]["notes_generated"], full["stats"]["previous_matches"]), (8, 3))
+            for answer in ("尼罗河", "巴黎", "江苏", "南京", "春望"):
+                self.assertNotIn(answer, str(full["preview"]))
+            current = PackageIndex(self.root / "output" / full["files"]["apkg"])
+            self.assertTrue(PackageIndex(pkg).guids <= current.guids)
+            changed = text.replace("欧洲", "法国").replace("c2::", "c3::").replace("春望", "静夜思")
+            self.assertEqual(export(changed)["stats"]["previous_matches"], 0)
+
     def test_cloze_after_a_sentence_uses_the_complete_prior_fields_including_any_extra(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze

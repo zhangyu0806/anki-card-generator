@@ -26,8 +26,14 @@ _BULLET = re.compile(r"^(?:[①-⑳•●▪]|[-*]\s+|[（(][一二三四五六�
 _QUESTION_ANSWER = re.compile(r"[?？]\s*(?=" + ANSWER.pattern + r")", re.I)
 # 允许点号紧接文字或挖空（outside_cloze 会用 } 遮住整段），保留 Q4.5 等普通表达式。
 _INDEX_SEPARATOR = r"(?:[:：]|[.．](?=[ \ta-z\u3400-\u9fff]|__|\{\{|\}\}))"
-INDEXED_QUESTION = re.compile(r"(?<!\w)(?:问题?|Q(?:uestion)?)[ \t]*([0-9０-９]{1,4})[ \t]*"
-                              + _INDEX_SEPARATOR + r"[ \t]*", re.I)
+_INDEX_SUFFIX = r"[ \t]*([0-9０-９]{1,4})[ \t]*" + _INDEX_SEPARATOR + r"[ \t]*"
+_INDEX_START = r"(?<!\w)(?:问题?|Q(?:uestion)?)"
+INDEXED_QUESTION = re.compile(_INDEX_START + _INDEX_SUFFIX, re.I)
+# 按行识别可能漏掉两题间的空格。排除「请问」「反问」等词，以及 FAQ: 一类缩写。
+_ATTACHED_LABEL = (r"(?:(?<=[a-zA-Z\d\u3400-\u9fff])(?<![请反提疑追访询发质试如例])问题?"
+                   r"|(?<=[a-z\d\u3400-\u9fff])Q(?:uestion)?)")
+_ATTACHED_QUESTION = re.compile(_ATTACHED_LABEL + r"\s*[:：]\s*")
+INLINE_INDEXED_QUESTION = re.compile(r"(?:(?i:" + _INDEX_START + r")|" + _ATTACHED_LABEL + r")(?i:" + _INDEX_SUFFIX + ")")
 _SUSPECT_ANSWER = re.compile(
     r"(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,、]|"
     r"(?i:Ans(?:wers?)?)\s*(?:[·．，,、]|\.(?=\s|[\u3400-\u9fff])))\s*\S"
@@ -388,7 +394,7 @@ def _question_boundaries(visible, following):
     """答案中也会出现季度 Q4.，只在后续有同号答标或完整问答时拆题。"""
     markers = []
     answer_start = None
-    for marker in INDEXED_QUESTION.finditer(visible):
+    for marker in INLINE_INDEXED_QUESTION.finditer(visible):
         pos = marker.start()
         # 在切片前排除公式内部或未作答题干里的范围，避免截掉下一题的问号和答标。
         if pos and _QUESTION_RANGE.match(visible, pos):
@@ -411,7 +417,8 @@ def _question_boundaries(visible, following):
             cell = _QUESTION_RANGE.match(visible, marker.start())
             if not key and last and (not cell or rest.rstrip().endswith(("?", "？"))):
                 key = _PAIRED_ANSWER.match(following)
-            if marker[0].rstrip().endswith((".", "．")) or cell:
+            attached = visible[marker.start() - 1].isalnum()
+            if attached or marker[0].rstrip().endswith((".", "．")) or cell:
                 if not (key and int(key["number"]) == int(marker[1])) and not (
                         asked and (key or _QUESTION_ANSWER.search(rest))):
                     continue
@@ -424,7 +431,7 @@ def _question_boundaries(visible, following):
 
 def _mixed_index_start(line, following):
     """只在已完成的练习之后拆出有明确答标的新题，保留答案内的标签示例。"""
-    if not (marker := INDEXED_QUESTION.search(line)) or not marker.start():
+    if not (marker := INLINE_INDEXED_QUESTION.search(line)) or not marker.start():
         return 0
     visible = outside_cloze(line)
     marker = next(_question_boundaries(visible, following), None)
@@ -440,6 +447,28 @@ def _mixed_index_start(line, following):
     if split_qa(label_question(first)) or ANSWER.match(first):
         return marker.start()
     return 0
+
+
+def _joined_parts(line, cuts, number, previous, rows):
+    """旧版已按空格拆过题。仅在确实连写的一段内核对唯一一道填空的旧题面。"""
+    if not cuts:
+        yield line, number, previous
+        return
+    parts = [line[a:b].strip() for a, b in zip([0, *cuts], [*cuts, len(line)])]
+    clozes = [i for i, part in enumerate(parts) if CLOZE_START.search(part)]
+    prior = {0: previous}
+    if len(clozes) == 1:
+        original = previous or line
+        if not previous and number > 1 and _PAIRED_ANSWER.match(line):
+            question = rows[number - 2].strip()
+            if INDEXED_QUESTION.match(question) and not _indexed_key(outside_cloze(question), 0):
+                try:
+                    original = indexed_pair(question + "\n" + line)
+                except ValueError:
+                    original = ""
+        prior = {clozes[0]: original}
+    for i, part in enumerate(parts):
+        yield part, number, prior.get(i, "")
 
 
 def _indexed_parts(rows):
@@ -460,18 +489,24 @@ def _indexed_parts(rows):
                 previous = line if later else ""
                 line = line[cut:]
         start = 0
+        joined = []
         if INDEXED_QUESTION.match(line) or _PAIRED_ANSWER.match(line) or _ZERO_QUESTION.match(line):
             visible = outside_cloze(line)
             key = _PAIRED_ANSWER.search(visible)
             for marker in _question_boundaries(visible, following):
                 if not key:
                     break
-                if marker.start() >= key.end():
-                    yield line[start:marker.start()].strip(), number, previous
-                    previous = ""
-                    start = marker.start()
+                pos = marker.start()
+                if pos >= key.end():
+                    if visible[pos - 1].isalnum():
+                        joined.append(pos - start)
+                    else:
+                        yield from _joined_parts(line[start:pos].strip(), joined, number, previous, rows)
+                        previous = ""
+                        start = pos
+                        joined = []
                     key = _PAIRED_ANSWER.search(visible, marker.end())
-        yield line[start:], number, previous
+        yield from _joined_parts(line[start:], joined, number, previous, rows)
 
 
 def symbol_rows(rows):
@@ -839,10 +874,6 @@ def join_answer_lines(text, lines):
 
 _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNORECASE)
 _STACKED_PROMPT = re.compile(r"[?？\s]" + QUESTION_LABEL, re.IGNORECASE)
-# 按行识别可能漏掉两个问答之间的空格。排除「请问」「反问」等词，以及 FAQ: 一类缩写。
-_ATTACHED_QUESTION = re.compile(
-    r"(?<=[a-zA-Z\d\u3400-\u9fff])(?<![请反提疑追访询发质试如例])问题?\s*[:：]\s*"
-    r"|(?<=[a-z\d\u3400-\u9fff])Q(?:uestion)?\s*[:：]\s*")
 
 
 def inline_questions(line):

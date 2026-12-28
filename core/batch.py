@@ -12,7 +12,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
-                    previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
+                    outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, fingerprint,
                             index_entry, pdf_name_key)
 from .page_checks import (ocr_language_warning, possible_columns, power_variants, reading_variants, symbol_checks,
@@ -22,8 +22,8 @@ from .pasted_table import (TableLimitError, TableReadError, header_delimiter, jo
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
-from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, group_split_scores, indexed_pair, inline_questions,
-                 repairable_blank_key, split_qa)
+from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, group_split_scores, indexed_pair,
+                 inline_questions, page_entries, repairable_blank_key, split_qa)
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -1003,6 +1003,28 @@ def load_previous_package(previous_documents, previous_pages=""):
     return index
 
 
+def _joined_numbered_cloze(card, original):
+    """旧版只读出第一组问答时，核对整行能否还原出唯一、未改动的编号填空。"""
+    visible = outside_cloze(original)
+    if not any(m.start() and visible[m.start() - 1].isalnum() for m in INLINE_INDEXED_QUESTION.finditer(visible)):
+        return None
+    parts = list(page_entries(original))
+    clozes = [part for part in parts if CLOZE_START.search(part)]
+    if len(parts) < 2 or len(clozes) != 1:
+        return None
+    part = clozes[0]
+    split = split_qa(part)
+    if split and CLOZE_START.search(split[0]):
+        if (split[0], cloze_back(*split)) != card.note_key:
+            return None
+    elif (part, reveal_cloze(part)) != card.note_key:
+        return None
+    prior = split_qa(original)
+    if prior and CLOZE_START.search(prior[0]):
+        return prior[0], cloze_back(*prior)
+    return original, reveal_cloze(original)
+
+
 def _cloze_label_match(card, index):
     """只有旧题面本身能完整还原新笔记，才沿用旧标识。截断的首行和新增补充均不匹配。"""
     if card.card_type != "cloze" or not card.original_sides:
@@ -1020,6 +1042,9 @@ def _cloze_label_match(card, index):
         if ((pair and pair[0] == card.front and cloze_back(*pair) == card.back)
                 or (normalized != front and normalized == card.front and reveal_cloze(normalized) == card.back)):
             candidates.add(index.find_note("cloze", card.original_sides))
+
+        if joined := _joined_numbered_cloze(card, normalized):
+            candidates.add(index.find_note("cloze", joined))
 
         # 旧版把前一题的答案一并写入填空正面。只沿用原文中唯一、内容和编号不变的填空。
         parts = inline_questions(normalized)
