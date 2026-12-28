@@ -74,13 +74,15 @@ function createPageTexts(onChange, options, firstPage) {
         // 先核对整组再记入进度。缺少统计或行号越界时不能把漏题标为已通过。
         const dictionary = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj);
         if (!Array.isArray(report?.warnings) || !report.warnings.every(s => typeof s === 'string' && s.trim())) return false;
-        const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}} = report;
+        const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}, split_blanks: blanks = {}} = report;
         const total = value.replace(/\r\n?/g, '\n').split(plainLineBreak).length;
         const line = n => Number.isSafeInteger(n) && n > 0 && n <= total;
         const lines = rows => Array.isArray(rows) && rows.length && rows.every(line);
         const valid = group => dictionary(group) && Object.entries(group).every(([label, rows]) => label.trim() && lines(rows));
         if (!valid(issues) || !valid(symbols) || !dictionary(gaps)
             || !Object.entries(gaps).every(([n, end]) => line(Number(n)) && line(end) && end > Number(n))
+            || !dictionary(blanks) || !Object.entries(blanks).every(([n, group]) => line(Number(n))
+                && line(group?.first) && [4, 6, 8].includes(Number(n) - group.first) && typeof group.fillable === 'boolean')
             || ![report.choice_marks, report.blank_marks, report.word_marks].every(rows => rows === undefined || lines(rows))
             || report.word_marks?.some(n => n >= total)) return false;
         // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
@@ -148,6 +150,14 @@ function createPageTexts(onChange, options, firstPage) {
             const mark = rows.has(Number(line.value)) && candidate;
             needsLocation = mark?.insert || mark?.gap ? mark : null;
             fixMark.hidden = !mark || !!needsLocation;
+            if (mark?.blankStart) {
+                const range = '第 ' + mark.blankStart + ' 至 ' + mark.blankEnd + ' 行';
+                byId('pageCheckMessage').textContent = [...report.warnings, ...reasons,
+                    range + ' 可能是拆开的填空题。点「定位原文」对照原图，' + (mark.locateOnly
+                        ? '请手动核对空位、答标和答案个数。' : '核对空位、读数和分栏。')].join(' ');
+                fixMark.textContent = '确认是同一道题，补入 ' + mark.count + ' 处下划线';
+                return;
+            }
             if (mark?.scoreEnd) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」核对预填字母和选项，谨防串栏。';
                 fixMark.textContent = '确认第 ' + mark.number + ' 至 ' + mark.scoreEnd + ' 行是同一题，合并分值并去掉空行';
@@ -292,12 +302,34 @@ function createPageTexts(onChange, options, firstPage) {
             gap: true, scoreEnd: end, selectionEnd: offset + rows.slice(n - 1, end).join('\n').length};
     }
 
+    function splitBlanks(rows, n) {
+        const groups = active.checks.get(page.valueAsNumber)?.split_blanks;
+        if (!groups) return;
+        for (const [key, group] of Object.entries(groups)) {
+            const end = Number(key), first = group.first;
+            if (n !== first && n !== end) continue;
+            const block = rows.slice(first - 1, end);
+            if (block.length !== end - first + 1 || block.some((row, i) => i % 2 && row.trim())) return;
+            const parts = block.filter((_, i) => !(i % 2)).map(s => s.trim());
+            if (parts.some(s => !s) || !parts.slice(1, -1).every(s => /^(?:and|or|to|[、,，和与及或至])$/i.test(s))) return;
+            const start = rows.slice(0, first - 1).reduce((sum, row) => sum + row.length + 1, 0);
+            const selectionEnd = start + block.join('\n').length;
+            const before = text.value.slice(start, selectionEnd);
+            // 只在逐行核对后由用户确认。修改和撤销均使用输入框内的原始片段。
+            const after = parts.reduce((s, part) => s + (/^[.。?？,，、]/.test(part) ? ' ___' : ' ___ ') + part);
+            return {number: n, start, selectionStart: start, selectionEnd, before, after, gap: true,
+                label: '填空', blankStart: first, blankEnd: end, count: parts.length - 1, locateOnly: !group.fillable};
+        }
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
         const rows = text.value.split(plainLineBreak);
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
+        const blanks = splitBlanks(rows, n);
+        if (blanks) return blanks;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
         const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
         if (end) return scoreGap(rows, n, offset, end);
@@ -388,10 +420,11 @@ function createPageTexts(onChange, options, firstPage) {
 
     fixMark.onclick = () => {
         const mark = answerMark();
-        if (!mark || result.hidden || fixMark.hidden) return;
+        if (!mark || mark.locateOnly || result.hidden || fixMark.hidden) return;
         // 同一行的问标和答标都可能读错。修正问标后先完成这一行，撤销仍按默认顺序检查。
-        changeMark(mark.start, mark.before, mark.after, mark.prompt || mark.gap ? mark.number : undefined);
-        offerUndo('撤销第 ' + (mark.word ? mark.number + 1 : mark.number) + ' 行' + mark.label + '修正',
+        const changed = mark.blankStart || mark.number;
+        changeMark(mark.start, mark.before, mark.after, mark.prompt || mark.gap ? changed : undefined);
+        offerUndo('撤销第 ' + (mark.word ? mark.number + 1 : changed) + ' 行' + mark.label + '修正',
             () => changeMark(mark.start, mark.after, mark.before));
     };
 
@@ -402,9 +435,10 @@ function createPageTexts(onChange, options, firstPage) {
         const start = rows.slice(0, i).reduce((n, row) => n + row.length + 1, 0);
         text.focus();
         const target = needsLocation?.number === i + 1 ? needsLocation : null;
-        text.setSelectionRange(start, target?.selectionEnd ?? start + rows[i].length);
-        scrollToPasteLine(text, start);
-        if (target) fixMark.hidden = false;
+        const first = target?.selectionStart ?? start;
+        text.setSelectionRange(first, target?.selectionEnd ?? start + rows[i].length);
+        scrollToPasteLine(text, first);
+        if (target) fixMark.hidden = !!target.locateOnly;
     };
 
     function uncheckedPages() {

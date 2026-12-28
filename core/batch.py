@@ -24,7 +24,7 @@ from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTex
 from .plain_text import transcript_text, would_join_digits
 from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, WORD_GLOSS_ISSUE,
                  group_split_scores, indexed_pair, inline_questions, page_entries, repairable_blank_key,
-                 repairable_word_marks, split_qa)
+                 repairable_word_marks, split_blank_rows, split_qa)
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -997,6 +997,8 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
               "issues": stats.get("paste_issue_reasons", {})}
     if not columns and "qa" in card_types and (gaps := group_split_scores(text, report["issues"])):
         report["score_gaps"] = gaps
+    if not columns and "cloze" in card_types and (ranges := split_blank_rows(text, report["issues"])):
+        report["split_blanks"] = ranges
     if repairs := report["issues"].get(CHOICE_KEY_ISSUE):
         report["choice_marks"] = repairs
     if not columns and "qa" in card_types and (rows := report["issues"].get(WORD_GLOSS_ISSUE)):

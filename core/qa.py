@@ -52,6 +52,8 @@ _INCOMPLETE_CHOICE = "请用从 A 开始的连续选项并明确标注答案（�
 BLANK_KEY_ISSUE = "下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。"
 BLANK_JOINER = re.compile(r"and|or|to|[、,，和与及或至]", re.I)
 BLANK_HEADING = re.compile(r"[^\W\d_]{2,} +[A-HＡ-Ｈ][:：]")
+_ORPHAN_ANSWER = "这行答案缺少与之配对的问题。请检查上一行，填空题在空位补上 ___，问答题在开头加「问：」。"
+_BROKEN_READINGS = "题名、连接词和读数可能被拆成多行，请对照原页检查下划线和答标。"
 _BLANK_DOT = re.compile(r"(?<![回解作问抢简应对])(" + ANSWER_KEYWORD + r"|答) *· *(?=[0-9０-９A-Za-z\u3400-\u9fff])")
 _LETTER_PROMPT = re.compile(r"^[QＱ0０](?:\s*[:：.．·、]\s*|[ \t]+)(?=[a-zA-Z\u3400-\u9fff])")
 _LETTER_ANSWER = re.compile(r"^[AＡ]\s*[.．·、]\s*\S")
@@ -759,6 +761,53 @@ def blank_sides(text, answer=None):
     return front, back, original
 
 
+def join_blank_fragments(parts):
+    """只验证题干和答案能否对应。自动补空还必须逐条核实原图笔画。"""
+    if not 3 <= len(parts) <= 5 or not all(BLANK_JOINER.fullmatch(mid) for mid in parts[1:-1]):
+        return None
+    first = parts[0]
+    prompt = QUESTION.match(first)
+    if not prompt and not BLANK_HEADING.fullmatch(first):
+        return None
+    rest = " ".join([first[prompt.end():] if prompt else first, *parts[1:]])
+    if (BLANK.search(rest) or CLOZE_START.search(rest) or re.search(QUESTION_LABEL, rest, re.I)
+            or INDEXED_QUESTION.search(rest) or len(ANSWER.findall(parts[-1])) != 1):
+        return None
+    candidate = first + "".join((" ___" if part.startswith(tuple(".。?？,，、")) else " ___ ") + part
+                                for part in parts[1:])
+    try:
+        if not blank_sides(candidate) or choice_block([candidate]):
+            return None
+    except ValueError:
+        return None
+    return candidate
+
+
+def split_blank_rows(text, issues):
+    """返回待人工对照的行范围。没有完整答标或答案数不符时只定位，不能替用户补空。"""
+    ends = [*issues.get(_ORPHAN_ANSWER, ()), *issues.get(_BROKEN_READINGS, ())]
+    if not ends:
+        return {}
+    lines = text.splitlines()
+    prompts = set(issues.get(_UNPAIRED_QUESTION, ()))
+    ranges = {}
+    for end in ends:
+        if not 5 <= end <= len(lines):
+            continue
+        for distance in (2, 4, 6, 8):
+            first = end - distance
+            if first < 1 or lines[first].strip():
+                break
+            head = lines[first - 1].strip()
+            if BLANK_JOINER.fullmatch(head):
+                continue
+            if distance >= 4 and (BLANK_HEADING.fullmatch(head) or (first in prompts and QUESTION.match(head))):
+                parts = [line.strip() for line in lines[first - 1:end:2]]
+                ranges[end] = {"first": first, "fillable": bool(join_blank_fragments(parts))}
+            break
+    return ranges
+
+
 def repairable_blank_key(text):
     """仅试算一个明确问标、一道空和一个残缺答标。原文仍须手动确认。"""
     prompt = QUESTION.match(text)
@@ -1425,14 +1474,14 @@ def numbered_rows(rows, report=None, *, with_previous=False):
         # 扫描引擎可能把画线后的「. A: 12; 14」单独拆成一行。仅提示，不跨行猜题干。
         elif ANSWER.match(line.lstrip(".．。• \t")) and not CLOZE_START.search(line):
             if report:
-                report(number, "这行答案缺少与之配对的问题。请检查上一行，填空题在空位补上 ___，问答题在开头加「问：」。")
+                report(number, _ORPHAN_ANSWER)
             continue
         else:
             # 按行合并会用空行隔开同高的宽间隙片段。答标也可能只剩圆点。
             if (report and i >= 5 and not lines[i - 4] and not lines[i - 2]
                     and BLANK_HEADING.fullmatch(lines[i - 5]) and BLANK_JOINER.fullmatch(lines[i - 3])
                     and re.match(r"^[.．。•] *[+−–—-]? *\d[^;；、\n]{0,48}[;；、] *[+−–—-]? *\d", line)):
-                report(number, "题名、连接词和读数可能被拆成多行，请对照原页检查下划线和答标。")
+                report(number, _BROKEN_READINGS)
             if i < len(lines) and _continues_definition(line, lines[i]):
                 line += lines[i]
                 i += 1

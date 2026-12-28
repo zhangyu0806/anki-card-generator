@@ -1844,6 +1844,30 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(data["stats"]["review_revisions"], expected)
             self.assertTrue(data["preview"][0]["review_revision"])
 
+    def test_separated_blank_fragments_only_offer_complete_same_page_repair(self):
+        def report(text, **options):
+            return self.client.post("/pdf/check-text", data=dict(options, text=text)).get_json()
+
+        first = "Probe A:\n\nand\n\n. A: 12; 14"
+        second = "Probe E:\n\nand\n\n. A: 7"
+        text = "问：首题？答：原答\n" + first + "\n\n" + second
+        result = report(text)
+        self.assertEqual((result["notes"], result["cards"]), (1, 1))
+        self.assertEqual(result["split_blanks"], {"6": {"first": 2, "fillable": True},
+                                                  "12": {"first": 8, "fillable": False}})
+        self.assertNotIn("12; 14", str(result))
+        self.assertNotIn("Probe", str(result))
+        self.assertEqual(report("Q: Values\n\nand\n\nand\n\nA: 1; 2; 3")["split_blanks"],
+                         {"7": {"first": 1, "fillable": True}})
+        for invalid in ("12; 14; 16", "12; 14 A: extra", "12; {{c1::14}}"):
+            groups = report(first.replace("12; 14", invalid)).get("split_blanks", {})
+            self.assertFalse(any(group["fillable"] for group in groups.values()))
+        for invalid in ("Probe A:\n\nand", ". A: 12; 14", first.replace("and", "B. option"),
+                        first.replace("\n\nand", "\nnext row\nand"), first.replace("Probe A:", "Summary")):
+            self.assertNotIn("split_blanks", report(invalid))
+        results = self.client.post("/pdf/check-texts", data={"text": ["Probe A:\n\nand", ". A: 12; 14"]}).get_json()
+        self.assertTrue(all("split_blanks" not in row for row in results["checks"]))
+
     def test_unmarked_scanned_glosses_warn_on_mixed_pages_without_pairing_or_disclosing_them(self):
         first = "问：课次？答：第七课\n"
         text = first + "  bank?  \n  河岸\nNew York？\n纽约\n02 / 02"

@@ -3084,6 +3084,47 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_separated_scanned_blanks_select_full_range_before_fill_and_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 520})
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "测量.pdf", "mimeType": "application/pdf",
+                                           "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        first = "Probe A:\n  \nand\n\n. A: 12; 14"
+        second = "Probe E:\n\nand\n\n. A: 7"
+        original = "问：𠀀首题？答：原答\n" + first + "\n\n" + second
+        field, fix, locate = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#gotoPageLine")
+        summary = loc("#pageCheckSummary")
+        field.fill(original)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("第 2 至 6 行", loc("#pageCheckMessage").inner_text())
+        locate.click()
+        self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), first)
+        self.assertEqual(field.input_value(), original)
+        self.assertIn("补入 2 处下划线", fix.inner_text())
+        self.assertNotIn("12; 14", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="2 条笔记 · 3 张 Anki 卡片").wait_for()
+        self.assertEqual(field.input_value(), original.replace(first, "Probe A: ___ and ___. A: 12; 14"))
+        self.assertTrue(fix.is_hidden())
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), original)
+        loc("#pageCheckLine").select_option("12")
+        locate.click()
+        self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), second)
+        self.assertIn("手动核对", loc("#pageCheckMessage").inner_text())
+        self.assertTrue(fix.is_hidden())
+        self.assertEqual(field.input_value(), original)
+        loc("#pageCheckLine").select_option("6")
+        locate.click()
+        field.fill(original + "\n新题")
+        self.assertTrue(fix.is_hidden())
+
     def test_unmarked_word_gloss_requires_locating_both_lines_before_fix_and_undo(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

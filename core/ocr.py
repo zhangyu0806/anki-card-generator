@@ -20,8 +20,8 @@ from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, sa
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
 from .plain_text import transcript_text
 from .choices import QUESTION, QUESTION_LABEL, choice_block, scored_choice_row
-from .cloze import BLANK, CLOZE_START
-from .qa import (ANSWER, BLANK_HEADING, BLANK_JOINER, INDEXED_QUESTION, blank_sides, join_page_regions,
+from .cloze import BLANK
+from .qa import (ANSWER, INDEXED_QUESTION, blank_sides, join_blank_fragments, join_page_regions,
                  repairable_blank_key)
 
 
@@ -371,23 +371,7 @@ def _multiple_blanks(get_image, angle, gaps, groups):
     if any(not 1.1 * height < stop - start <= 8 * height for start, stop, _, height in gaps):
         return None
     parts = [_BETWEEN_CHINESE.sub("", group.strip()) for group in groups]
-    if not all(BLANK_JOINER.fullmatch(mid) for mid in parts[1:-1]):
-        return None
-    first = parts[0]
-    prompt = QUESTION.match(first)
-    # 除显式问答外，只允许 Probe A: 这类带字母的题名。
-    if not prompt and not BLANK_HEADING.fullmatch(first):
-        return None
-    rest = " ".join([first[prompt.end():] if prompt else first, *parts[1:]])
-    if (BLANK.search(rest) or CLOZE_START.search(rest) or re.search(QUESTION_LABEL, rest, re.I)
-            or INDEXED_QUESTION.search(rest) or len(ANSWER.findall(parts[-1])) != 1):
-        return None
-    candidate = first + "".join((" ___" if part.startswith(tuple(".。?？,，、")) else " ___ ") + part
-                                for part in parts[1:])
-    try:
-        if not blank_sides(candidate) or choice_block([candidate]):
-            return None
-    except ValueError:
+    if not (candidate := join_blank_fragments(parts)):
         return None
     if all(_underline(get_image, angle, *bounds, after) for bounds, after in zip(gaps, parts[1:])):
         return candidate
