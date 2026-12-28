@@ -11189,6 +11189,25 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
 
+    def test_ambiguous_reading_spelling_preserves_independent_cloze_checks(self):
+        page, loc = self.page, self.page.locator
+        repeated = "甲 {{c2::12 mV}}，乙 {{c3::12mV}}，"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(repeated + "丙 {{c5::24 mV}}，丁 {{c8::36 mV}}。")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
+        loc("#noteFront").fill(repeated + "丙 {{c5::36mV}}，丁 {{c8::24mV}}。")
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertEqual(posted, [])
+        loc("#noteFront").fill(repeated + "丙 {{c5::24mV}}，丁 {{c8::36mV}}。")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
+
     def test_cloze_rotation_checks_each_answer_before_first_save(self):
         page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()

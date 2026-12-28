@@ -1,6 +1,7 @@
 """单层 Anki 填空标记，支持同号多空和可选提示。"""
 
 from bisect import bisect_right
+from collections import Counter
 from itertools import groupby
 import re
 from unicodedata import normalize
@@ -154,7 +155,6 @@ def _printed_reading(number, unit):
 def cloze_reading_front(text, *, legacy=None):
     """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
     keys = {}
-    used = set()
     for answer in cloze_answer_groups(text, literal=True):
         parts = _reading_parts(_repeat_text(answer).strip())
         if not parts:
@@ -167,10 +167,11 @@ def cloze_reading_front(text, *, legacy=None):
             key = _printed_reading(number, unit)
         else:
             key = number + (legacy if unit else "") + unit
-        if key in used:
-            return text
         keys[answer] = key
-        used.add(key)
+    # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
+    # 其他读数仍能独立比较，避免放过 24 mV、36 mV 紧排后的换号。
+    counts = Counter(keys.values())
+    keys = {answer: key for answer, key in keys.items() if counts[key] == 1}
     if not keys:
         return text
 

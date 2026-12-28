@@ -321,6 +321,41 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                 self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_ambiguous_reading_formats_do_not_disable_other_assignment_checks(self):
+        from core.cloze import cloze_answer_groups, cloze_reading_front, moved_cloze_answers
+        from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
+
+        def line(a, b, repeated="12mV"):
+            return ("甲 {{c2::12 mV}}，乙 {{c3::" + repeated + "}}，丙 {{c5::" + a +
+                    "::左}}，丁 {{c8::" + b + "::右}}。")
+
+        old = line("24 mV", "36 mV")
+        groups = cloze_answer_groups(cloze_reading_front(old), literal=True)
+        self.assertEqual((groups["12 mV"], groups["12mV"]), ({"2"}, {"3"}))
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=old)[0])
+        exporter.export(str(self.path))
+        with ZipFile(self.path) as package:
+            index = json.loads(package.read(INDEX_FILE))
+        guid, = index["cloze_assignments"]
+        for legacy in (False, True):
+            if legacy:
+                # 旧包只存了逐字摘要。连同甲乙原样核对整组写法，不猜甲乙的编号。
+                index["cloze_assignments"][guid] = cloze_assignment(old, guid)
+                index["cloze_subsets"][guid] = cloze_subsets(old, guid)
+                index["cloze_pairs"][guid] = cloze_pairs(old, guid)
+                with ZipFile(self.path, "w") as package:
+                    package.writestr(INDEX_FILE, json.dumps(index))
+                    package.writestr("collection.anki2", b"unused")
+            for new, blocked in ((line("36mV", "24mV"), True), (line("２４㎷", "３６㎷"), False),
+                                 (line("24mV", "38mV"), False), (line("24mV", "36mV", "12 mV"), False)):
+                with self.subTest(new=new, legacy=legacy):
+                    self.assertEqual(moved_cloze_answers(old, new), blocked)
+                    updates = AnswerUpdates(cloze=True)
+                    cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
+                    self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                    self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
     def test_older_card_with_unusual_spacing_keeps_its_literal_assignment_check(self):
         from core.package_index import cloze_assignment, cloze_pairs, cloze_subsets
 

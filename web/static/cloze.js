@@ -98,21 +98,27 @@ function movedClozeAnswers(before, after) {
         }
         return {numbers, answers};
     }
-    function comparable(answers, readings = false) {
+    function comparable(answers) {
         const result = new Map();
         for (const [answer, numbers] of answers) {
             // 与 Python 的 _comparison_groups 一致，保留单位大小写、上下标和文字连接符。
-            let key = answer;
-            if (readings) {
-                const reading = clozeAnswerKey(answer, true);
-                if (reading) key = '\0' + reading;
-            } else {
-                key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
-                    .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
-            }
+            const key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
+                .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
             if (!key || result.has(key)) return answers;
             result.set(key, numbers);
         }
+        return result;
+    }
+    function readings(answers) {
+        // 同一数值有多种写法时，仅这一组沿用上面的逐字核对。
+        const result = new Map(), ambiguous = new Set();
+        for (const [answer, numbers] of answers) {
+            const key = clozeAnswerKey(answer, true);
+            if (!key) continue;
+            if (result.has(key)) ambiguous.add(key);
+            result.set(key, numbers);
+        }
+        for (const key of ambiguous) result.delete(key);
         return result;
     }
     const old = groups(before), next = groups(after);
@@ -127,7 +133,7 @@ function movedClozeAnswers(before, after) {
         return false;
     }
     return moved(old.answers, next.answers) || moved(comparable(old.answers), comparable(next.answers))
-        || moved(comparable(old.answers, true), comparable(next.answers, true));
+        || moved(readings(old.answers), readings(next.answers));
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
