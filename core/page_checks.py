@@ -284,6 +284,34 @@ def _damaged_power(question, answer):
         part["base"] == "IO" or (bool(unit) and not unit.endswith("A")))
 
 
+# WinRT 可能整段漏掉 10 及上标，或把百分号识别成 0/0。
+# 只检查直接询问物理量的短题，避免把“电压单位？”的 V 也标成漏读。
+_SHORT_MEASUREMENT = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:(?:总|额定|输出|输入)?"
+    r"(?:电荷量?|能量|电压|电流|电阻|阻值|电容值?|功率|长度|距离|波长|速度|频率|质量|重量|精度|容差|公差)"
+    r"约?[是为]?(?:多少|多大)?|(?:whatis(?:the)?)?(?:electriccharge|charge|energy|voltage|current|resistance|"
+    r"capacitance|power|length|distance|wavelength|speed|frequency|mass|weight|accuracy|tolerance))\?", re.I)
+_READING_FRAGMENT = re.compile(
+    r"(?P<partial>[+−-]?\d(?:[.,]\d+)?[×x](?:[IOD]{2,5})?|1[OD]{2,3})?"
+    r"(?:[pμnmMk]?(?:[AVCJFΩWmg]|Hz)|m/s)")
+
+
+def _incomplete_reading(question, answer):
+    if len(answer) > 48 or len(question) > 80:
+        return
+    value = "".join(answer.split()).rstrip("。.")
+    fragment = _READING_FRAGMENT.fullmatch(value)
+    if not fragment and not re.fullmatch(r"±(?:\d+0/0)?", value):
+        return
+    if not _SHORT_MEASUREMENT.fullmatch("".join(question.split())):
+        return
+    if not fragment:
+        return "读数可能不完整，请对照原页核对 ± 后的数值和百分号。"
+    if fragment["partial"]:
+        return "读数中可能漏了数字或指数，请对照原页核对乘号和形似数字的字母。"
+    return "读数只识别到单位或符号。若题目要求具体数值，请核对是否漏读。"
+
+
 def _measurement_issue(row, previous, marker, raw):
     # 问句后「答 ·」等仍由制卡流程拦截。在同一行或紧接的答案行上提前提示读数疑点。
     if not marker and (damaged := _DAMAGED_ANSWER.search(row)):
@@ -306,6 +334,8 @@ def _measurement_issue(row, previous, marker, raw):
     if explicit and _degree_reading(question, answer):
         return _DEGREE_HINT
     if issue := _ohm_issue(question, answer):
+        return issue
+    if explicit and (issue := _incomplete_reading(question, answer)):
         return issue
     if explicit and len(answer) <= 64 and len(question) <= 80:
         prompt = "".join(question.split())
@@ -363,6 +393,8 @@ def _blank_unit_issues(row, previous, marker):
         if _damaged_power(before, reading):
             yield _POWER_HINT
         question = before.rstrip("是为 ") + "?"
+        if issue := _incomplete_reading(question, reading):
+            yield issue
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
         issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
         if not issue and suffix:

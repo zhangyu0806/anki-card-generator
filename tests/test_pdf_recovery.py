@@ -2219,6 +2219,35 @@ class MixedPDFTests(unittest.TestCase):
                  "问：面积？答：90\n问：体积为 40 m³，长是多少？答：10 m\nQ3: 面积？\nA4: 1 cm")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_incomplete_readings_on_scans_warn_until_repaired_without_marking_unit_questions(self):
+        prior = ("Q: Charge? A: 1.6 × 10⁻¹⁹ C\nQ: Wavelength? A: 10⁻⁹ m\nQ: Voltage? A: 10⁻⁹ V\n"
+                 "Q: Accuracy? A: ± 1%\n问：容差？答：± 5%\n能量 {{c5::2.1 × 10⁻³}} J")
+        current = ("Q: Charge? A: 1.6 x C\nQ: Wavelength? A: 1 ODD m\nQ: Voltage? A: V\n"
+                   "Q: Accuracy? A: ± 10/0\n问：容差？答：±\n能量 {{c5::2.1 x}} J")
+        report = self.client.post("/pdf/check-text", data={"text": current}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (6, 6))
+        self.assertCountEqual(report["symbols"].values(), [[1, 2, 6], [3], [4, 5]])
+
+        def pages(text):
+            return json.dumps([dict(file=1, page=1, text=text)])
+
+        first = self.upload([SCAN], page_texts=pages(prior)).get_json()
+        package = self.root / "output" / first["files"]["apkg"]
+
+        def export(**extra):
+            return self.upload([SCAN], page_texts=pages(current), update_answers="true", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(package.read_bytes()), "原.apkg"), **extra).get_json()
+
+        result = export(full_preview="1")
+        self.assertEqual(result["stats"]["review_revisions"], 6)
+        self.assertTrue(all(note["review_revision"] for note in result["preview"]))
+        self.assertNotIn("1 ODD m", str(report) + str(result))
+        corrected = json.dumps({"2": {"front": "Voltage?", "back": "10⁻⁹ V"}})
+        self.assertNotIn("review_revisions", export(edits=corrected, export_indices="[2]")["stats"])
+        clean = ("Q: Unit of voltage? A: V\nQ: Charge? A: 1.6 × 10⁻¹⁹ C\n问：电阻单位？答：Ω\n"
+                 "问：容差符号？答：±\n电压是 3 {{c2::V}}\n问：电压单位为 ___？答：V\nQ: Accuracy? A: ± 1%")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_damaged_power_markers_in_readings_are_visible_before_the_first_import(self):
         text = ("Q: Distance? A: 10=6 m\nQ: Mass? A: 1 x 10A-3 kg\nQ: Small reading?\nA: IOA-4\n"
                 "问：重量？答：1 × 10 ^ 一 3 kg\n问：读数？答：10 ^ 一 4\n问：频率？答：3 × IO^-3 Hz\n"
