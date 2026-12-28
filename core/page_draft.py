@@ -69,14 +69,18 @@ def _review_settings(value):
 
 
 class PendingReview:
-    """保留给网页核对的范围和设置，不改变命令行本次实际识别参数。"""
+    """保留待补页和识别设置。仅在用户明确要求时用于命令行续录。"""
 
     def __init__(self):
         self.sources = []
         self.settings = None
+        self._missing_plan = False
 
     def include(self, data, *, progress=False):
         key = "review_ranges" if progress else "review_pages"
+        # 旧进度首行可能为了节省空间丢掉旋转列表，但仍有语言和版式。
+        if key not in data or (progress and "review_rotation" not in data and "review_rotations" not in data):
+            self._missing_plan = True
         if key in data:
             settings = _review_settings(data.get("review_settings"))
             if not self.sources:
@@ -127,11 +131,16 @@ class PendingReview:
             last = item[0]
         return pairs
 
-    def merge(self, total, selection, completed):
+    def merge(self, total, selection, completed, *, use_saved=False):
+        if use_saved and (self._missing_plan or not self.settings or "language" not in self.settings):
+            raise ValueError("备份中的识别设置或页面方向不完整，或各份设置不一致。请去掉 --use-saved-settings，"
+                             "手动指定 --language、--rotate 等选项。")
         pages = rotations = None
         for rows, pairs, angle, progress in self.sources:
             numbers = self._numbers(rows, progress, total)
             if numbers is None or (pages is not None and pages != numbers):
+                if use_saved:
+                    raise ValueError("上次核对列表无效或各份不一致，不能沿用识别设置。请手动指定识别选项。")
                 print("上次核对列表无效或各份不一致，请手动核对待补页。本次只记录指定范围。")
                 return selection, []
             directions = [[n, angle] for n in numbers] if angle else self._rotations(pairs, numbers)
@@ -139,12 +148,18 @@ class PendingReview:
                 pages, rotations = numbers, directions
             elif rotations != directions:
                 rotations = None
+        if use_saved:
+            if rotations is None:
+                raise ValueError("上次旋转方向无效或各份不一致，请手动指定识别选项。")
+            if outside := set(selection).difference(completed, pages):
+                raise ValueError(f"第 {min(outside)} 页不在上次核对列表内。请调整 --pages 或手动指定识别选项。")
         if not pages or all(n in completed for n in pages):
             return selection, []
         if rotations is None:
             print("上次旋转方向无效或各份不一致，请逐页核对。")
         pending = [pair for pair in rotations or [] if pair[0] not in completed]
-        print("保留上次未完成的核对列表。仍只识别本次 --pages 范围，方向以本次 --rotate 为准。")
+        if not use_saved:
+            print("保留上次未完成的核对列表。仍只识别本次 --pages 范围，方向以本次 --rotate 为准。")
         return sorted(set(selection).union(pages)), pending
 
 
@@ -303,6 +318,9 @@ def _progress_review(header, ranges, rotations, settings, completed):
             header.pop("review_rotations", None)
             header.pop("review_rotation", None)
             print("旋转设置过多，进度文件未附旋转方向，请手动核对。")
+    elif settings and len(_encode(dict(header, review_rotations=[], review_settings=settings))) + 1 <= 1024:
+        # 明确记录正向，和首行空间不足时未能记录方向的进度文件区别开。
+        header["review_rotations"] = []
     if len(_encode(header)) + 1 > 1024:
         del header["review_ranges"]
         print("选页范围过于零散，进度文件未附核对列表，请记下原页码。")

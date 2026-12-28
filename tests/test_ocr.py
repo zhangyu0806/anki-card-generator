@@ -763,6 +763,79 @@ for n, _ in enumerate(sys.stdin, 1):
             self.assertEqual(header["review_settings"], settings)
             self.assertEqual(header["review_rotations"], [[1, 90], [2, 90]])
 
+    def test_cli_can_resume_verified_settings_for_missing_pages_and_keep_remaining_directions(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "分向.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 5))
+        profile = dict(language="en-US", columns=2, join_lines=True, max_edge=900)
+        old, part, final = [self.root / f"{name}.json" for name in ("原", "中", "终")]
+        write_draft(pdf, old, [dict(page=1, text="已校对")], review_pages=[1, 2, 3, 5],
+                    review_rotations=[[2, 90], [3, 270], [5, 180]], review_settings=profile)
+        original = old.read_bytes()
+
+        def resume(src, dst, pages):
+            args = ["core.ocr", str(pdf), "--pages", pages, "--resume-from", str(src),
+                    "--use-saved-settings", "-o", str(dst)]
+            with patch.object(sys, "argv", args):
+                return ocr.main()
+
+        log = io.StringIO()
+        with redirect_stdout(log), patch.object(ocr, "languages", return_value=["en-US"]), \
+                patch.object(ocr, "recognize_page", side_effect=["二", KeyboardInterrupt, "三", "五"]) as engine:
+            self.assertEqual(resume(old, part, "1-3"), 130)
+            saved = json.loads(part.read_bytes())
+            self.assertEqual(saved["review_settings"], profile)
+            self.assertEqual(saved["review_rotations"], [[3, 270], [5, 180]])
+            self.assertEqual(resume(part, final, "1-3,5"), 0)
+        self.assertEqual(old.read_bytes(), original)
+        self.assertEqual([x.args[1:] for x in engine.call_args_list],
+                         [(2, "en-US", 90), (3, "en-US", 270), (3, "en-US", 270), (5, "en-US", 180)])
+        for call in engine.call_args_list:
+            self.assertEqual((call.kwargs["max_edge"], call.kwargs["columns"], call.kwargs["join_lines"]),
+                             (900, 2, True))
+        self.assertEqual([p["text"] for p in read_draft(pdf, final)], ["已校对", "二", "三", "五"])
+        self.assertNotIn("已校对", log.getvalue())
+        self.assertIn("en-US", log.getvalue())
+        self.assertFalse(any(k.startswith("review_") for k in json.loads(final.read_bytes())))
+
+    def test_cli_saved_settings_refuse_missing_ambiguous_or_inapplicable_instructions_before_ocr(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "待补.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        settings = dict(language="en-US", columns=1, max_edge=900, join_lines=False)
+        old, other, out = [self.root / f"{name}.json" for name in ("原", "其他", "续")]
+        write_draft(pdf, old, [dict(page=1, text="手录")], review_pages=[1, 2, 3],
+                    review_rotations=[[2, 90]], review_settings=settings)
+        base = json.loads(old.read_bytes())
+        args = ["core.ocr", str(pdf), "--pages", "2", "--use-saved-settings", "-o", str(out)]
+        resume = ["--resume-from", str(old)]
+
+        def reject(options):
+            with patch.object(sys, "argv", options), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), \
+                    patch.object(ocr, "languages") as languages, self.assertRaises(SystemExit):
+                ocr.main()
+            languages.assert_not_called()
+            self.assertFalse(out.exists())
+            self.assertFalse(out.with_suffix(".ocr-progress").exists())
+
+        reject(args)
+        reject(args[:3] + ["4"] + args[4:] + resume)
+        for extra in (["--language", "en-US"], ["--join-lines"], ["--max-edge", "900"],
+                      ["--rotate", "0"], ["--columns", "1"], ["--redo-selected"]):
+            reject(args + resume + extra)
+        for changes in (dict(review_rotations=[[2, 45]]), dict(review_pages=[1, 2, 7]),
+                        dict(review_settings=None), dict(review_settings={"columns": 1}),
+                        dict(review_settings={**settings, "columns": True})):
+            old.write_text(json.dumps({**base, **changes}), encoding="utf8")
+            reject(args + resume)
+        old.write_text(json.dumps(base), encoding="utf8")
+        for changes in (dict(review_rotations=[[2, 270]]), dict(review_pages=[1, 2, 3, 4]),
+                        dict(review_settings={**settings, "language": "de-DE"})):
+            other.write_text(json.dumps({**base, "pages": [dict(page=3, text="补录")], **changes}), encoding="utf8")
+            reject(args + resume + ["--resume-from", str(other)])
+
     def test_subset_resume_keeps_pending_pages_and_rotations_even_after_interruption(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
@@ -845,6 +918,37 @@ for n, _ in enumerate(sys.stdin, 1):
             self.assertEqual(plan.merge(6, [4], {}), ([4], []))
             self.assertIn("核对列表无效", log.getvalue())
 
+    def test_saved_settings_distinguish_upright_progress_from_missing_orientation(self):
+        from core.page_draft import pdf_digest, save_progress
+
+        settings = dict(language="en-US", max_edge=1600, columns=1, join_lines=False)
+        interrupted, final = self.root / "中断.json", self.root / "恢复.json"
+        with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            with save_progress(interrupted, pdf_digest(self.path), {}, self.path, self.path.stat(),
+                               review_ranges=[[1, 2]], review_settings=settings) as record:
+                record({"page": 1, "text": "保留"})
+                raise KeyboardInterrupt
+        progress = interrupted.with_suffix(".ocr-progress")
+        header, text = progress.read_bytes().splitlines()
+        info = json.loads(header)
+        self.assertEqual(info.pop("review_rotations"), [])
+        incomplete = self.root / "方向未知.ocr-progress"
+        incomplete.write_bytes(json.dumps(info).encode() + b"\n" + text + b"\n")
+        args = ["core.ocr", str(self.path), "--pages", "1-2", "--use-saved-settings", "-o", str(final),
+                "--resume-from"]
+        with patch.object(ocr, "languages", return_value=["en-US"]), redirect_stdout(io.StringIO()), \
+                patch.object(ocr, "recognize_page", return_value="续录") as engine:
+            with patch.object(sys, "argv", args + [str(incomplete)]), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                ocr.main()
+            engine.assert_not_called()
+            self.assertFalse(final.exists())
+            with patch.object(sys, "argv", args + [str(progress)]):
+                self.assertEqual(ocr.main(), 0)
+        engine.assert_called_once_with(self.path, 2, "en-US", 0, max_edge=1600, columns=1)
+        self.assertEqual([row["text"] for row in read_draft(self.path, final)], ["保留", "续录"])
+        self.assertTrue(progress.exists())
+
     def test_large_progress_only_collapses_unanimous_angles_after_validating_the_pdf(self):
         from core.page_draft import PendingReview, pdf_digest, read_progress, save_progress
 
@@ -871,6 +975,11 @@ for n, _ in enumerate(sys.stdin, 1):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(plan.merge(200, [3], {1, 2})[1], pairs[1:] if angle == 90 else [])
                 self.assertEqual(plan.merge(4, [3], {1, 2}), ([3], []))
+                if angle == 90:
+                    self.assertEqual(plan.merge(200, [3], {1, 2}, use_saved=True)[1], pairs[1:])
+                else:
+                    with self.assertRaisesRegex(ValueError, "方向"):
+                        plan.merge(200, [3], {1, 2}, use_saved=True)
 
         for bad in ({"review_rotation": True}, {"review_rotation": "90"}, {"review_rotation": 360},
                     {"review_rotation": 90, "review_rotations": [[3, 90]]}):

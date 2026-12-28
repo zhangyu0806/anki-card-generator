@@ -656,14 +656,23 @@ def _batch(args):
     except KeyboardInterrupt:
         print("已停止核对页码，尚未开始识别。请继续使用原文件。")
         return 130
-    review, rotations = prior.merge(*selection, completed)
+    review, rotations = prior.merge(*selection, completed, use_saved=args.use_saved_settings)
     selected = set(selection[1])
     directions = dict(rotations)
     if args.rotate is not None:
         for n in selected - completed.keys():
             directions[n] = args.rotate
-    settings = dict(language=args.language, max_edge=args.max_edge or EDGE_LIMITS[0],
-                    columns=args.columns or 1, join_lines=args.join_lines)
+    page_rotations = {}
+    if args.use_saved_settings:
+        settings = prior.settings
+        args.language = settings["language"]
+        page_rotations = {n: angle for n, angle in rotations if n in selected}
+        join = "按行合并" if settings["join_lines"] else "不合并行"
+        print(f"沿用备份设置，{args.language}，最长边 {settings['max_edge']} 像素，{settings['columns']} 栏，"
+              f"{join}，本次有 {len(page_rotations)} 个待补页需要旋转。")
+    else:
+        settings = dict(language=args.language, max_edge=args.max_edge or EDGE_LIMITS[0],
+                        columns=args.columns or 1, join_lines=args.join_lines)
 
     def reminders():
         # 进度首行在识别前确定范围，正式稿以本次实际剩下的页为准。
@@ -677,7 +686,8 @@ def _batch(args):
                     review_rotations=[[n, directions[n]] for n in review if n in missing and directions.get(n)])
 
     recognize = partial(_recognize_selection, args.pdf, selection, completed=completed,
-                        redo_selected=args.redo_selected, rotation=args.rotate or 0, **settings)
+                        redo_selected=args.redo_selected, rotation=args.rotate or 0, page_rotations=page_rotations,
+                        **settings)
     with save_progress(args.output, digest, completed, args.pdf, original,
                        review_ranges=page_ranges(review), **reminders()) as record:
         return _recognize_batch(args, digest, completed, recovered, record, recognize, review, reminders)
@@ -745,6 +755,8 @@ def main():
     parser.add_argument("--pages", help="批量识别的原页码，如 2,4-6。将成功页保存为补录 JSON")
     parser.add_argument("--resume-from", type=Path, action="append",
                         help="保留原 JSON 补录稿或 .ocr-progress 恢复文件中的页，只识别 --pages 中缺少的页。分份时可重复指定")
+    parser.add_argument("--use-saved-settings", action="store_true",
+                        help="续录待补页时沿用备份中的语言、尺寸、分栏、按行合并和逐页旋转方向")
     parser.add_argument("--redo-selected", action="store_true", help="续录时也重新识别选中范围内已有文字的页，只生成新稿")
     parser.add_argument("--languages", action="store_true", help="列出本机可用的识别语言")
     parser.add_argument("--language", help="识别语言，例如 zh-Hans-CN 或 en-US")
@@ -754,6 +766,12 @@ def main():
     parser.add_argument("--join-lines", action="store_true", help="按位置合并同一行片段，并尝试补回问答中的印刷下划线，请先试一页核对")
     parser.add_argument("-o", "--output", type=Path, help="新建的校对稿路径，单页为 TXT，--pages 为 JSON")
     args = parser.parse_args()
+    if args.use_saved_settings:
+        if not args.resume_from or args.pages is None:
+            parser.error("--use-saved-settings 需要同时指定 --pages 和 --resume-from。")
+        if (args.redo_selected or args.join_lines or any(v is not None for v in
+                (args.language, args.max_edge, args.columns, args.rotate))):
+            parser.error("--use-saved-settings 只续录待补页，不能同时重做已有页或指定其他识别设置。")
     if args.redo_selected and not args.resume_from:
         parser.error("--redo-selected 需要同时指定 --pages 和 --resume-from。")
     if args.languages:
@@ -763,7 +781,8 @@ def main():
             parser.error("--languages 请单独使用。")
     elif args.resume_from and args.pages is None:
         parser.error("--resume-from 只能与 --pages 一起使用。")
-    elif args.pdf is None or (args.page is None) == (args.pages is None) or not args.language or not args.output:
+    elif (args.pdf is None or (args.page is None) == (args.pages is None) or not args.output
+          or not (args.language or args.use_saved_settings)):
         parser.error("请提供 PDF、页码、--language 和 --output，或用 --languages 查看本机语言。")
     elif args.pages is not None and args.output.suffix.lower() != ".json":
         parser.error("--pages 需要以 .json 结尾的补录稿路径。")
