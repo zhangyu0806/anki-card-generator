@@ -3,7 +3,7 @@
 import re
 from unicodedata import normalize
 
-from .choices import QUESTION, choice_block
+from .choices import CHOICE_SCORE, QUESTION, choice_block
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts
 from .qa import ANSWER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
@@ -41,6 +41,7 @@ _MEASUREMENT = re.compile(
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
                           r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
+_PICK_FRAGMENT = re.compile(r"\?\s*(?:[\u3400-\u9fff]|(?:[(\[【〔〖]\s*)?\d(?:\s*[)\]】〕〗])?)\s*$")
 _SPLIT_DIGITS = re.compile(r"\d\s+\d{1,2}(?!\d)")
 # NFKC 会把正确的 10³ 也压成 103。仅在校对用的副本中保留上标边界。
 _TEN_POWER = re.compile(r"([1１]\s*[0０])(?=\s*[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹])")
@@ -365,12 +366,15 @@ def _kilo_issue(compact, previous):
     return "?" in prompt and re.search(r"多少|等于|几倍", prompt) is not None
 
 
-def _choice_number_checks(rows, checks):
+def _choice_checks(rows, checks):
     # 只核对完整选择题。复用制卡时的编号配对和选项范围，避免把分值或解析算进选项。
-    if not any(_SPLIT_DIGITS.search(row) for row in rows):
+    def candidate(row):
+        return _SPLIT_DIGITS.search(row) or re.search(r"分|[点點]|points?\b|pts?\b", row, re.I)
+
+    if not any(map(candidate, rows)):
         return
     for entry, _, number in numbered_rows(rows):
-        if not _SPLIT_DIGITS.search(entry):
+        if not candidate(entry):
             continue
         block = choice_block(entry.splitlines())
         if not block or not block.sides:
@@ -378,6 +382,13 @@ def _choice_number_checks(rows, checks):
         prompt = block.sides[0].split("\n", 1)[0]
         if _CODE_CONTEXT.search(prompt) or _IDENTIFIER.search(prompt) or _NUMBER_LIST.search(prompt):
             continue
+        if score := CHOICE_SCORE.search(prompt):
+            value = score["points"]
+            if re.search(r"[IOl(),]|\d\s+\d", value, re.I):
+                checks.setdefault("选择题分值中有字母、空格或异常标点，请核对数字和小数点。", []).append(number)
+            # 括号和字母有时会被识别为单个汉字或数字。不能反推原字母。
+            if not block.filled and _PICK_FRAGMENT.search(prompt[:score.start()]):
+                checks.setdefault("问号和分值之间有可疑字符，请核对是否漏读了选项字母。", []).append(number)
         for offset, value in block.options:
             if len(value) > 64 or not _SPLIT_DIGITS.search(value):
                 continue
@@ -393,7 +404,7 @@ def symbol_checks(text):
     raw_rows = text.rstrip().splitlines()
     rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in raw_rows]
     _label_checks(rows, checks)
-    _choice_number_checks(rows, checks)
+    _choice_checks(rows, checks)
     for row, number in symbol_rows(rows):
         compact = "".join(row.split())
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。

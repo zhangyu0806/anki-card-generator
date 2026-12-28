@@ -33,12 +33,13 @@ _PICK = r"[A-HＡ-Ｈ](?:[ \t,，、]*[A-HＡ-Ｈ]){0,7}"
 # 预填字母后还可能标注本题分值。识别单位和括号，分数按原文保留，包括扫描件中的 I 和 O。
 _SCORE_OPEN, _SCORE_CLOSE = r"[（(【\[［〔〖]", r"[)）】\]］〕〗]"
 _POINTS = (r"(?:(?:本|每)\s*(?:小\s*)?[题題]\s*)?(?:共\s*)?"
-           r"(?:(?:[0-9０-９IO]{1,3}|[（(][)）](?=\s*[.．,，·]))"
-           r"(?:\s*[.．,，·]\s*[0-9０-９]{1,2})?|[一二两兩三四五六七八九十]{1,3})"
+           r"(?P<points>(?:[0-9０-９IOl](?:[ \t]*[0-9０-９IOl]){0,2}|[（(][)）](?=\s*[.．,，·]))"
+           r"(?:\s*[.．,，·]\s*[0-9０-９IOl]{1,2})?|[一二两兩三四五六七八九十]{1,3})"
            r"\s*(?:分|[点點]|(?:points?|pts?\.?)(?:\s+total)?)")
 # 跨框合并仍须完整分值括号。同行已有预填标记时，分值可能不带括号或扫描时漏掉一侧。
 _SCORE = _SCORE_OPEN + r"\s*" + _POINTS + r"\s*" + _SCORE_CLOSE
 _INLINE_SCORE = r"(?:" + _SCORE_OPEN + r"\s*)?" + _POINTS + r"(?:\s*" + _SCORE_CLOSE + r")?"
+CHOICE_SCORE = re.compile(_INLINE_SCORE + r"\s*[。.?？:：]{0,2}$", re.I)
 _BARE_SCORE = _SCORE_OPEN + r"\s*[0-9０-９]{1,3}(?:[.．][0-9０-９]{1,2})?\s*" + _SCORE_CLOSE
 _PICK_END = (r"(?=\s*(?:[。.?？:：]{1,2}\s*)?(?:(?:"
              + _INLINE_SCORE + r"|(?P<bare_score>" + _BARE_SCORE + r"))"

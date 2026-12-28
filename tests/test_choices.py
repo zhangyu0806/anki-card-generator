@@ -402,6 +402,36 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn("A. 1 5", cards[0].front)
         self.assertEqual(cards[1].back, "B. 3 4")
 
+    def test_suspect_score_or_pick_points_to_the_source_line_without_guessing_a_value(self):
+        from core.batch import check_page_text
+
+        rows = ["问：开头？答：保留", "", "问：哪个数更大？佃（共 1.5 分）", "A. 12", "B. 31", "答案：B",
+                "问：还有哪个？（ 0 （每题 3 分） A. 15 B. 28 答案：B"]
+        report = check_page_text("\n".join(rows), TYPES)
+        self.assertEqual(report["notes"], 3)
+        self.assertEqual(list(report["symbols"].values()), [[3, 7]])
+        self.assertNotIn("佃", str(report))
+        self.assertNotIn("choice_marks", report)
+        cards, _ = generate_batch([], TYPES, text="\n".join(rows))
+        self.assertIn("佃", cards[1].front)
+        self.assertIn("（ 0", cards[2].front)
+
+        for score in ("（共 I. 5 分）", "（l.5 分）", " （共 1 5 分）", " 1O 分", " [1,5 pts]", "(). 5 分 〗"):
+            with self.subTest(score=score):
+                first = "Q: Which? [B]" + score
+                text = "\n" + first + "\nA. 12\nB. 31\nAnswer: B"
+                report = check_page_text(text, TYPES)
+                self.assertEqual(report["notes"], 1)
+                self.assertEqual(list(report["symbols"].values()), [[2]])
+                [card], _ = generate_batch([], TYPES, text=text)
+                self.assertEqual(card.note_key, ("Which? （ ）" + score + "\nA. 12\nB. 31", "B. 31"))
+                self.assertFalse(generate_batch([], TYPES, text=text.replace("Answer: B", "Answer: A"))[0])
+        for stem in ("Which? [B] (1 point)", "Which? (B) (10 points)", "选出较大者？B（共1.5分）",
+                     "哪一个？（B）（两分）", "物体（A）2 分钟", "求 f(A)（1分）", "Which? (B) [0.5 pts.]"):
+            report = check_page_text("Q: " + stem + "\nA. 12 B. 31\n答案：B", TYPES)
+            self.assertEqual(report["notes"], 1)
+            self.assertNotIn("symbols", report)
+
     def test_choice_numbers_leave_grouped_values_lists_codes_and_explanations_alone(self):
         from core.batch import check_page_text
 
