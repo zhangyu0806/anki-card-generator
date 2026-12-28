@@ -261,6 +261,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (material === 'blank' || material === 'both') badge.textContent += ' · 核对旧填空分组';
             if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
             if (material === 'initial') badge.textContent += ' · 首字母大小写不同，将新增';
+            if (material === 'initial_reading') badge.textContent += ' · 首字母和读数符号不同，将新增';
+            if (material === 'reading_change') badge.textContent += ' · 读数符号不同，将新增';
             if (material === 'reading_format') badge.textContent += ' · 读数写法不同，将新增';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · ' + unmergedReason(card);

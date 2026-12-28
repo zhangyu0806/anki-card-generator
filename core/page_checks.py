@@ -43,7 +43,7 @@ _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等�
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmnμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
-    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|(?:[pnμm]\s*)?F|n[AC]|dB|[mμ]?L|k?Hz|"
+    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kpμm]?[AVWΩ]|(?:[pnμm]\s*)?F|n[AC]|dBm?|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
                           r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
@@ -325,6 +325,16 @@ def _degree_reading(question, answer):
 
 
 _POWER_HINT = "科学记数法的符号可能识别有误，请核对 10、上标和指数的正负号。"
+_FIELD_READING = re.compile(r"场强|电场|\belectric\s+field\b|\bfield\s+strength\b", re.I)
+_BROKEN_FIELD = re.compile(
+    r"[+−–—-]?\d(?:\.\d+)?[×x*]10(?:\?V[/iIl]m|\^?[+−-]?\d{1,3}V[iIl]m)[。.]*")
+_FIELD_HINT = "场强读数可能丢失上标或将单位中的斜线读成字母，请对照原页核对指数和 V/m。"
+
+
+def _broken_field(question, answer):
+    # WinRT 会把 5.0 × 10⁻³ V/m 读成 5.0 x 10? Vim。不从问号推算数字，普通的乘法仍可直接保留。
+    return (len(answer) <= 64 and _FIELD_READING.search(question) and not _CODE_CONTEXT.search(question)
+            and _BROKEN_FIELD.fullmatch("".join(answer.split())))
 
 
 def _damaged_power(question, answer):
@@ -381,6 +391,10 @@ def _incomplete_reading(question, answer):
     if (value.startswith("住") and value[1:2].isdigit() and _MEASUREMENT.fullmatch(value[1:])
             and _SHORT_MEASUREMENT.fullmatch("".join(question.split()))):
         return _DAMAGED_START
+    if (value.startswith("±") and _SHORT_MEASUREMENT.fullmatch("".join(question.split()))
+            and (margin := _SCANNED_MARGIN.fullmatch(value[1:]))
+            and re.search("[IOlS]", margin["number"]) and re.search(r"[\d.·,]", margin["number"])):
+        return _LOOKALIKE_DIGIT
     fragment = _READING_FRAGMENT.fullmatch(value)
     if not fragment and not re.fullmatch(r"±(?:\d+0/0)?", value):
         return
@@ -507,6 +521,8 @@ def _measurement_issue(row, previous, marker, raw):
             return _MICRO_HINT
     if explicit and not _CODE_CONTEXT.search(question) and (issue := _formula_issue(question, answer)):
         return issue
+    if explicit and _broken_field(question, answer):
+        return _FIELD_HINT
     if explicit and _damaged_power(question, answer):
         return _POWER_HINT
     if explicit and "=" in answer and _equation_issue(answer, question, raw):
@@ -560,6 +576,8 @@ def _blank_unit_issues(row, previous, marker):
             yield _DEGREE_HINT
         if issue := _ohm_issue(before, reading):
             yield issue
+        if _broken_field(before, reading):
+            yield _FIELD_HINT
         if _damaged_power(before, reading):
             yield _POWER_HINT
         question = before.rstrip("是为 ") + "?"
@@ -743,7 +761,7 @@ def _choice_checks(rows, checks):
 # 补录值本身可能完全合法。仅核对短读数的一处符号或前缀差异，不替换原文。
 _REVISION_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)(?:(?:\s*[×x]\s*10)?(?P<exponent>[⁻⁺]?)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?"
-    r"(?:\s*(?P<prefix>[pnµμmMk]?)(?P<unit>[AVFWΩmg]|V/m|(?<=n)C|Hz|dB|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
+    r"(?:\s*(?P<prefix>[pnµμmMk]?)(?P<unit>[AVFWΩmg]|V/m|(?<=n)C|Hz|(?<=[pµμmM])H|(?<=[pµμ])s|dBm?|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
 
 
 # 英文识别可把 10⁻³ 读成 1003 或 1023，也会把 10^ 读成 IOA 或把上标负号读成等号。单看这些数字无法断定有错。
@@ -976,7 +994,7 @@ def reading_variants(value):
     if match["exponent"] is not None:
         yield from changed("exponent", ("", "⁺") if match["exponent"] == "⁻" else ("⁻",))
     prefix, unit = match["prefix"], match["unit"]
-    if unit in ("F", "A", "V", "W", "m"):
+    if unit in ("F", "A", "V", "W", "m", "H", "s"):
         if prefix in ("μ", "µ", "p"):
             yield from changed("prefix", ("μ", "µ") if prefix == "p" else ("p",))
         elif unit != "m" and prefix in ("m", "M"):
@@ -1053,6 +1071,25 @@ def _margin_variants(value, variants):
         for head in heads:
             for pm in _operator_spacing("±"):
                 yield head + pm + reading
+
+
+def short_meter_question(question, answer):
+    """只对明确询问读数、答案含单位的短题核对正负号与前缀，不依据读数推断旧卡身份。"""
+    if len(answer) > 64 or len(question) > 80 or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question):
+        return False
+    compact = "".join(question.split()).replace("？", "?")
+    if not (_SHORT_MEASUREMENT.fullmatch(compact)
+            or re.fullmatch(r"(?:电感|时长|持续时间|温度)约?[是为]?(?:多少|多大)?\?", compact)
+            or re.fullmatch(r"(?:[a-z]+ ){0,3}(?:voltage|current|capacitance|inductance|resistance|power|"
+                            r"duration|frequency|distance|length|temperature|mass|weight|speed|accuracy)[?？]",
+                            question, re.I)):
+        return False
+    if "±" in answer:
+        if not (parts := _reading_with_tolerance(answer)):
+            return False
+        answer = parts[0]
+    reading = _REVISION_READING.fullmatch(_compact_sign(answer))
+    return bool(reading and reading["unit"])
 
 
 def revision_variants(value, variants):

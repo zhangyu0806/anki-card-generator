@@ -5,12 +5,14 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections import Counter
 from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, legacy_reading_fronts, previous_blank_fronts,
                     printed_reading_forms, reveal_cloze, single_reading_forms)
+from .page_checks import reading_variants, revision_variants, short_meter_question
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -512,30 +514,49 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
+    def _transcript_conflict(self, card):
+        if self._other_reading_form(card):
+            return "reading_format"
+        if card.card_type != "qa":
+            return
+
+        def known(front, back):
+            guid = self.find_note("qa", (front, back))
+            return guid and guid not in self.concept_guids
+
+        def changed_reading(front):
+            return any(known(front, value) for value in revision_variants(card.back, reading_variants))
+
+        # 只改回题首后，未选按题修订时仍有可能把另一种读数作为新笔记导入。
+        reading = short_meter_question(card.front, card.back)
+        if reading and fingerprint(card.front) in self.by_question and changed_reading(card.front):
+            return "reading_change"
+        if (" " in card.front or reading) and re.fullmatch(r"[A-Za-z][a-z]{2,}(?: [^\r\n]+)?[?？]", card.front):
+            other = card.front[0].swapcase() + card.front[1:]
+            if fingerprint(other) not in self.by_question:
+                return
+            if known(other, card.back):
+                return "initial"
+            # 同页可能同时把 Capacitance 读成小写、把 μF 读成 pF。只提示完整旧题答能证实的差异。
+            if reading and changed_reading(other):
+                return "initial_reading"
+
     def material_warning(self, cards, *, affected=None, separate=()):
         """只提示成品中可能因来源、分组或补录差异而重复的笔记。"""
         if not self.guids:
             return ""
-        pages = blanks = conflicts = initials = readings = 0
+        pages = blanks = conflicts = 0
+        transcripts = Counter()
         for i, card in enumerate(cards):
             if not card.anki_identity:
                 continue
             guid = card.anki_identity[1]
             if (card.has_transcript and guid not in self.guids and i not in separate
                     and not card.blank_conflict and not card.prior_blank_front):
-                if card.card_type == "qa" and re.fullmatch(r"[A-Za-z][a-z]{2,} [^\r\n]+[?？]", card.front):
-                    # 英文 OCR 有时只改了首字母大小写。必须连同余下题面和答案逐字核对。
-                    alternative = card.front[0].swapcase() + card.front[1:]
-                    prior = self.find_note("qa", (alternative, card.back))
-                    if prior and prior not in self.concept_guids:
-                        initials += 1
-                        if affected is not None:
-                            affected[i] = "initial"
-                        continue
-                if self._other_reading_form(card):
-                    readings += 1
+                if issue := self._transcript_conflict(card):
+                    transcripts[issue] += 1
                     if affected is not None:
-                        affected[i] = "reading_format"
+                        affected[i] = issue
                     continue
             if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
@@ -563,10 +584,16 @@ class NoteIndex:
         if conflicts:
             warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一、与本次对照不符或已由同批其他题沿用。"
                             "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
-        if initials:
+        if initials := transcripts["initial"]:
             warnings.append(f"{initials} 条补录问答与旧题只差首字母大小写，答案相同。原样导入会新增笔记。"
                             "请查看原页，若是同一道题，请把题面改回旧写法或排除本条。")
-        if readings:
+        if changed_initials := transcripts["initial_reading"]:
+            warnings.append(f"{changed_initials} 条补录问答与旧题的首字母大小写和读数符号均不同。原样导入会新增笔记。"
+                            "请对照原页核对题首、正负号和单位前缀，再决定是否修改或排除。")
+        if changed := transcripts["reading_change"]:
+            warnings.append(f"{changed} 条补录问答与旧题同题面，读数符号不同。原样导入会新增笔记。"
+                            "请核对原页中的正负号和单位前缀，确认是否需要保留两种读数。")
+        if readings := transcripts["reading_format"]:
             warnings.append(f"{readings} 条补录笔记与旧题同题面，读数写法不同。原样导入会新增笔记。"
                             "请核对负号、单位和间距，若是同一读数，请改回旧写法或排除本条。")
         return "".join(warnings)
