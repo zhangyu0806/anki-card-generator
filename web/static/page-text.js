@@ -359,6 +359,7 @@ function createPageTexts(onChange, options, firstPage) {
 
     async function runChecks(multiple, followLine) {
         const numbers = multiple ? uncheckedPages() : [page.valueAsNumber];
+        if (!checkPendingText(numbers)) return;
         const current = new AbortController();
         controller = current;
         updateActions();
@@ -574,6 +575,8 @@ function createPageTexts(onChange, options, firstPage) {
                 language.replaceChildren(...options);
                 language.value = data.languages.find(tag => /^zh-/i.test(tag)) || data.languages[0];
                 status.textContent = '请选择与原文相符的识别语言。';
+            } else if (!validPage({page: page.valueAsNumber, text: data.text})) {
+                status.textContent = '没有读到有效的整页文字，已保留原稿。请重试或手动补录。';
             } else if (text.value.trim() || (!fromLayer && active.mixed.has(page.valueAsNumber))) {
                 showCandidate(data.text, source, data.check, {fromOcr: !fromLayer});
             } else {
@@ -788,7 +791,7 @@ function createPageTexts(onChange, options, firstPage) {
                     if (!comparing) active.errors.set(row.page, row.error);
                     failed.push(row.page);
                 } else {
-                    if (typeof row.text !== 'string' || !row.text.trim()) throw new Error();
+                    if (!validPage(row)) throw new Error();
                     if (comparing) {
                         const before = pending.get(row.page);
                         active.comparison.done.set(row.page, {text: before, angle: active.rotations.get(row.page) || 0});
@@ -825,9 +828,35 @@ function createPageTexts(onChange, options, firstPage) {
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
 
+    const invalidCharacter = /[\0\ud800-\udfff]/u;
     function validPage(row) {
         return Number.isInteger(row?.page) && row.page >= 1 && row.page <= 999999999 &&
-            typeof row.text === 'string' && row.text.trim() && !/[\0\ud800-\udfff]/u.test(row.text);
+            typeof row.text === 'string' && !invalidCharacter.test(row.text) && /[^\s\x00-\x1f\x7f\x85]/u.test(row.text);
+    }
+
+    function checkPendingText(numbers = pending.keys()) {
+        // 任一页损坏都会使整份稿无法重新读取。保留手工文字和未备份状态，定位后由用户修正。
+        for (const n of numbers) {
+            if (validPage({page: n, text: pending.get(n)})) continue;
+            if (page.valueAsNumber !== n) {
+                page.value = String(n);
+                showPage();
+            }
+            const start = text.value.search(invalidCharacter);
+            text.focus();
+            if (start < 0) {
+                text.select();
+                status.textContent = '第 ' + n + ' 页没有有效正文。请补全或清空这一页后重试。';
+            } else {
+                const line = text.value.slice(0, start).split(plainLineBreak).length;
+                text.setSelectionRange(start, start + 1);
+                scrollToPasteLine(text, start);
+                status.textContent = '第 ' + n + ' 页第 ' + line
+                    + ' 行含无法保存的字符。已选中该字符，请对照原文修正后重试。';
+            }
+            return false;
+        }
+        return true;
     }
 
     // 与 core.page_draft.read_progress 同步。完整行才解码，关窗时可能恰好写到汉字中间。
@@ -1111,6 +1140,7 @@ function createPageTexts(onChange, options, firstPage) {
 
     async function transfer(files = []) {
         if (!active || controller || !candidate.hidden) return;
+        if (!files.length && !checkPendingText()) return;
         if (!files.length && !pending.size) {
             status.textContent = '还没有要保存的补录。';
             return;
@@ -1204,7 +1234,11 @@ function createPageTexts(onChange, options, firstPage) {
                     }
                 }
                 for (const row of data.pages) {
-                    if (!validPage(row)) throw new Error();
+                    if (!validPage(row)) {
+                        if (!Number.isSafeInteger(row?.page)) throw new Error();
+                        status.textContent = part + '补录稿第 ' + row.page + ' 页没有有效的 UTF-8 正文。本次未合并，请核对原稿。';
+                        return;
+                    }
                     if (additions.has(row.page)) {
                         status.textContent = '无法读取' + part + '补录稿，第 ' + row.page + ' 页重复。请只保留一份。本次未合并。';
                         return;
@@ -1777,7 +1811,7 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     submit.onclick = advance.onclick = event => {
-        if (!page.reportValidity()) return;
+        if (!page.reportValidity() || !checkPendingText()) return;
         const {file, open, previous, rest} = active;
         const next = event.currentTarget === advance && rest[0];
         if (next && !next.open.isConnected) {

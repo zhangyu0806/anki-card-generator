@@ -3160,6 +3160,61 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(undo.is_hidden())
         self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
 
+    def test_page_backup_locates_unreadable_characters_before_saving_or_applying_any_page(self):
+        from core.page_draft import read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "扫描.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN, SCAN]))
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        number, field = loc("#pageTextNumber"), loc("#pageTextValue")
+        initial = "问：保留？答：原文 🪐"
+        field.fill(initial)
+        number.fill("2")
+        downloads = []
+        page.on("download", lambda file: downloads.append(file))
+        for action, char in (("#exportPageText", 0), ("#applyPageText", 0xd800)):
+            field.evaluate(r"""(el,code) => {
+                el.value = '问：读数？\n答：4' + String.fromCharCode(code) + '.7 µF';
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+            }""", char)
+            number.fill("1")
+            self.assertEqual(field.input_value(), initial)
+            loc(action).click()
+            loc("#pageTextStatus").filter(has_text="第 2 页第 2 行").wait_for()
+            self.assertEqual(number.input_value(), "2")
+            self.assertEqual(field.evaluate("el=>[el.value.charCodeAt(el.selectionStart), el.selectionEnd-el.selectionStart]"),
+                             [char, 1])
+            self.assertIn("2 页补录尚未备份", loc("#pageBackupHint").inner_text())
+            self.assertEqual(downloads, [])
+            self.assertFalse(self.can_leave())
+        field.fill("\x07")
+        loc("#checkPageText").click()
+        loc("#pageTextStatus").filter(has_text="第 2 页没有有效正文").wait_for()
+        loc("#exportPageText").click()
+        loc("#pageTextStatus").filter(has_text="第 2 页没有有效正文").wait_for()
+        self.assertEqual(downloads, [])
+        final = "问：读数？\n答：4.7 µF"
+        field.fill(final)
+        with page.expect_download() as backup:
+            loc("#exportPageText").click()
+        path = self.root / "恢复.json"
+        backup.value.save_as(path)
+        self.assertEqual(read_draft(pdf, path), [dict(page=1, text=initial), dict(page=2, text=final)])
+        broken = self.root / "旧稿.json"
+        broken.write_bytes(path.read_bytes().replace(b"4.7", b"4\\u0000.7"))
+        loc("#pageTextFile").set_input_files(broken)
+        loc("#pageTextStatus").filter(has_text="第 2 页没有有效的 UTF-8 正文").wait_for()
+        self.assertEqual(field.input_value(), final)
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["保留？", "读数？"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_page_text_backup_matches_pdf_bytes_and_merges_only_empty_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

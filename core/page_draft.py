@@ -124,7 +124,7 @@ class PendingReview:
 
 def write_draft(pdf, path, pages, *, expected_digest=None, split=False, review_pages=(), review_rotations=()):
     """校对稿只包含成功页及原文件摘要，避免把失败页当作空白文字覆盖。"""
-    pages = list(pages)
+    pages = _checked_pages(list(pages), "每条补录需要页码和整页文字。")
     if not pages:
         raise ValueError("没有可保存的补录页。")
     digest = pdf_digest(pdf)

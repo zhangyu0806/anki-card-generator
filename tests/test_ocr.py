@@ -536,6 +536,19 @@ for n, _ in enumerate(sys.stdin, 1):
                 self.assertNotIn("秘密", str(caught.exception))
             engine.assert_not_called()
 
+    def test_invalid_ocr_text_and_malformed_draft_rows_cannot_produce_an_unreadable_backup(self):
+        for value in ("Q: Value? A: 4\0.7 µF", "\x07", "\ud800"):
+            with patch.object(ocr, "_windows", return_value=value), self.assertRaises(ocr.OCRError):
+                ocr.recognize_page(self.path, 1, "en-US")
+        target = self.root / "校对.json"
+        first = dict(page=1, text="Q: First? A: 🪐")
+        for rows in ([first, dict(page=2, text="4\0.7 µF")], [first, first], [first, 2], {1: first["text"]}):
+            with self.assertRaises(ValueError):
+                write_draft(self.path, target, rows)
+            self.assertFalse(target.exists())
+        write_draft(self.path, target, [first])
+        self.assertEqual(read_draft(self.path, target), [first])
+
     def test_recognizer_error_and_empty_result_cleanup(self):
         for result in [" \r\n", ocr.OCRError("识别超时")]:
             with patch.object(ocr, "_windows", side_effect=[result]) as engine:
@@ -1046,7 +1059,11 @@ for n, _ in enumerate(sys.stdin, 1):
                                              (self.path, [dict(row, page=3)]), (self.path, [dict(row, text=" ")]),
                                              (self.path, [dict(row, page=True)])]):
                 bad = self.root / f"错误{i}.json"
-                write_draft(pdf, bad, rows)
+                # 写入器会拒绝坏行。先生成带正确文件摘要的稿件，再模拟损坏或旧版写出的行。
+                write_draft(pdf, bad, [row])
+                data = json.loads(bad.read_bytes())
+                data["pages"] = rows
+                bad.write_text(json.dumps(data), encoding="utf-8")
                 argv[5] = str(bad)
                 with self.assertRaises(SystemExit):
                     ocr.main()

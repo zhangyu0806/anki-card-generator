@@ -18,6 +18,7 @@ from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
+from .plain_text import transcript_text
 from .choices import QUESTION, QUESTION_LABEL, choice_block, scored_choice_row
 from .cloze import BLANK
 from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions, repairable_blank_key
@@ -531,7 +532,7 @@ def recognize_page(path, number, language, rotation=0, *, max_edge=EDGE_LIMITS[0
             parts.append(value)
         raw = "\n\n".join(parts) if join_lines else join_page_regions(parts)
     text = "\n".join(line.strip() for line in raw.splitlines()).strip()
-    if not text:
+    if not transcript_text(text).strip():
         raise OCRError("这一页未识别出文字，请核对页码、识别语言或手动补录。")
     return text
 
