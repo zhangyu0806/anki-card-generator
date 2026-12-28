@@ -432,13 +432,16 @@ def recover_reference(paths, *, from_empty=False, compact=False):
             owners[key] = guid
             # 新包可能带有未改动的旧笔记。相同内容不应让时间倒退。
             if guid not in timestamps or modified >= timestamps[guid]:
+                # 字段摘要包括卡片上显示的来源。原样重打包而旧索引缺页码时，保留已核实的定位。
+                same_fields = version and guid in versions and version[0] == versions[guid][0]
+                if guid in package.partial_pages or not same_fields:
+                    _update_pdf_location(guid, pages, sources, package.partial_pages, package.pdf_sources)
                 timestamps[guid] = modified
                 # 与 write_reference 一样，已重导的版本按本批顺序排在旧版之后。
                 versions.pop(guid, None)
                 if version:
                     versions[guid] = version
             rows[guid] = row
-            _update_pdf_location(guid, pages, sources, package.partial_pages, package.pdf_sources)
         edited.update(package.batch_edits)
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)

@@ -145,6 +145,35 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(current.partial_pages, pages)
             self.assertEqual(current.pdf_sources, expected)
 
+    def test_repackaged_older_notes_cannot_erase_pdf_locations_in_recovered_history(self):
+        source = fingerprint("finance.pdf")
+        other = fingerprint("geography.pdf")
+        digest = fingerprint("same fields and tags")
+        original = self.package("indexed", 105, [self.planet], partial_pages={"first": 3},
+                                pdf_sources={source: ["first"]}, note_versions={"first": [digest, 104]})
+        base = self.root / "base.ankiref"
+        base.write_bytes(recover_reference([original], compact=True)[0])
+        # 整包时间较晚不代表每条笔记都更新。旧版可能没有页码，也可能带着更早的定位。
+        for stamp, extra in ((101, {}), (101, dict(partial_pages={"first": 1}, pdf_sources={other: ["first"]})),
+                             (104, {}), (106, {})):
+            with self.subTest(stamp=stamp, extra=extra):
+                repeat = self.package("repeat", 107, [self.planet, self.apple],
+                                      note_versions={"first": [digest, stamp]}, **extra)
+                result = recover_reference([original, repeat], compact=True)
+                self.assertEqual(result, recover_reference([base, repeat]))
+                self.out.write_bytes(result[0])
+                current = PackageIndex(self.out)
+                self.assertEqual(current.guids, {"first", "third"})
+                self.assertEqual(current.partial_pages, {"first": 3})
+                self.assertEqual(current.pdf_sources, {"first": source})
+                self.assertEqual(current.note_versions["first"], [digest, max(stamp, 104)])
+        # 实际导出字段已有变化，转为无页码的普通材料后不沿用旧定位。
+        converted = self.package("converted", 108, [self.planet],
+                                 note_versions={"first": [fingerprint("text fields"), 108]})
+        self.out.write_bytes(recover_reference([base, converted])[0])
+        self.assertEqual(PackageIndex(self.out).partial_pages, {})
+        self.assertEqual(PackageIndex(self.out).pdf_sources, {})
+
     def test_partial_pages_cannot_refer_to_unknown_notes_or_invalid_page_numbers(self):
         self.assertEqual(PackageIndex(self.first).partial_pages, {})
         for pages in ([], {"missing": 1}, {"first": True}, {"first": 0}, {"first": 10**9}):
