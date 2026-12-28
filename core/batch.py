@@ -324,10 +324,15 @@ def _revised_reading(card, index, guid, variants):
     return False
 
 
+def _pdf_names(documents):
+    return {i: pdf_name_key(name) for i, (_, name) in enumerate(documents)
+            if Path(name).suffix.lower() == ".pdf"}
+
+
 class AnswerUpdates:
     """本次自选的答案修订。歧义判断在去重后、限量和手工排除前完成。"""
 
-    def __init__(self, *, qa=True, cloze=False):
+    def __init__(self, *, qa=True, cloze=False, documents=()):
         self.qa = qa
         self.cloze = cloze
         self.started = int(time())
@@ -339,6 +344,7 @@ class AnswerUpdates:
         self.unverified_clozes = set()
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
         self.from_pdf_revisions = {}  # 用文字、表格或另一页修订旧 PDF，需逐条确认旧页。
+        self.manual_source_revisions = {}  # 手改沿用已匹配的旧卡，但不能确认来自同一本 PDF。
         self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -347,7 +353,7 @@ class AnswerUpdates:
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
         self.before_edits = {}
         self.unverified_edits = set()
-        self.pdf_names = {}  # 输入序号 -> PDF 文件名摘要。单份 PDF 也可与旧卡可见的文件名核对。
+        self.pdf_names = _pdf_names(documents)  # 手改核对可在生成材料之后单独启用。
         self.other_pdfs = set()
         self.incomplete_pdfs = set()  # 有未选、未读到题目或仍有漏题风险的页。
         self.unknown_pdfs = set()  # 旧版缺文件名或页码，无法排除其他来源的同题。
@@ -373,6 +379,7 @@ class AnswerUpdates:
         self.unverified_clozes.clear()
         self.unlocated_revisions.clear()
         self.from_pdf_revisions.clear()
+        self.manual_source_revisions.clear()
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
@@ -466,14 +473,7 @@ class AnswerUpdates:
                 return None
         original = index.originals.get(guid)
         self.revised[i] = original
-        old_page = index.partial_pages.get(guid)
-        if isinstance(index, PackageIndex) and card.partial_page and not old_page:
-            self.unlocated_revisions.add(i)
-        # 读全旧题所在页只能排除漏选，不能保证另一页的同题同义。原稿和包内页码都要提示。
-        if original and original.partial_page:
-            old_page = original.partial_page
-        if old_page and old_page != card.partial_page:
-            self.from_pdf_revisions[i] = old_page
+        self.review_pdf_revision(i, card, index, guid)
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)
             if reassigned:
@@ -482,6 +482,24 @@ class AnswerUpdates:
                 self.unverified_clozes.add(i)
         self.review_transcription(i, card, index, guid)
         return guid
+
+    def review_pdf_revision(self, i, card, index, guid, *, manual=False):
+        # 读全旧题所在页只能排除漏选，不能保证另一页的同题同义。以成品实际沿用的标识为准。
+        original = index.originals.get(guid)
+        old_page = original.partial_page if original else index.partial_pages.get(guid)
+        if isinstance(index, PackageIndex) and card.partial_page and not old_page:
+            self.unlocated_revisions.add(i)
+        if manual and old_page and card.partial_page:
+            name = index.pdf_sources.get(guid)
+            multiple = len(index.raw_pdfs) > 1 or len(self.pdf_names) > 1
+            if name or multiple:
+                if original:
+                    name = index.raw_pdfs.get(original.source_index)
+                if not name or self.pdf_by_name.get(name) != card.source_index:
+                    self.manual_source_revisions[i] = old_page
+                    return
+        if old_page and old_page != card.partial_page:
+            self.from_pdf_revisions[i] = old_page
 
     def review_transcription(self, i, card, index, guid, *, manual=False):
         # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
@@ -1283,7 +1301,7 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
 
 
 def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None,
-                        separate=(), progress=None):
+                        separate=(), edited=(), progress=None):
     """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
@@ -1314,6 +1332,8 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     for i, card in zip(indices, cards):
         guid = exact.get(i) or retained.get(i)
         if i in retained and updates is not None:
+            if i in prior_edits or i in edited:
+                updates.review_pdf_revision(i, card, index, guid, manual=True)
             updates.review_transcription(i, card, index, guid, manual=True)
         elif not guid and updates is not None and i not in separate:
             guid = updates.match_answer(i, card, index, claimed)
@@ -1369,8 +1389,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
     identities = assign_note_ids(previous, bidirectional)
     index = NoteIndex(bidirectional)
     # 原稿单独制卡时卡面没有文件名。只在内存核对，不能写入共享包或累计对照。
-    names = {i: pdf_name_key(name) for i, (_, name) in enumerate(previous_documents)
-             if Path(name).suffix.lower() == ".pdf"}
+    names = _pdf_names(previous_documents)
     counts = Counter(names.values())
     index.raw_pdfs = {i: name if counts[name] == 1 else None for i, name in names.items()}
     for card in previous:

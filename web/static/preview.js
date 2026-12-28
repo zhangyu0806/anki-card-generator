@@ -48,6 +48,8 @@ function revisionWarning(stats, checking = false) {
     const source = stats.previous_reference_count ? '累计对照' : stats.previous_package ? '旧卡包' : '原材料';
     const pages = (stats.unlocated_revisions ? stats.unlocated_revisions
         + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '')
+        + (stats.manual_source_revisions ? stats.manual_source_revisions
+            + ' 条手改会沿用旧卡的复习记录，无法确认来自同一份 PDF。请核对文件名和旧页，含义不同时另存新笔记。' : '')
         + (stats.cross_page_revisions ? stats.cross_page_revisions
             + ' 条按' + source + '跨页改答，导入会沿用旧卡的复习记录。若题目含义不同，请点该题下的「查看与编辑」，保留旧卡、另存新笔记。' : '')
         + (stats.from_pdf_revisions ? stats.from_pdf_revisions
@@ -242,6 +244,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.old_pdf_page) badge.textContent += ' · 修订旧 PDF 第 ' + card.old_pdf_page + ' 页';
+            if (card.manual_source_revision) badge.textContent += ' · 请核对文件名';
             if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
             else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位、度数符号和负号';

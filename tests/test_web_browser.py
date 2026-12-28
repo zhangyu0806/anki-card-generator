@@ -6318,6 +6318,50 @@ class BrowserTests(unittest.TestCase):
             with page.expect_download():
                 loc("#downloadButtons a").first.click()
 
+    def test_editing_an_exact_match_on_another_pdf_page_keeps_review_until_separated(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        bank = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj ET"
+        old = self.root / "上次.pdf"
+        old.write_bytes(synthetic_pdf([bank, QA]))
+        source = self.root / "本次.pdf"
+        source.write_bytes(synthetic_pdf([QA, bank]))
+        loc("#fileInput").set_input_files(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(old)
+        self.assertFalse(loc("#updateAnswers").is_checked())
+        with page.expect_response("**/upload") as first:
+            loc("#generateBtn").click()
+        self.assertNotIn("review_required", first.value.json()["stats"])
+        open_bank = page.get_by_label("查看与编辑第 2 条笔记")
+        open_bank.click()
+        loc("#noteBack").fill("Shore")
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        stats = applied.value.json()["stats"]
+        self.assertEqual((stats["matched_changes"], stats["review_required"]), (1, 1))
+        self.assertNotIn("answers_revised", stats)
+        loc("#previousMatchFilter").select_option("review")
+        loc("#previewCards").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        prompts = []
+        page.once("dialog", lambda dialog: (prompts.append(dialog.message), dialog.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("按原材料跨页改答", prompts[0])
+        open_bank.click()
+        loc("#noteInfo").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "Shore")
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        result = saved.value.json()["stats"]
+        self.assertEqual((result["separate_answers"], result["previous_matches"]), (1, 1))
+        self.assertNotIn("review_required", result)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+
     def test_raw_pdf_cross_page_review_supports_cancel_then_separate_on_mobile(self):
         from test_pdf_recovery import synthetic_pdf
 

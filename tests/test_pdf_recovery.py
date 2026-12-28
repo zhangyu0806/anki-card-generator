@@ -253,6 +253,15 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(part.get("unlocated_revisions", 0), expected)
                 self.assertEqual(part.get("review_required", 0), expected)
         self.assertNotIn("unlocated_revisions", generate(complete, full)["stats"])
+        # 先完整匹配再手改，也会沿用这张缺少旧页码的卡。另存不应继续报警。
+        manual = json.dumps({"0": {"front": "bank？", "back": "河岸"}})
+        for prior in (legacy, ref):
+            changed = generate([("词义.pdf", [bank])], prior, edits=manual)
+            self.assertEqual((changed["stats"]["answers_revised"], changed["stats"]["review_required"]), (0, 1))
+            self.assertTrue(changed["preview"][0]["unlocated_revision"])
+            self.assertNotIn("old_pdf_page", changed["preview"][0])
+            kept = generate([("词义.pdf", [bank])], prior, edits=manual, separate_answers="[0]")
+            self.assertNotIn("review_required", kept["stats"])
 
     def test_paste_cannot_overwrite_omitted_or_unread_pdf_meanings_in_a_mixed_batch(self):
         from core.package_index import PackageIndex, recover_reference
@@ -1269,6 +1278,82 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(PackageIndex(output / result["files"]["apkg"]).guids, PackageIndex(original).guids)
             for hidden in ("−18 °C", "-280C", "1003", "5.0 ×", "47 kQ"):
                 self.assertNotIn(hidden, str(result["preview"]))
+
+    def test_manual_cross_page_edits_review_only_retained_notes_even_with_answer_updates_off(self):
+        from core.package_index import recover_reference
+
+        old = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj 0 -50 Td (Gloss {{c2::finance}}.) Tj ET"
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            result = self.upload([old, QA], bidirectional="true").get_json()
+        package = self.root / "output" / result["files"]["apkg"]
+        ref = self.root / "恢复.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        prior = {"1": dict(front="Bank?", back="Money"), "2": dict(front="Gloss {{c2::finance}}.", back="")}
+        current = {"1": dict(front="Bank?", back="Shore"), "2": dict(front="Gloss {{c2::river}}.", back="")}
+        other = old.replace(b"Bank", b"Tree").replace(b"Gloss", b"Color")
+
+        def submit(source, *, pages=(QA, old), edits=current, **options):
+            previous = ((io.BytesIO(source.read_bytes()), source.name) if source else
+                        (io.BytesIO(synthetic_pdf([old, QA])), "原书.pdf"))
+            response = self.upload(pages, full_preview="1", previous_pdf=previous, edits=json.dumps(edits),
+                                   bidirectional="true", **options)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for source in (None, package, ref):
+            result = submit(source)
+            stats = result["stats"]
+            self.assertEqual((stats["review_required"], stats["cross_page_revisions"], stats["matched_changes"],
+                              stats["cards_generated"]), (2, 2, 2, 5))
+            self.assertNotIn("answers_revised", stats)
+            self.assertEqual([n.get("old_pdf_page") for n in result["preview"]], [None, 1, 1])
+            self.assertFalse(any(n.get("answer_status") for n in result["preview"]))
+            for answer in ("Money", "finance", "Shore", "river"):
+                self.assertNotIn(answer, str(result))
+            for field in ("matched_edits", "restored_edits") if source else ("matched_edits",):
+                moved = submit(source, pages=(QA, other), **{field: json.dumps(prior)})
+                self.assertEqual(moved["stats"]["review_required"], 2)
+            part = submit(source, export_indices="[1]", update_answers="true", update_cloze_answers="true")
+            self.assertEqual((part["stats"]["review_required"], part["stats"]["answers_revised"]), (1, 0))
+            separate = submit(source, separate_answers="[1,2]")
+            self.assertEqual(separate["stats"]["separate_answers"], 2)
+            for result in (separate, submit(source, edits={}), submit(source, export_indices="[0]"),
+                           submit(source, pages=(old, QA), edits={"0": current["1"], "1": current["2"]})):
+                self.assertNotIn("review_required", result["stats"])
+                self.assertFalse(any("old_pdf_page" in n for n in result["preview"]))
+
+    def test_same_page_manual_update_checks_pdf_origin_after_reordering_with_no_automatic_revisions(self):
+        from core.package_index import recover_reference
+
+        bank = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj ET"
+        finance, geography = "金融.pdf", "地理.pdf"
+
+        def files(pairs):
+            return [(io.BytesIO(synthetic_pdf([row])), name) for name, row in pairs]
+
+        before = [(finance, bank), (geography, QA)]
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            data = self.upload([QA], file=files(before)).get_json()
+        package = self.root / "output" / data["files"]["apkg"]
+        reference = self.root / "历史.ankiref"
+        reference.write_bytes(recover_reference([package], compact=True)[0])
+        for prior in (None, package, reference):
+            for name, second, warning in [(finance, geography, False), (geography, finance, True),
+                                          (finance, finance, True)]:
+                previous = (io.BytesIO(prior.read_bytes()), prior.name) if prior else files(before)
+                result = self.upload([QA], file=files([(second, QA), (name, bank)]), previous_pdf=previous,
+                                     edits=json.dumps({"1": dict(front="Bank?", back="Shore")}))
+                self.assertEqual(result.status_code, 200, result.get_json())
+                data = result.get_json()
+                stats = data["stats"]
+                self.assertEqual(stats.get("manual_source_revisions", 0), int(warning))
+                self.assertEqual(stats.get("review_required", 0), int(warning))
+                self.assertEqual(stats["matched_changes"], 1)
+                self.assertNotIn("cross_page_revisions", stats)
+                self.assertNotIn("answers_revised", stats)
+                self.assertEqual([n["index"] for n in data["preview"] if n.get("manual_source_revision")],
+                                 [1] if warning else [])
+                self.assertNotIn("Money", str(data))
 
     def test_transcribed_manual_changes_check_only_the_final_retained_identity(self):
         from core.package_index import PackageIndex, recover_reference

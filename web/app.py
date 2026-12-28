@@ -121,12 +121,15 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['answer_status'] = 'revised'
             if index in updates.unverified_clozes:
                 note['unverified_cloze'] = True
-            if index in updates.unlocated_revisions:
-                note['unlocated_revision'] = True
-            if index in updates.from_pdf_revisions:
-                note['old_pdf_page'] = updates.from_pdf_revisions[index]
         elif index in updates.ambiguous:
             note.update(unmerged_answer(updates, index))
+        if index in updates.unlocated_revisions:
+            note['unlocated_revision'] = True
+        if index in updates.from_pdf_revisions:
+            note['old_pdf_page'] = updates.from_pdf_revisions[index]
+        if index in updates.manual_source_revisions:
+            note['old_pdf_page'] = updates.manual_source_revisions[index]
+            note['manual_source_revision'] = True
         if index in updates.review_revisions:
             note['review_revision'] = True
             if index not in updates.revised:
@@ -692,9 +695,13 @@ def upload(editing, checking=False, progress=None):
                     restored = {i: guid for i, guid in candidates.items()
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
+                # 只核对手改实际沿用的旧页。此时不再解析材料或开启按题面改答。
+                edited = {int(i) for i, value in edits.items() if value is not None}
+                if updates is None and (edited or prior_edits):
+                    updates = AnswerUpdates(qa=False, documents=documents)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
                                               prior_edits=prior_edits, prompt_changes=prompt_changes,
-                                              separate=separate, progress=progress)
+                                              separate=separate, edited=edited, progress=progress)
                 # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
                 if prior_clozes:
                     for i, card in zip(indices, cards):
@@ -772,6 +779,9 @@ def upload(editing, checking=False, progress=None):
                     stats['cross_page_revisions'] = across
                 if len(review) > across:
                     stats['from_pdf_revisions'] = len(review) - across
+            if uncertain := updates.manual_source_revisions.keys() & indices:
+                stats['manual_source_revisions'] = len(uncertain)
+                review.update(uncertain)
             for key in ('review_revisions', 'unverified_clozes', 'unlocated_revisions'):
                 if selected := getattr(updates, key).intersection(indices):
                     stats[key] = len(selected)
