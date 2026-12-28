@@ -1505,6 +1505,60 @@ class MixedPDFTests(unittest.TestCase):
                        if row.get("review_revision")}
             self.assertEqual(flagged, {expected: dict(source_index=1, source_page=1)})
 
+    def test_scan_meter_numbers_and_missing_margins_warn_without_enabling_answer_updates(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = ("Q: Capacitance C1? A: 10 μF ±5%\nQ: Capacitance C2? A: 47 μF ±5%\n"
+               "Q: Resistance R3? A: 4.7 kΩ ±5%\nQ: Input voltage? A: -1.28 V ±0.01 V\n"
+               "Q: Power? A: 3.2 mW ±5%\nQ: Probe voltage? A: 12.8 mV ±1%\n"
+               "问：电感L2？答：12 μH\n问：电容C1？答：47 μF ±1%\n问：编号？答：3 mA ±5%")
+        new = ("Q: Capacitance C1? A: 10 pF ±5%\nQ: Capacitance C2? A: 47 pF ±50/0\n"
+               "Q: Resistance R3? A: 4.7 kQ\nQ: Input voltage? A: -1.28 V ±0.01 V\n"
+               "Q: Power? A: 3.2 mw\nQ: Probe voltage? A: 12.8 mV\n"
+               "问：电感L2？答：12 pH\n问：电容C2？答：47 pF\n问：编号？答：3 mA")
+
+        def scan(text, path=None, **options):
+            if path:
+                options["previous_pdf"] = (io.BytesIO(path.read_bytes()), path.name)
+            res = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                              full_preview="1", **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            pkg = output / scan(old)["files"]["apkg"]
+        ref, src = self.root / "历史.ankiref", self.root / "原题.txt"
+        src.write_text(old, encoding="utf8")
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        plain = self.client.post("/upload", data=dict(text=old)).get_json()
+        text_ids = PackageIndex(output / plain["files"]["apkg"]).guids
+        pdf_ids = PackageIndex(pkg).guids
+        self.assertTrue(text_ids.isdisjoint(pdf_ids))
+        for path in (src, pkg, ref):
+            data = scan(new, path)
+            stats = data["stats"]
+            def pages(indices):
+                # 旧文本没有页码。仍须单独核对已匹配题的 PDF 来源。
+                return {str(i): "page" for i in indices} if path == src else {}
+
+            expected = {"0": "reading_change", "1": "tolerance_form", "2": "tolerance_form",
+                        "4": "tolerance_form", "5": "tolerance_form", "6": "reading_change"}
+            self.assertEqual(stats["material_checks"], {**expected, **pages([3])})
+            self.assertEqual((stats["matched_changes"], stats["previous_matches"]), (0, 1))
+            self.assertNotIn("47 μF", str(data))
+            self.assertNotIn("12.8", stats["material_warning"])
+            guids = PackageIndex(output / data["files"]["apkg"]).guids
+            self.assertEqual(len(guids & (text_ids if path == src else pdf_ids)), 1)
+            self.assertFalse(guids & (pdf_ids if path == src else text_ids))
+            fixed = scan(new, path, export_indices="[3,5]", edits=json.dumps({
+                "5": dict(front="Probe voltage?", back="12.8 mV ±1%")}))
+            self.assertEqual(fixed["stats"]["previous_matches"], 2)
+            self.assertEqual(fixed["stats"].get("material_checks", {}), pages([3, 5]))
+            revised = scan(new, path, export_indices="[0,1,2,3,4,5,6]", update_answers="true")
+            self.assertEqual(revised["stats"].get("material_checks", {}), pages(range(7)))
+            self.assertEqual(revised["stats"]["review_revisions"], 6)
+
     def test_missing_tolerances_follow_included_revisions_without_exposing_the_previous_reading(self):
         from core.package_index import PackageIndex, recover_reference
 
@@ -4069,6 +4123,63 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("Ω", str(check["symbols"]))
         detail = self.client.post("/pdf/check-text", data={"text": "问：结果？答：电阻 470 0"}).get_json()
         self.assertIn("Ω", str(detail["symbols"]))
+
+    def test_scan_flags_truncated_field_and_frequency_without_treating_valid_algebra_as_power(self):
+        damaged = [
+            "Q: Electric field? A: -5.0 x", "问：场强？答：−5.0 ×", "场强 {{c2::−5.0 x}}",
+            "Q: Electric field? A: -5.0 x 10? wm", "场强 {{c2::5.0 × 10?}} wm",
+            "Q: Frequency? A: 3.0 x IO? Hz", "问：频率？答：3.0 × 10？ Hz",
+            "频率 {{c5::3.0 x 10?}} Hz", "Q: Inductance? A: —8.2 pH",
+        ]
+        check = self.client.post("/pdf/check-text", data=dict(text="\n".join(damaged))).get_json()
+        self.assertEqual(check["notes"], len(damaged))
+        self.assertEqual(sorted(check["symbols"].values()), [[1, 2, 3, 4, 5], [6, 7, 8], [9]])
+        good = [
+            "Q: Electric field? A: -5.0x", "Q: Electric field formula? A: -5.0 x",
+            "Q: Electric field? A: 5 x", "Q: Electric field? A: 5.0 x 10⁻³ V/m",
+            "问：电场？答：−5.0 x + 2", "Q: Electric field? A: 5.0 × 1003 V/m",
+            "Q: Code for frequency? A: 3 x 10? Hz", "问：公式中的频率？答：3 × 10? Hz",
+            "Q: Frequency? A: 3.0 x 1023 Hz", "Q: Frequency? A: 3.0 x 10⁻³ Hz",
+            "问：频率？答：3.0 × 10? kg", "Q: Unit? A: 3.0 x 10? wm", "Q: Acidity? A: 7 pH",
+            "Q: Inductance? A: -8.2 pH", "Q: Pulse width? A: 1.2 ps", "Q: Delay? A: 200 us",
+        ]
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data=dict(text="\n".join(good))).get_json())
+
+    def test_partial_scan_revisions_review_truncated_exponents_and_readings_against_both_references(self):
+        from core.package_index import recover_reference
+
+        old = ("Q: Frequency? A: 3.0 × 10⁻³ Hz\nQ: Electric field? A: −5.0 × 10⁻³ V/m\n"
+               "Q: Response time? A: 60 μs\n问：上升时间？答：30 µs\nQ: Pulse width? A: 1.2 μs\n"
+               "Q: Supply current? A: −1.22 μA\nQ: Delay? A: 10 μs\n问：时长？答：60 ms")
+        new = ("Q: Frequency? A: 3.0 x 10? Hz\nQ: Electric field? A: -5.0 x\n"
+               "Q: Response time? A: 60 vs\n问：上升时间？答：30 us\nQ: Pulse width? A: 1.2 ps\n"
+               "Q: supply current? A: -1.22 WA\nQ: Delay? A: 11 us\n问：时长？答：60 vs")
+
+        def scan(text, previous=None, **options):
+            if previous:
+                options["previous_pdf"] = (io.BytesIO(previous.read_bytes()), previous.name)
+            res = self.upload([SCAN], full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                              **options)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            base = self.root / "output" / scan(old)["files"]["apkg"]
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([base], compact=True)[0])
+        for path in (base, ref):
+            result = scan(new, path)["stats"]
+            self.assertEqual(result["material_checks"], {"2": "reading_change", "3": "reading_change",
+                                                         "4": "reading_change", "5": "initial_reading"})
+            self.assertNotIn("1.22", result["material_warning"])
+            selected = scan(new, path, update_answers="true", export_indices="[0,1]")
+            self.assertEqual(selected["stats"]["review_revisions"], 2)
+            self.assertNotIn("material_checks", selected["stats"])
+            data = scan(new, path, update_answers="true")
+            self.assertEqual(data["stats"]["material_checks"], {"5": "initial_reading"})
+            self.assertEqual([r["index"] for r in data["preview"] if r.get("review_revision")], list(range(5)))
+            self.assertEqual(data["stats"]["unit_revisions"], 2)
+            self.assertNotIn("10?", str(data["preview"]))
 
     def test_damaged_field_strength_accuracy_and_leading_dashes_point_to_original_lines(self):
         bad = [

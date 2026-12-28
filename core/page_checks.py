@@ -43,7 +43,7 @@ _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等�
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmnμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
-    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kpμm]?[AVWΩ]|(?:[pnμm]\s*)?F|n[AC]|dBm?|[mμ]?L|k?Hz|"
+    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kpμm]?[AVWΩ]|(?:[pnμm]\s*)?F|[pμm]H|n[AC]|dBm?|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
                           r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
@@ -327,20 +327,33 @@ def _degree_reading(question, answer):
 _POWER_HINT = "科学记数法的符号可能识别有误，请核对 10、上标和指数的正负号。"
 _FIELD_READING = re.compile(r"场强|电场|\belectric\s+field\b|\bfield\s+strength\b", re.I)
 _BROKEN_FIELD = re.compile(
-    r"[+−–—-]?\d(?:\.\d+)?[×x*]10(?:\?V[/iIl]m|\^?[+−-]?\d{1,3}V[iIl]m)[。.]*")
+    r"[+−–—-]?\d(?:\.\d+)?[×x*]10(?:\?(?:V[/iIl]m|wm)|\^?[+−-]?\d{1,3}V[iIl]m)[。.]*")
+_FIELD_PROMPT = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)\s*:\s*)?(?:电场强度|场强|electric\s+field|field\s+strength)[?为]?", re.I)
+_BROKEN_FREQUENCY = re.compile(r"[+−–—-]?\d(?:\.\d+)?[×x*](?:10|IO)\?[kM]?Hz[。.]*")
 _FIELD_HINT = "场强读数可能丢失上标或将单位中的斜线读成字母，请对照原页核对指数和 V/m。"
 
 
 def _broken_field(question, answer):
     # WinRT 会把 5.0 × 10⁻³ V/m 读成 5.0 x 10? Vim。不从问号推算数字，普通的乘法仍可直接保留。
-    return (len(answer) <= 64 and _FIELD_READING.search(question) and not _CODE_CONTEXT.search(question)
-            and _BROKEN_FIELD.fullmatch("".join(answer.split())))
+    if (len(answer) > 64 or not _FIELD_READING.search(question)
+            or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question)):
+        return False
+    if _BROKEN_FIELD.fullmatch("".join(answer.split())):
+        return True
+    # 只在直接问场强、带小数的系数与乘号间有空格时提示截断，避免把 5x 当成缺失指数。
+    return (_FIELD_PROMPT.fullmatch(question.strip()) and
+            re.fullmatch(r"[+−–—-]?\d\.\d+\s+[x×]", answer.strip()))
 
 
 def _damaged_power(question, answer):
     """单看 1003 无法判断是否丢了上标，只检查短读数中异常的指数标记。"""
     if len(answer) > 64 or ("10" not in answer and "IO" not in answer):
         return False
+    if ("?" in answer and re.search(r"频率|\bfrequency\b", question, re.I)
+            and not _CODE_CONTEXT.search(question) and not _EXPRESSION.search(question)
+            and _BROKEN_FREQUENCY.fullmatch("".join(answer.split()))):
+        return True
     part = _POWER_READING.fullmatch(answer.strip())
     if not part or not part["mark"] or _CODE_CONTEXT.search(question):
         return False
@@ -870,7 +883,7 @@ def _same_sign(sign):
 _UNIT_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)"
     r"(?:\s*(?P<unit>[kM]?[QO]|[kM]0|(?<=\s)(?:0|[1Il]<[0OQ]|1-IF)|[mkM]?v|"
-    r"(?P<nano>nr-|IIF|nc)|(?P<micro>P[AF]|VIA|EIF|[pu]rn|[gw]m|pv|[pg]w|W[AV])))?(?P<end>[。.]?)")
+    r"(?P<nano>nr-|IIF|nc)|(?P<micro>P[AF]|VIA|EIF|[pu]rn|[gw]m|[uv]s|pv|[pg]w|W[AV])))?(?P<end>[。.]?)")
 _MISSING_UNITS = ("Ω", "kΩ", "MΩ", "V", "mV", "A", "mA", "μA", "µA", "F", "μF", "µF", "nF", "pF",
                   "W", "kW", "Hz", "kHz", "%", "μm", "µm", "μV", "µV", "nC", "nA", "dB")
 
@@ -916,7 +929,11 @@ def unit_variants(value):
         units = ("nC",) if unit == "nc" else ("nF",)
     elif match["micro"]:
         # 英文识别可把 μm 读成 prn，μV 读成 pv 或 WV，pA 也可能变成 PA。
-        symbol = "m" if unit.endswith(("m", "rn")) else unit[-1].upper()
+        symbol = unit[-1].upper()
+        if unit.endswith(("m", "rn")):
+            symbol = "m"
+        elif unit.endswith("s"):
+            symbol = "s"
         units = ("μ" + symbol, "µ" + symbol)
         if unit.startswith(("p", "P")):
             units += ("p" + symbol,)
@@ -1073,22 +1090,31 @@ def _margin_variants(value, variants):
                 yield head + pm + reading
 
 
-def short_meter_question(question, answer):
-    """只对明确询问读数、答案含单位的短题核对正负号与前缀，不依据读数推断旧卡身份。"""
-    if len(answer) > 64 or len(question) > 80 or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question):
+def short_meter_prompt(question):
+    """只检查简短的测量题。元件编号须与旧题面完全一致。"""
+    if len(question) > 80 or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question):
         return False
     compact = "".join(question.split()).replace("？", "?")
-    if not (_SHORT_MEASUREMENT.fullmatch(compact)
-            or re.fullmatch(r"(?:电感|时长|持续时间|温度)约?[是为]?(?:多少|多大)?\?", compact)
+    return (_SHORT_MEASUREMENT.fullmatch(compact)
+            or re.fullmatch(r"(?:电容值?C|电阻R|电感L)[0-9]{1,4}\?", compact)
+            or re.fullmatch(r"(?:capacitance C|resistance R|inductance L)[0-9]{1,4}[?？]", question, re.I)
+            or re.fullmatch(r"(?:电感|时长|持续时间|延迟|上升时间|下降时间|响应时间|脉宽|温度)约?[是为]?(?:多少|多大)?\?", compact)
+            or re.fullmatch(r"(?:rise time|fall time|response time|pulse width|delay)[?？]", question, re.I)
             or re.fullmatch(r"(?:[a-z]+ ){0,3}(?:voltage|current|capacitance|inductance|resistance|power|"
                             r"duration|frequency|distance|length|temperature|mass|weight|speed|accuracy)[?？]",
-                            question, re.I)):
+                            question, re.I))
+
+
+def short_meter_reading(answer):
+    """只对带单位的短答核对正负号和前缀，不依据读数推断旧卡身份。"""
+    if len(answer) > 64:
         return False
     if "±" in answer:
         if not (parts := _reading_with_tolerance(answer)):
             return False
         answer = parts[0]
-    reading = _REVISION_READING.fullmatch(_compact_sign(answer))
+    value = _compact_sign(answer)
+    reading = _REVISION_READING.fullmatch(value) or _UNIT_READING.fullmatch(value)
     return bool(reading and reading["unit"])
 
 

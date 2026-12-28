@@ -13,7 +13,8 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
                     legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
                     single_reading_forms)
-from .page_checks import reading_variants, revision_variants, short_meter_question
+from .page_checks import (reading_variants, revision_variants, short_meter_prompt, short_meter_reading,
+                          tolerance_count, unit_variants)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -531,6 +532,10 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
+    def previous_tolerances(self, guid):
+        original = self.originals.get(guid)
+        return tolerance_count(original) if original else self.tolerance_counts.get(guid, 0)
+
     def _transcript_conflict(self, card):
         if self._other_reading_form(card):
             return "reading_format"
@@ -542,12 +547,20 @@ class NoteIndex:
             return guid and guid not in self.concept_guids
 
         def changed_reading(front):
-            return any(known(front, value) for value in revision_variants(card.back, reading_variants))
+            return any(known(front, value) for variants in (reading_variants, unit_variants)
+                       for value in revision_variants(card.back, variants))
 
         # 只改回题首后，未选按题修订时仍有可能把另一种读数作为新笔记导入。
-        reading = short_meter_question(card.front, card.back)
-        if reading and fingerprint(card.front) in self.by_question and changed_reading(card.front):
-            return "reading_change"
+        meter = short_meter_prompt(card.front)
+        reading = meter and short_meter_reading(card.back)
+        if meter and len(card.back) <= 64:
+            question = fingerprint(card.front)
+            prior = self.by_question.get(question)
+            if (prior and prior not in self.concept_guids and self.previous_tolerances(prior)
+                    and not tolerance_count(card) and re.match(r"[+−–—-]?\s*\d", card.back)):
+                return "tolerance_form"
+            if reading and question in self.by_question and changed_reading(card.front):
+                return "reading_change"
         if (" " in card.front or reading) and re.fullmatch(r"[A-Za-z][a-z]{2,}(?: [^\r\n]+)?[?？]", card.front):
             other = card.front[0].swapcase() + card.front[1:]
             if fingerprint(other) not in self.by_question:
@@ -607,6 +620,9 @@ class NoteIndex:
         if changed_initials := transcripts["initial_reading"]:
             warnings.append(f"{changed_initials} 条补录问答与旧题的首字母大小写和读数符号均不同。原样导入会新增笔记。"
                             "请对照原页核对题首、正负号和单位前缀，再决定是否修改或排除。")
+        if margins := transcripts["tolerance_form"]:
+            warnings.append(f"{margins} 条补录问答的同题旧答带容差，本次未识别到完整容差。原样导入会新增笔记。"
+                            "请对照原页核对 ± 两侧的读数和单位。")
         if changed := transcripts["reading_change"]:
             warnings.append(f"{changed} 条补录问答与旧题同题面，读数符号不同。原样导入会新增笔记。"
                             "请核对原页中的正负号和单位前缀，确认是否需要保留两种读数。")

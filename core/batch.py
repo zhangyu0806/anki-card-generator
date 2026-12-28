@@ -530,8 +530,7 @@ class AnswerUpdates:
         # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
         if i not in self.transcribed_notes:
             return
-        original = index.originals.get(guid)
-        old_count = tolerance_count(original) if original else index.tolerance_counts.get(guid, 0)
+        old_count = index.previous_tolerances(guid)
         if old_count and tolerance_count(card, include_partial=True) < old_count:
             self.revision_groups["tolerance"].add(i)
             self.review_revisions.add(i)

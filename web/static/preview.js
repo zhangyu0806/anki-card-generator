@@ -262,6 +262,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
             if (material === 'initial') badge.textContent += ' · 首字母大小写不同，将新增';
             if (material === 'initial_reading') badge.textContent += ' · 首字母和读数符号不同，将新增';
+            if (material === 'tolerance_form') badge.textContent += ' · 旧答带容差，请核对，原样将新增';
             if (material === 'reading_change') badge.textContent += ' · 读数符号不同，将新增';
             if (material === 'reading_format') badge.textContent += ' · 读数写法不同，将新增';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
