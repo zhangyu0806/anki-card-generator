@@ -273,7 +273,8 @@ def _reassigned_cloze(card, index, guid):
                 if known and labels != known:
                     return True
             result = compare_cloze_pairs(card.front, guid, checks, literal=literal)
-            if result or incompatible_repeats(card.front, guid, checks, len(subsets), literal=literal):
+            if result or (result is None and incompatible_repeats(
+                    card.front, guid, checks, len(subsets), literal=literal)):
                 return True
             if result is False:
                 status = False

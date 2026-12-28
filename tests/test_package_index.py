@@ -201,6 +201,17 @@ class PackageIndexTests(unittest.TestCase):
             ("甲乙丙", "丁乙甲", [2, 5, 5], True),
             ("甲乙丙", "甲乙乙", [2, 5, 5], False),
         ]
+        for size in (9, 12, 28):
+            tail = [f"Z{i}" for i in range(size - 4)]
+            repeated = ["Paris", "Berlin", "Paris", "Berlin"] + tail
+            corrected = ["Paris", "Berlin", "Seoul", "Oslo"] + tail
+            numbers = list(range(1, size + 1))
+            for original, revision in ((repeated, corrected), (corrected, repeated)):
+                swapped = [revision[1], revision[0], *revision[2:]]
+                cases.append((original, revision, numbers, False))
+                cases.append((original, swapped, numbers, True))
+                # 同号空内部交换顺序不转移复习记录。
+                cases.append((original, swapped, [1, 1, *numbers[2:]], False))
 
         def source(version, extra):
             return "\n".join(f"路线{i} " + "，".join("{{c%d::%s}}" % (n, a) for n, a in zip(row[2], row[version]))
@@ -214,6 +225,24 @@ class PackageIndexTests(unittest.TestCase):
         self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates),
                          set(range(len(cases))))
         self.assertEqual(updates.reassigned_clozes, {i for i, row in enumerate(cases) if row[3]})
+
+    def test_long_repeat_checks_keep_uncertain_when_the_search_budget_is_used_up(self):
+        from unittest.mock import patch
+        from core import package_index
+
+        names = [f"A{i:02d}" for i in range(14)]
+
+        def line(words):
+            return "地名 " + "、".join("{{c%d::%s}}" % (i, word) for i, word in enumerate(words, 1))
+
+        # 每个地名都合法地减少了一处重复。即使超过核对上限也不能将其判为换号。
+        old = line(names * 2)
+        current = line(names + [f"Z{i:02d}" for i in range(14)])
+        checks = package_index.cloze_neighbors(old, "g")
+        with patch.object(package_index, "_assignment_labels", wraps=package_index._assignment_labels) as compare:
+            self.assertFalse(package_index.incompatible_repeats(current, "g", checks, 0))
+            self.assertEqual(compare.call_count, 2048)
+        self.assertIsNone(package_index.compare_cloze_pairs(current, "g", checks))
 
     def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
         from core.cloze import moved_cloze_answers

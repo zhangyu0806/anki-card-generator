@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
@@ -57,32 +57,49 @@ def _assignment_pair(items, guid):
 def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
     """已按空位匹配。两种答案若只增减重复空，旧编号应是现有编号的子集或超集。"""
     slots = front.count("{{c")
-    if not 3 <= slots <= 8 or len(front) > 4096:
+    if not 3 <= slots <= 28 or len(front) > 4096:
         return False
     groups = cloze_answer_groups(front, literal=literal)
     numbers = set().union(*groups.values())
 
     def compatible(labels, size):
+        # 固定遍历顺序，避免长题在核对上限附近因集合的迭代顺序而得出不同结果。
         if size <= len(labels):
-            yield from combinations(labels, size)
+            yield from combinations(sorted(labels), size)
         else:
-            for extra in combinations(numbers - labels, size - len(labels)):
+            for extra in combinations(sorted(numbers - labels), size - len(labels)):
                 yield labels.union(extra)
 
     # 只比对本题已有的两种答案。先核对旧版的编号个数，再核对所有未换号的可能。
     # 例如 甲2、乙5、甲9 改为 甲2、乙5、丙9 可通过，改为 乙2、甲5、丙9 则不能。
     # 每个略去一种答案的旧组合至少对应一种不同答案，其他答案也各占一空。
     budget = slots - max(0, subset_count - 2)
-    sizes = range(1, min(budget - 1, len(numbers)) + 1)
-    possible = [(m, n) for m in sizes for n in sizes if m + n <= budget]
+    limit = min(budget - 1, len(numbers))
+
+    def sizes(labels):
+        if slots <= 8:
+            return range(1, limit + 1)
+        # 长题只核对每种答案增减一个编号的情况，单侧至多 27 种可能。
+        return range(max(1, len(labels) - 1), min(limit, len(labels) + 1) + 1)
+
+    remaining = 2048
     for (a, left), (b, right) in combinations(sorted(groups.items()), 2):
-        for m, n in possible:
-            if m == len(left) and n == len(right) and len(left | right) > 1:
-                continue  # 编号数不变的多编号组合已核对。
+        for m, n in product(sizes(left), sizes(right)):
+            if m + n > budget:
+                continue
+            if slots <= 8 and m == len(left) and n == len(right) and len(left | right) > 1:
+                continue  # 短题编号数不变的多编号组合已核对，长题只核对了近邻。
             expected = checks.get(fingerprint([guid, [(a, m), (b, n)]]))
             if expected:
-                if not any(_assignment_labels(((a, x), (b, y)), guid) == expected
-                           for x in compatible(left, m) for y in compatible(right, n)):
+                for x, y in product(compatible(left, m), compatible(right, n)):
+                    if slots > 8:
+                        # 不能把未核完当作换号。耗尽预算时保留原来的待核对提示。
+                        if not remaining:
+                            return False
+                        remaining -= 1
+                    if _assignment_labels(((a, x), (b, y)), guid) == expected:
+                        break
+                else:
                     return True
                 break
     return False
