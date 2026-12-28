@@ -2789,6 +2789,71 @@ class WebExportTests(unittest.TestCase):
                     self.assertNotIn("巴黎", str(result))
                     self.assertNotIn("春", str(result))
 
+    def test_same_second_manual_updates_from_raw_or_reused_package_reach_reviewed_cards(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from core.package_index import recover_reference
+
+        source = "Q: Color? A: Gray\nQ: City? A: Milan"
+        raw = self.root / "原文.txt"
+        raw.write_text(source, encoding="utf8")
+        now = 1750000000.25
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def render(name, prior=None, answer=None, **extra):
+            form = dict(text=source, bidirectional="true", **extra)
+            if prior:
+                form.update(previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                            edits=json.dumps({"0": dict(front="Color?", back=answer)}))
+            response = self.client.post("/upload", data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            result = response.get_json()
+            path = self.root / (name + ".apkg")
+            path.write_bytes(self.download(result, "apkg"))
+            return path, result["modified"]
+
+        with patch("core.anki_exporter.time", lambda: now), patch("core.batch.time", lambda: now), \
+                patch("core.batch.sleep", side_effect=advance) as pause:
+            first, stamp = render("初版")
+            raw_change, second = render("修订", raw, "Grey")
+            self.assertEqual(second, stamp + 1)
+            advance(4.25)
+            updated, third = render("银色", first, "Silver")
+            latest, fourth = render("金色", first, "Gold")
+            self.assertGreater(fourth, third)
+            pause.reset_mock()
+            render("仅未改项", first, "Red", export_indices="[1]")
+            render("仅另存项", first, "Green", separate_answers="[0]", export_indices="[0]")
+            render("实际未改", raw, "Gray")
+            pause.assert_not_called()
+
+        history = [first, raw_change, updated, latest]
+        self.assertEqual(recover_reference(history)[1], 2)
+        with closing(Collection(str(self.root / "重导.anki2"))) as db:
+            def apply(path):
+                db.import_anki_package(ImportAnkiPackageRequest(package_path=str(path), options=ImportAnkiPackageOptions()))
+                self.assertEqual((db.note_count(), db.card_count()), (2, 4))
+
+            def records():
+                return db.db.all("select c.id, c.nid, c.ord, c.reps, c.due, c.ivl, r.id, r.ease "
+                                 "from cards c join revlog r on r.cid=c.id order by c.id")
+
+            apply(first)
+            for cid in db.find_cards(""):
+                card = db.get_card(cid)
+                card.start_timer()
+                db.sched.answerCard(card, 4 if card.ord else 1)
+            grades = records()
+            self.assertEqual(len(grades), 4)
+            for item, expected in ((raw_change, "Grey"), (updated, "Silver"), (latest, "Gold"),
+                                   (updated, "Gold"), (latest, "Gold")):
+                apply(item)
+                self.assertEqual(records(), grades)
+                answers = [row.split("\x1f")[1] for row in db.db.list("select flds from notes")]
+                self.assertCountEqual(answers, [expected, "Milan"])
+
     def test_future_timestamp_refuses_stale_revisions_without_sleeping_or_writing(self):
         old = "问：合成成绩？答：80"
         edit = {"0": {"front": "合成成绩？", "back": "95"}}

@@ -476,7 +476,7 @@ class AnswerUpdates:
                 self.review_revisions.add(i)
 
 
-def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None):
+def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None, *, manual_changes=False):
     """仅检查实际要导出的笔记。Anki 忽略修改时间相同或更早的更新。"""
     if not cards:
         return
@@ -486,6 +486,9 @@ def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=No
         if updates and updates.revised:
             # 对照原材料时没有旧包时间。原包可能刚在本次处理开始前导出。
             cutoff = max(cutoff, updates.started)
+        elif manual_changes:
+            # 原稿没有时间戳。用同一旧包连续改题时，旧包也不知道刚导出的中间版本。
+            cutoff = max(cutoff, int(time()))
     if not cutoff:
         return
     now = time()
