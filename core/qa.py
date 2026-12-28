@@ -72,6 +72,7 @@ _PAIRED_ANSWER = re.compile(_ANSWER_PREFIX + r"(?(wrapped)[ \t]*[:：]?|" + _IND
 _EMPTY_MARK = re.compile(r"(?:^|[?？])\s*(?:(?:" + ANSWER_KEYWORD + r"|答)\s*[·.．，,]?|"
                          + _ANSWER_PREFIX + r"[.．])$", re.I)
 _CELL_RANGE = re.compile(r"A\d+:[A-Z]{1,3}\d+\b", re.I)
+_QUESTION_RANGE = re.compile(r"Q\d+:\$?[A-Z]{1,3}\$?\d+\b", re.I)
 # 只有挖空后才将无冒号的「答案为…」或解析视为补充，避免误拆「答案是什么？」。
 _CLOZE_DIVIDER = re.compile(
     _DIVIDER.pattern + r"|(?<=[\s?？。.!！;；,，}（(])" + ANSWER_KEYWORD + r"[是为](?!\s*(?:什么|哪|否|[?？]|$))"
@@ -385,15 +386,39 @@ def indexed_columns(front, back):
 
 def _question_boundaries(visible, following):
     """答案中也会出现季度 Q4.，只在后续有同号答标或完整问答时拆题。"""
-    markers = list(INDEXED_QUESTION.finditer(visible))
+    markers = []
+    answer_start = None
+    for marker in INDEXED_QUESTION.finditer(visible):
+        pos = marker.start()
+        # 在切片前排除公式内部或未作答题干里的范围，避免截掉下一题的问号和答标。
+        if pos and _QUESTION_RANGE.match(visible, pos):
+            if visible[pos - 1] in "(=+$,-*/":
+                continue
+            if answer_start is not None and not _PAIRED_ANSWER.search(visible, answer_start, pos):
+                answer_start = marker.end()
+                continue
+            answer_start = None
+        else:
+            answer_start = marker.end()
+        markers.append(marker)
     for i, marker in enumerate(markers):
-        if marker.start() and marker[0].rstrip().endswith((".", "．")):
+        if marker.start():
             last = i + 1 == len(markers)
             rest = visible[marker.end():None if last else markers[i + 1].start()]
-            key = _indexed_key(rest, 0) or (last and _PAIRED_ANSWER.match(following))
-            if not (key and int(key["number"]) == int(marker[1])) and not (
-                    re.search(r"[?？]", rest) and (key or _QUESTION_ANSWER.search(rest))):
-                continue
+            key = _indexed_key(rest, 0)
+            asked = re.search(r"[?？]", rest)
+            # 公式 =SUM(Q1:R10) 也包含 Q1:。不能拿下一行的答标拆开单元格范围。
+            cell = _QUESTION_RANGE.match(visible, marker.start())
+            if not key and last and (not cell or rest.rstrip().endswith(("?", "？"))):
+                key = _PAIRED_ANSWER.match(following)
+            if marker[0].rstrip().endswith((".", "．")) or cell:
+                if not (key and int(key["number"]) == int(marker[1])) and not (
+                        asked and (key or _QUESTION_ANSWER.search(rest))):
+                    continue
+            elif not key and not asked and "}" not in rest and re.match(r"Q\s*[1-4１-４]\s*[:：]", marker[0], re.I):
+                # 答案内的「2025 Q2: 12%」缺少另一道题的依据，保留整段。
+                if not (last and (ANSWER.match(following) or option_line(following))):
+                    continue
         yield marker
 
 

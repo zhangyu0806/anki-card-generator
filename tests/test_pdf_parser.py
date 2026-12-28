@@ -355,6 +355,28 @@ class ParserTests(unittest.TestCase):
         self.assertIn("编号不一致", parser.issues[0]["message"])
         self.assertNotIn("保密", str(parser.issues))
 
+    def test_ranges_and_quarter_labels_in_numbered_answers_do_not_swallow_the_next_question(self):
+        text = ("问1：表格？答1：=SUM(Q1:A2)+MAX(Q3:Z9)\n"
+                "Q1: Billing? A1: 2025 Q2: 12% Q2: Result? A2: Up\n"
+                "Q3: Formula? A3: =SUM(Q1:$AB$42) Q4: Units?\nA4: kg\n"
+                "Q5: Source? A5: Q1:R10 Q6:A3? A6: Paper\n"
+                "Q7: Location? A7: Q1:R10 Q8: Colour A8: Green\n"
+                "Q9: Range? A9: =SUM(Q1:R10) Q10: Which? A11: Wrong\n"
+                "Q1: First? A1: One Q2: Formula =SUM(Q1:A2)? A2: Two\n"
+                "Q3: Next? A3: Three Q4: Q1:R10? A4: Four")
+        expected = [("表格？", "=SUM(Q1:A2)+MAX(Q3:Z9)"), ("Billing?", "2025 Q2: 12%"), ("Result?", "Up"),
+                    ("Formula?", "=SUM(Q1:$AB$42)"), ("Units?", "kg"), ("Source?", "Q1:R10"),
+                    ("A3?", "Paper"), ("Location?", "Q1:R10"), ("Colour", "Green"), ("Range?", "=SUM(Q1:R10)"),
+                    ("First?", "One"), ("Formula =SUM(Q1:A2)?", "Two"), ("Next?", "Three"), ("Q1:R10?", "Four")]
+        parser = PDFParser("")
+        parser.parse_pages([text])
+        self.assertEqual([i["line"] for i in parser.issues], [7])
+        self.assertIn("编号不一致", parser.issues[0]["message"])
+        generator = AnkiCardGenerator()
+        cards = generator.generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([card.note_key for card in cards], expected)
+        self.assertEqual([card.note_key for card in generator.generate_from_text(text)], expected)
+
     def test_quarters_paper_sizes_and_decimal_identifiers_remain_plain_text(self):
         parser = PDFParser("")
         parser.parse_pages(["Q1: When? A1: In Q4. The total grew. Q2. What size? Use A4. Why? A2: It fits.\n"
