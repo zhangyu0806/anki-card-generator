@@ -8,6 +8,7 @@ Anki学习卡片生成器 - Web界面
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
 from collections import Counter
@@ -256,6 +257,18 @@ def ocr_pages(from_layer):
             yield from ocr.recognize_pages(path, pages, language, page_rotations=angles,
                                            **_recognition_options(limit, columns))
 
+    key = request.headers.get("X-Anki-Page-Batch")
+    if key is not None and not re.fullmatch(r"[0-9a-f]{32}", key):
+        return jsonify(error="页码批次无效，请刷新重试。"), 400
+
+    def line(item):
+        # 浏览器逐页确认后即可保留本页，不需要等整份 PDF 识别结束。兼容未请求校验的客户端。
+        data = json.dumps(item, ensure_ascii=False)
+        if key:
+            digest = hashlib.sha256(data.encode()).hexdigest()
+            data = json.dumps(dict(batch=key, sha256=digest, data=data), ensure_ascii=False)
+        return data + '\n'
+
     @stream_with_context
     def results():
         try:
@@ -270,12 +283,12 @@ def ocr_pages(from_layer):
                             item = dict(page=item["page"], error="本页文字超过 10 万字符，请按需手动补录。")
                         elif normalized is not None and "card_types" in request.form:
                             item = dict(item, check=_page_check(normalized, ocr_language=None if from_layer else language))
-                        yield json.dumps(item, ensure_ascii=False) + '\n'
-            yield '{"done":true}\n'
+                        yield line(item)
+            yield line({"done": True})
         except (ocr.OCRError, PageTextError) as exc:
-            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + '\n'
+            yield line({"error": str(exc)})
         except OSError:
-            yield json.dumps({"error": "无法处理临时文件，请检查可用空间或手动补录。"}) + '\n'
+            yield line({"error": "无法处理临时文件，请检查可用空间或手动补录。"})
 
     response = Response(results(), mimetype='application/x-ndjson')
     response.cache_control.no_store = True

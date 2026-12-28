@@ -2667,6 +2667,35 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual((report["notes"], report["cards"]), (0, 0))
         self.assertIn("问答卡", report["warnings"][0])
 
+    def test_opt_in_page_checks_include_each_result_error_and_end_marker_and_close_on_disconnect(self):
+        import hashlib
+
+        key = "01789abc" * 4
+
+        def read(batch=key):
+            return self.client.post("/ocr/pages", data={
+                "file": (io.BytesIO(synthetic_pdf([SCAN, SCAN])), "离线.pdf"),
+                "pages": "1,2", "language": "zh-Hans-CN"}, headers={"X-Anki-Page-Batch": batch}, buffered=False)
+
+        def verify(row):
+            entry = json.loads(row)
+            self.assertEqual(entry["batch"], key)
+            self.assertEqual(entry["sha256"], hashlib.sha256(entry["data"].encode()).hexdigest())
+            return json.loads(entry["data"])
+
+        rows = [{"page": 1, "text": '问：𠀀？\n答："4.7 mA"\\第二行'}, {"page": 2, "error": "本页未识别出文字"}]
+        with patch("web.app.ocr.recognize_pages", return_value=rows) as engine:
+            with read("invalid") as response:
+                self.assertEqual(response.status_code, 400)
+            engine.assert_not_called()
+            with read() as response:
+                self.assertTrue(response.cache_control.no_store)
+                self.assertEqual(verify(next(iter(response.response))), rows[0])
+            self.assertFalse(list((self.root / "uploads").iterdir()))
+            with read() as response:
+                self.assertEqual([verify(line) for line in response.data.splitlines()], [*rows, {"done": True}])
+            self.assertFalse(list((self.root / "uploads").iterdir()))
+
     def test_batch_ocr_stream_releases_the_upload_on_disconnect_and_includes_failed_pages(self):
         def read():
             return self.client.post("/ocr/pages", data={

@@ -27,6 +27,20 @@ def fulfill_page_json(route, data):
                            "X-Anki-Result-SHA256": hashlib.sha256(body).hexdigest()})
 
 
+def page_record(key, item):
+    """构造字节正确的逐页响应，以便独立测试页内结构和解码。"""
+    import hashlib
+
+    data = json.dumps(item, ensure_ascii=False)
+    digest = hashlib.sha256(data.encode()).hexdigest()
+    return (json.dumps(dict(batch=key, sha256=digest, data=data), ensure_ascii=False) + "\n").encode()
+
+
+def fulfill_pages(route, rows):
+    key = route.request.headers["x-anki-page-batch"]
+    route.fulfill(content_type="application/x-ndjson", body=b"".join(page_record(key, item) for item in rows))
+
+
 def open_local_app(page):
     from playwright.sync_api import Error
 
@@ -4351,8 +4365,7 @@ class BrowserTests(unittest.TestCase):
         run = loc("#batchPageText")
         rows = [{"page": 2, "text": "Q: B? A: Two", "check": dict(notes=1, cards=1, warnings=[], issues={})},
                 {"page": 3, "text": "损坏", "check": {"notes": 1, "cards": 1, "issues": {}}}, {"done": True}]
-        page.route("**/pdf/page-texts", lambda r: r.fulfill(content_type="application/x-ndjson",
-                   body="".join(json.dumps(row) + "\n" for row in rows)), times=1)
+        page.route("**/pdf/page-texts", lambda r: fulfill_pages(r, rows), times=1)
         run.filter(has_text="2 页").click()
         status.filter(has_text="载入中断").wait_for()
         run.filter(has_text="1 页").click()
@@ -4502,6 +4515,51 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#batchOcr").is_hidden())
         self.assertEqual(loc("#pageTextList option").count(), 5)
 
+    def test_other_batch_or_changed_digit_in_one_streamed_page_retries_only_unverified_pages(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        values = ["4.7 mA", "2.5 mA", "7.8 mA"]
+        pdf = synthetic_pdf([QA.replace(b"Capital of Italy? A: Rome", b"Current? A: " + s.encode()) for s in values])
+        loc("#fileInput").set_input_files(dict(name="读数.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#fileList .page-text-open").click()
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-3")
+        loc("#setReviewRange").click()
+        run, status = loc("#batchPageText"), loc("#pageTextStatus")
+        requests, saved = [], []
+
+        def intercept(route):
+            requests.append(route.request.post_data_buffer)
+            response = route.fetch()
+            rows = response.body().splitlines(keepends=True)
+            if len(requests) == 1:
+                self.assertIn(b"2.5 mA", rows[1])
+                saved.append(rows[1])
+                rows[1] = rows[1].replace(b"2.5 mA", b"9.5 mA")
+            elif len(requests) == 2:
+                # 同页码、同正文、摘要正确，仍不属于此次重试。
+                self.assertNotEqual(rows[0], saved[0])
+                rows[0] = saved[0]
+            route.fulfill(response=response, body=b"".join(rows))
+
+        page.route("**/pdf/page-texts", intercept)
+        for n in (3, 2):
+            run.filter(has_text=f"{n} 页").click()
+            status.filter(has_text="载入中断").wait_for()
+            self.assertEqual(loc("#pageTextList option").count(), 2)
+            self.assertEqual(loc("#pageTextValue").input_value(), "Q: Current? A: 4.7 mA")
+        run.filter(has_text="2 页").click()
+        status.filter(has_text="已填入 2 页").wait_for()
+        self.assertEqual(len(requests), 3)
+        for body in requests[1:]:
+            self.assertRegex(body, rb'name="pages"\r\n\r\n2[-,]3\r\n')
+        for i, value in enumerate(values, 1):
+            loc("#pageTextList").select_option(str(i))
+            self.assertEqual(loc("#pageTextValue").input_value(), "Q: Current? A: " + value)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_invalid_utf8_retries_from_the_corrupt_page_even_in_a_shared_network_chunk(self):
         from test_pdf_recovery import QA, synthetic_pdf
 
@@ -4519,20 +4577,29 @@ class BrowserTests(unittest.TestCase):
         loc("#reviewRange").fill("1-3")
         loc("#setReviewRange").click()
         first = "问：完整？答：跨块𠀀"
-        complete = (json.dumps({"page": 1, "text": first}, ensure_ascii=False) + "\n").encode()
-        offset = complete.index("𠀀".encode()) + 2
-        partial = b'{"page":2,"text":"Q: Test? A: A\xffB"}\n{"page":3,"text":"Later"}\n{"done":true}\n'
-        page.evaluate("""chunks => {
+        def broken_stream(route):
+            key = route.request.headers["x-anki-page-batch"]
+            complete = page_record(key, {"page": 1, "text": first})
+            # 若误用宽松解码，替换字符仍能通过摘要核对。必须在第 2 页解码时停止。
+            damaged = page_record(key, {"page": 2, "text": "Q: Test? A: A�B"}).replace("�".encode(), b"\xff")
+            rest = page_record(key, {"page": 3, "text": "Later"}) + page_record(key, {"done": True})
+            route.fulfill(content_type="application/x-ndjson", body=complete + damaged + rest)
+
+        page.route("**/pdf/page-texts", broken_stream, times=1)
+        offset = page_record("0" * 32, {"page": 1, "text": first}).index("𠀀".encode()) + 2
+        page.evaluate("""offset => {
             const fetch = window.fetch;
-            window.fetch = (path, options) => {
+            window.fetch = async (path, options) => {
                 if (path !== '/pdf/page-texts') return fetch(path, options);
                 window.fetch = fetch;
-                return Promise.resolve(new Response(new ReadableStream({start(controller) {
-                    for (const bytes of chunks) controller.enqueue(new Uint8Array(bytes));
+                const bytes = new Uint8Array(await (await fetch(path, options)).arrayBuffer());
+                return new Response(new ReadableStream({start(controller) {
+                    controller.enqueue(bytes.slice(0, offset));
+                    controller.enqueue(bytes.slice(offset));
                     controller.close();
-                }})));
+                }}));
             };
-        }""", [list(complete[:offset]), list(complete[offset:] + partial)])
+        }""", offset)
         run.filter(has_text="3 页").click()
         status.filter(has_text="载入中断").wait_for()
         self.assertEqual(field.input_value(), first)
@@ -4568,9 +4635,8 @@ class BrowserTests(unittest.TestCase):
             });
             stop.observe(status, {childList: true});
         }""")
-        rows = [json.dumps(dict(page=i, text=f"Q: {i}? A: Answer")) for i in range(1, 41)]
-        page.route("**/pdf/page-texts", lambda r: r.fulfill(
-            content_type="application/x-ndjson", body="\n".join(rows + ['{"done":true}', ''])), times=1)
+        rows = [dict(page=i, text=f"Q: {i}? A: Answer") for i in range(1, 41)]
+        page.route("**/pdf/page-texts", lambda r: fulfill_pages(r, rows + [{"done": True}]), times=1)
         run.click()
         status.filter(has_text="已保留 20 页补录").wait_for()
         self.assertEqual(loc("#pageTextList option").count(), 21)

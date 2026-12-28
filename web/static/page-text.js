@@ -743,10 +743,19 @@ function createPageTexts(onChange, options, firstPage) {
     };
 
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
-    async function* readPages(response) {
+    async function* readPages(response, key) {
         if (!response.ok) {
             yield await readBatchJSON(response);
             return;
+        }
+        async function readRow(line) {
+            const entry = JSON.parse(line);
+            if (!key) return entry;
+            if (entry?.batch !== key || typeof entry.data !== 'string') throw new Error();
+            if (globalThis.crypto?.subtle && await sha256Hex(new TextEncoder().encode(entry.data)) !== entry.sha256) {
+                throw new Error();
+            }
+            return JSON.parse(entry.data);
         }
         const reader = response.body.getReader();
         const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -756,14 +765,14 @@ function createPageTexts(onChange, options, firstPage) {
                 const {value, done} = await reader.read();
                 if (done) {
                     buffer += decoder.decode();
-                    if (buffer.trim()) yield JSON.parse(buffer);
+                    if (buffer.trim()) yield await readRow(buffer);
                     break;
                 }
                 // 先切分换行再解码，同一块中后页坏掉时，前面已收齐的页仍可保留。
                 let start = 0;
                 for (let end = value.indexOf(10); end >= 0; end = value.indexOf(10, start)) {
                     buffer += decoder.decode(value.subarray(start, end));
-                    if (buffer.trim()) yield JSON.parse(buffer);
+                    if (buffer.trim()) yield await readRow(buffer);
                     buffer = '';
                     start = end + 1;
                 }
@@ -823,8 +832,12 @@ function createPageTexts(onChange, options, firstPage) {
         status.textContent = '正在本机' + action + ' ' + numbers.length + ' 页…';
         try {
             const url = fromLayer ? '/pdf/page-texts' : '/ocr/pages';
-            const response = await fetch(url, {method: 'POST', body, signal: current.signal});
-            for await (const row of readPages(response)) {
+            const key = globalThis.crypto?.getRandomValues ? newBatchKey() : null;
+            const response = await fetch(url, {
+                method: 'POST', body, signal: current.signal, redirect: 'error', cache: 'no-store',
+                headers: key ? {'X-Anki-Page-Batch': key} : {}
+            });
+            for await (const row of readPages(response, key)) {
                 if (controller !== current) return;
                 if (row.done && count === numbers.length) {
                     const retry = failed.length ? '未' + action + '第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
