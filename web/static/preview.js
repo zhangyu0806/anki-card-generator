@@ -222,6 +222,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
+            if (card.answer_status === 'separate') badge.textContent += ' · 保留旧卡，另存新答案';
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';

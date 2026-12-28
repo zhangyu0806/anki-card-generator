@@ -1214,7 +1214,8 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
     return matched
 
 
-def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None, progress=None):
+def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=None, prompt_changes=None,
+                        separate=(), progress=None):
     """先匹配成品，再保留不冲突的原题匹配。返回沿用旧标识但内容已改动的序号。"""
     # 题面交换或连续改名时，编辑前的匹配可能占用了另一条成品的标识。
     # 先看完整批次，避免结果依赖材料顺序。indices 仍是排除前的笔记序号。
@@ -1223,10 +1224,12 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     matched.intersection_update(indices)
     # 用户可能已将原题改名，再用改名后的包作对照。再次编辑时优先沿用已核对的版本。
     prior_edits = prior_edits or {}
-    retained = {i: guid for i, guid in prior_edits.items() if i not in exact and guid not in claimed}
+    # 用户明确要求保留另一种答案时，只允许成品完整匹配。旧草稿、原题和自动修订均不可借用旧标识。
+    retained = {i: guid for i, guid in prior_edits.items()
+                if i not in exact and i not in separate and guid not in claimed}
     claimed.update(retained.values())
     # 只靠题面推断的修订仍须按成品重新判断。已被其他成品占用的标识不能回退借用。
-    original = matched.difference(updates.revised if updates else (), prior_edits)
+    original = matched.difference(updates.revised if updates else (), prior_edits, separate)
     if prompt_changes:
         # 编辑可能更改答案、增加同题多答，或把另一题改回旧题面。筛选前再次核实完整成品。
         current = Counter(c.front for c in cards if c.card_type != "cloze")
@@ -1242,7 +1245,7 @@ def match_package_edits(cards, indices, matched, index, updates, *, prior_edits=
     displaced = []
     for i, card in zip(indices, cards):
         guid = exact.get(i) or retained.get(i)
-        if not guid and updates is not None:
+        if not guid and updates is not None and i not in separate:
             guid = updates.match_answer(i, card, index, claimed)
         if guid:
             card.anki_identity = card.anki_identity[0], guid

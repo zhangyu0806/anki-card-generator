@@ -8444,6 +8444,72 @@ class BrowserTests(unittest.TestCase):
         page.locator("#openEditor").click()
         self.assertEqual(page.locator("#noteBack").input_value(), "修订答案")
 
+    def test_keep_one_old_meaning_while_revising_others_and_restore_the_choice_by_exact_note(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 570})
+        bank, color = "问：bank？答：河岸", "问：color？答：颜色"
+        prior = "问：bank？答：银行\n问：color？答：原错字"
+        backup = self.root / "保留旧卡.json"
+
+        def enter(lines):
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("\n".join(lines))
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer=prior.encode()))
+            loc("#updateAnswers").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+
+        def restore(lines):
+            page.reload()
+            enter(lines)
+            loc("#draftTools summary").click()
+            loc("#matchDraft").check()
+            loc("#draftFile").set_input_files(backup)
+
+        enter([bank, color])
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        loc("#separateAnswer").check()
+        loc("#nextNote").click()
+        self.assertFalse(loc("#separateAnswer").is_checked())
+        loc("#draftTools summary").click()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        item.value.save_as(backup)
+        saved = json.loads(backup.read_bytes())
+        self.assertEqual(saved["format"], "anki-card-generator/edits-v3")
+        self.assertEqual([e["separate"] for e in saved["entries"]], [True])
+        self.assertNotIn("银行", str(saved))
+        loc("#saveNotes").click()
+        loc("#previousSummary").filter(has_text="1 条按选择保留旧卡").wait_for()
+        self.assertEqual(loc(".preview-card-type").filter(has_text="修订答案").count(), 1)
+        self.assertEqual(loc(".preview-card-type").filter(has_text="另存新答案").count(), 1)
+        self.assertNotIn("河岸", loc("#result").inner_text())
+        loc("#previousMatchFilter").select_option("unmatched")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["bank？"])
+        with page.expect_response("**/upload") as part:
+            loc("#saveSelection").click()
+        self.assertEqual(part.value.json()["stats"]["separate_answers"], 1)
+        restore([color, bank])
+        loc("#draftStatus").filter(has_text="1 条选择保留旧卡").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "bank？")
+        self.assertTrue(loc("#separateAnswer").is_checked())
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertEqual([n["answer_status"] for n in applied.value.json()["preview"]], ["revised", "separate"])
+        restore([color, bank.replace("河岸", "堤岸")])
+        loc("#draftStatus").filter(has_text="未恢复的排除项或另存决定").wait_for()
+        self.assertFalse(loc("#separateAnswer").is_checked())
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="覆盖旧答案").wait_for()
+        loc('#exclusionReview [value="review"]').click()
+        self.assertEqual(loc("#noteBack").input_value(), "堤岸")
+        loc("#separateAnswer").check()
+        loc("#resetNote").click()
+        self.assertFalse(loc("#separateAnswer").is_checked())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_skipped_exclusions_after_reorder_require_review_before_export(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 520})

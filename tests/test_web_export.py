@@ -903,6 +903,82 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(safe["stats"]["answers_revised"], 0)
                 self.assertEqual(safe["stats"]["notes_generated"], 1)
 
+    @unittest.skipUnless(find_spec("anki"), "需要可选的 Anki Python 后端")
+    def test_keep_a_different_answer_without_reusing_its_old_scores_or_duplicating_exact_matches(self):
+        from anki.collection import Collection, ImportAnkiPackageRequest, ImportAnkiPackageOptions
+        from core.package_index import PackageIndex, recover_reference
+
+        text = "问：bank？答：河岸\n问：color？答：颜色\n词义 {{c2::河边}} 和 {{c5::岸边}}"
+        initial = {"0": dict(front="bank？", back="银行"), "1": dict(front="color？", back="颜包"),
+                   "2": dict(front="词义 {{c2::银行}} 和 {{c5::金融机构}}", back="")}
+        # 上次手工改过答案。新义自然生成的标识已被旧卡占用。
+        def export(name, **options):
+            data = self.client.post("/upload", data=dict(text=text, bidirectional="true", **options)).get_json()
+            path = self.root / (name + ".apkg")
+            path.write_bytes(self.download(data, "apkg"))
+            return path, data
+
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old, _ = export("old", edits=json.dumps(initial))
+
+        def params(previous, **extra):
+            return dict(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name), edits="{}",
+                        separate_answers="[0,2]", update_answers="true", update_cloze_answers="true", **extra)
+
+        previous = json.dumps({i: initial[i] for i in ("0", "2")})
+        separate, result = export("both", **params(old, matched_edits=previous))
+        self.assertEqual([n["answer_status"] for n in result["preview"]], ["separate", "revised", "separate"])
+        self.assertEqual((result["stats"]["separate_answers"], result["stats"]["answers_revised"]), (2, 1))
+        self.assertNotIn("银行", str(result))
+        self.assertNotIn("河边", str(result))
+        ref = self.root / "both.ankiref"
+        with self.client.get(result["reference"]["url"]) as data:
+            ref.write_bytes(data.get_data())
+        self.assertEqual(recover_reference([old, separate]), (ref.read_bytes(), 5))
+        selected, part = export("only", **params(old, restored_edits=previous, export_indices="[2]"))
+        self.assertEqual(part["stats"]["separate_answers"], 1)
+        self.assertTrue(PackageIndex(selected).guids.isdisjoint(PackageIndex(old).guids))
+        self.assertLess(PackageIndex(selected).guids, PackageIndex(separate).guids)
+        exact, again = export("again", **params(ref))
+        self.assertEqual(again["stats"]["previous_matches"], 3)
+        self.assertNotIn("separate_answers", again["stats"])
+        self.assertEqual(PackageIndex(exact).guids, PackageIndex(separate).guids)
+
+        with closing(Collection(str(self.root / "different.anki2"))) as db:
+            def load(path):
+                db.import_anki_package(ImportAnkiPackageRequest(package_path=str(path), options=ImportAnkiPackageOptions()))
+
+            def scores():
+                return db.db.all("select c.id, c.nid, n.guid, c.ord, c.reps, c.ivl, c.due, r.id, r.ease "
+                                 "from cards c join notes n on c.nid=n.id join revlog r on r.cid=c.id order by c.id")
+
+            load(old)
+            for i, cid in enumerate(db.find_cards("")):
+                card = db.get_card(cid)
+                card.start_timer()
+                db.sched.answerCard(card, 1 + i % 4)
+            before = scores()
+            self.assertEqual(len(before), 6)
+            for path in (separate, selected, old, exact, separate):
+                load(path)
+                self.assertEqual((db.note_count(), db.card_count(), scores()), (5, 10, before))
+                fields = [s.split("\x1f") for s in db.db.list("select flds from notes")]
+                self.assertCountEqual([r[1] for r in fields if r[0] == "bank？"], ["银行", "河岸"])
+                self.assertEqual([r[1] for r in fields if r[0] == "color？"], ["颜色"])
+                self.assertEqual(sum("金融机构" in r[0] for r in fields), 1)
+                self.assertEqual(sum("岸边" in r[0] for r in fields), 1)
+
+    def test_separate_answers_rejects_invalid_or_unavailable_targets(self):
+        params = dict(text="问：词义？答：新词\n问：另一题？答：保留", update_answers="true", edits='{"1":null}')
+        for key in ("[true]", "[1]", "[2]", "[-1]", "[0,0]", "[]", "{}", "["):
+            with self.subTest(key=key):
+                prior = (io.BytesIO("问：词义？答：旧词".encode()), "旧.txt")
+                response = self.client.post("/upload", data=dict(params, previous_pdf=prior, separate_answers=key))
+                self.assertEqual(response.status_code, 400)
+        missing = self.client.post("/upload", data=dict(params, separate_answers="[0]"))
+        self.assertIn("旧版对照", missing.get_json()["error"])
+        self.assertFalse((self.root / "output").exists())
+
     def test_selected_export_keeps_other_cloze_assignments_only_in_the_private_reference(self):
         import zipfile
 

@@ -63,7 +63,7 @@ def save_materials(files, folder, prefix=''):
 
 
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
-                 metadata_only=False):
+                 metadata_only=False, separate=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -83,6 +83,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
         note['cloze_warning'] = warning
     if manual:
         note['manual_edit'] = True
+    if separate:
+        note['answer_status'] = 'separate'
     if matched is not None:
         note['previous_match'] = index in matched
         if index in changed:
@@ -412,6 +414,18 @@ def upload(editing, checking=False, progress=None):
         selection = set(requested)
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
+    separate = set()
+    if 'separate_answers' in request.form:
+        if not references:
+            return jsonify(error='已选择保留旧卡，请添加上次实际导入的旧版对照，以免误用旧标识。'), 400
+        try:
+            requested = json.loads(request.form['separate_answers'])
+        except (ValueError, RecursionError):
+            requested = None
+        if (editing or 'edits' not in request.form or not isinstance(requested, list) or not requested
+                or any(type(i) is not int for i in requested) or len(set(requested)) != len(requested)):
+            return jsonify(error='单独保留的笔记序号无效，请重新核对。'), 400
+        separate = set(requested)
     text = normalize_newlines(request.form.get('text', '')).rstrip(' \n')
     if not text.strip():
         text = ''
@@ -624,6 +638,8 @@ def upload(editing, checking=False, progress=None):
                                               edits, matched_versions, restored_versions)
             cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
+            if not separate.issubset(indices) or any(originals[i].card_type == 'concept' for i in separate):
+                raise ValueError('单独保留的笔记须为本次已勾选的问答或填空，请重新核对。')
             if previous_index:
                 prior_clozes = {}
                 if 'matched_edits' in request.form:
@@ -640,7 +656,8 @@ def upload(editing, checking=False, progress=None):
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
-                                              prior_edits=prior_edits, prompt_changes=prompt_changes, progress=progress)
+                                              prior_edits=prior_edits, prompt_changes=prompt_changes,
+                                              separate=separate, progress=progress)
                 # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
                 if prior_clozes:
                     for i, card in zip(indices, cards):
@@ -668,6 +685,10 @@ def upload(editing, checking=False, progress=None):
             stats['restored_matches'] = [i for i, card in zip(indices, cards)
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
+        separate.intersection_update(indices)
+        separate.difference_update(matched)
+        if separate:
+            stats['separate_answers'] = len(separate)
         stats['matched_changes'] = len(changed.intersection(indices))
         corrected_options = {i for i in choice_changes.intersection(indices) if originals[i].prior_option_sides}
         for key, fixes in (('cloze_labels_moved', cloze_changes), ('choices_masked', choice_changes - corrected_options),
@@ -797,7 +818,8 @@ def upload(editing, checking=False, progress=None):
         download_sha256=checksums,
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
-                              manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only)
+                              manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only,
+                              separate=index in separate)
                  for index, card in zip(indices, preview_cards)],
     )
 

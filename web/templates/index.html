@@ -1290,6 +1290,10 @@
                         <small id="oldAnswerSource"></small>
                         <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
                     </div>
+                    <div id="separateAnswerBlock" hidden>
+                        <label><input type="checkbox" id="separateAnswer"> 保留旧卡，把不同答案另存为新笔记</label>
+                        <small>仅对本条生效。题答完全相同仍匹配旧卡。只想保留旧卡时，取消「导出这条笔记」。</small>
+                    </div>
                     <label class="option-label" id="noteBackLabel" for="noteBack">答案</label>
                     <textarea class="option-input" id="noteBack" rows="3" aria-errormessage="editorError"></textarea>
                     <details id="originalNote" hidden>
@@ -2023,6 +2027,7 @@
                     if (stats.unverified_edits) info += `另有 ${stats.unverified_edits} 条分批改题无法核对，将单独保留。`;
                 }
                 info += keptBlankNumbers(stats);
+                if (stats.separate_answers) info += stats.separate_answers + ' 条按选择保留旧卡，另存新答案。';
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
@@ -2115,6 +2120,7 @@
             if (rejoined) summary.textContent += rejoined + ' 条选择题已还原被拆开的缩写，请核对选项和答案。';
             const prompts = data.stats.ocr_prompts_repaired || 0;
             summary.textContent += keptBlankNumbers(data.stats);
+            if (data.stats.separate_answers) summary.textContent += data.stats.separate_answers + ' 条按选择保留旧卡，另存新答案。';
             if (prompts) summary.textContent += prompts + ' 条问答已修正问标，沿用旧卡标识。';
             const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked - prompts;
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';
