@@ -380,7 +380,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         index = position;
         byId('editorBody').scrollTop = 0;
         const note = draft[index];
-        noteImage.select(activeSource(), originals()[index]);
+        const originalStatus = (candidate?.previousAnswers ?? previousAnswers)?.[index];
+        noteImage.select(activeSource(), originals()[index], originalStatus?.transcript);
         indexField.max = draft.length;
         indexField.value = index + 1;
         byId('noteTotal').textContent = draft.length;
@@ -401,7 +402,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('clozeHint').hidden = note.type !== 'cloze';
         // 已应用的完整匹配优先于编辑前的判断。刚恢复的草稿还要等服务端核实。
         const verified = !candidate && matchedEdits.has(index);
-        const prior = verified ? null : (candidate?.previousAnswers ?? previousAnswers)[index];
+        const prior = verified ? null : originalStatus;
         const originalMatch = prior?.original_match;
         if (originalMatch) byId('noteInfo').textContent += ' · 原稿已匹配旧卡，手工修改可能更新旧卡并沿用复习记录。';
         const pending = !verified && !originalMatch && restoredEdits.has(index) && hasPackage(activeSource());
@@ -424,6 +425,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         if (old?.unverified_cloze) {
             byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
+        }
+        if (old?.review_revision) {
+            byId('oldAnswerSource').textContent += (old.transcript ? '同题的补录页' : '这条补录的原稿')
+                + '有字符疑点。请点「查看原页」对照读数，再核对应用结果。';
         }
         if (old?.unlocated_revision) {
             byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，可以另存为新笔记。';

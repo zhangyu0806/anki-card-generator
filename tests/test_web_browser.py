@@ -1233,6 +1233,44 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#noteBack").input_value(), "Roma")
         self.assertTrue(image.is_hidden())
 
+    def test_review_repeated_reading_can_compare_transcript_with_first_source_and_keep_draft_private(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        layer = b"BT /F 14 Tf 20 500 Td (Q: Voltage? A: -128V) Tj 0 -40 Td (Q: Name? A: Probe) Tj ET"
+        pdf = self.root / "重复.pdf"
+        pdf.write_bytes(synthetic_pdf([layer, SCAN]))
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#pageTextNumber").fill("2")
+        loc("#pageTextValue").fill("Q: Voltage? A: -128V")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer=b"Q: Voltage? A: -1.28 V"))
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#oldAnswerSource").filter(has_text="同题的补录页").wait_for()
+        choice, image = loc("#notePageChoice"), loc("#note-pageImage")
+        self.assertEqual(choice.locator("option").all_text_contents(), ["补录页 · 第 2 页", "来源页 · 第 1 页"])
+        self.assertIsNone(image.get_attribute("src"))
+        loc("#note-showPageImage").click()
+        page.get_by_alt_text("PDF 第 2 页原图").wait_for()
+        choice.select_option("1")
+        page.get_by_alt_text("PDF 第 1 页原图").wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#noteBack").fill("-1.28 V")
+        loc("#nextNote").click()
+        self.assertTrue(choice.is_hidden())
+        loc("#draftTools summary").click()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        self.assertNotIn("transcript", item.value.path().read_text("utf8"))
+        with page.expect_response("**/upload") as export:
+            loc("#saveNotes").click()
+        self.assertNotIn("review_revisions", export.value.json()["stats"])
+
     def test_editor_shows_only_the_selected_original_pdf_page_and_never_saves_the_image(self):
         from core import ocr
         from test_pdf_recovery import QA, SCAN, synthetic_pdf

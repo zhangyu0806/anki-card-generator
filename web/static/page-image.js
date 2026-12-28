@@ -113,29 +113,49 @@ function createNoteImage(dialog) {
     const box = document.getElementById('notePage');
     const rotation = document.getElementById('noteRotation');
     const label = document.getElementById('notePageLabel');
-    let current;
+    const choice = document.getElementById('notePageChoice');
+    let current, pages = [];
     const viewer = createPageImage(dialog, () => current, rotation, 'note-');
     rotation.onchange = viewer.rotate;
+    choice.onchange = () => {
+        current = pages[choice.selectedIndex];
+        rotation.value = '0';
+        viewer.rotate();
+    };
 
     function reset() {
         current = null;
+        pages = [];
+        choice.hidden = true;
+        choice.replaceChildren();
         viewer.reset();
         box.hidden = true;
         label.textContent = '';
         rotation.value = '0';
     }
 
-    function select(source, note) {
+    function select(source, note, transcript) {
         // 只使用本批原题的文件对象和原页码，同名文件不能互相代替。连续核对同一页时保留阅读位置。
-        const number = note.source_page;
-        if (!Number.isInteger(number) || number < 1) return reset();
         const files = source.getAll('file');
-        const file = files[note.source_index];
-        if (current && current.file === file && current.number === number) return;
+        const next = [];
+        for (const row of [transcript, note]) {
+            const number = row?.source_page;
+            if (!Number.isInteger(number) || number < 1) continue;
+            const file = files[row.source_index];
+            if (!file || !/\.pdf$/i.test(file.name)) continue;
+            const prefix = files.length > 1 ? '第 ' + (row.source_index + 1) + ' 份 · ' : '';
+            const kind = row === transcript ? '补录页 · ' : transcript ? '来源页 · ' : '';
+            next.push({file, number, text: kind + prefix + '第 ' + number + ' 页'});
+        }
+        if (next.length === pages.length && next.every((p, i) => p.file === pages[i].file && p.text === pages[i].text)) return;
         reset();
-        if (!file || !/\.pdf$/i.test(file.name)) return;
-        current = {file, number};
-        label.textContent = files.length > 1 ? '第 ' + (note.source_index + 1) + ' 份 · 第 ' + number + ' 页' : '';
+        if (!next.length) return;
+        pages = next;
+        current = pages[0];
+        if (pages.length > 1) {
+            pages.forEach((p, i) => choice.add(new Option(p.text, String(i))));
+            choice.hidden = false;
+        } else if (transcript || files.length > 1) label.textContent = current.text;
         box.hidden = false;
     }
     return {select, reset};

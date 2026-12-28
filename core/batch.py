@@ -326,7 +326,7 @@ class AnswerUpdates:
         self.unverified_clozes = set()
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
         self.from_pdf_revisions = {}  # 非 PDF 原题拟修订旧 PDF 的笔记，需逐条确认旧页。
-        self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
+        self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
@@ -888,16 +888,23 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
                 continue
             if companion_keys is not None and not part:
                 companion_keys.add(fingerprint(card.note_key))
-            if card.note_key in seen:
+            position = seen.get(card.note_key, len(cards))
+            if answer_updates is not None and is_pdf and point and position not in answer_updates.transcribed_notes:
+                # 去重仍保留第一份材料作来源，但不能因文字层或表格在前就漏掉后续补录的读数疑点。
+                pages = supplied.get(index)
+                if pages:
+                    page = point.page if point.page in pages else next(
+                        (n for n in point.repeated_pages if n in pages), None)
+                    if page is not None:
+                        answer_updates.transcribed_notes[position] = (index, page)
+            if position < len(cards):
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
-                first = seen[card.note_key]
+                first = cards[position]
                 if first.card_type == "qa" and card.card_type == "concept":
                     first.card_type = "concept"
                 row["duplicate_notes"] += 1
                 continue
-            seen[card.note_key] = card
-            if answer_updates is not None and is_pdf and point and point.page in supplied.get(index, ()):
-                answer_updates.transcribed_notes.add(len(cards))
+            seen[card.note_key] = position
             card.source_index = index
             if is_pdf and point is not None:
                 card.partial_page = point.page

@@ -623,6 +623,12 @@ def upload(editing, checking=False, progress=None):
                 answers[str(i)]['unverified_cloze'] = True
             for i in updates.unlocated_revisions:
                 answers[str(i)]['unlocated_revision'] = True
+            for i in updates.review_revisions:
+                answer = answers[str(i)]
+                answer['review_revision'] = True
+                source, page = updates.transcribed_notes[i]
+                if (source, page) != (cards[i].source_index, cards[i].partial_page):
+                    answer['transcript'] = {'source_index': source, 'source_page': page}
             for i, page in updates.from_pdf_revisions.items():
                 answers[str(i)]['old_pdf_page'] = page
             if conflict := updates.cloze_conflict(range(len(notes))):

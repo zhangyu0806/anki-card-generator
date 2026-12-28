@@ -1163,6 +1163,60 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("Rome", output.getvalue())
         self.assertFalse(any((self.root / "output").glob("*")))
 
+    def test_repeated_transcripts_keep_reading_checks_without_changing_the_first_source(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "Q: Voltage? A: -1.28 V\nField {{c2::5.0 x 10^-3 V/m}}."
+        new = "Q: Voltage? A: -128V\nField {{c2::5.0 x 1003 V/m}}."
+        layer = b"BT /F 14 Tf 20 500 Td (Q: Voltage? A: -128V) Tj 0 -40 Td (Field {{c2::5.0 x 1003 V/m}}.) Tj ET"
+        previous = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=old)])).get_json()
+        output = self.root / "output"
+        package = output / previous["files"]["apkg"]
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+
+        def revise(prior, page, **extra):
+            rows = json.dumps([dict(file=1, page=page, text=new)]) if page else "[]"
+            pages = [layer, SCAN] if page == 2 else [SCAN, layer] if page else [layer]
+            result = self.upload(pages, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                                 page_texts=rows, update_answers="true", update_cloze_answers="true",
+                                 full_preview="1", **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        for prior in (package, ref):
+            for page in (1, 2):
+                result = revise(prior, page)
+                stats = result["stats"]
+                self.assertEqual((stats["notes_generated"], stats["answers_revised"], stats["review_required"]), (2, 2, 2))
+                self.assertEqual((stats["decimal_revisions"], stats["power_revisions"]), (1, 1))
+                self.assertEqual([note["source"] for note in result["preview"]], ["第1页", "第1页"])
+                index = PackageIndex(output / result["files"]["apkg"])
+                self.assertEqual(index.guids, PackageIndex(prior).guids)
+                self.assertEqual(set(index.partial_pages.values()), {1})
+                self.assertNotIn("transcript", str(result))
+            self.assertEqual(revise(prior, 2, card_limit="1")["stats"]["review_revisions"], 1)
+        self.assertNotIn("review_revisions", revise(ref, None)["stats"])
+        fixed = json.dumps({"0": dict(front="Voltage?", back="-1.28 V")})
+        self.assertNotIn("review_revisions", revise(ref, 2, edits=fixed, export_indices="[0]")["stats"])
+
+    def test_duplicate_in_another_file_links_to_the_supplied_pdf_without_moving_the_source(self):
+        prior = b"Q: Voltage? A: -1.28 V\nQ: Field? A: 5.0 x 10^-3 V/m"
+        first = b"Q: Voltage? A: -128V\nQ: Field? A: 5.0 x 1003 V/m"
+        for other in (b"Q: Voltage? A: -128V", b"Q: Field? A: 5.0 x 1003 V/m"):
+            files = [(io.BytesIO(first), "读数.txt"), (io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf")]
+            response = self.client.post("/editor", data=dict(
+                file=files, previous_pdf=(io.BytesIO(prior), "旧.txt"), update_answers="true",
+                page_texts=json.dumps([dict(file=2, page=1, text=other.decode())])))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            editor = response.get_json()
+            self.assertEqual([n["source_index"] for n in editor["notes"]], [0, 0])
+            self.assertNotIn("transcript", str(editor["notes"]))
+            expected = "0" if b"Voltage" in other else "1"
+            flagged = {i: row["transcript"] for i, row in editor["previous_answers"].items()
+                       if row.get("review_revision")}
+            self.assertEqual(flagged, {expected: dict(source_index=1, source_page=1)})
+
     def test_recheck_plausible_transcript_readings_only_when_a_sign_or_scale_matches_the_prior_note(self):
         from core.package_index import PackageIndex, recover_reference
 
