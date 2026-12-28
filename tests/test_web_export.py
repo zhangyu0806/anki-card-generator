@@ -833,10 +833,16 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(recover_reference([original, part]), (ref.read_bytes(), 2))
 
     def test_conflicting_source_can_be_corrected_only_against_its_own_complete_prior_note(self):
+        old = "两地 {{c2::亚洲}} 和 {{c5::台北}}"
+        for city in ("台北", "高雄"):
+            # 第二次改过城市后，包内整组答案摘要已不能判定旧原稿换号，仍能核对完整的修订稿。
+            swapped = "两地 {{c2::" + city + "}} 和 {{c5::亚洲}}"
+            with self.subTest(city=city):
+                self.check_cloze_repair(old, swapped)
+
+    def check_cloze_repair(self, old, swapped):
         from core.package_index import recover_reference
 
-        old = "两地 {{c2::亚洲}} 和 {{c5::台北}}"
-        swapped = "两地 {{c2::台北}} 和 {{c5::亚洲}}"
         other = old.replace("两地", "另一题")
         original = old + " 答：旧注\n" + other + " 答：旧注"
         first = self.client.post("/upload", data={"text": original}).get_json()

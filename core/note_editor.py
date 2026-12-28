@@ -70,10 +70,13 @@ def restore_blank_bases(cards, alternatives, edits, bases):
     return originals
 
 
-def confirmed_cloze_bases(cards, conflicts, previous, *versions):
-    """原材料本身换错号时，只接受同一旧标识完整匹配过的题答作为编号依据。"""
+def confirmed_cloze_bases(cards, revisions, previous, *versions):
+    """只接受同一旧标识完整匹配过的题答作为编号依据。"""
     bases = {}
-    for i in conflicts:
+    # 原稿换号后还改过答案时，整组摘要无法确认换号，仍可用完整修订稿核实。
+    for i in revisions:
+        if cards[i].card_type != "cloze":
+            continue
         guid = cards[i].anki_identity[1]
         for version in versions:
             edit = version.get(str(i)) if isinstance(version, dict) else None

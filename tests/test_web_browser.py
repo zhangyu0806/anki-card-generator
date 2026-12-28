@@ -4961,6 +4961,46 @@ class BrowserTests(unittest.TestCase):
         result = response.value.json()["stats"]
         self.assertEqual((result["previous_matches"], result["matched_changes"]), (1, 1))
 
+    def test_reopen_swapped_source_against_a_package_after_one_more_answer_revision(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        source = "两地 {{c2::台北}} 和 {{c5::亚洲}}"
+        latest = "两地 {{c2::亚洲}} 和 {{c5::台中}}"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(latest)
+        loc("#generateBtn").click()
+        package = self.root / "最新.apkg"
+        with page.expect_download() as item:
+            loc("#downloadButtons a").first.click()
+        item.value.save_as(package)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#updateClozeAnswers").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteFront").fill(latest)
+        loc("#tryNote").click()
+        loc("#editorError").filter(has_text="应用后再试看").wait_for()
+        loc("#noteBack").fill("未经核实")
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        loc("#noteBack").clear()
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        result = response.value.json()["stats"]
+        self.assertEqual((result["previous_matches"], result["matched_changes"]), (1, 0))
+        loc("#openEditor").click()
+        loc("#tryNote").click()
+        loc("#reviewQuestion").filter(has_text="两地 [...] 和 台中").wait_for()
+        loc("#closeReview").click()
+        loc("#noteFront").fill(source)
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_swapped_cloze_input_opens_on_the_conflict_before_first_export(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 568})

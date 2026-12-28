@@ -585,8 +585,8 @@ def upload(editing, checking=False, progress=None):
             if package and 'restored_edits' in request.form:
                 restored_versions = json.loads(request.form['restored_edits'])
             bases = {}
-            if updates and updates.reassigned_clozes:
-                bases = confirmed_cloze_bases(originals, updates.reassigned_clozes, previous_index,
+            if updates and updates.cloze:
+                bases = confirmed_cloze_bases(originals, updates.revised, previous_index,
                                               edits, matched_versions, restored_versions)
             cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
