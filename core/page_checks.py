@@ -89,6 +89,12 @@ _MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等�
 _OHM = re.compile(
     r"\d(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))"
     r"(?=\s*(?:[。.]*$|[,;、(【\[±]|\+\s*/\s*[-−]|或|和|及|(?i:or|and)\b))")
+# 电路图中的 R1、C10 可能被识别成 RI、CIO。只检查题面，避免把欧姆定律中的乘积 RI 当成编号。
+_COMPONENT = re.compile(r"(?<![A-Za-z0-9_])[RC]((?:\s*[0-9IOl]){1,4})(?![A-Za-z0-9_-])")
+_COMPONENT_BEFORE = re.compile(
+    r"(?:电阻|电容|阻值|\b(?:capacitor|resistor|(?:capacitance|resistance|voltage|current)"
+    r"\s+(?:of|across|through)(?:\s+the)?))\s*$", re.I)
+_COMPONENT_AFTER = re.compile(r"的?(?:阻值|电容值|两端|压降|电压|电流)")
 _HEAT_OR_CHARGE = re.compile(r"热量|发热|放热|吸热|电热|热能|电荷|电量|\b(?:heat|charge)\b", re.I)
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
@@ -366,6 +372,23 @@ def _equation_issue(answer, question, raw):
     return equation_matches("".join(answer.split())) is False
 
 
+def _component_issue(prompt):
+    if len(prompt) > 256 or ("R" not in prompt and "C" not in prompt):
+        return False
+    if _IDENTIFIER.search(prompt) or _CODE_CONTEXT.search(prompt):
+        return False
+    for label in _COMPONENT.finditer(prompt):
+        if label[1].isdigit():
+            continue
+        tail = prompt[label.end():].lstrip()
+        if _COMPONENT_AFTER.match(tail):
+            return True
+        if (_COMPONENT_BEFORE.search(prompt[:label.start()])
+                and tail.startswith(("?", "为", "是", "约", "=", "___", "{{"))):
+            return True
+    return False
+
+
 def _mixed_identifier(row, previous, marker) -> bool:
     # 仅检查明确答标后的短编号。单独的汉字前缀、英文字母 O 或 I 都不足以判定有疑点。
     if not marker or not _IDENTIFIER.search(row[:marker.start()] if marker.start() else previous):
@@ -505,6 +528,8 @@ def symbol_checks(text):
             checks.setdefault(issue, []).append(number)
         if (marker or "?" in row) and _word_with_digit(row, context):
             checks.setdefault("英文单词中间出现 0 或 1，请对照原页核对字母和空格。", []).append(number)
+        if _component_issue(row[:marker.start()] if marker else row):
+            checks.setdefault("请对照原页核对元件编号，留意数字 1、0，字母 I、l、O 和多余空格。", []).append(number)
         if _mixed_identifier(row, previous, marker):
             checks.setdefault("编号中的字母或数字之间出现汉字、竖线或度数符号，请对照原页核对。", []).append(number)
         previous = row

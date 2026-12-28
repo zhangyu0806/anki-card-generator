@@ -2174,6 +2174,25 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("4700", str(report))
         self.assertNotIn("干欧", str(report))
 
+    def test_scan_component_numbers_only_in_electrical_question_context(self):
+        text = ("Q: Resistance of RI? A: 470 Ω\nQ: Capacitance of C 1? A: 100 pF\n"
+                "Q1. Capacitance of Cl? A1. 40 nF\nQ2. Capacitance of CIO?\nA2. 47 nF\n"
+                "问：电阻 ＲＩ ０ 的阻值？答：33 Ω\n问：ＣＩ 两端的电压？答：3.3 V\n"
+                "电容 Cll 为 {{c2::10 nF}}。\nQ: Voltage across RI? A: 5 V\n问：电阻 RO 1 阻值？答：1.2 MΩ")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (9, 9))
+        self.assertEqual([rows for hint, rows in report.get("symbols", {}).items() if "元件编号" in hint],
+                         [[1, 2, 3, 4, 6, 7, 8, 9, 10]])
+        for answer in ("470", "100 pF", "10 nF"):
+            self.assertNotIn(answer, str(report))
+        clean = ("Q: Resistance of R1? A: 1.0 kΩ\nQ: Capacitance of C10? A: 22 pF\n"
+                 "问：电阻 R01 的阻值？答：330 Ω\n问：R1 两端电压？答：5 V\n"
+                 "问：电压 U = RI 表示什么？答：欧姆定律\nQ: What does V=RI mean? A: Ohm's law\n"
+                 "问：电阻与电流之积？答：RI\n问：化学式？答：NaCl\nQ: Symbol of chlorine? A: Cl\n"
+                 "问：电阻 R 1 kΩ 时的电流？答：1 mA\n问：电阻型号？答：RI-010\nQ: What is ROI? A: Return\n"
+                 "Q: Code of Capacitor CI? A: CI-900\n问：电流和电阻的乘积？答：RI")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_scan_broken_kiloohms_capacitance_and_electrical_case_without_changing_valid_scales(self):
         text = ("Q: Find the resistance. A: RI = 4.7 1<0, R2 = 10\n问：阻值？答：4.7 １＜０\n"
                 "电阻 {{c2::4.7}} 1<0\nQ: Maximum resistance? A: RI + R2 = 14.7\n"
