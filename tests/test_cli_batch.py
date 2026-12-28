@@ -614,6 +614,31 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(status, 0, log)
         self.assertFalse(self.output.exists())
 
+    def test_table_cannot_revise_an_unselected_pdf_page_and_text_only_updates_report_the_old_page(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        pdf = self.root / "词典.pdf"
+        pdf.write_bytes(synthetic_pdf([b"BT /F 16 Tf 20 420 Td (Q: bank? A: money) Tj ET", QA]))
+        self.export_notes("old", pdf)
+        [old] = self.output.glob("*.apkg")
+        text = self.root / "新词义.tsv"
+        text.write_text("bank?\twater\n", encoding="utf-8")
+        args = ["--previous-file", old, "--changes-only", "--update-answers", "--limit", 1]
+        for i, paths in enumerate(((text, pdf), (pdf, text))):
+            self.output = self.root / f"mixed-{i}"
+            status, log = self.run_cli(*paths, "--pages", "2", *args)
+            self.assertEqual(status, 0, log)
+            self.assertIn("1 条旧题所在页未选，已单独保留，本次收录序号 1", log)
+            [delta] = self.output.glob("*.apkg")
+            self.assertTrue(PackageIndex(old).guids.isdisjoint(PackageIndex(delta).guids))
+        self.output = self.root / "text-only"
+        status, log = self.run_cli(text, *args, "--check")
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条将用文本或表格修订旧 PDF 卡片，本次收录序号 1（旧第 1 页）", log)
+        self.assertNotIn("money", log)
+        self.assertNotIn("water", log)
+        self.assertFalse(self.output.exists())
+
     def test_changes_only_keeps_new_meanings_when_pdf_files_share_a_page_number(self):
         from test_pdf_recovery import QA, synthetic_pdf
 

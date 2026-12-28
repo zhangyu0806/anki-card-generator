@@ -5871,6 +5871,51 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(option.is_hidden())
         self.assertFalse(option.is_checked())
 
+    def test_non_pdf_revision_shows_old_page_and_can_be_saved_as_a_separate_meaning(self):
+        from test_pdf_recovery import synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 580})
+        pdf = synthetic_pdf([b"BT /F 16 Tf 20 420 Td (Q: bank? A: money) Tj ET"])
+        old = self.root / "old.apkg"
+        loc("#fileInput").set_input_files({"name": "词典.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc("#generateBtn").click()
+        with page.expect_download() as item:
+            loc("#downloadButtons a").first.click()
+        item.value.save_as(old)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: bank? A: river\nQ: sky? A: blue")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(old)
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="1 条将用文本或表格修订旧 PDF 卡片").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#oldAnswerSource").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        self.assertNotIn("money", loc("#editor").inner_text())
+        loc("#cancelEdit").click()
+        loc("#generateBtn").click()
+        loc("#previousMatchFilter").select_option("review")
+        self.assertIn("修订旧 PDF 第 1 页", loc("#previewCards").inner_text())
+        for word in ("river", "money", "sky"):
+            self.assertNotIn(word, loc("#previewCards").inner_text())
+        prompts = []
+        page.once("dialog", lambda dialog: (prompts.append(dialog.message), dialog.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("1 条将用文本或表格修订旧 PDF 卡片", prompts[0])
+        loc("#openEditor").click()
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        stats = response.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["separate_answers"]), (0, 1))
+        self.assertNotIn("review_required", stats)
+        self.assertNotIn("from_pdf_revisions", stats)
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

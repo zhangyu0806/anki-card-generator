@@ -222,6 +222,12 @@ class MixedPDFTests(unittest.TestCase):
         cumulative = output / Path(data["reference"]["url"]).name
         self.assertEqual(recover_reference([legacy, delta]), (cumulative.read_bytes(), 4))
         self.assertEqual(generate(split, cumulative, pages="2")["stats"]["previous_matches"], 2)
+        # 旧包未记录页码，即使这次的新词义来自粘贴文字，缺页时也不能当作对原义的修订。
+        for prior in (legacy, ref):
+            plain = generate([("词义.pdf", [None, loan])], prior, pages="2", text=river)
+            self.assertEqual(plain["stats"]["unknown_pdf_answers"], 2)
+            self.assertEqual(plain["stats"]["answers_revised"], 0)
+            self.assertNotIn("银行", str(plain))
         for materials, prior in ((split, ref), (mixed, legacy), (mixed[::-1], ref), (mixed, full)):
             check = generate(materials, prior)["stats"]
             self.assertEqual((check["answers_revised"], check["unknown_pdf_answers"]), (0, 2))
@@ -247,6 +253,54 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(part.get("unlocated_revisions", 0), expected)
                 self.assertEqual(part.get("review_required", 0), expected)
         self.assertNotIn("unlocated_revisions", generate(complete, full)["stats"])
+
+    def test_paste_cannot_overwrite_omitted_or_unread_pdf_meanings_in_a_mixed_batch(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        first = "问：bank？答：银行\nbank 指 {{c2::银行}}。"
+        other = "问：color？答：颜色"
+        river = first.replace("银行", "河岸")
+        output = self.root / "output"
+
+        def pages(values):
+            return json.dumps([dict(file=1, page=i, text=t) for i, t in values.items()])
+
+        for companion in ("", "问：附题？答：保留"):
+            old = self.upload([SCAN, SCAN], page_texts=pages({1: first, 2: other}), text=companion).get_json()
+            package = output / old["files"]["apkg"]
+            self.assertEqual(bool(PackageIndex(package).pdf_sources), bool(companion))
+            ref = self.root / "已导入.ankiref"
+            ref.write_bytes(recover_reference([package])[0])
+
+            def compare(prior, *, name="讲义.pdf", selected="2", values=None, text=river, **extra):
+                data = self.upload([SCAN, SCAN], file=(io.BytesIO(synthetic_pdf([SCAN, SCAN])), name),
+                                   page_texts=pages(values or {2: other}), pages=selected, text=text,
+                                   previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), full_preview="1",
+                                   update_answers="true", update_cloze_answers="true", **extra)
+                self.assertEqual(data.status_code, 200, data.get_json())
+                return data.get_json()
+
+            for previous in (package, ref):
+                partial = compare(previous, export_indices="[1,2]")
+                self.assertEqual(partial["stats"]["omitted_page_answers"], 2)
+                self.assertEqual(partial["stats"]["answers_revised"], 0)
+                self.assertEqual([n["omitted_page"] for n in partial["preview"]], [True, True])
+                delta = output / partial["files"]["apkg"]
+                self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(previous).guids))
+                merged = output / Path(partial["reference"]["url"]).name
+                self.assertEqual(recover_reference([previous, delta])[0], merged.read_bytes())
+                self.assertEqual(compare(merged)["stats"]["previous_matches"], 3)
+                self.assertEqual(compare(previous, text=first)["stats"]["previous_matches"], 3)
+                missed = compare(previous, selected="")
+                self.assertEqual(missed["stats"]["unverified_page_answers"], 2)
+                self.assertEqual(missed["stats"]["answers_revised"], 0)
+                if companion:
+                    self.assertEqual(compare(previous, name="另一份.pdf")["stats"]["other_pdf_answers"], 2)
+                moved = compare(previous, selected="", values={1: "问：完整？答：是", 2: other})
+                self.assertEqual((moved["stats"]["answers_revised"], moved["stats"]["from_pdf_revisions"],
+                                  moved["stats"]["review_required"]), (2, 2, 2))
+                self.assertEqual([n["old_pdf_page"] for n in moved["preview"] if "old_pdf_page" in n], [1, 1])
+                self.assertNotIn("银行", str(moved))
 
     def test_paginated_answer_revisions_keep_other_meanings_and_only_export_selected_page_numbers(self):
         from core.package_index import PackageIndex, recover_reference

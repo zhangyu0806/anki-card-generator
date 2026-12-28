@@ -324,6 +324,7 @@ class AnswerUpdates:
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
+        self.from_pdf_revisions = {}  # 非 PDF 原题拟修订旧 PDF 的笔记，需逐条确认旧页。
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -357,12 +358,14 @@ class AnswerUpdates:
         self.reassigned_clozes.clear()
         self.unverified_clozes.clear()
         self.unlocated_revisions.clear()
+        self.from_pdf_revisions.clear()
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
         self.other_pdfs.clear()
         self.unknown_pdfs.clear()
-        self.pdf_counts = Counter(self.pdf_names.values())
+        counts = Counter(self.pdf_names.values())
+        self.pdf_by_name = {name: i for i, name in self.pdf_names.items() if counts[name] == 1}
         self.review_revisions.clear()
         for group in self.revision_groups.values():
             group.clear()
@@ -379,6 +382,37 @@ class AnswerUpdates:
             i = min(conflicts)
             return i, (f"第 {i + 1} 条笔记的填空答案与旧版相比换了编号，复习记录可能对应到其他答案。"
                        "请核对原编号或先排除这条笔记。网页中可将题面和补充说明完整改回旧版并应用。")
+
+    def _can_revise_page(self, i, card, index, guid):
+        """同批的文本和表格也不能越过 PDF 的选页、漏页和文件名检查。"""
+        if not isinstance(index, PackageIndex):
+            return True
+        old_name = index.pdf_sources.get(guid)
+        old_page = index.partial_pages.get(guid)
+        source = card.source_index if card.partial_page else None
+        if old_page and not card.partial_page and self.pdf_names:
+            # 文本来源的序号不指向 PDF。仅在能唯一定位时按本次 PDF 核对旧页。
+            if old_name:
+                source = self.pdf_by_name.get(old_name)
+            elif len(self.pdf_names) == 1:
+                source = next(iter(self.pdf_names))
+        if old_name and (card.partial_page or self.pdf_names):
+            if source is None or self.pdf_by_name.get(old_name) != source:
+                self.other_pdfs.add(i)
+                return False
+        if old_page and source is not None and old_page != card.partial_page:
+            if source in self.selected_pages and old_page not in self.selected_pages[source]:
+                self.omitted_pages.add(i)
+                return False
+            if old_page not in self.checked_pages.get(source, ()):
+                self.unverified_pages[i] = old_page
+                return False
+        incomplete = source in self.incomplete_pdfs if card.partial_page else bool(self.incomplete_pdfs)
+        if ((not old_name and len(self.pdf_names) > 1 and (old_page or card.partial_page))
+                or (not old_page and incomplete)):
+            self.unknown_pdfs.add(i)
+            return False
+        return True
 
     def match_answer(self, i, card, index, claimed=()):
         if card.card_type == "cloze" and self.cloze:
@@ -397,30 +431,8 @@ class AnswerUpdates:
         if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
-        old_name = index.pdf_sources.get(guid)
-        if old_name and card.partial_page:
-            # 不依赖上传顺序。只有文件名对应唯一 PDF，才能继续按页码核对异答。
-            if self.pdf_names.get(card.source_index) != old_name or self.pdf_counts[old_name] != 1:
-                self.ambiguous.add(i)
-                self.other_pdfs.add(i)
-                return None
-        old_page = index.partial_pages.get(guid)
-        if old_page and card.partial_page and old_page != card.partial_page:
-            source = card.source_index
-            if source in self.selected_pages and old_page not in self.selected_pages[source]:
-                self.ambiguous.add(i)
-                self.omitted_pages.add(i)
-                return None
-            if old_page not in self.checked_pages.get(source, ()):
-                self.ambiguous.add(i)
-                self.unverified_pages[i] = old_page
-                return None
-        # 旧版卡包与累计对照可能只记了部分来源。原材料对照仍按用户明确提供的两组范围匹配。
-        if (isinstance(index, PackageIndex) and card.partial_page
-                and ((not old_name and len(self.pdf_names) > 1)
-                     or (not old_page and card.source_index in self.incomplete_pdfs))):
+        if not self._can_revise_page(i, card, index, guid):
             self.ambiguous.add(i)
-            self.unknown_pdfs.add(i)
             return None
         if self.table_batch:
             # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
@@ -431,8 +443,11 @@ class AnswerUpdates:
                 self.unverified_edits.add(i)
                 return None
         self.revised[i] = index.originals.get(guid)
+        old_page = index.partial_pages.get(guid)
         if isinstance(index, PackageIndex) and card.partial_page and not old_page:
             self.unlocated_revisions.add(i)
+        if old_page and not card.partial_page:
+            self.from_pdf_revisions[i] = old_page
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)
             if reassigned:
@@ -999,6 +1014,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.reassigned_clozes.intersection_update(range(limit))
         updates.unverified_clozes.intersection_update(range(limit))
         updates.unlocated_revisions.intersection_update(range(limit))
+        updates.from_pdf_revisions = {i: n for i, n in updates.from_pdf_revisions.items() if i < limit}
         updates.review_revisions.intersection_update(range(limit))
         for group in updates.revision_groups.values():
             group.intersection_update(range(limit))

@@ -401,7 +401,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (unmerged) {
             const action = prior.unverified_edit ? '请在原材料改好后重新分批。'
                 : prior.other_pdf ? '请核对文件名，若只是改名，请恢复原名后重试。'
-                : prior.unknown_pdf ? '请单独核对原 PDF，选齐并补录漏页后再试。'
+                : prior.unknown_pdf ? '请选齐并补录漏页，若只修订文本，请单独核对该材料。'
                 : prior.unverified_page || prior.omitted_page ? '请选齐新旧页并对照原图，补齐漏题后再试。'
                 : '请对照旧题核实是否应同时保留两种答案。';
             byId('oldAnswerSource').textContent = '原稿核对 · ' + unmergedReason(prior)
@@ -413,6 +413,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         if (old?.unlocated_revision) {
             byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，可以另存为新笔记。';
+        }
+        if (old?.old_pdf_page) {
+            byId('oldAnswerSource').textContent += '本条会修订旧 PDF 第 ' + old.old_pdf_page
+                + ' 页的卡片。请对照原 PDF 核对题意，若是不同答案，可以另存为新笔记。';
         }
         if (prior?.source_conflict) {
             const risk = prior.source_conflict === 'overwrite' ? '可能覆盖旧答案' : '可能重复新增';

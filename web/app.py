@@ -116,6 +116,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 note['unverified_cloze'] = True
             if index in updates.unlocated_revisions:
                 note['unlocated_revision'] = True
+            if index in updates.from_pdf_revisions:
+                note['old_pdf_page'] = updates.from_pdf_revisions[index]
             for kind, group in updates.revision_groups.items():
                 if index in group:
                     note[f'{kind}_revision'] = True
@@ -614,6 +616,8 @@ def upload(editing, checking=False, progress=None):
                 answers[str(i)]['unverified_cloze'] = True
             for i in updates.unlocated_revisions:
                 answers[str(i)]['unlocated_revision'] = True
+            for i, page in updates.from_pdf_revisions.items():
+                answers[str(i)]['old_pdf_page'] = page
             if conflict := updates.cloze_conflict(range(len(notes))):
                 data['cloze_conflict'] = {'index': conflict[0], 'message': conflict[1]}
         response = jsonify(data)
@@ -733,7 +737,9 @@ def upload(editing, checking=False, progress=None):
                 stats['unknown_pdf_answers'] = len(unknown)
             if omitted := updates.omitted_pages.intersection(indices):
                 stats['omitted_page_answers'] = len(omitted)
-            review = set()
+            review = updates.from_pdf_revisions.keys() & indices
+            if review:
+                stats['from_pdf_revisions'] = len(review)
             for key in ('review_revisions', 'unverified_clozes', 'unlocated_revisions'):
                 if selected := getattr(updates, key).intersection(indices):
                     stats[key] = len(selected)

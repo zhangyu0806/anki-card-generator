@@ -44,8 +44,10 @@ function revisionWarning(stats, checking = false) {
     if (!stats.review_required) return '';
     const blanks = stats.unverified_clozes ? stats.unverified_clozes
         + ' 条填空修订无法核实全部编号。换号会让复习记录对应到其他答案，请对照旧原文逐空核对。' : '';
-    const pages = stats.unlocated_revisions ? stats.unlocated_revisions
-        + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '';
+    const pages = (stats.unlocated_revisions ? stats.unlocated_revisions
+        + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '')
+        + (stats.from_pdf_revisions ? stats.from_pdf_revisions
+            + ' 条将用文本或表格修订旧 PDF 卡片。导入会沿用旧卡和复习记录，请对照原 PDF 核对词义。' : '');
     const action = checking ? '' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。';
     if (!stats.review_revisions) return pages + blanks + action;
     const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions
@@ -80,7 +82,7 @@ function omittedPageWarning(stats) {
     const other = stats.other_pdf_answers ? stats.other_pdf_answers
         + ' 条与旧题的 PDF 文件名不同或有重名，已单独保留。若只是改名，请在导入前恢复原文件名并重新检查。' : '';
     const unknown = stats.unknown_pdf_answers ? stats.unknown_pdf_answers
-        + ' 条旧题缺少可核对的 PDF 来源，已单独保留。若要修订，请先单独检查原 PDF，选齐并补录漏页后再导入。' : '';
+        + ' 条旧题缺少可核对的 PDF 来源，已单独保留。请选齐并补录漏页，若只修订文本，请单独核对该材料。' : '';
     return omitted + unverified + other + unknown;
 }
 
@@ -235,6 +237,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.answer_status === 'separate') badge.textContent += ' · 保留旧卡，另存新答案';
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
+            if (card.old_pdf_page) badge.textContent += ' · 修订旧 PDF 第 ' + card.old_pdf_page + ' 页';
             if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
             else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位和度数符号';
@@ -319,7 +322,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
-        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision);
+        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision || card.old_pdf_page);
         if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
