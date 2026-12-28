@@ -14,8 +14,8 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front, moved_cloze_answers,
                     outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
-                            compare_cloze_pairs, fingerprint, incompatible_repeats, index_entry, pdf_name_key,
-                            swapped_reading_pair)
+                            compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
+                            index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -286,8 +286,9 @@ def _reassigned_cloze(card, index, guid):
                 old = cloze_reading_front(card.front, legacy=style)
                 if old != card.front and (pair := cloze_assignment(old, guid)) and prior[0] == pair[0]:
                     return prior[1] != pair[1]
-            if swapped_reading_pair(card.front, guid, checks):
-                return True
+            result = compare_legacy_readings(card.front, guid, checks)
+            if result is not None:
+                return result
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return status

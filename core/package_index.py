@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from itertools import combinations, product
+from itertools import combinations, permutations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
@@ -144,17 +144,42 @@ def cloze_neighbors(front, guid):
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
 
 
-def swapped_reading_pair(front, guid, checks):
-    """旧包的逐字摘要必须恰好对应两个读数的反向编号。不能凭一项相似或不匹配就拦截。"""
-    for (left, a), (right, b) in combinations(single_reading_forms(front), 2):
-        # 最多 28 对，每对至多 16 种写法。其他空改过或合为相同读数不影响这对的核对。
+def compare_legacy_readings(front, guid, checks):
+    """只认能逐对核实的换号循环。所有空都能确认原编号才可单独解除提醒。"""
+    forms = dict(single_reading_forms(front))
+    if len(forms) < 2:
+        return None
+    previous = {label: set() for label in forms}
+    for (left, a), (right, b) in combinations(forms.items(), 2):
+        # 最多 28 对，每对至多 16 种写法。仅对确实收录的那对读数检查两个编号。
         for x, y in product(a, b):
             if x == y:
                 continue
-            group, labels = _assignment_pair(sorted(((x, {right}), (y, {left}))), guid)
-            if checks.get(group) == labels:
+            group, reversed_labels = _assignment_pair(sorted(((x, {right}), (y, {left}))), guid)
+            expected = checks.get(group)
+            if not expected:
+                continue
+            if expected == reversed_labels:
                 return True
-    return False
+            # 只核对这两个空的编号，最多 8 × 7 次，不排列整道题。
+            for i, j in permutations(forms, 2):
+                if _assignment_labels(sorted(((x, {i}), (y, {j}))), guid) == expected:
+                    previous[left].add(i)
+                    previous[right].add(j)
+                    break
+    if len(forms) == front.count("{{c") and all(old == {label} for label, old in previous.items()):
+        return False
+    # 甲→乙→丙→甲能确认换号。只有甲→乙→丙或某处有多种可能时，仍提示人工核对。
+    moves = {label: next(iter(old)) for label, old in previous.items() if len(old) == 1 and label not in old}
+    for start in moves:
+        label = start
+        seen = set()
+        while label in moves:
+            if label in seen:
+                return True
+            seen.add(label)
+            label = moves[label]
+    return None
 
 
 def compare_cloze_pairs(front, guid, checks, *, literal=False):
