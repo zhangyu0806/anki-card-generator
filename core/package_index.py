@@ -10,8 +10,9 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, legacy_reading_fronts, previous_blank_fronts,
-                    printed_reading_forms, reveal_cloze, single_reading_forms)
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
+                    legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
+                    single_reading_forms)
 from .page_checks import reading_variants, revision_variants, short_meter_question
 
 
@@ -60,7 +61,7 @@ def _assignment_pair(items, guid):
     return [_assignment_key(items, guid), _assignment_labels(items, guid)]
 
 
-def legacy_assignments(front, guid, checks, subset_count):
+def assignment_fronts(front, readings, guid, checks, subset_count):
     """只根据已有的双答案摘要识别旧稿里并列的等价写法，不推断它们的编号。"""
     slots = front.count("{{c")
     # 短题先给其他答案各预留一空。长题只查两种写法合计最多占三个编号的情况。
@@ -80,7 +81,23 @@ def legacy_assignments(front, guid, checks, subset_count):
                         return True
         return False
 
-    yield from legacy_reading_fronts(front, coexist)
+    distinct = distinct_layouts(front, coexist)
+
+    def comparable(text):
+        if distinct:
+            return layout_front(text, distinct), True
+        return text, False
+
+    yield comparable(readings)
+    yield comparable(front)
+    yield front, True
+    for old in legacy_reading_fronts(front, coexist):
+        yield comparable(old)
+
+
+def unverified_layouts(front, guid, checks):
+    """新稿并列两种写法，旧摘要可能只记录了折叠后的写法，不能证明两种写法的编号归属。"""
+    return any(_assignment_key(items, guid) not in checks for items in layout_aliases(front))
 
 
 def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):

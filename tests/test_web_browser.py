@@ -11739,6 +11739,32 @@ class BrowserTests(unittest.TestCase):
         self.assertNotEqual(link.get_attribute("href"), previous)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_cloze_spacing_can_survive_an_edit_to_the_other_spelling_but_not_a_swap(self):
+        page, loc = self.page, self.page.locator
+        source = "甲 {{c2::台北}}，乙 {{c3::台\u200b北}}，丙 {{c5::New York}}，丁 {{c8::Long Beach}}"
+        corrected = source.replace("台北", "新北")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), source)
+        sent = []
+        page.on("request", lambda req: sent.append(req) if req.url.endswith("/upload") else None)
+        loc("#noteFront").fill(corrected.replace("New York", "Long  Beach").replace("Long Beach", "New\xa0York"))
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertFalse(sent)
+        loc("#noteFront").fill(corrected)
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        self.assertTrue(saved.value.ok, saved.value.json())
+        self.assertEqual(len(sent), 1)
+        loc("#editor").wait_for(state="hidden")
+        loc("#openEditor").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), corrected)
+
     def test_pasted_spacing_cannot_bypass_cloze_assignment_check_or_change_saved_notation(self):
         page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()

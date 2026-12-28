@@ -130,11 +130,42 @@ def _unique_forms(keys):
     return {answer: key for answer, key in keys.items() if key and counts[key] == 1}
 
 
-def _comparison_groups(answers):
+def _layout_key(answer):
+    return normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", answer).split()))
+
+
+def _layout_keys(answers):
+    return _unique_forms({answer: _layout_key(answer) for answer in answers})
+
+
+def layout_aliases(front):
+    groups = cloze_answer_groups(front, literal=True)
+    for raw, labels in groups.items():
+        key = _layout_key(raw)
+        if raw != key and key in groups:
+            yield sorted(((raw, labels), (key, groups[key])))
+
+
+def _comparison_groups(answers, other=()):
     """核对编号时消除复制排版痕迹。不同答案若被折叠为同一项，保留逐字比较。"""
-    keys = _unique_forms({answer: normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", answer).split()))
-                          for answer in answers})
+    keys = _layout_keys(answers)
+    if other:
+        # 另一版同时有这两种写法，不能把保留下来的一项套到被改掉的那一项上。
+        keys = {raw: key for raw, key in keys.items() if raw not in other or key not in other}
     return {keys.get(answer, answer): numbers for answer, numbers in answers.items()}
+
+
+def distinct_layouts(front, coexist):
+    """旧包若同时记录了 New York 和 New  York，改掉前者后仍需保留后者的原写法。"""
+    if len(front) > 4096 or front.count("{{c") > 28:
+        return set()
+    keys = _layout_keys(cloze_answer_groups(front, literal=True))
+    return {raw for raw, key in keys.items() if raw != key and coexist((raw, key))}
+
+
+def layout_front(front, distinct):
+    keys = _layout_keys(cloze_answer_groups(front, literal=True))
+    return _replace_answer_keys(front, {raw: key for raw, key in keys.items() if raw not in distinct})
 
 
 def _reading_parts(plain, rules=None):
@@ -264,7 +295,10 @@ def cloze_reading_front(text, *, legacy=None, tolerance_style=None, meter_style=
             keys[answer] = _reading_form(parts, legacy)
     # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
     # 其他读数仍能独立比较，避免放过 24 mV、36 mV 紧排后的换号。
-    keys = _unique_forms(keys)
+    return _replace_answer_keys(text, _unique_forms(keys))
+
+
+def _replace_answer_keys(text, keys):
     if not keys:
         return text
 
@@ -317,7 +351,7 @@ def moved_cloze_answers(before, after):
                    for key in old.keys() & new.keys())
 
     old, new = (cloze_answer_groups(text, literal=True) for text in (before, after))
-    if moved(old, new) or moved(_comparison_groups(old), _comparison_groups(new)):
+    if moved(old, new) or moved(_comparison_groups(old, new), _comparison_groups(new, old)):
         return True
     return moved(cloze_answer_groups(cloze_reading_front(before), literal=True),
                  cloze_answer_groups(cloze_reading_front(after), literal=True))

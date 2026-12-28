@@ -14,9 +14,9 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
                     moved_cloze_answers, outside_cloze, previous_blank_fronts,
                     reordered_cloze_fronts, reveal_cloze)
-from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
+from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
-                            index_entry, legacy_assignments, pdf_name_key)
+                            index_entry, pdf_name_key, unverified_layouts)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           revision_variants, symbol_checks, temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -245,14 +245,6 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
-def _assignment_fronts(front, readings, guid, checks, subset_count):
-    yield readings, False
-    yield front, False
-    yield front, True
-    for old in legacy_assignments(front, guid, checks, subset_count):
-        yield old, False
-
-
 def _reassigned_cloze(card, index, guid):
     """True 表示已确认换号，None 表示仍要对照原稿，单编号不会发生跨号修订。"""
     if old := index.originals.get(guid):
@@ -267,7 +259,7 @@ def _reassigned_cloze(card, index, guid):
         readings = cloze_reading_front(card.front)
         subsets = index.cloze_subsets.get(guid, {})
         checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
-        for front, literal in _assignment_fronts(card.front, readings, guid, checks, len(subsets)):
+        for front, literal in assignment_fronts(card.front, readings, guid, checks, len(subsets)):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or tuple(current) in checked:
                 continue
@@ -299,7 +291,11 @@ def _reassigned_cloze(card, index, guid):
             neighbors = index.cloze_pairs.get(guid) if status is None else None
             result = compare_legacy_readings(card.front, guid, checks, neighbors=neighbors)
             if result is not None:
-                return result
+                if result:
+                    return True
+                status = False
+        if status is False and unverified_layouts(card.front, guid, checks):
+            status = None
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return status

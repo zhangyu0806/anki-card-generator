@@ -108,7 +108,7 @@ function movedClozeAnswers(before, after) {
         }
         return {numbers, answers};
     }
-    function comparable(answers, readings = false) {
+    function comparable(answers, other, readings = false) {
         // 与 Python 的 _unique_forms 一致。只有能唯一还原原写法的词或读数才用统一写法。
         const keys = new Map(), counts = new Map();
         for (const answer of answers.keys()) {
@@ -127,7 +127,8 @@ function movedClozeAnswers(before, after) {
         const result = new Map();
         for (const [answer, numbers] of answers) {
             const key = keys.get(answer);
-            result.set(key && counts.get(key) === 1 ? key : answer, numbers);
+            const distinct = other.has(answer) && other.has(key);
+            result.set(key && counts.get(key) === 1 && !distinct ? key : answer, numbers);
         }
         return result;
     }
@@ -142,8 +143,9 @@ function movedClozeAnswers(before, after) {
         }
         return false;
     }
-    return moved(old.answers, next.answers) || moved(comparable(old.answers), comparable(next.answers))
-        || moved(comparable(old.answers, true), comparable(next.answers, true));
+    const a = old.answers, b = next.answers;
+    return moved(a, b) || moved(comparable(a, b), comparable(b, a))
+        || moved(comparable(a, b, true), comparable(b, a, true));
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。

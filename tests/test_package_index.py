@@ -352,6 +352,40 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                 self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_replacing_one_of_two_layout_spellings_keeps_the_other_label_and_checks_other_swaps(self):
+        from core.cloze import moved_cloze_answers
+
+        def line(first, second, left="São Paulo", right="Long Beach"):
+            return "甲 {{c2::%s}} 乙 {{c3::%s}} 丙 {{c5::%s}} 丁 {{c8::%s}}" % (first, second, left, right)
+
+        for a, b in (("New York", "New  York"), ("New York", "New\xa0York"),
+                     ("台北", "台\u200b北"), ("12 mV", "12  mV")):
+            old = line(a, b)
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=old)[0])
+            exporter.export(str(self.path))
+            for new, blocked in ((line("改答", b), False), (line(a, "改答"), False),
+                                 (line("改答", b, "São\u202fPaulo", "Long  Beach"), False),
+                                 (line("改答", b, "Long  Beach", "São\u202fPaulo"), True),
+                                 (line(b, a), True), (line(b, "改答"), True)):
+                with self.subTest(old=old, new=new):
+                    self.assertEqual(moved_cloze_answers(old, new), blocked)
+                    updates = AnswerUpdates(cloze=True)
+                    cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
+                    self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                    self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
+
+    def test_new_layout_collision_does_not_confirm_an_unproven_blank_number(self):
+        old = "甲 {{c2::New  York}} 乙 {{c3::Chicago}} 丙 {{c5::São Paulo}}"
+        new = "甲 {{c2::New York}} 乙 {{c3::New  York}} 丙 {{c5::São Paulo}}"
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=old)[0])
+        exporter.export(str(self.path))
+        updates = AnswerUpdates(cloze=True)
+        cards, _ = generate_batch([], self.types, text=new, answer_updates=updates)
+        self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+        self.assertEqual(updates.unverified_clozes, {0})
+
     def test_reading_swaps_survive_format_changes_and_legacy_assignment_digests(self):
         from core.cloze import moved_cloze_answers
         from core.package_index import cloze_assignment
