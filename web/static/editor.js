@@ -383,6 +383,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (old?.unverified_cloze) {
             byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
         }
+        if (old?.unlocated_revision) {
+            byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，请先排除本条，关闭相应的答案修订再单独导出。';
+        }
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;

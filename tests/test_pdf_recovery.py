@@ -215,6 +215,7 @@ class MixedPDFTests(unittest.TestCase):
         data = generate(split, pages="2")
         stats = data["stats"]
         self.assertEqual((stats["answers_revised"], stats["unknown_pdf_answers"], stats["cards_generated"]), (0, 2, 3))
+        self.assertNotIn("unlocated_revisions", stats)
         self.assertEqual([note["unknown_pdf"] for note in data["preview"]], [True, True])
         delta = output / data["files"]["apkg"]
         self.assertTrue(PackageIndex(delta).guids.isdisjoint(old.guids))
@@ -230,9 +231,22 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(exact["previous_matches"], 2)
         self.assertNotIn("unknown_pdf_answers", exact)
         # 整份、已读齐的单份 PDF 仍可明确要求按唯一题面修订，旧版原材料也可用来核对。
-        updated = generate([("词义.pdf", [loan, river])])["stats"]
+        complete = [("词义.pdf", [loan, river])]
+        result = generate(complete)
+        updated = result["stats"]
         self.assertEqual(updated["answers_revised"], 2)
         self.assertNotIn("unknown_pdf_answers", updated)
+        self.assertEqual(updated["unlocated_revisions"], 2)
+        self.assertEqual(updated["unverified_clozes"], 1)
+        self.assertEqual(updated["review_required"], 2)  # 填空同时缺少旧页码和完整的编号核对依据。
+        self.assertEqual([n.get("unlocated_revision", False) for n in result["preview"]], [False, True, True])
+        self.assertNotIn("河岸", str(result["preview"]))
+        for prior in (legacy, ref):
+            for selection, expected in (("[0]", 0), ("[1]", 1), ("[2]", 1)):
+                part = generate(complete, prior, export_indices=selection)["stats"]
+                self.assertEqual(part.get("unlocated_revisions", 0), expected)
+                self.assertEqual(part.get("review_required", 0), expected)
+        self.assertNotIn("unlocated_revisions", generate(complete, full)["stats"])
 
     def test_paginated_answer_revisions_keep_other_meanings_and_only_export_selected_page_numbers(self):
         from core.package_index import PackageIndex, recover_reference

@@ -647,10 +647,19 @@ class CliBatchTests(unittest.TestCase):
                                    "--changes-only", "--update-answers", "--limit", 1)
         self.assertEqual(status, 0, log)
         self.assertIn("1 条旧题缺少可核对的 PDF 来源，已单独保留，本次收录序号 1", log)
+        self.assertNotIn("条修订缺少旧题页码", log)
         self.assertNotIn("money", log)
         [delta] = self.output.glob("*.apkg")
         self.assertTrue(PackageIndex(first).guids.isdisjoint(PackageIndex(delta).guids))
         self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 2)
+        for limited in (True, False):
+            options = ["--limit", "1"] if limited else []
+            status, log = self.run_cli(path, "--previous-file", first, "--changes-only", "--update-answers",
+                                       "--check", *options)
+            self.assertEqual(status, 0, log)
+            self.assertEqual("1 条修订缺少旧题页码，本次收录序号 2" in log, not limited, log)
+            self.assertNotIn("money", log)
+            self.assertNotIn("water", log)
 
     def test_changes_only_keeps_different_answers_from_disjoint_page_selections(self):
         from test_pdf_recovery import QA, synthetic_pdf

@@ -96,6 +96,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 note['review_revision'] = True
             if index in updates.unverified_clozes:
                 note['unverified_cloze'] = True
+            if index in updates.unlocated_revisions:
+                note['unlocated_revision'] = True
             for kind, group in updates.revision_groups.items():
                 if index in group:
                     note[f'{kind}_revision'] = True
@@ -587,6 +589,8 @@ def upload(editing, checking=False, progress=None):
                 answers[str(i)]['cloze_conflict'] = True
             for i in updates.unverified_clozes:
                 answers[str(i)]['unverified_cloze'] = True
+            for i in updates.unlocated_revisions:
+                answers[str(i)]['unlocated_revision'] = True
             if conflict := updates.cloze_conflict(range(len(notes))):
                 data['cloze_conflict'] = {'index': conflict[0], 'message': conflict[1]}
         response = jsonify(data)
@@ -698,11 +702,13 @@ def upload(editing, checking=False, progress=None):
                 stats['unknown_pdf_answers'] = len(unknown)
             if omitted := updates.omitted_pages.intersection(indices):
                 stats['omitted_page_answers'] = len(omitted)
-            if review := updates.review_revisions.intersection(indices):
-                stats['review_revisions'] = len(review)
-            if unchecked := updates.unverified_clozes.intersection(indices):
-                stats['unverified_clozes'] = len(unchecked)
-                stats['review_required'] = len(review | unchecked)
+            review = set()
+            for key in ('review_revisions', 'unverified_clozes', 'unlocated_revisions'):
+                if selected := getattr(updates, key).intersection(indices):
+                    stats[key] = len(selected)
+                    review.update(selected)
+            if review:
+                stats['review_required'] = len(review)
             for kind, group in updates.revision_groups.items():
                 if selected := group.intersection(indices):
                     stats[f'{kind}_revisions'] = len(selected)

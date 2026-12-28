@@ -348,10 +348,16 @@ def main():
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
-            if updates and (updates.review_revisions or updates.unverified_clozes
+            if updates and (updates.review_revisions or updates.unverified_clozes or updates.unlocated_revisions
                             or updates.omitted_pages or updates.unverified_pages
                             or updates.other_pdfs or updates.unknown_pdfs):
                 positions = sorted(included) if args.changes_only else range(len(cards))
+                unlocated = [n for n, i in enumerate(positions, 1) if i in updates.unlocated_revisions]
+                if unlocated:
+                    numbers = "、".join(map(str, unlocated[:10])) + ("…" if len(unlocated) > 10 else "")
+                    print(f"   ⚠️ {len(unlocated)} 条修订缺少旧题页码，本次收录序号 {numbers}。"
+                          "同题可能另有含义，导入会沿用旧卡和复习记录。请先核对原页和旧答案，"
+                          "要分别保留请关闭相应的答案修订再导出。")
                 unchecked = [n for n, i in enumerate(positions, 1) if i in updates.unverified_clozes]
                 if unchecked:
                     numbers = "、".join(map(str, unchecked[:10])) + ("…" if len(unchecked) > 10 else "")

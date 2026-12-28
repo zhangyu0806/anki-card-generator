@@ -322,6 +322,7 @@ class AnswerUpdates:
         self.ambiguous = set()
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
+        self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
         self.transcribed_notes = set()  # 来自 PDF 补录页，按编辑前的笔记序号记录。
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -354,6 +355,7 @@ class AnswerUpdates:
         self.ambiguous.clear()
         self.reassigned_clozes.clear()
         self.unverified_clozes.clear()
+        self.unlocated_revisions.clear()
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
@@ -422,6 +424,8 @@ class AnswerUpdates:
                 self.unverified_edits.add(i)
                 return None
         self.revised[i] = index.originals.get(guid)
+        if isinstance(index, PackageIndex) and card.partial_page and not old_page:
+            self.unlocated_revisions.add(i)
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)
             if reassigned:
@@ -984,6 +988,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.ambiguous.intersection_update(range(limit))
         updates.reassigned_clozes.intersection_update(range(limit))
         updates.unverified_clozes.intersection_update(range(limit))
+        updates.unlocated_revisions.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
         for group in updates.revision_groups.values():
             group.intersection_update(range(limit))

@@ -7,7 +7,7 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.href = data.download_urls[format];
         link.download = filename;
         link.textContent = prefix + formats[format];
-        if (format === 'apkg' && (data.stats.review_revisions || data.stats.unverified_clozes)) {
+        if (format === 'apkg' && data.stats.review_required) {
             link.onclick = event => {
                 if (!confirm(revisionWarning(data.stats) + '\n已核对这些修订，继续下载？')) event.preventDefault();
             };
@@ -39,10 +39,13 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
 }
 
 function revisionWarning(stats, checking = false) {
+    if (!stats.review_required) return '';
     const blanks = stats.unverified_clozes ? stats.unverified_clozes
         + ' 条填空修订无法核实全部编号。换号会让复习记录对应到其他答案，请对照旧原文逐空核对。' : '';
+    const pages = stats.unlocated_revisions ? stats.unlocated_revisions
+        + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '';
     const action = checking ? '' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。';
-    if (!stats.review_revisions) return blanks ? blanks + action : '';
+    if (!stats.review_revisions) return pages + blanks + action;
     const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions
         + ' 条与旧题只差正负号、指数符号或单位前缀。' : '';
     const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
@@ -51,7 +54,7 @@ function revisionWarning(stats, checking = false) {
     const temperatures = stats.temperature_revisions ? stats.temperature_revisions + ' 条需对照旧题核对温度单位和度数符号。' : '';
     return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。'
         + readings + powers + temperatures + decimals + units
-        + (checking ? '请先对照原页校对。' : '') + blanks + action;
+        + (checking ? '请先对照原页校对。' : '') + pages + blanks + action;
 }
 
 function keptBlankNumbers(stats) {
@@ -220,6 +223,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
+            if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
             else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位和度数符号';
@@ -310,7 +314,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
-        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze);
+        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision);
         if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
@@ -373,7 +377,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             option.text = '需核对旧改动（' + conflicts + ' 条）';
             option.hidden = !conflicts && comparison.value !== 'conflicts';
             const review = comparison.querySelector('[value="review"]');
-            const pending = data.stats.review_required || data.stats.review_revisions || 0;
+            const pending = data.stats.review_required || 0;
             review.text = '待核对的修订（' + pending + ' 条）';
             review.hidden = !pending && comparison.value !== 'review';
             const metadata = comparison.querySelector('[value="metadata"]');

@@ -2027,7 +2027,7 @@
                 note(info);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
                 if (stats.metadata_only) note(metadataWarning(stats), true);
-                if (stats.review_revisions || stats.unverified_clozes) note(revisionWarning(stats, true), true);
+                if (stats.review_required) note(revisionWarning(stats, true), true);
                 if (stats.source_conflicts) note(sourceConflictWarning(stats), true);
             }
             if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);
