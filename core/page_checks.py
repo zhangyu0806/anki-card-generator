@@ -118,6 +118,7 @@ _COMPONENT_BEFORE = re.compile(
     r"(?:电阻|电容|阻值|\b(?:capacitor|resistor|(?:capacitance|resistance|voltage|current)"
     r"\s+(?:of|across|through)(?:\s+the)?))\s*$", re.I)
 _COMPONENT_AFTER = re.compile(r"的?(?:阻值|电容值|两端|压降|电压|电流)")
+_COMPONENT_NAMES = {"C": r"(?:\bcapacitance|电容值)", "R": r"\bresistance"}
 _HEAT_OR_CHARGE = re.compile(r"热量|发热|放热|吸热|电热|热能|电荷|电量|\b(?:heat|charge)\b", re.I)
 _IDENTIFIER = re.compile(r"编号|序列号|批号|型号|订单号|零件号|(?:产品|商品|物料)代码"
                          r"|\b(?:(?:serial|model|part)\s+(?:no|number)|product\s+(?:id|code))\b", re.I)
@@ -392,6 +393,27 @@ def _incomplete_reading(question, answer):
     return "读数只识别到单位或符号。若题目要求具体数值，请核对是否漏读。"
 
 
+_SCANNED_MARGIN = re.compile(
+    r"(?P<number>[\dIOlS]+(?:[.·,][\dIOlS]+)?)(?P<unit>[pnumkcMμ]?[AVWFΩmg]|k?Hz|%|[0O]/[0O])")
+
+
+def _damaged_tolerance(question, nominal, tolerance):
+    """低清扫描会把 ±1% 读成 ±I%，也可能同时损坏两边的数字。"""
+    if (not re.search("[IOlS]", tolerance) or _IDENTIFIER.search(question)
+            or not (_QUANTITY.search(question) or _RESISTANCE.search(question))):
+        return False
+    left = _SCANNED_MARGIN.fullmatch(re.sub(r"^[+−–—-]", "", "".join(nominal.split())))
+    right = _SCANNED_MARGIN.fullmatch("".join(tolerance.split()))
+    if (not left or not right or not re.search(r"\d", left["number"])
+            or not re.search("[IOlS]", right["number"])):
+        return False
+    # 一侧必须是实际读数。电学公式中的 I V、任意字母和另一种量纲的单位都不足以判断。
+    if right["unit"] == "%" or "/" in right["unit"]:
+        return True
+    return (left["unit"][-1] == right["unit"][-1]
+            and bool(re.search(r"[\d.·,]", right["number"])))
+
+
 def _tolerance_issue(question, answer, *, blank=False):
     """容差可能丢失百分号，也可能遮住前一项原有的单位疑点。仅检查一个完整的短读数。"""
     if ("±" not in answer or len(answer) > 64 or len(question) > 128
@@ -401,6 +423,8 @@ def _tolerance_issue(question, answer, *, blank=False):
     nominal, tolerance = nominal.strip(), tolerance.strip().rstrip("。.")
     if not nominal or "±" in tolerance:
         return
+    if _damaged_tolerance(question, nominal, tolerance):
+        return "容差中有形似数字的字母，请对照原页核对 ± 两侧的数字、小数点和单位。"
     # 分开的两个空也可能正好以 ± 相连，不能断定丢失了后一个读数。
     if (not tolerance and not blank) or re.fullmatch(r"%|\d+(?:\.\d+)?[0O]/[0O]", "".join(tolerance.split())):
         if _MEASUREMENT.fullmatch(nominal):
@@ -626,10 +650,17 @@ def _component_issue(prompt):
     for label in _COMPONENT.finditer(prompt):
         if label[1].isdigit():
             continue
-        tail = prompt[label.end():].lstrip()
+        tail = prompt[label.end():].strip()
         if _COMPONENT_AFTER.match(tail):
             return True
-        if (_COMPONENT_BEFORE.search(prompt[:label.start()])
+        before = prompt[:label.start()]
+        if not _EXPRESSION.search(prompt):
+            # 短题可能没有 of，如 Capacitance Cl?。量名必须对应元件，不能把独立的 Cl 或 RI 当成编号。
+            name = _COMPONENT_NAMES[prompt[label.start()]]
+            if (tail == "?" and re.search(name + r"\s*$", before, re.I)
+                    or re.fullmatch(name + r"\s*\?", tail, re.I)):
+                return True
+        if (_COMPONENT_BEFORE.search(before)
                 and tail.startswith(("?", "为", "是", "约", "=", "___", "{{"))):
             return True
     return False

@@ -3443,6 +3443,46 @@ class MixedPDFTests(unittest.TestCase):
         ]
         self.assertEqual(symbol_checks("\n".join(clean)), {})
 
+    def test_tolerance_scan_checks_letters_in_both_readings_and_marks_only_the_affected_revisions(self):
+        from core.page_checks import symbol_checks
+
+        bad = [
+            "Q: Input voltage? A: -I .28 V ±O.OI V", "Q: Probe voltage? A: 12.8 mV ±I%",
+            "Q: Resistance R3? A: 4.7 kΩ ±S%", "电容是 {{c5::47 pF ±I%}}",
+            "电流为 {{c2::12 mA ±0.OI mA}}", "问：电压？答：１２ ｍＶ ±ｌ％",
+            "电流为 {{c2::12}} mA ±0.OI mA", "Q: Resistance? A: 4.7 kΩ ±IO/0",
+            "电压为 {{c2::—I.28 V ±O.OI V}}", "问：长度？答：10 m ±0.l m",
+        ]
+        clean = [
+            "Q: Input voltage? A: -1.28 V ±0.01 V", "Q: Probe voltage? A: 12.8 mV ±1%",
+            "Q: Resistance R3? A: 4.7 kΩ ±5%", "电容是 {{c5::47 pF ±1%}}", "电流为 {{c2::12 mA ±0.01 mA}}",
+            "Q: Voltage formula? A: 12 mV ±I%", "问：电容编号？答：47 pF ±I%", "问：电压？答：I V ± I V",
+            "Q: Current? A: 12 mA ±I", "Q: Voltage? A: 12 V ± 1.0 mV", "Q: Ratio? A: 2 ±I%",
+            "Q: Input voltage? A: 12 V ±5O Hz", "Q: Voltage code? A: 12 V ±I%",
+        ]
+        resp = self.client.post("/pdf/check-text", data={"text": "\n".join(bad + clean)}).get_json()
+        self.assertEqual(list(resp["symbols"].values()), [list(range(1, len(bad) + 1))])
+        self.assertIn("容差", next(iter(resp["symbols"])))
+        self.assertNotIn("O.OI", str(resp))
+        self.assertEqual(list(symbol_checks("Q: Probe voltage?\nA: 12.8 mV ±I%").values()), [[2]])
+
+        def generate(lines, **options):
+            page = json.dumps([dict(file=1, page=1, text="\n".join(lines))])
+            result = self.upload([SCAN], page_texts=page, **options)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            initial = generate(clean[:5] + ["Q: Power? A: 3 mW ±1%"])
+        prior = (self.root / "output" / initial["files"]["apkg"]).read_bytes()
+        for rows, alerts in ((bad, 5), (clean, 0)):
+            data = generate(rows[:5] + ["Q: Power? A: 4 mW ±1%"], update_answers="true",
+                            update_cloze_answers="true", previous_pdf=(io.BytesIO(prior), "旧.apkg"))
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (6, 1 + alerts))
+            self.assertEqual(stats.get("review_required", 0), alerts)
+            self.assertNotIn("O.OI", str(data))
+
     def test_incomplete_readings_on_scans_warn_until_repaired_without_marking_unit_questions(self):
         prior = ("Q: Charge? A: 1.6 × 10⁻¹⁹ C\nQ: Wavelength? A: 10⁻⁹ m\nQ: Voltage? A: 10⁻⁹ V\n"
                  "Q: Accuracy? A: ± 1%\n问：容差？答：± 5%\n能量 {{c5::2.1 × 10⁻³}} J")
@@ -3582,6 +3622,39 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual([ns for hint, ns in report["symbols"].items() if "电阻单位" in hint], [[1, 2, 4]])
         self.assertNotIn("4700", str(report))
         self.assertNotIn("干欧", str(report))
+
+    def test_short_measurement_labels_require_a_corresponding_component_and_do_not_rewrite_numbers(self):
+        damaged = [
+            "Q: Capacitance Cl? A: 10 pF ±5%", "Q: Resistance RI? A: 4.7 kΩ", "Q: Capacitance CIO? A: 22 pF",
+            "Q: Resistance R 1 0? A: 4.7 MΩ", "Q: C1O capacitance? A: 10 pF", "Q: Rl resistance? A: 10 Ω",
+            "Q: Resistance RO1? A: 5.0 kΩ", "Q: Capacitance CI? A: 10 pF", "问：电容值 Cl？答：10 pF",
+            "问：电阻值 RI？答：4.7 kΩ", "问：电容值 C l 0？答：10 nF", "Q: Capacitance Ｃｌ? A: 10 pF",
+        ]
+        clean = [
+            "Q: Capacitance C1? A: 10 pF", "Q: Capacitance C10? A: 22 pF", "Q: Resistance R1? A: 4.7 kΩ",
+            "Q: Resistance R10? A: 4.7 MΩ", "Q: Chlorine Cl? A: Cl", "Q: Symbol Cl? A: chlorine",
+            "问：化学式 Cl？答：氯", "Q: Voltage RI? A: U", "Q: What is V = RI? A: law",
+            "Q: Code of capacitor CI? A: CL-2", "问：电容型号 Cl？答：编号", "Q: Resistance CI? A: type",
+            "Q: Capacitance RI? A: 10 pF", "Q: Resistance R 1 kΩ? A: 1", "Q: Resistance R1-O? A: 42",
+            "Q: C10 capacitance? A: 10 pF", "Q: R01 resistance? A: 4 Ω", "Q: Power RI? A: U",
+            "Q: RI resistance code? A: RI-110", "Q: Formula for resistance RI? A: V=RI",
+        ]
+        data = {"text": "\n".join(damaged + clean)}
+        summary = self.client.post("/pdf/check-text", data=data).get_json()
+        self.assertEqual([rows for hint, rows in summary["symbols"].items() if "元件编号" in hint],
+                         [list(range(1, len(damaged) + 1))])
+        self.assertNotIn("10 pF", str(summary))
+
+        def generate(line):
+            page = json.dumps([dict(file=1, page=1, text=line)])
+            return self.upload([SCAN], page_texts=page, update_answers="true",
+                               previous_pdf=(io.BytesIO("Q: Capacitance C1? A: 10 μF ±5%".encode()), "旧.txt")).get_json()
+
+        first = generate(damaged[0])
+        self.assertEqual(first["preview"][0]["front"], "Capacitance Cl?")
+        self.assertEqual(first["stats"]["previous_matches"], 0)
+        repaired = generate(damaged[0].replace("Cl?", "C1?"))
+        self.assertEqual((repaired["stats"]["previous_matches"], repaired["stats"]["reading_revisions"]), (1, 1))
 
     def test_scan_component_numbers_only_in_electrical_question_context(self):
         text = ("Q: Resistance of RI? A: 470 Ω\nQ: Capacitance of C 1? A: 100 pF\n"
