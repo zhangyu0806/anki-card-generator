@@ -4246,6 +4246,54 @@ class BrowserTests(unittest.TestCase):
         loc("#pageTextList").select_option("40")
         self.assertIn("Italy", loc("#pageTextValue").input_value())
 
+    def test_restore_materials_preserves_unfinished_review_only_for_the_same_pdf_and_transcript(self):
+        import hashlib
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = synthetic_pdf([SCAN] * 5)
+        draft = dict(format="anki-card-generator/pdf-text-v1", pdf_sha256=hashlib.sha256(pdf).hexdigest(),
+                     pages=[dict(page=1, text="问：第一页？答：原稿")], review_pages=[1, 3, 5],
+                     review_rotations=[[3, 90], [5, 270]])
+        loc("#fileInput").set_input_files({"name": "中断.pdf", "mimeType": "application/pdf", "buffer": pdf})
+        loc("#pageRange").fill("1")
+        button = loc("#fileList .page-text-open")
+        button.click()
+        loc("#pageTextFile").set_input_files({"name": "中断.json", "mimeType": "application/json",
+                                              "buffer": json.dumps(draft).encode()})
+        loc("#pageTextStatus").filter(has_text="还有 2 页待补").wait_for()
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").fill("已改")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#pageRange").fill("1-3")
+        loc("#restoreMaterials").click()
+        self.assertEqual(loc("#pageRange").input_value(), "1")
+        self.assertIn("上批待补 2 页", button.inner_text())
+        button.click()
+        self.assertEqual(loc("#pageTextNumber").input_value(), "3")
+        self.assertEqual(loc("#pageRotation").input_value(), "90")
+        with page.expect_download() as backup:
+            loc("#exportPageText").click()
+        saved = json.loads(backup.value.path().read_bytes())
+        for field in ("pages", "review_pages", "review_rotations"):
+            self.assertEqual(saved[field], draft[field])
+        loc("#pageTextTargets").select_option("5")
+        self.assertEqual(loc("#pageRotation").input_value(), "270")
+        loc("#pageTextValue").fill("问：第五页？答：新稿")
+        loc("#applyPageText").click()
+        self.assertIn("上批待补 1 页", button.inner_text())
+        loc("#restoreMaterials").click()
+        loc("#pageLossImpact").filter(has_text="第 5 页").wait_for()
+        loc("#discardPageTexts").click()
+        self.assertNotIn("上批待补", button.inner_text())
+        button.click()
+        self.assertEqual(loc("#reviewRange").input_value(), "")
+        self.assertEqual(loc("#pageTextValue").input_value(), draft["pages"][0]["text"])
+
     def test_transcript_backup_restores_unfinished_range_after_reload_without_changing_export_pages(self):
         from core.page_draft import read_draft
         from test_pdf_recovery import QA, SCAN, synthetic_pdf
@@ -4479,6 +4527,12 @@ class BrowserTests(unittest.TestCase):
             loc("#statNotes").filter(has_text="3").wait_for()
 
     def test_apply_preserves_unresolved_ocr_comparisons_only_with_the_same_pdf_and_text(self):
+        self._check_unresolved_ocr_comparisons(restore=False)
+
+    def test_restore_preserves_ocr_comparisons_across_reordering_same_named_pdfs(self):
+        self._check_unresolved_ocr_comparisons(restore=True)
+
+    def _check_unresolved_ocr_comparisons(self, *, restore):
         from core.page_draft import read_draft, write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
 
@@ -4524,6 +4578,17 @@ class BrowserTests(unittest.TestCase):
             loc("#applyPageText").click()
             self.assertIn("待选稿 1 页", buttons.first.inner_text())
             self.assertIn("待对照 1 页", buttons.first.inner_text())
+            if restore:
+                loc("#generateBtn").click()
+                loc("#openEditor").click()
+                loc("#noteBack").fill("卡片修订")
+                loc("#saveNotes").click()
+                loc("#editor").wait_for(state="hidden")
+                self.page.get_by_label("上移第 2 份 练习.pdf").click()
+                self.assertIn("待选稿 1 页", buttons.last.inner_text())
+                loc("#restoreMaterials").click()
+                self.assertIn("待选稿 1 页", buttons.first.inner_text())
+                self.assertIn("待对照 1 页", buttons.first.inner_text())
             buttons.last.click()
             self.assertTrue(picker.is_hidden())
             self.assertEqual(loc("#ocrSize").input_value(), "3000")
@@ -4554,7 +4619,12 @@ class BrowserTests(unittest.TestCase):
             loc("#applyPageText").click()
         self.assertNotIn("待选稿", buttons.first.inner_text())
         self.assertNotIn("待对照", buttons.first.inner_text())
-        self.assertEqual(loc("#pageRange").input_value(), "1|2")
+        if restore:
+            self.assertTrue(loc("#perFilePages").is_checked())
+            fields = loc("#pdfPageOptions .range-groups input")
+            self.assertEqual([field.input_value() for field in fields.all()], ["1", "2"])
+        else:
+            self.assertEqual(loc("#pageRange").input_value(), "1|2")
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
 
     def test_unfinished_page_fill_and_comparison_resume_their_own_ranges_and_settings(self):

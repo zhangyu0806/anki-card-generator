@@ -1431,12 +1431,28 @@ function createPageTexts(onChange, options, firstPage) {
         return snapshot;
     }
 
+    function sameEntries(a, b) {
+        if ((a?.size || 0) !== (b?.size || 0)) return false;
+        for (const [n, value] of a || []) {
+            if (!b.has(n) || b.get(n) !== value) return false;
+        }
+        return true;
+    }
+
+    function samePages(a, b) {
+        return sameEntries(a, b) && sameEntries(openVersions(a), openVersions(b));
+    }
+
     function restore(files, data) {
+        const snapshot = decode(files, data);
         for (const file of files) {
-            saved.delete(file);
+            const pages = snapshot.get(file);
+            // 仅恢复制卡页码、附件顺序等选项时，保留同一文件同一版补录的待补页、方向及待对照稿。
+            if (samePages(saved.get(file), pages)) continue;
+            if (pages) saved.set(file, pages);
+            else saved.delete(file);
             unfinished.delete(file);
         }
-        for (const [file, pages] of decode(files, data)) saved.set(file, pages);
     }
 
     function beforeChange(current, next, data, apply) {
@@ -1847,9 +1863,7 @@ function createPageTexts(onChange, options, firstPage) {
         updateActions();
     };
     function changed() {
-        const current = saved.get(active.file) || new Map();
-        return pending.size !== current.size || [...pending].some(([n, t]) => t !== current.get(n))
-            || JSON.stringify(missingEntries(pending)) !== JSON.stringify(missingEntries(current));
+        return !samePages(pending, saved.get(active.file));
     }
 
     function close() {
