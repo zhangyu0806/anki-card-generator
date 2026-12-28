@@ -45,6 +45,7 @@ from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_ba
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 from core.console import prepare_console
+from core.package_index import PackageIndex
 from core.page_draft import pdf_digest, read_draft, same_pdf_file
 
 
@@ -364,7 +365,10 @@ def main():
                             moved.append((n, old_page))
                 if across:
                     numbers = "、".join(f"{n}（旧第 {old} 页，本次第 {new} 页）" for n, old, new in across[:10])
-                    print(f"   ⚠️ {len(across)} 条按原材料跨页改答，本次收录序号 "
+                    source = "原材料"
+                    if isinstance(previous_index, PackageIndex):
+                        source = "累计对照" if previous_index.is_reference else "旧卡包"
+                    print(f"   ⚠️ {len(across)} 条按{source}跨页改答，本次收录序号 "
                           f"{numbers}{'…' if len(across) > 10 else ''}。导入会沿用旧卡的复习记录。"
                           "若题目含义不同，请关闭相应的答案修订再导出。")
                 if moved:

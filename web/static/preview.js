@@ -45,10 +45,11 @@ function revisionWarning(stats, checking = false) {
     if (!stats.review_required) return '';
     const blanks = stats.unverified_clozes ? stats.unverified_clozes
         + ' 条填空修订无法核实全部编号。换号会让复习记录对应到其他答案，请对照旧原文逐空核对。' : '';
+    const source = stats.previous_reference_count ? '累计对照' : stats.previous_package ? '旧卡包' : '原材料';
     const pages = (stats.unlocated_revisions ? stats.unlocated_revisions
         + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '')
         + (stats.cross_page_revisions ? stats.cross_page_revisions
-            + ' 条按原材料跨页改答，导入会沿用旧卡的复习记录。若题目含义不同，请在编辑器中保留旧卡、另存新笔记。' : '')
+            + ' 条按' + source + '跨页改答，导入会沿用旧卡的复习记录。若题目含义不同，请点该题下的「查看与编辑」，保留旧卡、另存新笔记。' : '')
         + (stats.from_pdf_revisions ? stats.from_pdf_revisions
             + ' 条将用文本或表格修订旧 PDF 卡片。导入会沿用旧卡和复习记录，请对照原 PDF 核对词义。' : '');
     const action = checking ? '' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。';

@@ -338,7 +338,7 @@ class AnswerUpdates:
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
-        self.from_pdf_revisions = {}  # 用文字、表格或另一页的原材料修订旧 PDF，需逐条确认旧页。
+        self.from_pdf_revisions = {}  # 用文字、表格或另一页修订旧 PDF，需逐条确认旧页。
         self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
@@ -469,10 +469,10 @@ class AnswerUpdates:
         old_page = index.partial_pages.get(guid)
         if isinstance(index, PackageIndex) and card.partial_page and not old_page:
             self.unlocated_revisions.add(i)
-        # 明确提供新旧原稿允许跨页改答。提示复核不同词义，不把页码不一致当作确定换题。
-        if original and original.partial_page and original.partial_page != card.partial_page:
-            self.from_pdf_revisions[i] = original.partial_page
-        elif old_page and not card.partial_page:
+        # 读全旧题所在页只能排除漏选，不能保证另一页的同题同义。原稿和包内页码都要提示。
+        if original and original.partial_page:
+            old_page = original.partial_page
+        if old_page and old_page != card.partial_page:
             self.from_pdf_revisions[i] = old_page
         if card.card_type == "cloze":
             reassigned = _reassigned_cloze(card, index, guid)

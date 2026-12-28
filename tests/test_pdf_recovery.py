@@ -2093,6 +2093,48 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("review_required", data["stats"])
             self.assertFalse(any("old_pdf_page" in row for row in data["preview"]))
 
+    def test_packaged_pdf_cross_page_revisions_still_need_review_when_old_page_has_other_questions(self):
+        from core.package_index import recover_reference
+
+        old = b"BT /F 14 Tf 20 550 Td (Q: Bank? A: Money) Tj 0 -50 Td (Word {{c2::finance}}.) Tj ET"
+        new = old.replace(b"Money", b"River").replace(b"finance", b"shore")
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            initial = self.upload([old, QA]).get_json()
+        package = self.root / "output" / initial["files"]["apkg"]
+        reference = self.root / "恢复.ankiref"
+        reference.write_bytes(recover_reference([package], compact=True)[0])
+        pdf = self.root / "讲义.pdf"
+        pdf.write_bytes(synthetic_pdf([QA, new]))
+
+        def compare(pages, prior, **options):
+            response = self.upload(pages, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                                   full_preview="1", update_answers="true", update_cloze_answers="true", **options)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for prior, label in [(package, "旧卡包"), (reference, "累计对照")]:
+            moved = compare([QA, new], prior)
+            stats = moved["stats"]
+            self.assertEqual((stats["cross_page_revisions"], stats["review_required"], stats["answers_revised"]),
+                             (2, 2, 2))
+            self.assertEqual([n.get("old_pdf_page") for n in moved["preview"]], [None, 1, 1])
+            self.assertNotIn("Money", str(moved))
+            self.assertNotIn("finance", str(moved))
+            selected = compare([QA, new], prior, export_indices="[2]")
+            self.assertEqual(selected["stats"]["review_required"], 1)
+            separate = compare([QA, new], prior, edits="{}", separate_answers="[1,2]")
+            self.assertEqual(separate["stats"]["separate_answers"], 2)
+            for data in (separate, compare([new, QA], prior), compare([QA, old], prior)):
+                self.assertNotIn("review_required", data["stats"])
+                self.assertFalse(any("old_pdf_page" in row for row in data["preview"]))
+            args = ["anki_gen.py", str(pdf), "--previous-file", str(prior), "--update-answers",
+                    "--update-cloze-answers", "--changes-only", "--limit", "1", "--check"]
+            with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(), 0)
+            self.assertIn(f"1 条按{label}跨页改答，本次收录序号 1（旧第 1 页，本次第 2 页）", output.getvalue())
+            self.assertNotIn("Money", output.getvalue())
+            self.assertNotIn("River", output.getvalue())
+
     def test_cli_cross_page_revision_reports_selected_positions_and_both_pages_without_answers(self):
         source = self.root / "book.pdf"
         a = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj 0 -50 Td (Word {{c2::finance}} and {{c5::cash}}.) Tj ET"

@@ -6268,6 +6268,56 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").first.click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_cross_page_review_from_indexed_pdf_keeps_old_meaning_on_mobile(self):
+        from core.package_index import recover_reference
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        bank = b"BT /F 14 Tf 20 540 Td (Q: Bank? A: Money) Tj ET"
+        source = self.root / "词表.pdf"
+        source.write_bytes(synthetic_pdf([bank, QA]))
+        loc("#fileInput").set_input_files(source)
+        loc("#generateBtn").click()
+        package = self.root / "旧.apkg"
+        with page.expect_download() as download:
+            loc("#downloadButtons a").first.click()
+        download.value.save_as(package)
+        reference = self.root / "历史.ankiref"
+        reference.write_bytes(recover_reference([package], compact=True)[0])
+        new = dict(name=source.name, mimeType="application/pdf",
+                   buffer=synthetic_pdf([QA, bank.replace(b"Money", b"Shore")]))
+        for old, label in [(package, "旧卡包"), (reference, "累计对照")]:
+            page.reload()
+            loc("#fileInput").set_input_files(new)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(old)
+            loc("#updateAnswers").check()
+            loc("#checkBtn").click()
+            warning = f"1 条按{label}跨页改答"
+            loc("#checkResult").filter(has_text=warning).wait_for()
+            loc("#generateBtn").click()
+            loc("#previousMatchFilter").select_option("review")
+            loc("#previewCards").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+            for answer in ("Money", "Shore"):
+                self.assertNotIn(answer, loc("#result").inner_text())
+            messages = []
+            page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
+            loc("#downloadButtons a").first.click()
+            self.assertIn(warning, messages[0])
+            page.get_by_label("查看与编辑第 2 条笔记").click()
+            loc("#oldAnswerSource").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+            self.assertIn("第2页", loc("#noteInfo").inner_text())
+            loc("#separateAnswer").check()
+            with page.expect_response("**/upload") as response:
+                loc("#saveNotes").click()
+            stats = response.value.json()["stats"]
+            self.assertEqual((stats["previous_matches"], stats["separate_answers"]), (1, 1))
+            self.assertNotIn("review_required", stats)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+            with page.expect_download():
+                loc("#downloadButtons a").first.click()
+
     def test_raw_pdf_cross_page_review_supports_cancel_then_separate_on_mobile(self):
         from test_pdf_recovery import synthetic_pdf
 
