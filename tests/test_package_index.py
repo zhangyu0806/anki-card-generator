@@ -186,6 +186,35 @@ class PackageIndexTests(unittest.TestCase):
                 self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                 self.assertEqual(updates.reassigned_clozes, {0} if conflict else set())
 
+    def test_changing_the_number_of_repeated_answers_does_not_mask_a_swap(self):
+        cases = [
+            ("甲乙甲", "乙甲丙", [2, 5, 9], True),
+            ("甲乙丙", "乙甲甲", [2, 5, 9], True),
+            ("甲乙甲", "甲乙丙", [2, 5, 9], False),
+            ("甲乙丙", "甲乙甲", [2, 5, 9], False),
+            ("甲乙甲甲", "乙甲丙丁", [2, 5, 9, 12], True),
+            ("甲乙甲乙", "甲乙丙丙", [2, 5, 9, 12], False),
+            ("甲乙甲乙", "乙甲丙丙", [2, 5, 9, 12], True),
+            ("甲乙甲丙丁", "乙甲戊己庚", [2, 5, 9, 9, 12], True),
+            ("甲乙甲丙丁", "甲乙戊己庚", [2, 5, 9, 9, 12], False),
+            ("甲乙丙", "丙乙甲", [2, 5, 5], True),
+            ("甲乙丙", "丁乙甲", [2, 5, 5], True),
+            ("甲乙丙", "甲乙乙", [2, 5, 5], False),
+        ]
+
+        def source(version, extra):
+            return "\n".join(f"路线{i} " + "，".join("{{c%d::%s}}" % (n, a) for n, a in zip(row[2], row[version]))
+                             + " 答：" + extra for i, row in enumerate(cases))
+
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=source(0, "旧注"))[0])
+        exporter.export(str(self.path))
+        updates = AnswerUpdates(cloze=True)
+        cards, _ = generate_batch([], self.types, text=source(1, "新注"), answer_updates=updates)
+        self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates),
+                         set(range(len(cases))))
+        self.assertEqual(updates.reassigned_clozes, {i for i, row in enumerate(cases) if row[3]})
+
     def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
         from core.cloze import moved_cloze_answers
 

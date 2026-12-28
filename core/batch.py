@@ -14,7 +14,7 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
                     outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_pairs, cloze_prompt,
-                            cloze_subsets, fingerprint, index_entry, pdf_name_key)
+                            cloze_subsets, fingerprint, incompatible_repeats, index_entry, pdf_name_key)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           symbol_checks, temperature_variants, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -257,7 +257,8 @@ def _reassigned_cloze(card, index, guid):
                 return prior[1] != current[1]
             checked = current
             # 一处重复空改成新答案时，旧版整组也可能与新版略去该答案的分组相同。
-            checks = {**index.cloze_subsets.get(guid, {}), **index.cloze_pairs.get(guid, {})}
+            subsets = index.cloze_subsets.get(guid, {})
+            checks = {**subsets, **index.cloze_pairs.get(guid, {})}
             if current[0] in checks and checks[current[0]] != current[1]:
                 return True
             candidates = cloze_subsets(card.front, guid, literal=literal)
@@ -266,6 +267,8 @@ def _reassigned_cloze(card, index, guid):
                 known = prior[1] if group == prior[0] else checks.get(group)
                 if known and labels != known:
                     return True
+            if incompatible_repeats(card.front, guid, {prior[0]: prior[1], **checks}, len(subsets), literal=literal):
+                return True
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
         return False

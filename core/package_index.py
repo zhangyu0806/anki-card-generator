@@ -42,12 +42,50 @@ def cloze_prompt(front):
     return fingerprint(layout) if layout else ""
 
 
+def _assignment_labels(items, guid):
+    return fingerprint([guid, [(a, sorted(labels)) for a, labels in items]])
+
+
 def _assignment_pair(items, guid):
     """只比较至少两种答案、两个编号的组合。编号数不变且归属改变才可确认换号。"""
     if len(items) < 2 or len({n for _, labels in items for n in labels}) < 2:
         return None
     return [fingerprint([guid, [(a, len(labels)) for a, labels in items]]),
-            fingerprint([guid, [(a, sorted(labels)) for a, labels in items]])]
+            _assignment_labels(items, guid)]
+
+
+def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
+    """已按空位匹配。两种答案若只增减重复空，旧编号应是现有编号的子集或超集。"""
+    slots = front.count("{{c")
+    if not 3 <= slots <= 8 or len(front) > 4096:
+        return False
+    groups = cloze_answer_groups(front, literal=literal)
+    numbers = set().union(*groups.values())
+
+    def compatible(labels, size):
+        if size <= len(labels):
+            yield from combinations(labels, size)
+        else:
+            for extra in combinations(numbers - labels, size - len(labels)):
+                yield labels.union(extra)
+
+    # 只比对本题已有的两种答案。先核对旧版的编号个数，再核对所有未换号的可能。
+    # 例如 甲2、乙5、甲9 改为 甲2、乙5、丙9 可通过，改为 乙2、甲5、丙9 则不能。
+    # 每个略去一种答案的旧组合至少对应一种不同答案，其他答案也各占一空。
+    budget = slots - max(0, subset_count - 2)
+    sizes = range(1, min(budget - 1, len(numbers)) + 1)
+    possible = [(m, n) for m in sizes for n in sizes if m + n <= budget]
+    for (a, left), (b, right) in combinations(sorted(groups.items()), 2):
+        for m, n in possible:
+            if m == len(left) and n == len(right) and len(left | right) > 1:
+                continue  # 编号数不变的多编号组合已核对。
+            expected = checks.get(fingerprint([guid, [(a, m), (b, n)]]))
+            if expected:
+                if not any(_assignment_labels(((a, x), (b, y)), guid) == expected
+                           for x in compatible(left, m) for y in compatible(right, n)):
+                    return True
+                break
+    return False
 
 
 def cloze_assignment(front, guid, *, literal=False):
