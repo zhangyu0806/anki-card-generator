@@ -7,7 +7,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     const front = byId('noteFront');
     const noteImage = createNoteImage(dialog);
     let checking = false;
-    const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, onChecking(active) {
+    const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, canCorrect, onChecking(active) {
         // 生成请求一旦提交就使用固定的草稿内容，不能让迟到的补挖只改写编辑器。
         checking = active;
         byId('exportDraft').disabled = byId('importDraft').disabled = active;
@@ -574,9 +574,33 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return true;
     }
 
+    // 有些控制字符会在写入 Anki 前被删除，损坏的“3␀7”可能被拼成“37”。
+    const invalidCharacter = /[\x00-\x08\x0e-\x1b\x7f\ud800-\udfff]/u;
+    function invalidField(note) {
+        return ['front', 'back'].find(key => invalidCharacter.test(note[key]));
+    }
+
+    function damagedEdit(note, i) {
+        const key = invalidField(note);
+        if (!key) return false;
+        const label = key === 'front' ? '题面' : note.type === 'cloze' ? '补充说明' : '答案';
+        const hint = note.include ? '请对照原文修正后重试。' : '草稿也包含排除项，请暂时勾选修正后再排除。';
+        showEditError({noteIndex: i, field: key, message: '第 ' + (i + 1) + ' 条的' + label + '含有无效字符。' + hint});
+        if (note.include) {
+            const field = key === 'front' ? front : back;
+            const start = field.value.search(invalidCharacter);
+            field.setSelectionRange(start, start + 1);
+        } else include.focus();
+        return true;
+    }
+
+    function canCorrect() {
+        return !damagedEdit(draft[index], index);
+    }
+
     tryNote.onclick = () => {
         clearError();
-        if (movedAppliedCloze(index)) return;
+        if (!canCorrect() || movedAppliedCloze(index)) return;
         review.draft({
             type: originals()[index].type,
             original_front: !candidate && canCheckClozeBase(index) && matchedEdits.has(index)
@@ -646,6 +670,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (!edited || !saved || candidate) return;
         const result = byId('backupAppliedStatus');
         const file = draftData(saved);
+        const invalid = file.entries.find(invalidField);
+        if (invalid) {
+            result.textContent = '第 ' + (invalid.index + 1) + ' 条含有无效字符，请在编辑器中修正后再备份。';
+            return;
+        }
         const message = document.createElement('small');
         draftFiles.download(file, result, () => {
             message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
@@ -657,6 +686,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         clearError();
         status.textContent = '';
         parts.replaceChildren();
+        if (draft.some(damagedEdit)) return;
         const file = draftData(draft);
         if (!file.entries.length) {
             status.textContent = '暂时没有要保存的修改。';
@@ -714,7 +744,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 || ['front', 'back', 'type', 'source'].some(key => typeof entry.original?.[key] !== 'string')
                 || typeof entry.front !== 'string' || typeof entry.back !== 'string'
                 || typeof entry.include !== 'boolean') throw new Error(invalid);
-            if (/[\ud800-\udfff]/u.test(entry.front) || /[\ud800-\udfff]/u.test(entry.back)) {
+            if (invalidField(entry) || invalidField(entry.original)) {
                 throw new Error('草稿中的字符不完整，本次未恢复。请重新选择完好的 JSON 文件。');
             }
             seen.add(entry.index);
@@ -917,6 +947,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return false;
     }
     save.onclick = async () => {
+        if (draft.some((note, i) => note.include && damagedEdit(note, i))) return;
         if (draft.some((_, i) => movedAppliedCloze(i, true))) return;
         const included = [...reviewExclusions].filter(i => draft[i].include).length;
         if (included && !(await confirmExclusions(included))) return;

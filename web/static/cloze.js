@@ -70,7 +70,7 @@ function movedClozeAnswers(before, after) {
 }
 
 // 选区和替换都在本地完成。生成和保存时仍由后端校验完整题面。
-function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
+function attachClozeTools(field, tools, {send, pasteFormat, onChecking, canCorrect}) {
     const select = tools.querySelector('select');
     const headers = new Set(JSON.parse(field.dataset.tableHeaders || '[]'));
     const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
@@ -190,6 +190,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     tools.querySelector('[data-mark]').onclick = () => { status.textContent = mark(false); };
     if (same) same.onclick = () => { status.textContent = mark(true); };
     async function correct(removeHints) {
+        if (canCorrect && !canCorrect()) return;
         const original = field.value;
         const controller = new AbortController();
         setPending(controller);

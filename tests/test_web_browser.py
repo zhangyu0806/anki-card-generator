@@ -7464,7 +7464,8 @@ class BrowserTests(unittest.TestCase):
             loc("#exportDraft").click()
         content = event.value.path().read_bytes()
         loc("#noteBack").fill("正在校对")
-        for invalid, message in ((b"\xff", "UTF-8"), (b"\\ud800", "字符不完整")):
+        for invalid, message in ((b"\xff", "UTF-8"), (b"\\ud800", "字符不完整"),
+                                 (b"3\\u00007", "字符不完整"), (b"3\\u00077", "字符不完整")):
             damaged = content.replace("已保存".encode(), invalid)
             loc("#draftFile").set_input_files({"name": "坏稿.json", "mimeType": "application/json", "buffer": damaged})
             loc("#editorError").filter(has_text=message).wait_for()
@@ -7477,6 +7478,67 @@ class BrowserTests(unittest.TestCase):
         loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
         self.assertEqual(loc("#noteBack").input_value(), "已保存🪐")
         self.assertTrue(self.can_leave())
+
+    def test_invalid_edit_cannot_join_digits_in_review_backup_or_export_and_can_be_fixed(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: Meter? A: 4.7 kΩ\n城市 {{c2::台北}} 在台北。")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        posted, saved = [], []
+        page.on("request", lambda r: posted.append(r.url) if r.method == "POST" else None)
+        page.on("download", lambda d: saved.append(d.suggested_filename))
+        back, front = loc("#noteBack"), loc("#noteFront")
+        back.evaluate(r"el => { el.value = '3\u00007 kΩ'; el.dispatchEvent(new Event('input')); }")
+        loc("#draftTools summary").click()
+        loc("#nextNote").click()
+        for control in ("#exportDraft", "#tryNote", "#saveNotes"):
+            loc(control).click()
+            loc("#editorError").filter(has_text="无效字符").wait_for()
+            self.assertEqual(loc("#noteIndex").input_value(), "1")
+            self.assertEqual(back.input_value(), "3\x007 kΩ")
+            self.assertEqual(back.evaluate("e => [document.activeElement === e, e.selectionStart, e.selectionEnd]"),
+                             [True, 1, 2])
+        back.fill("3.7 kΩ")
+        loc("#nextNote").click()
+        original_front = front.input_value()
+        front.evaluate(r"el => { el.value += '\ud800'; el.dispatchEvent(new Event('input')); }")
+        loc("#noteCloze [data-fill]").click()
+        loc("#editorError").filter(has_text="无效字符").wait_for()
+        self.assertTrue(front.evaluate("e => document.activeElement === e"))
+        self.assertFalse(posted)
+        self.assertFalse(saved)
+        self.assertFalse(self.can_leave())
+        front.fill(original_front)
+        with page.expect_download() as event:
+            loc("#exportDraft").click()
+        data = json.loads(event.value.path().read_bytes())
+        self.assertEqual([entry["back"] for entry in data["entries"]], ["3.7 kΩ"])
+        self.assertTrue(self.can_leave())
+        with page.expect_response("**/upload") as result:
+            loc("#saveNotes").click()
+        self.assertEqual(result.value.json()["stats"]["cards_generated"], 2)
+        self.assertEqual(len(posted), 1)
+
+    def test_damaged_excluded_note_can_be_omitted_but_not_backed_up_as_restorable(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：读数？答：原稿\n问：保留？答：是")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteBack").evaluate(r"e => {e.value = '4\u00007'; e.dispatchEvent(new Event('input'));}")
+        loc("#includeNote").uncheck()
+        loc("#draftTools summary").click()
+        loc("#exportDraft").click()
+        loc("#editorError").filter(has_text="草稿也包含排除项").wait_for()
+        self.assertFalse(loc("#includeNote").is_checked())
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        self.assertEqual(response.value.json()["stats"]["notes_generated"], 1)
+        loc("#backupApplied").click()
+        loc("#backupAppliedStatus").filter(has_text="第 1 条含有无效字符").wait_for()
+        self.assertNotIn("读数", loc(".preview-card-front").inner_text())
 
     def test_large_edit_backup_requires_a_complete_set_and_keeps_exclusions(self):
         page = self.page
