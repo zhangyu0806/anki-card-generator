@@ -94,6 +94,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['answer_status'] = 'ambiguous'
             if index in updates.unverified_edits:
                 note['unverified_edit'] = True
+            if index in updates.unverified_pages:
+                note['unverified_page'] = updates.unverified_pages[index]
             if index in updates.omitted_pages:
                 note['omitted_page'] = True
     return note
@@ -608,6 +610,8 @@ def upload(editing, checking=False, progress=None):
             stats['answers_ambiguous'] = len(updates.ambiguous.intersection(indices))
             if unverified := updates.unverified_edits.intersection(indices):
                 stats['unverified_edits'] = len(unverified)
+            if unverified := updates.unverified_pages.keys() & indices:
+                stats['unverified_page_answers'] = len(unverified)
             if omitted := updates.omitted_pages.intersection(indices):
                 stats['omitted_page_answers'] = len(omitted)
             if review := updates.review_revisions.intersection(indices):

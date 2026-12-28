@@ -257,6 +257,8 @@ class AnswerUpdates:
         self.before_edits = {}
         self.unverified_edits = set()
         self.selected_pages = {}  # 分别记录各份 PDF 的本次选页。
+        self.checked_pages = {}  # 每份 PDF 有题型匹配且无漏题迹象的页，选中扫描页不等于已读到题目。
+        self.unverified_pages = {}  # 收录前序号 -> 跨页改答时未能核实的旧页码。
         self.omitted_pages = set()  # 旧题在另一个选页批次，不能只凭题面改答。
 
     def prepare(self, cards, indices):
@@ -273,6 +275,7 @@ class AnswerUpdates:
         self.revised.clear()
         self.ambiguous.clear()
         self.unverified_edits.clear()
+        self.unverified_pages.clear()
         self.omitted_pages.clear()
         self.review_revisions.clear()
 
@@ -294,10 +297,16 @@ class AnswerUpdates:
             self.ambiguous.add(i)
             return None
         old_page = index.partial_pages.get(guid)
-        if old_page and card.partial_page and old_page not in self.selected_pages.get(card.source_index, (card.partial_page,)):
-            self.ambiguous.add(i)
-            self.omitted_pages.add(i)
-            return None
+        if old_page and card.partial_page and old_page != card.partial_page:
+            source = card.source_index
+            if source in self.selected_pages and old_page not in self.selected_pages[source]:
+                self.ambiguous.add(i)
+                self.omitted_pages.add(i)
+                return None
+            if old_page not in self.checked_pages.get(source, ()):
+                self.ambiguous.add(i)
+                self.unverified_pages[i] = old_page
+                return None
         if self.table_batch:
             # 只收到了本批，改名后的题面没有经过全表核对。重复题改答后也不能再按旧答案推断。
             prompt, sides = self.before_edits[i]
@@ -740,7 +749,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if answer_updates is not None and is_pdf and point and point.page in supplied.get(index, ()):
                 answer_updates.transcribed_notes.add(len(cards))
             card.source_index = index
-            if partial:
+            if is_pdf and point is not None:
                 card.partial_page = point.page
             if not is_pdf:
                 card.source = ""
@@ -750,6 +759,11 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             row["notes_generated"] += 1
         if is_pdf:
             _pdf_coverage(row, summary, source_issues, matched_pages, check_pages)
+            if answer_updates is not None:
+                # 检查和直接导出都用同一份、未限量也未手工排除的匹配页。字符提示不表示漏题。
+                problems = row.get("page_issues", {})
+                answer_updates.checked_pages[index] = matched_pages.difference(
+                    *(pages for kind, pages in problems.items() if kind != "symbols"))
         row["warnings"] = list(_page_warnings(summary))
         if is_pdf and "page_issues" in row:
             review[index] = row
@@ -840,6 +854,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.revised = {i: old for i, old in updates.revised.items() if i < limit}
         updates.ambiguous.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
+        updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}
         updates.omitted_pages.intersection_update(range(limit))
     for card in cards[limit:]:
         row = stats["files"][card.source_index]

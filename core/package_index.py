@@ -188,7 +188,7 @@ class NoteIndex:
         self.by_cloze = {}
         self.cloze_prompts = {}
         self.batch_edits = {}  # 已导入的分批手改笔记。标识对应当时的成品摘要。
-        self.partial_pages = {}  # 仅选页包或累计对照提供。手动指定旧材料页码仍允许跨页修订。
+        self.partial_pages = {}  # 仅来自带页码的包或累计对照。旧版完整包可能没有此字段。
         self.cloze_count = 0
         self.originals = {}
 

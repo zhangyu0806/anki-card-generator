@@ -548,6 +548,24 @@ class CliBatchTests(unittest.TestCase):
         self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(ref).guids))
         self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)
 
+    def test_changes_only_retains_the_old_card_when_its_page_was_selected_but_unreadable(self):
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        path = self.root / "词义.pdf"
+        term = b"BT /F 16 Tf 20 420 Td (Q: bank? A: money) Tj ET"
+        path.write_bytes(synthetic_pdf([term, QA]))
+        self.export_notes("first", path)
+        [first] = self.output.glob("*.apkg")
+        path.write_bytes(synthetic_pdf([SCAN, QA + b"\n" + term.replace(b"money", b"water")]))
+        self.output = self.root / "second"
+        status, log = self.run_cli(path, "--previous-file", first, "--changes-only", "--update-answers")
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条跨页改答无法核实旧页，已单独保留，本次收录序号 1（旧第 1 页）", log)
+        self.assertNotIn("money", log)
+        [delta] = self.output.glob("*.apkg")
+        self.assertTrue(PackageIndex(first).guids.isdisjoint(PackageIndex(delta).guids))
+        self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)
+
     def test_limited_reference_only_remembers_actual_exports_and_rejects_the_small_package(self):
         from core.package_index import recover_reference
 

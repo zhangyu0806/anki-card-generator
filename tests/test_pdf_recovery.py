@@ -135,6 +135,56 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(updated["stats"]["answers_revised"], 2)
             self.assertNotIn("omitted_page_answers", updated["stats"])
 
+    def test_unread_old_page_cannot_transfer_its_reviews_to_another_meaning(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        first = "问：bank？答：银行\nbank 指 {{c2::银行}}。\n问：同题？答：相同"
+        second = first.replace("银行", "河岸")
+
+        def submit(texts, prior=None, **form):
+            form.update(full_preview="1", page_texts=json.dumps(
+                [dict(file=1, page=n, text=text) for n, text in texts.items()]))
+            if prior:
+                form.update(previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                            update_answers="true", update_cloze_answers="true")
+            response = self.upload([SCAN] * 3, **form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            data = response.get_json()
+            output = self.root / "output"
+            ref = output / Path(data["reference"]["url"]).name if data.get("reference") else None
+            return data, output / data["files"]["apkg"], ref
+
+        _, _, ref = submit({1: first}, pages="1")
+        _, full, _ = submit({1: first})
+        self.assertEqual(PackageIndex(full).partial_pages, dict.fromkeys(PackageIndex(ref).guids, 1))
+        for prior in (ref, full):
+            for pages in ("1-2", ""):
+                with self.subTest(previous=prior.suffix, pages=pages):
+                    data, new, updated = submit({2: second}, prior, pages=pages, edits='{"2":null}')
+                    self.assertEqual(data["stats"]["unverified_page_answers"], 2)
+                    self.assertEqual(data["stats"]["answers_revised"], 0)
+                    self.assertEqual([row["unverified_page"] for row in data["preview"]], [1, 1])
+                    self.assertNotIn("银行", str(data["preview"]))
+                    self.assertTrue(PackageIndex(prior).guids.isdisjoint(PackageIndex(new).guids))
+                    self.assertEqual(len(PackageIndex(updated).guids), 5)
+                    self.assertEqual(recover_reference([prior, new]), (updated.read_bytes(), 5))
+                    again, _, _ = submit({1: first, 2: second}, updated)
+                    self.assertEqual(again["stats"]["previous_matches"], 5)
+                    self.assertEqual(again["stats"]["matched_changes"], 0)
+
+        # 原页没有匹配到题目，或者虽有其他题但仍有漏答，均不宜直接改写旧卡。
+        for text in ("目录", "问：其他？答：正确\n问：bank？"):
+            data, _, _ = submit({1: text, 2: second}, full)
+            self.assertEqual(data["stats"]["unverified_page_answers"], 2)
+            self.assertEqual(data["stats"]["previous_matches"], 1)
+        # 排除、限量按原序号处理。确认旧页有其他完整题目后，正常的移页改答仍可进行。
+        data, _, _ = submit({2: second}, full, card_limit="1")
+        self.assertEqual(data["stats"]["unverified_page_answers"], 1)
+        for values in ({1: second}, {1: "问：其他？答：正确", 2: second}):
+            data, _, _ = submit(values, full)
+            self.assertEqual(data["stats"]["answers_revised"], 2)
+            self.assertNotIn("unverified_page_answers", data["stats"])
+
     def test_pdf_upload_is_independent_of_server_console_encoding(self):
         with io.TextIOWrapper(io.BytesIO(), encoding="gbk") as log, redirect_stdout(log):
             data = self.upload([QA]).get_json()
