@@ -37,7 +37,7 @@ _MILLI = re.compile(r"亳" + _MILLI_UNIT + r"(?=$|[。，,.?!；;、=/）)]|等�
 _MEASUREMENT = re.compile(
     r"(?P<sign>[·∙⋅+±−–—-]?)\s*(?P<number>\d+(?:\s+\d+)*(?:\.\d+)?)\s*"
     r"(?:%|°\s*[CF]|[kcdmμu]?m(?:\s*[23])?|[kc]?m\s*/\s*(?:h|s\s*2?)|"
-    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|[mμ]?L|k?Hz|"
+    r"[kμm]?g(?:\s*/\s*[kcdmμu]?m(?:\s*3)?)?|[kμm]?[AVWΩ]|(?:[pnμm]\s*)?F|[mμ]?L|k?Hz|"
     r"毫?升|(?:[千干厘毫]\s*)?" + _CHINESE_UNIT + r")[。.]*", re.I)
 _NUMBER_LIST = re.compile(r"序列|数列|排列|排序|一组|哪组|坐标|矩阵|号码|电话|邮编|"
                           r"\b(?:sequence|order|matrix|coordinates?)\b", re.I)
@@ -57,31 +57,32 @@ _UNIT_POWERS = (
 )
 # 扫描件中 10 km 可变成 IO km，150 mg 可变成「巧 0 mg」。只检查询问物理量的短读数。
 _QUANTITY = re.compile(
-    r"密度|长度|高度|海拔|宽度|深度|距离|面积|体积|容积|流量|速度|质量|重量|功率|电流|电压|容量|频率|多长|多高|多宽|多深|多重"
+    r"密度|长度|高度|海拔|宽度|深度|距离|面积|体积|容积|流量|速度|质量|重量|功率|电流|电压|电容|容量|频率|多长|多高|多宽|多深|多重"
     r"|\b(?:density|length|height|altitude|width|depth|distance|area|volume|flow rate|speed|acceleration|mass|weight|power|"
-    r"current|voltage|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
+    r"current|voltage|capacitor|capacitance|capacity|frequency|how (?:far|long|high|wide|deep|heavy))\b", re.I)
 _READING = re.compile(
     r"[+±−–—-]?(?P<number>[\dIOS巧]+(?:[.·][\dIOS巧]+)?)"
-    r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[mμ]?L|k?Hz|"
+    r"(?:[kcdmμu]?m[23]?|[kc]?m/(?:h|s2?)|[kμm]?g(?:/[kcdmμu]?m3?)?|[kμm]?[AVWw]|[pnμm]?F|[mμ]?L|k?Hz|"
     r"毫?升|[千厘毫]?[米克])[。.]*")
 _BROKEN_METRE = re.compile(r"[+±−-]?\d+(?:[.·]\d+)?(?:[kμm]?g/(?:[cC]111|[Il]{3})|[Il]{3}(?:[Il]{3})?)[23]?[。.]*")
 # 扫描件中的 μ/µ 可能变成 P、p、g 或一小串字母。按题目的物理量核对，不能据此改写量级。
 _MICRO_LENGTH = re.compile(r"长度|高度|宽度|深度|距离|多长|多高|多宽|多深|"
                            r"\b(?:length|height|width|depth|distance|how (?:long|far|wide|high|deep))\b", re.I)
-_MICRO_ELECTRIC = {
+_ELECTRICAL_QUANTITY = {
     "A": re.compile(r"电流|\bcurrent\b", re.I),
     "V": re.compile(r"电压|\bvoltage\b", re.I),
     "W": re.compile(r"功率|\bpower\b", re.I),
+    "F": re.compile(r"电容|\b(?:capacitance|capacitor)\b", re.I),
 }
 _PREFIX_REVIEW = re.compile(
     r"[+±−-]?\d+(?:[.,·]\d+)?(?:(?P<length>[pu]rn|gm|pm)|"
-    r"(?P<electric>(?:[PgWHB]|[PVLY]I|1(?:-|\.\.)[IL])[AVW]|[py]v))[。.]*")
+    r"(?P<electric>(?:[PgWHB]|[EPVLY]I|1(?:-|\.\.)[IL])[AVWF]|[py]v))[。.]*")
 _RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
 _OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
 # 只在题目直接问读数时提醒。题中写了单位、限填数字或只有「电阻？」时，裸数字也可能是完整答案。
 _ELECTRICAL_READING = re.compile(
-    r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:(?:总|额定|输出|输入)?(?:电阻|阻值|电压|电流|电?功率)约?[是为]?(?:多少|多大)"
-    r"|whatis(?:the)?(?:resistance|voltage|electriccurrent|electricpower))\?", re.I)
+    r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:(?:总|额定|输出|输入)?(?:电阻|阻值|电压|电流|电容值?|电?功率)约?[是为]?(?:多少|多大)"
+    r"|whatis(?:the)?(?:resistance|voltage|capacitance|electriccurrent|electricpower))\?", re.I)
 _LENGTH_UNIT = re.compile(r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:长度的?单位|unitoflength|lengthunit)\?", re.I)
 _MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
 # 读数可在容差、单位注释或另一项读数前结束。不要截断 MOhm、Q2 或三位分组的 10 000。
@@ -228,10 +229,16 @@ def _formula_issue(question, answer):
 
 def _ohm_issue(question, answer):
     if not (_RESISTANCE.search(question) or _RESISTANCE.search(answer)):
-        return False
+        return
+    # 「4.7 1<0」中的 kΩ 被拆散。要求前面另有数值，不能将 R1<0 或 4.71<0 当作单位。
+    if re.search(r"\d\s+[1Il]<[0OQ](?=\s*(?:$|[。.，,;、±(]))", answer):
+        return "请对照原页核对千欧单位 kΩ，留意字母和符号被拆成数字与小于号。"
     # 在发热量和电荷量题中，「2Q」可能只是变量的倍数。带 k、M 的可疑单位仍需核对。
     variable = _HEAT_OR_CHARGE.search(question) or _HEAT_OR_CHARGE.search(answer)
-    return any(not variable or not match["q"] for match in _OHM.finditer(answer))
+    if any(not variable or not match["q"] for match in _OHM.finditer(answer)):
+        return _OHM_HINT
+    if re.search(r"\bR[Il]\s*\+\s*R[2-9]\s*=", answer):
+        return "请核对电阻编号中的数字 1 与字母 I、l，并检查等式后的读数和单位。"
 
 
 def _measurement_issue(row, previous, marker, raw):
@@ -253,8 +260,8 @@ def _measurement_issue(row, previous, marker, raw):
         return
     if _IDENTIFIER.search(question):
         return
-    if _ohm_issue(question, answer):
-        return _OHM_HINT
+    if issue := _ohm_issue(question, answer):
+        return issue
     if explicit and len(answer) <= 64 and len(question) <= 80:
         prompt = "".join(question.split())
         value = "".join(answer.split())
@@ -301,8 +308,8 @@ def _blank_unit_issues(row, previous, marker):
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
-        if _ohm_issue(before, answer + " " + suffix if suffix else answer):
-            yield _OHM_HINT
+        if issue := _ohm_issue(before, answer + " " + suffix if suffix else answer):
+            yield issue
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
         issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
@@ -326,11 +333,14 @@ def _unit_issue(question, answer):
         if (re.search(r"功率|\bpower\b", question, re.I)
                 and re.fullmatch(r"[+±−-]?\d+(?:[.,]\d+)?[mM]w[。.]*", compact)):
             return "功率单位大小写可能有误，请对照原页核对 mW（毫瓦）或 MW（兆瓦）。"
+        if unit := re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?[mM]([va])[。.]*", compact):
+            if _ELECTRICAL_QUANTITY[unit[1].upper()].search(question):
+                return "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
         if suspect := _PREFIX_REVIEW.fullmatch(compact):
             if suspect["length"] and _MICRO_LENGTH.search(question) and not re.search(
                     r"时[长间刻]|\b(?:duration|time|hours?)\b", question, re.I):
                 return _MICRO_HINT
-            if (unit := suspect["electric"]) and _MICRO_ELECTRIC[unit[-1].upper()].search(question):
+            if (unit := suspect["electric"]) and _ELECTRICAL_QUANTITY[unit[-1].upper()].search(question):
                 return "请对照原页核对电学单位，留意微符号 μ 及前缀大小写对量级的影响。"
         reading = _READING.fullmatch(compact)
         if reading and re.search(r"[IO巧]|\dS\d", reading["number"]):

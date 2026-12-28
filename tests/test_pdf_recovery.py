@@ -2115,6 +2115,26 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("4700", str(report))
         self.assertNotIn("干欧", str(report))
 
+    def test_scan_broken_kiloohms_capacitance_and_electrical_case_without_changing_valid_scales(self):
+        text = ("Q: Find the resistance. A: RI = 4.7 1<0, R2 = 10\n问：阻值？答：4.7 １＜０\n"
+                "电阻 {{c2::4.7}} 1<0\nQ: Maximum resistance? A: RI + R2 = 14.7\n"
+                "Q: Capacitance? A: 4.7 1-IF\nQ: Capacitor value?\nA: 4.7 EIF\n"
+                "问：电容值？答：4.7 PIF\n问：电容 ___ PIF。答：4.7\n总电容 {{c5::1 5}} n F\n"
+                "Q: Voltage drop? A: -15 mv\n问：额定电流？答：150 ma\n问：电容值是多少？答：4.7")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"], report["issues"]), (12, 12, {}))
+        for term, lines in (("千欧", [1, 2, 3]), ("电阻编号", [4]), ("微符号", [5, 7, 8, 9]),
+                            ("分开的数字", [10]), ("大小写", [5, 7, 8, 9, 11, 12]), ("单位是否漏读", [13])):
+            self.assertEqual(sorted({n for hint, ns in report["symbols"].items() if term in hint for n in ns}), lines)
+        for value in ("4.7", "14.7", "PIF", "EIF", "150 ma"):
+            self.assertNotIn(value, str(report))
+        clean = ("Q: Resistance? A: 0 < R1 < 10 kΩ\n问：电阻的比较？答：R1<0\n问：不等式？答：1<0\n"
+                 "问：电阻？答：4.71<0\n问：电阻？答：R1 + R2 = 14.7 kΩ\n问：电阻型号？答：4.7 1<0\n"
+                 "Q: Capacitor value? A: 4.7 μF\nQ: Stray capacitance? A: 22 pF\n问：电容？答：100 µF\n"
+                 "问：电容？答：10 mF\n问：电容 ___ nF。答：15\n问：电压？答：−15 mV\n问：电流？答：150 mA\n"
+                 "问：缩写？答：4.7 EIF\n问：电压型号？答：15 mv\nQ: Current time? A: 8 pm")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_review_broken_exponents_and_ohm_units_without_altering_the_answers(self):
         text = ("问：指数？答：10 囗 3\n问：长度？答：\n1 0 囗囗 m\nQ1. 质量？ A1. 3 × 10 □ 8 kg\n"
                 "Q2: 电阻？\nA2: 470 Q\nQ: Resistance?\nA: 500 kQ\n电阻 R=330 0")
