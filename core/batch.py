@@ -21,7 +21,7 @@ from .pasted_table import (TableLimitError, TableReadError, header_delimiter, jo
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
-from .plain_text import transcript_text
+from .plain_text import transcript_text, would_join_digits
 from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, group_split_scores, indexed_pair,
                  inline_questions, page_entries, repairable_blank_key, split_qa)
 
@@ -542,6 +542,8 @@ def _page_texts(sources, entries):
         else:
             text = transcript_text(row["text"])
             if not text.strip():
+                if would_join_digits(row["text"]):
+                    raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页的数字间含有控制字符，请对照原页修正后重试。")
                 raise BatchReadError(f"第 {index + 1} 份材料第 {page} 页请填写有效的整页文字。")
         pages = result.setdefault(index, {})
         if page in pages:

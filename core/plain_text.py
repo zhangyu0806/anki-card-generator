@@ -5,6 +5,8 @@ import unicodedata
 
 
 _CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1b\x7f]")
+# 补录稿中这类字符会被直接删除，不能让损坏的小数悄悄变成整数。
+_JOINED_DIGITS = re.compile(r"(?<=\d)" + _CONTROLS.pattern + r"+(?=\d)")
 _LINE_BREAKS = re.compile(r"\r\n?|[\v\f\x1c-\x1e]")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
@@ -25,9 +27,13 @@ def material_text(text):
     return unicodedata.normalize("NFC", clean)
 
 
+def would_join_digits(text):
+    return _JOINED_DIGITS.search(text) is not None
+
+
 def transcript_text(text):
     """按实际制卡口径处理 PDF 单页补录。无效编码不能当成可用的整页正文。"""
-    if "\x00" in text or has_surrogate(text):
+    if "\x00" in text or has_surrogate(text) or would_join_digits(text):
         return ""
     return material_text(normalize_newlines(text.removeprefix("\ufeff")))
 

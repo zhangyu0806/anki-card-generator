@@ -899,10 +899,16 @@ function createPageTexts(onChange, options, firstPage) {
     const draftFormat = 'anki-card-generator/pdf-text-v1';
     const maxDraft = 8 * 1024 * 1024;
 
-    const invalidCharacter = /[\0\ud800-\udfff]/u;
     function validPage(row) {
         return Number.isInteger(row?.page) && row.page >= 1 && row.page <= 999999999 &&
-            typeof row.text === 'string' && !invalidCharacter.test(row.text) && /[^\s\x00-\x1f\x7f\x85]/u.test(row.text);
+            typeof row.text === 'string' && !invalidTranscriptRange(row.text) && /[^\s\x00-\x1f\x7f\x85]/u.test(row.text);
+    }
+
+    function invalidPageReason(row) {
+        if (!Number.isSafeInteger(row?.page) || row.page < 1 || row.page > 999999999) throw new Error();
+        const joined = typeof row.text === 'string' && invalidTranscriptRange(row.text)?.joinsDigits;
+        const reason = joined ? '的数字间含有控制字符' : '没有有效的 UTF-8 正文';
+        return '第 ' + row.page + ' 页' + reason + '。';
     }
 
     function checkPendingText(numbers = pending.keys()) {
@@ -913,14 +919,15 @@ function createPageTexts(onChange, options, firstPage) {
                 page.value = String(n);
                 showPage();
             }
-            const start = text.value.search(invalidCharacter);
+            const invalid = invalidTranscriptRange(text.value);
             text.focus();
-            if (start < 0) {
+            if (!invalid) {
                 text.select();
                 status.textContent = '第 ' + n + ' 页没有有效正文。请补全或清空这一页后重试。';
             } else {
+                const {start, end} = invalid;
                 const line = text.value.slice(0, start).split(plainLineBreak).length;
-                text.setSelectionRange(start, start + 1);
+                text.setSelectionRange(start, end);
                 scrollToPasteLine(text, start);
                 status.textContent = '第 ' + n + ' 页第 ' + line
                     + ' 行含无法保存的字符。已选中该字符，请对照原文修正后重试。';
@@ -956,8 +963,8 @@ function createPageTexts(onChange, options, firstPage) {
                     continue;
                 }
                 // 一次重识别可替换原稿中的同一页，原稿或新增页内部不能有重复。
-                if (!validPage(row) || Object.keys(row).length !== 2 ||
-                    (prior ? additions : changed).has(row.page)) throw new Error();
+                if (!validPage(row)) return {error: '无法读取识别进度，' + invalidPageReason(row)};
+                if (Object.keys(row).length !== 2 || (prior ? additions : changed).has(row.page)) throw new Error();
                 if (prior) prior--;
                 else changed.add(row.page);
                 additions.set(row.page, row.text);
@@ -1349,8 +1356,7 @@ function createPageTexts(onChange, options, firstPage) {
                 }
                 for (const row of data.pages) {
                     if (!validPage(row)) {
-                        if (!Number.isSafeInteger(row?.page)) throw new Error();
-                        status.textContent = part + '补录稿第 ' + row.page + ' 页没有有效的 UTF-8 正文。本次未合并，请核对原稿。';
+                        status.textContent = part + '补录稿' + invalidPageReason(row) + '本次未合并，请核对原稿。';
                         return;
                     }
                     if (additions.has(row.page)) {

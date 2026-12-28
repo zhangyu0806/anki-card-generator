@@ -962,6 +962,18 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(self.client.post("/pdf/check-texts", data={"text": [text, text + "字"]}).status_code, 422)
         self.assertNotIn("notes", self.client.post("/pdf/check-text", data={"text": unit + "\0"}).get_json())
 
+    def test_page_replacement_never_concatenates_digits_around_corrupted_control_bytes(self):
+        for reading in ("3\x077", "３\x02\x1b７", "٣\x7f٧", "𝟛\x08𝟟"):
+            with self.subTest(reading=reading):
+                text = f"Q: Hidden? A: {reading} kΩ"
+                page = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+                self.assertNotIn("notes", page)
+                upload = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)]))
+                self.assertEqual(upload.status_code, 422)
+                self.assertIn("第 1 页的数字间含有控制字符", upload.get_json()["error"])
+                self.assertNotIn("Hidden", str(upload.get_json()))
+        self.assertFalse((self.root / "output").exists())
+
     def test_shared_text_budget_handles_both_file_orders_multiple_ranges_and_exact_boundary(self):
         for position in (0, 2):
             for delta in (0, 1):

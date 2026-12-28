@@ -1,6 +1,17 @@
-// 与后端 transcript_text 一致。只用于计数，保留编辑器与补录稿里的原文。
+// 与后端 transcript_text 一致。返回原文中的选区，避免删除控制字符后拼接相邻读数。
+function invalidTranscriptRange(text) {
+    const joined = /(\p{Nd})([\x00-\x08\x0e-\x1b\x7f]+)\p{Nd}/u.exec(text);
+    if (joined) {
+        const start = joined.index + joined[1].length;
+        return {start, end: start + joined[2].length, joinsDigits: true};
+    }
+    const start = text.search(/[\0\ud800-\udfff]/u);
+    return start < 0 ? null : {start, end: start + 1};
+}
+
+// 只用于计数，保留编辑器与补录稿里的原文。
 function transcriptLength(text) {
-    if (/[\0\ud800-\udfff]/u.test(text)) return 0;
+    if (invalidTranscriptRange(text)) return 0;
     const value = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
         .replace(/[\x00-\x08\x0e-\x1b\x7f]/g, '').replace(/\x1f/g, ' ').normalize('NFC');
     if (!value.trim()) return 0;

@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .output_files import write_new_files
-from .plain_text import has_surrogate, material_text
+from .plain_text import transcript_text, would_join_digits
 
 
 FORMAT = "anki-card-generator/pdf-text-v1"
@@ -244,8 +244,9 @@ def _checked_pages(rows, invalid):
         n, text = row["page"], row["text"]
         if type(n) is not int or not 1 <= n <= 999999999:
             raise ValueError("补录稿需要从 1 开始的有效页码。")
-        if (not isinstance(text, str) or not material_text(text.removeprefix("\ufeff")).strip()
-                or "\x00" in text or has_surrogate(text)):
+        if not isinstance(text, str) or not transcript_text(text).strip():
+            if isinstance(text, str) and would_join_digits(text):
+                raise ValueError(f"补录稿第 {n} 页的数字间含有控制字符，请对照原页修正后重试。")
             raise ValueError(f"补录稿第 {n} 页需要有效的整页文字。")
         if n in seen:
             raise ValueError(f"补录稿第 {n} 页重复补录，请只保留一份。")

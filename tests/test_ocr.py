@@ -537,7 +537,7 @@ for n, _ in enumerate(sys.stdin, 1):
             engine.assert_not_called()
 
     def test_invalid_ocr_text_and_malformed_draft_rows_cannot_produce_an_unreadable_backup(self):
-        for value in ("Q: Value? A: 4\0.7 µF", "\x07", "\ud800"):
+        for value in ("Q: Value? A: 4\0.7 µF", "\x07", "\ud800", "Q: Value? A: 3\x077 kΩ"):
             with patch.object(ocr, "_windows", return_value=value), self.assertRaises(ocr.OCRError):
                 ocr.recognize_page(self.path, 1, "en-US")
         target = self.root / "校对.json"
@@ -548,6 +548,20 @@ for n, _ in enumerate(sys.stdin, 1):
             self.assertFalse(target.exists())
         write_draft(self.path, target, [first])
         self.assertEqual(read_draft(self.path, target), [first])
+
+    def test_damaged_digit_separator_in_one_page_does_not_overwrite_a_good_draft(self):
+        target = self.root / "读数.json"
+        rows = [dict(page=1, text="Caf" + "e\x02\u0301"), dict(page=2, text="问：读数？答：3.7 kΩ")]
+        write_draft(self.path, target, rows)
+        good = target.read_bytes()
+        with self.assertRaisesRegex(ValueError, "第 2 页的数字间"):
+            write_draft(self.path, target, [rows[0], dict(page=2, text="问：读数？答：3\x07\x027 kΩ")])
+        self.assertEqual(target.read_bytes(), good)
+        self.assertEqual(read_draft(self.path, target), rows)
+        other = self.root / "其他.json"
+        other.write_bytes(good.replace(b"3.7", b"3\\u00077"))
+        with self.assertRaisesRegex(ValueError, "第 2 页的数字间"):
+            read_draft(self.path, other)
 
     def test_recognizer_error_and_empty_result_cleanup(self):
         for result in [" \r\n", ocr.OCRError("识别超时")]:

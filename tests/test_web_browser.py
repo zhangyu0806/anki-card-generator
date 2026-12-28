@@ -3691,6 +3691,14 @@ class BrowserTests(unittest.TestCase):
             self.assertIn("2 页补录尚未备份", loc("#pageBackupHint").inner_text())
             self.assertEqual(downloads, [])
             self.assertFalse(self.can_leave())
+        field.fill("问：读数？\n答：🪐 ３\x07\x02７ kΩ")
+        for action in ("#checkPageText", "#exportPageText", "#applyPageText"):
+            loc(action).click()
+            loc("#pageTextStatus").filter(has_text="第 2 页第 2 行").wait_for()
+            self.assertEqual(field.evaluate("e=>e.value.slice(e.selectionStart, e.selectionEnd)"), "\x07\x02")
+        self.assertFalse(downloads)
+        page.keyboard.insert_text(".")
+        self.assertEqual(field.input_value(), "问：读数？\n答：🪐 ３.７ kΩ")
         field.fill("\x07")
         loc("#checkPageText").click()
         loc("#pageTextStatus").filter(has_text="第 2 页没有有效正文").wait_for()
@@ -3705,6 +3713,10 @@ class BrowserTests(unittest.TestCase):
         backup.value.save_as(path)
         self.assertEqual(read_draft(pdf, path), [dict(page=1, text=initial), dict(page=2, text=final)])
         broken = self.root / "旧稿.json"
+        broken.write_bytes(path.read_bytes().replace(b"4.7", b"4\\u00077"))
+        loc("#pageTextFile").set_input_files(broken)
+        loc("#pageTextStatus").filter(has_text="第 2 页的数字间含有控制字符").wait_for()
+        self.assertEqual(field.input_value(), final)
         broken.write_bytes(path.read_bytes().replace(b"4.7", b"4\\u0000.7"))
         loc("#pageTextFile").set_input_files(broken)
         loc("#pageTextStatus").filter(has_text="第 2 页没有有效的 UTF-8 正文").wait_for()
@@ -3916,6 +3928,7 @@ class BrowserTests(unittest.TestCase):
         for data, reason in (
             (raw.replace(digest.encode(), b"0" * 64), "不匹配"),
             (b"".join(lines[:3]), "没有完整的新增页"),
+            (raw.replace("本次新增".encode(), b"3\\u00077 kV"), "第 3 页的数字间含有控制字符"),
             (raw + lines[-1], "无法读取"),
             (raw.replace(lines[2], lines[1]), "无法读取"),
             (raw + b'\xff\n', "无法读取"),
