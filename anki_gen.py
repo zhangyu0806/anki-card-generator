@@ -378,6 +378,8 @@ def main():
                         print(f"   其中 {len(readings)} 条与旧题只差正负号、指数符号或单位前缀。")
                     if powers := updates.power_revisions.intersection(positions):
                         print(f"   {len(powers)} 条需对照旧题核对 10 的上标和指数正负号。")
+                    if temperatures := updates.temperature_revisions.intersection(positions):
+                        print(f"   {len(temperatures)} 条需对照旧题核对温度单位和度数符号。")
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"

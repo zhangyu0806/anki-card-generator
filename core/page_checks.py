@@ -522,6 +522,32 @@ def power_variants(value):
                 yield prefix + "10" + power + suffix
 
 
+_TEMPERATURE_READING = re.compile(
+    r"(?P<sign>[+±−一–—-]?)(?P<space>\s*)(?P<number>(?:\d+(?:\.\d+)?\s*(?:to|至|到|~|–|—|-)\s*[+−-]?)?"
+    r"\d+(?:\.\d+)?|O)\s*(?:(?P<mark>[oO。])?\s*(?P<unit>[CFcf]))?(?P<end>[。.]?)")
+
+
+def temperature_variants(value):
+    """只提出含明确度数符号的旧读数，不能仅凭 300C 断定数字 0 是误识别。"""
+    if len(value) > 64 or not (m := _TEMPERATURE_READING.fullmatch(value)):
+        return
+    sign, number = m["sign"], m["number"]
+    signs = ("−", "-") if sign in ("−", "-", "–", "—", "一") else (sign,)
+    if number == "O":
+        if not m["unit"]:
+            return
+        number = "0"
+    values = [number]
+    if m["unit"] and not m["mark"] and number.endswith("0") and number[-2:-1].isdigit():
+        values.append(number[:-1])
+    for unit in (m["unit"] or "CF").upper():
+        for symbol in ("°" + unit, "℃" if unit == "C" else "℉"):
+            for prefix in signs:
+                for reading in values:
+                    for gap in ("", " "):
+                        yield prefix + m["space"] + reading + gap + symbol + m["end"]
+
+
 def reading_variants(value):
     """只用于与同题的完整旧题答核对。不会将候选值加入导出或传给网页。"""
     if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):

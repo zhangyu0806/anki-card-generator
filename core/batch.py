@@ -15,7 +15,8 @@ from .cloze import (cloze_answer_variants, cloze_back, cloze_numbers, moved_cloz
                     previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, fingerprint,
                             index_entry, pdf_name_key)
-from .page_checks import ocr_language_warning, possible_columns, power_variants, reading_variants, symbol_checks
+from .page_checks import (ocr_language_warning, possible_columns, power_variants, reading_variants, symbol_checks,
+                          temperature_variants)
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -288,6 +289,7 @@ class AnswerUpdates:
         self.review_revisions = set()
         self.reading_revisions = set()
         self.power_revisions = set()
+        self.temperature_revisions = set()
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
@@ -325,6 +327,7 @@ class AnswerUpdates:
         self.review_revisions.clear()
         self.reading_revisions.clear()
         self.power_revisions.clear()
+        self.temperature_revisions.clear()
 
     def cloze_conflict(self, indices):
         # 最终入选后再拦截，保留在编辑器中核对、排除及单独导出其他题的机会。
@@ -395,7 +398,10 @@ class AnswerUpdates:
                 self.reading_revisions.add(i)
             elif ("10" in text or "IO" in text) and _revised_reading(card, index, guid, power_variants):
                 self.power_revisions.add(i)
-            if i in self.reading_revisions or i in self.power_revisions or symbol_checks(text):
+            elif _revised_reading(card, index, guid, temperature_variants):
+                self.temperature_revisions.add(i)
+            if (i in self.reading_revisions or i in self.power_revisions or i in self.temperature_revisions
+                    or symbol_checks(text)):
                 self.review_revisions.add(i)
         return guid
 
@@ -936,6 +942,8 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.reassigned_clozes.intersection_update(range(limit))
         updates.review_revisions.intersection_update(range(limit))
         updates.reading_revisions.intersection_update(range(limit))
+        updates.power_revisions.intersection_update(range(limit))
+        updates.temperature_revisions.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}
         updates.omitted_pages.intersection_update(range(limit))
         updates.other_pdfs.intersection_update(range(limit))

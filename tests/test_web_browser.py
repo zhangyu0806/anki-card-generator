@@ -1109,6 +1109,32 @@ class BrowserTests(unittest.TestCase):
         loc("#applyPageText").click()
         self.assertTrue(picker.is_hidden())
 
+    def test_lost_temperature_unit_is_reviewable_without_disclosing_the_reading(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        loc("#fileInput").set_input_files({"name": "读数.pdf", "mimeType": "application/pdf",
+                                          "buffer": synthetic_pdf([SCAN])})
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: Evening? A: 300C\nQ: Charge? A: 300C")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "old.txt", "mimeType": "text/plain",
+                                               "buffer": "Q: Evening? A: 30°C\nQ: Charge? A: 300 C".encode()})
+        loc("#updateAnswers").check()
+        warning = "1 条需对照旧题核对温度单位和度数符号"
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text=warning).wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text=warning).wait_for()
+        loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Evening?"])
+        self.assertIn("核对温度单位", loc(".preview-card-type").inner_text())
+        self.assertNotIn("300C", loc("#result").inner_text())
+        self.assertNotIn("30°C", loc("#result").inner_text())
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text=warning).wait_for()
+
     def test_suspicious_answer_updates_can_be_reviewed_before_downloading_either_package(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
