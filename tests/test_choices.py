@@ -293,6 +293,57 @@ class ChoiceTests(unittest.TestCase):
         self.assertFalse(choice_block(ambiguous).filled)
         self.assertFalse(generate_batch([], TYPES, text="\n".join(ambiguous))[0])
 
+    def test_lost_pick_brackets_require_a_question_mark_and_matching_independent_key(self):
+        for mark, key in (("B", "B"), ("Ｂ", "B"), ("【 B", "B"), ("B ）", "B"), ("答案 B", "B"),
+                          ("A）", "A"), ("A、C", "AC"), ("C, B", "BC")):
+            for sep in ("\n", " "):
+                for score in ("", " （共 2 分）", " 1 point"):
+                    stem = "Which? " + mark + score
+                    text = sep.join(["Q: " + stem, "A. 12", "B. 31", "C. 37", "Answer: "])
+                    with self.subTest(text=text):
+                        [card], _ = generate_batch([], TYPES, text=text + key)
+                        self.assertEqual(card.front, "Which? （ ）" + score + "\nA. 12\nB. 31\nC. 37")
+                        self.assertEqual(card.prefilled_sides, (stem + "\nA. 12\nB. 31\nC. 37", card.back))
+                        self.assertFalse(generate_batch([], TYPES, text=text + "C")[0])
+                        self.assertFalse(generate_batch([], TYPES, text="Q: " + stem + sep + "Answer: " + key)[0])
+                        self.assertFalse(generate_batch([], TYPES, text=stem + "\t" + key, paste_format="tsv")[0])
+        for sep in ("\t", ","):
+            fmt = "tsv" if sep == "\t" else "csv"
+            row = "问：哪个更大？ B A. 12 B. 31" + sep
+            [card], _ = generate_batch([], TYPES, text=row + "B", paste_format=fmt)
+            self.assertEqual(card.note_key, ("哪个更大？ （ ）\nA. 12\nB. 31", "B"))
+            self.assertFalse(generate_batch([], TYPES, text=row + "A", paste_format=fmt)[0])
+
+    def test_labeled_pick_before_options_is_not_a_separate_short_answer(self):
+        for mark in ("答案：B", "答案是：B", "答：B", "Answer: B", "Ans: B", "Answer B"):
+            first = "Q: Which? " + mark
+            for sep in (" ", "\n"):
+                text = sep.join([first, "A. Paris", "B. Tokyo", "Answer: "])
+                [card], _ = generate_batch([], TYPES, text=text + "B")
+                self.assertEqual(card.note_key, ("Which? （ ）\nA. Paris\nB. Tokyo", "B. Tokyo"))
+                self.assertFalse(generate_batch([], TYPES, text=text + "A")[0])
+            if ":" in mark or "：" in mark:
+                [card], _ = generate_batch([], TYPES, text=first)
+                self.assertEqual(card.note_key, ("Which?", "B"))
+        for prefix, stem in (("(A)", "Which? （ ）"), ("Answer: (A)", "Which? Answer: （ ）")):
+            body = f"Q: Which? {prefix} A. Paris B. Tokyo\nAnswer: "
+            [card], _ = generate_batch([], TYPES, text=body + "A")
+            self.assertEqual(card.note_key, (stem + "\nA. Paris\nB. Tokyo", "A. Paris"))
+            self.assertFalse(generate_batch([], TYPES, text=body + "B")[0])
+
+    def test_a_real_first_option_or_expression_is_not_a_preprinted_letter(self):
+        for a, b in (("A. ", "B. "), ("A）", "B）"), ("A、", "B、"), ("(A) ", "(B) "), ("（A）", "（B）")):
+            for left, right in (("2 points", "3 points"), ("2分", "4分"), ("A. Einstein", "C. S. Lewis"), ("C", "D")):
+                for sep in (" ", "\n"):
+                    text = "Q: Which? " + a + left + sep + b + right + "\nAnswer: B"
+                    with self.subTest(text=text):
+                        [card], _ = generate_batch([], TYPES, text=text)
+                        self.assertEqual(card.note_key, ("Which?\nA. " + left + "\nB. " + right, "B. " + right))
+                        self.assertIsNone(card.prefilled_sides)
+        for stem in ("Which? B cells", "Which? B12", "Which? A + B", "Which? AC", "What is B", "电流？4 A"):
+            [card], _ = generate_batch([], TYPES, text=f"Q: {stem}\nA. 1\nB. 2\nAnswer: B")
+            self.assertEqual(card.front, stem + "\nA. 1\nB. 2")
+
     def test_missing_scored_options_do_not_make_qa_or_definitions(self):
         for first, key in (("问：我国首都是（B）（2分）", "答案：B"), ("我国首都是【B】（2分）", "答案：A"),
                            ("Q: Choose capital [B] [1 point]", "Answer: B"), ("问：选出一个（B）", "答案：B"),

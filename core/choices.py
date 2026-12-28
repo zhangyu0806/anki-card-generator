@@ -47,6 +47,11 @@ _PICK_END = (r"(?=\s*(?:[。.?？:：]{1,2}\s*)?(?:(?:"
 _FILLED = re.compile(r"(?<![A-Za-z0-9_])[（(【\[［〔〖][ \t]*(?:" + ANSWER_KEYWORD + r"[ \t]*[:：·][ \t]*)?("
                      + _PICK + r")[ \t]*[)）】\]］〕〗]" + _PICK_END, re.I)
 _LABELED_PICK = re.compile(BRACKETED_ANSWER + r"[ \t]*(" + _PICK + r")" + _PICK_END, re.I)
+# 仅处理问号后独立的大写字母。无括号时多选须有分隔符，不拆开 AC 之类的缩写。
+_PICK_LABEL = r"(?:" + ANSWER_KEYWORD + r"(?:是|为)?|答(?=[ \t]*[:：])|(?i:Ans(?:wers?)?)\b)[ \t]*(?:[:：·][ \t]*)?"
+_AFTER_QUESTION = re.compile(r"(?:" + _PICK_LABEL + r"|" + _SCORE_OPEN + r"[ \t]*)?"
+                             r"([A-HＡ-Ｈ](?:[ \t]*[,，、][ \t]*[A-HＡ-Ｈ]){0,7})"
+                             r"(?:[ \t]*" + _SCORE_CLOSE + r")?(?i:" + _PICK_END + r")")
 _WRAPPED_KEY = re.compile(r"[（(]\s*(" + _PICK + r")\s*[)）][。.]?", re.I)
 _LABELED_VALUE = re.compile(r"([A-HＡ-Ｈ])(?:[.．、:：)）]\s*(.+)|\s+(.+)|（(.+)）|\((.+)\))", re.I)
 
@@ -211,6 +216,29 @@ def _missing_options(lines, end, block, visible, filled, first_option):
                        issue="题干有预填字母但未读到选项，请对照原页补齐选项。")
 
 
+def _starts_options(first, following, pick):
+    """问号后紧接 A 选项时，分值或姓名缩写可能让选项看起来像预填答案。"""
+    mark = _OPTION.match(first, pick.start())
+    if not mark or _label(mark) != "A":
+        return False
+    name = _INITIALS.match(first, mark.end())
+    if mark[2]:
+        # 括号里的 A 也可能是已填字母，如「(A) A. Paris B. Tokyo」。仅接纳格式一致的两项。
+        row = (first[name.end():].strip() if name else "") or following
+        other = _OPTION.match(row)
+        if not other or not other[2] or _label(other) != "B":
+            return False
+        if name:
+            return bool(_INITIALS.match(row, other.end()))
+        return bool(re.fullmatch(_POINTS, first[mark.end():].strip(), re.I)
+                    and re.fullmatch(_POINTS, row[other.end():].strip(), re.I))
+    if name or mark[0][-1] in ".．:：":
+        return True
+    # 「A、C」或「A）2分」也可能是第一个选项。若下一项已是 B，保留原来的 A。
+    another = _OPTION.search(first, pick.end()) or _OPTION.match(following)
+    return bool(another and _label(another) != "A")
+
+
 def choice_block(lines, start=0):
     """非选择题返回 None。残缺选择题保留行范围，避免把干扰项当成独立定义。"""
     if start >= len(lines):
@@ -221,8 +249,12 @@ def choice_block(lines, start=0):
     heading = _HEADING.match(title)
     orphan = _OPTION.match(first)
     # 「【答案】B ... Answer: (B)」中的括号可能是末尾的答标，先核对靠前的预填处。
-    filled = min(filter(None, (_FILLED.search(first), _LABELED_PICK.search(first))),
+    question = re.search(r"[?？][ \t]*", first)
+    loose = _AFTER_QUESTION.match(first, question.end()) if question else None
+    filled = min(filter(None, (_FILLED.search(first), _LABELED_PICK.search(first), loose)),
                  key=lambda mark: mark.start(), default=None)
+    if filled and _starts_options(first, lines[start + 1].strip() if start + 1 < len(lines) else "", filled):
+        filled = None
     # 单独的括号数字也可能是下标或式号，仅在问句后、明确要求选择或写明答案时接纳。
     if (filled and filled["bare_score"] and "答案" not in filled[0] and not heading
             and not re.search(r"[?？]|选出|选择|哪[一几]?[个项]", first[:filled.start()])):
@@ -255,6 +287,9 @@ def choice_block(lines, start=0):
             and _INITIALS.match(visible, first_option.start())):
         offset = stop.end()
         first_option = _OPTION.search(visible, offset)
+    # 普通问答里的「Answer: B」本身就是答案，需另有选项才当作题干预填。
+    if filled and not first_option and filled is loose and _ANSWER.match(filled[0]):
+        return None
     if filled and not word:
         missing = _missing_options(lines, end, block, visible, filled, first_option)
         if missing:
@@ -327,7 +362,7 @@ def choice_block(lines, start=0):
         return result
     choices = {label: f"{label}. {value}" for label, value in zip(labels, values)}
     if filled and sorted(_answer_letters(filled[1], labels, values)) != sorted(letters):
-        result.issue = "题干括号中的选项与答案不一致，请核对后重新生成。"
+        result.issue = "题干预填的选项与答案不一致，请核对后重新生成。"
         return result
     result.key = letters
     back = "\n".join(choices[letter] for letter in letters)
@@ -335,7 +370,8 @@ def choice_block(lines, start=0):
         back += "\n" + answer[explanation.start():]
     if filled:
         result.original_sides = "\n".join([stem, *choices.values()]), back
-        stem = filled.re.sub("（ ）", stem, count=1)
+        masked = block[:filled.start()] + "（ ）" + block[filled.end():options[0].start()]
+        stem = QUESTION.sub("", masked).strip()
     result.options = tuple((question.count("\n", 0, match.start()), value)
                            for match, value in zip(options, values))
     result.sides = "\n".join([stem, *choices.values()]), back
