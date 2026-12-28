@@ -92,6 +92,24 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(len(set((self.root / "output").iterdir()) - prior), 4)
         self.assertTrue(self.download(retried, "apkg"))
 
+    def test_result_digest_is_of_the_exact_returned_bytes_for_the_active_batch_only(self):
+        import hashlib
+
+        item = dict(text="问：河流？答：尼罗河")
+        headers = {"X-Anki-Batch": "ab" * 16}
+        for path in ("/editor", "/check", "/upload", "/editor/fill-repeats"):
+            args = {"json": {"front": "河流{{c1::尼罗河}}，尼罗河"}} if path.endswith("repeats") else {"data": item}
+            result = self.client.post(path, headers=headers, **args)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["X-Anki-Batch"], headers["X-Anki-Batch"])
+            self.assertEqual(result.headers["X-Anki-Result-SHA256"], hashlib.sha256(result.data).hexdigest())
+            self.assertTrue(result.cache_control.no_store)
+        for response in (self.client.post("/editor", data=item),
+                         self.client.post("/batch/progress", headers=headers),
+                         self.client.post("/upload", headers=headers)):
+            self.assertNotIn("X-Anki-Batch", response.headers)
+            self.assertNotIn("X-Anki-Result-SHA256", response.headers)
+
     def test_progress_stop_during_export_removes_staged_files_and_only_affects_that_request(self):
         from core import AnkiExporter
 

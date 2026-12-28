@@ -59,11 +59,15 @@ async function checkBatchSize(body) {
     throw error;
 }
 
+async function sha256Hex(bytes) {
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+}
+
 async function matchesDownloadedFile(blob, expected) {
     if (!blob.size || !expected || !globalThis.crypto?.subtle) return false;
     try {
-        const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-        return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('') === expected;
+        return await sha256Hex(await blob.arrayBuffer()) === expected;
     } catch {
         return false;
     }
@@ -115,11 +119,17 @@ function completeBatch(path, data, body) {
 }
 
 async function requestCardData(path, options, onProgress, onStopped) {
-    const request = options.body instanceof FormData ? fetchBatch : fetch;
-    let response, data;
+    let response, key, data;
     try {
-        response = await request(path, options, onProgress, onStopped);
-        data = await response.json();
+        ({response, key} = await fetchBatch(path, options, onProgress, onStopped));
+        const bytes = await response.arrayBuffer();
+        // 旧批次或内容有损的结果不能成为修改答案、恢复草稿或下载的依据。
+        if (key && response.ok) {
+            if (response.headers.get('X-Anki-Batch') !== key) throw new Error();
+            if (globalThis.crypto?.subtle &&
+                await sha256Hex(bytes) !== response.headers.get('X-Anki-Result-SHA256')) throw new Error();
+        }
+        data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     } catch (err) {
         if (options.signal?.aborted || err.batchSize || (!response && !(err instanceof TypeError))) throw err;
         // 本机服务中断，或响应只读到一部分。保留原结果，不能自动重发可能已完成的导出。
@@ -144,15 +154,21 @@ async function requestCardData(path, options, onProgress, onStopped) {
 }
 
 async function fetchBatch(path, options, onProgress, onStopped) {
-    if (options.body instanceof FormData) {
+    const batch = options.body instanceof FormData;
+    if (batch) {
         options = {...options, body: selectedTranscripts(options.body)};
         await checkBatchSize(options.body);
     }
     const {signal} = options;
-    if (!signal || !globalThis.crypto?.getRandomValues) return fetch(path, options);
+    if (!signal || !globalThis.crypto?.getRandomValues) return {response: await fetch(path, options)};
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const key = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
     const headers = {'X-Anki-Batch': key};
+    async function send() {
+        const response = await fetch(path, {...options, headers: {...options.headers, ...headers}});
+        return {response, key};
+    }
+    if (!batch) return send();
     let finished = false, timer, polling;
     async function stop() {
         let accepted = false;
@@ -187,7 +203,7 @@ async function fetchBatch(path, options, onProgress, onStopped) {
     signal.addEventListener('abort', stop, {once: true});
     if (onProgress) timer = setTimeout(poll, 800);
     try {
-        return await fetch(path, {...options, headers: {...options.headers, ...headers}});
+        return await send();
     } finally {
         finished = true;
         clearTimeout(timer);

@@ -7035,6 +7035,74 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertTrue(self.can_leave())
 
+    def test_wrong_batch_and_corrupt_editor_bytes_do_not_change_the_previous_download(self):
+        import hashlib
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: River? A: Nile\nQ: City? A: Paris")
+        loc("#outputFormat").select_option("flashcards")
+        loc("#generateBtn").click()
+        link = loc("#downloadButtons a")
+        previous = link.get_attribute("href")
+        seen = []
+
+        def damage(route):
+            response = route.fetch()
+            headers = response.headers
+            data = response.body()
+            self.assertIn(b"Nile", data)
+            seen.append(headers["x-anki-batch"])
+            if case == "earlier":
+                headers["x-anki-batch"] = seen[0]
+            elif case == "missing":
+                del headers["x-anki-result-sha256"]
+            else:
+                data = data.replace(b"Nile", b"Nyle" if case == "changed" else b"N\xffle")
+                if case == "encoding":
+                    headers["x-anki-result-sha256"] = hashlib.sha256(data).hexdigest()
+            route.fulfill(response=response, headers=headers, body=data)
+
+        for i, case in enumerate(("changed", "earlier", "encoding", "missing"), 1):
+            page.route("**/editor", damage, times=1)
+            with page.expect_response("**/editor"):
+                loc("#openEditor").click()
+            loc("#error").filter(has_text="未收到完整结果").wait_for()
+            self.assertTrue(loc("#editor").is_hidden())
+            self.assertEqual(link.get_attribute("href"), previous)
+            self.assertEqual((len(seen), len(set(seen))), (i, i))
+        loc("#openEditor").click()
+        loc("#noteBack").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "Nile")
+        loc("#noteFront").fill("Major river?")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        with page.expect_download() as event:
+            link.click()
+        self.assertEqual([(n["front"], n["back"]) for n in json.loads(event.value.path().read_bytes())],
+                         [("Major river?", "Nile"), ("City?", "Paris")])
+
+    def test_tampered_cloze_repair_cannot_replace_the_open_draft(self):
+        page, loc = self.page, self.page.locator
+        original = "Water {{c2::Nile}} and Nile"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(original)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+
+        def damage(route):
+            response = route.fetch()
+            route.fulfill(response=response, body=response.body().replace(b"Water", b"Wrong"))
+
+        page.route("**/editor/fill-repeats", damage, times=1)
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="未收到完整结果").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), original)
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "Water {{c2::Nile}} and {{c2::Nile}}")
+
     def test_interrupted_save_offers_offline_backup_and_keeps_previous_download_until_retry(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 568})
