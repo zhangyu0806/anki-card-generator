@@ -136,6 +136,48 @@ class ClozeBoundaryTests(unittest.TestCase):
         # 平方符号不是下一项小数逗号前的数字。
         self.assertEqual(fill_repeated_clozes("{{c4::mA}} 3m²,4mA"), ("{{c4::mA}} 3m²,4{{c4::mA}}", 1, 0))
 
+    def test_tolerance_repeats_preserve_complete_measurements_in_hints_preview_and_fill(self):
+        for a, b in (("10 µF ±5%", "１０㎌± ５ ％"), ("−1.2 V ± 0.1 V", "-1.2V±0.1V"),
+                     ("1/3 kg ±5%", "１ ／ ３ ㎏±５％"), ("12 °C ±0.1 °C", "12℃±0.1℃"),
+                     ("5.0 × 10⁻³ V / m ±5%", "5.0x10^-3V/m±5%"), ("12 mV ±5%", "12\u200bmV ±\xa05 %"),
+                     ("3 000 mV ±1 000 mV", "3000mV±1000mV"), ("10 ±2 mm", "10±2mm")):
+            with self.subTest(a=a, b=b):
+                raw = "题 {{c5::" + a + "::" + b + "}}，另见 " + b + "。"
+                front, warning = cloze_preview(raw)
+                self.assertEqual(front, "题 ［…］，另见 ［…］。")
+                self.assertIn("同号", warning)
+                self.assertIn("题干", warning)
+                clean, count = remove_revealing_hints(raw)
+                self.assertEqual(count, 1)
+                expected = "题 {{c5::" + a + "}}，另见 {{c5::" + b + "}}。"
+                self.assertEqual(fill_repeated_clozes(clean), (expected, 1, 0))
+                self.assertEqual(reveal_cloze(raw), reveal_cloze(expected))
+                self.assertEqual(cloze_warning(expected), "")
+                shared = "{{c2::" + a + "}} 与 {{c3::" + b + "}}，另见 " + b
+                self.assertIn("不同编号", cloze_warning(shared))
+                self.assertEqual(fill_repeated_clozes(shared), (shared, 0, 1))
+
+    def test_many_tolerances_only_warn_for_readings_visible_under_a_different_number(self):
+        blanks = ["{{c%d::−%d mV ±5%%}}" % (i, i) for i in range(1, 101)]
+        raw = "，".join(blanks)
+        self.assertEqual(cloze_warning(raw), "")
+        self.assertEqual(cloze_warning(raw + "，{{c1::参照 -1mV±5%}}"), "")
+        self.assertIn("其他编号", cloze_warning(raw + "，{{c2::参照 -1mV±5%}}"))
+        self.assertEqual(cloze_warning(raw + "，{{c2::参照 -1MV±5%}}"), "")
+
+    def test_tolerances_are_not_partial_matches_for_other_units_margins_or_numbers(self):
+        for value in ("12 MV ±5%", "12 mV ±15%", "− 12 mV ±5%", "12 mV ±5‰", "12 mV ±5% ±1%",
+                      "12 mV ±5%o", "12 mV ±5%/h", "1 / 12 mV ±5%", "1.12 mV ±5%", "X12 mV ±5%",
+                      "12 mV ±5% s⁻¹", "12 mV ±5%²", "12 mV ±50/0", "12 mV ±5.0%"):
+            with self.subTest(value=value):
+                raw = "甲 {{c2::12 mV ±5%}}，乙 " + value
+                self.assertEqual(cloze_preview(raw), ("甲 ［…］，乙 " + value, ""))
+                self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+        raw = "{{c2::300 mV ±5%}}，12 300 mV ±5%，2026 300 mV ±5%"
+        expected = "{{c2::300 mV ±5%}}，12 300 mV ±5%，2026 {{c2::300 mV ±5%}}"
+        self.assertEqual(fill_repeated_clozes(raw), (expected, 1, 0))
+        self.assertIn("其他编号", cloze_warning("{{c2::12 mV ±5%}}，另记 12{{c5::mV±5%}}"))
+
     def test_fraction_readings_match_whole_units_and_keep_original_shapes_and_spaces(self):
         raw = ("读数{{c2::1/3 kg::１ ⁄ ３㎏}}，另有 1 ∕ 3kg 和 １／３㎏，"
                "1/3 g、1/3 kg/m³、1/3 Kg、11/3kg、2 1/3 kg、−1/3kg")

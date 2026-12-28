@@ -465,6 +465,9 @@ class AnswerUpdates:
             if index.cloze_count != len(index.cloze_prompts):
                 raise BatchReadError("旧版对照缺少填空题干摘要，无法核对是否同题多答。请先用原来导入的材料和"
                                      "旧版对照重新导出，确认完整匹配后再用新对照。也可关闭填空修订。")
+            # 自动生成的新分组可能碰巧与另一种旧答案同号，不能据此把那张旧卡改掉。
+            if card.blank_conflict:
+                return None
             prompts = index.by_cloze
         elif card.card_type == "qa" and self.qa:
             prompts = index.by_question
@@ -1286,11 +1289,11 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
             and any(kind != "cloze" for kind, _ in index.by_note)):
         raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
     package = isinstance(index, PackageIndex)
-    if package or any(card.cloze_sentence for card in cards):
+    if package or index.cloze_count or any(card.cloze_sentence for card in cards):
         # 先保留当前成品的精确匹配，再核对可能来自旧卡的完整字段。
         occupied = None
         for card in _card_inputs(cards, progress, "prepare"):
-            if not (card.cloze_sentence or (package and card.automatic_blanks)) or index.exact(card):
+            if not (card.cloze_sentence or card.automatic_blanks) or index.exact(card):
                 continue
             if card.cloze_sentence:
                 # 编辑器会保留末尾句号，按句提取时会切掉。只恢复与旧卡完整匹配的原句。
@@ -1299,9 +1302,17 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
                     continue
             else:
                 # 多种旧编号都存在时不猜哪一个已评分。核对全部空位、原文和背面。
-                candidates = {(front, card.back) for front in previous_blank_fronts(card.front)
-                              if index.find_note("cloze", (front, card.back))}
+                # 原稿中只有显式编号能证明旧分组。重新解析的下划线题仍须核对实际导入的卡包。
+                layouts = set(previous_blank_fronts(card.front))
+                candidates = {(front, card.back) for front in layouts
+                              if index.known_blank(front, card.back)}
                 if len(candidates) != 1:
+                    # 补充说明变动也会让旧编号无法完整匹配。多种空位布局同时存在时，
+                    # 只能否决按新编号推断改答，不能据此选中任何一张旧卡。
+                    card.blank_conflict = bool(candidates) or (
+                        bool(layouts) and cloze_prompt(card.front) in index.by_cloze
+                        and any(cloze_prompt(front) in index.by_cloze for front in layouts)
+                    )
                     continue
                 prior = candidates.pop()
             if occupied is None:
@@ -1311,6 +1322,8 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
                 if card.automatic_blanks:
                     card.prior_blank_front = card.front
                 occupied.add(prior)
+            elif card.automatic_blanks:
+                card.blank_conflict = True
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()
     candidates = {}
@@ -1327,6 +1340,8 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
             card.anki_identity = model, guid
             matched.add(i)
             claimed.add(guid)
+            continue
+        if card.blank_conflict:
             continue
         if old := _cloze_label_match(card, index):
             changes = cloze_changes

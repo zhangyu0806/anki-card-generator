@@ -9,7 +9,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import cloze_answer_groups, cloze_layout, single_reading_forms
+from .cloze import cloze_answer_groups, cloze_layout, previous_blank_fronts, single_reading_forms
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -467,22 +467,55 @@ class NoteIndex:
             if original is not None:
                 self.originals[guid] = original
 
-    def material_warning(self, cards):
-        """文本匹配不能证明旧卡最初按什么页码生成。只提示当前成品实际沿用的标识。"""
-        if not self._text_guids:
+    def material_warning(self, cards, *, affected=None):
+        """原稿不能证明旧卡实际使用的页码和自动编号。只提示成品中受影响的笔记。"""
+        if not self._text_guids and not self.originals and not self.cloze_count:
             return ""
-        count = sum(1 for card in cards if card.partial_page and card.anki_identity
-                    and card.anki_identity[1] in self._text_guids)
-        if not count:
-            return ""
-        return (f"{count} 条 PDF 笔记的标识按旧文本或表格推算。若最初用 PDF 制卡，"
-                "转存的文字缺少原页码，重导可能重复新增。请选原 PDF 和当时的页码，"
-                "或改用已导入的完整 APKG 或累计对照 .ankiref。")
+        pages = blanks = conflicts = 0
+        for i, card in enumerate(cards):
+            if not card.anki_identity:
+                continue
+            guid = card.anki_identity[1]
+            if card.blank_conflict and guid not in self.guids:
+                conflicts += 1
+                if affected is not None:
+                    affected[i] = "conflict"
+                continue
+            page = card.partial_page and guid in self._text_guids
+            # 原稿按当前规则重新制卡。即使与本次完全相同，也可能与当时实际导入的分组不同。
+            old = self.originals.get(guid)
+            blank = old and old.automatic_blanks and next(previous_blank_fronts(old.front), None)
+            if page:
+                pages += 1
+            if blank:
+                blanks += 1
+            if affected is not None and (page or blank):
+                affected[i] = "both" if page and blank else "page" if page else "blank"
+        warnings = []
+        if pages:
+            warnings.append(f"{pages} 条 PDF 笔记的标识按旧文本或表格推算。若最初用 PDF 制卡，"
+                            "转存的文字缺少原页码，重导可能重复新增。请选原 PDF 和当时的页码，"
+                            "或改用已导入的完整 APKG 或累计对照 .ankiref。")
+        if blanks:
+            warnings.append(f"{blanks} 条下划线题按当前规则推算旧编号。只用原稿不能确认当时的填空分组，"
+                            "旧版编号不同时重导可能重复新增。请优先使用已导入的完整 APKG 或累计对照 .ankiref。")
+        if conflicts:
+            warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一或已由同批其他题沿用。"
+                            "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
+        return "".join(warnings)
 
     def _add_cloze(self, guid, key):
         self.cloze_prompts[guid] = key
         if key:
             self.by_cloze[key] = None if key in self.by_cloze else guid
+
+    def known_blank(self, front, back):
+        """核对旧包的成品或原稿明确写出的填空编号，不能从自动划分的旧稿反推历史编号。"""
+        guid = self.find_note("cloze", (front, back))
+        if not guid:
+            return False
+        old = self.originals.get(guid)
+        return isinstance(self, PackageIndex) or (old is not None and not old.automatic_blanks)
 
     def exact(self, card):
         return self.find_note(card.card_type, card.note_key)

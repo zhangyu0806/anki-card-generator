@@ -1183,6 +1183,21 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(main(), 0)
             self.assertIn(warning, output.getvalue())
             self.assertNotIn("Milano", output.getvalue())
+            self.assertIn("本次收录序号 1。", output.getvalue())
+
+    def test_raw_automatic_blanks_report_only_the_included_positions(self):
+        current, previous = self.root / "本次.txt", self.root / "旧稿.txt"
+        raw = "问：普通？答：甲\n仪表 ___ 和 ___ 答案：12 mV ±5%、12mV±5%"
+        previous.write_text(raw, encoding="utf-8")
+        current.write_text(raw + "\n问：新增？答：丙", encoding="utf-8")
+        args = ["anki_gen.py", str(current), "--previous-file", str(previous), "--check"]
+        for flags, warned in (([], True), (["--limit", "1"], False), (["--changes-only"], False)):
+            output = io.StringIO()
+            with patch.object(sys, "argv", args + flags), redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertEqual("1 条下划线题" in output.getvalue(), warned)
+            self.assertEqual("本次收录序号 2。" in output.getvalue(), warned)
+            self.assertNotIn("mV", output.getvalue())
 
     def test_cli_warns_about_partial_previous_pdf_even_when_changes_only_is_empty(self):
         new, old = self.root / "新.pdf", self.root / "旧.pdf"

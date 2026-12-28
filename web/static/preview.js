@@ -7,11 +7,13 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.href = data.download_urls[format];
         link.download = filename;
         link.textContent = prefix + formats[format];
-        if (format === 'apkg' && (data.stats.review_required || data.stats.source_conflicts)) {
+        if (format === 'apkg' && (data.stats.material_warning || data.stats.review_required
+                || data.stats.source_conflicts)) {
             link.onclick = event => {
                 const warnings = [data.stats.material_warning, sourceConflictWarning(data.stats),
                     revisionWarning(data.stats)].filter(Boolean);
-                const question = data.stats.source_conflicts ? '已核对上次编辑与本次内容，继续下载？' : '已核对这些修订，继续下载？';
+                const question = data.stats.material_warning ? '已核对首次制卡材料和本次内容，继续下载？'
+                    : data.stats.source_conflicts ? '已核对上次编辑与本次内容，继续下载？' : '已核对这些修订，继续下载？';
                 if (!confirm([...warnings, question].join('\n'))) event.preventDefault();
             };
         }
@@ -254,6 +256,10 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             else if (card.tolerance_revision) badge.textContent += ' · 核对容差和单位';
             else if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';
+            const material = data.stats.material_checks?.[card.index];
+            if (material === 'page' || material === 'both') badge.textContent += ' · 核对原 PDF 页码';
+            if (material === 'blank' || material === 'both') badge.textContent += ' · 核对旧填空分组';
+            if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · ' + unmergedReason(card);
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;
@@ -337,6 +343,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
         if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision || card.old_pdf_page);
         if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
+        if (mode === 'material') return !!data.stats.material_checks?.[card.index];
         if (mode === 'changes') return !card.previous_match || card.previous_changed;
         return !mode || card.previous_match === (mode === 'matched');
     }
@@ -400,6 +407,10 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const pending = data.stats.review_required || 0;
             review.text = '待核对的修订（' + pending + ' 条）';
             review.hidden = !pending && comparison.value !== 'review';
+            const material = comparison.querySelector('[value="material"]');
+            const affected = Object.keys(data.stats.material_checks || {}).length;
+            material.text = '需核对旧材料（' + affected + ' 条）';
+            material.hidden = !affected && comparison.value !== 'material';
             const metadata = comparison.querySelector('[value="metadata"]');
             metadata.text = '仅来源或标签变化（' + (data.stats.metadata_only || 0) + ' 条）';
             metadata.hidden = !data.stats.metadata_only && comparison.value !== 'metadata';

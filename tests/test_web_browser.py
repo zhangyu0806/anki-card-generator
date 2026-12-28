@@ -1400,8 +1400,15 @@ class BrowserTests(unittest.TestCase):
         loc("#saveNotes").click()
         loc("#editor").wait_for(state="hidden")
         self.assertNotIn("核对小数点位置", loc("#previousSummary").inner_text())
+        # 纠正读数后，不再提示答案疑点。旧 TXT 仍不足以证明 PDF 的原页码。
+        remaining = []
+        page.once("dialog", lambda d: (remaining.append(d.message), d.accept()))
         with page.expect_download():
             loc("#downloadButtons a").click()
+        self.assertEqual(len(remaining), 1)
+        self.assertIn("重复新增", remaining[0])
+        self.assertNotIn("小数点", remaining[0])
+        self.assertNotIn("128V", remaining[0])
 
     def test_missing_tolerance_is_visible_in_preflight_preview_and_filtered_export(self):
         self._check_reading_comparison("10 μF ±5%", "10 pF", "1 条比旧读数少了 ±，请核对容差和单位", "核对容差和单位")
@@ -1516,8 +1523,14 @@ class BrowserTests(unittest.TestCase):
         loc("#saveNotes").click()
         loc("#editor").wait_for(state="hidden")
         self.assertNotIn(warning, loc("#previousSummary").inner_text())
+        remaining = []
+        page.once("dialog", lambda d: (remaining.append(d.message), d.accept()))
         with page.expect_download():
             loc("#downloadButtons a").click()
+        self.assertEqual(len(remaining), 1)
+        self.assertIn("重复新增", remaining[0])
+        self.assertNotIn("字符疑点", remaining[0])
+        self.assertNotIn("56/7=8", remaining[0])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
     def test_uncertain_cloze_numbering_can_be_reviewed_and_excluded_before_download(self):
@@ -6622,6 +6635,35 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#separateAnswer").is_checked())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_review_inferred_blank_groups_without_revealing_answers_or_warning_for_the_unaffected_row(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        raw = "普通 ___ 和 ___ 答案：35 V、12 mV\n仪表 ___ 和 ___ 答案：12 mV ±5%、12mV±5%"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer=raw.encode()))
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="旧编号").wait_for()
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="1 条下划线题").wait_for()
+        loc("#previousMatchFilter").select_option("material")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["仪表 ［…］ 和 ［…］"])
+        self.assertIn("核对旧填空分组", loc(".preview-card-type").inner_text())
+        self.assertNotIn("mV", loc("#result").inner_text())
+        cancelled = []
+        page.once("dialog", lambda d: (cancelled.append(d.message), d.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("旧编号", cancelled[0])
+        self.assertNotIn("mV", cancelled[0])
+        loc("#previousMatchFilter").select_option("")
+        loc("#questionSearch").fill("普通")
+        loc("#saveSelection").click()
+        with page.expect_download():
+            loc("#selectionDownloads a").first.click()
+        self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_pdf_text_reference_warning_follows_the_selected_cards_and_clears_on_real_source(self):
         from test_pdf_recovery import QA, synthetic_pdf
 
@@ -6642,17 +6684,47 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("页码", warning.inner_text())
         self.assertNotIn("Rome", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        cancelled, downloads = [], []
+        page.on("download", lambda item: downloads.append(item))
+
+        def cancel_download(button):
+            count = len(cancelled)
+            page.once("dialog", lambda d: (cancelled.append(d.message), d.dismiss()))
+            button.click()
+            self.assertEqual(len(cancelled), count + 1)
+            self.assertFalse(downloads)
+            self.assertIn("首次制卡", cancelled[-1])
+            self.assertIn("重复新增", cancelled[-1])
+            self.assertNotIn("Rome", cancelled[-1])
+            self.assertNotIn("原文.txt", cancelled[-1])
+
+        cancel_download(loc("#downloadButtons a").first)
+        loc("#previousMatchFilter").select_option(label="需核对旧材料（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?"])
+        self.assertIn("核对原 PDF 页码", loc(".preview-card-type").inner_text())
+        loc("#previousMatchFilter").select_option("")
         for question, expected in (("Italy", True), ("Second", False)):
             loc("#questionSearch").fill(question)
             loc("#saveSelection").click()
             loc("#selectionDownloads a").first.wait_for()
             self.assertEqual("重复新增" in loc("#selectionStatus").inner_text(), expected)
+            selected = loc("#selectionDownloads a").first
+            if expected:
+                cancel_download(selected)
+                page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_download():
+                selected.click()
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(len(downloads), 2)
         loc("#clearPrevious").click()
         loc("#previousFiles").set_input_files(pdf)
         loc("#generateBtn").click()
         loc("#previousSummary").filter(has_text="匹配 1 条").wait_for()
         self.assertTrue(warning.is_hidden())
         self.assertEqual(warning.text_content(), "")
+        self.assertTrue(loc('#previousMatchFilter option[value="material"]').evaluate("o => o.hidden"))
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
 
     def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
         page = self.page
@@ -10348,6 +10420,33 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze [data-fill]").click()
         loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("- 15μg/µL", "{{c4::- 15μg/µL}}"))
+
+    def test_selecting_and_filling_tolerances_keeps_scale_sign_and_margin_in_the_editor(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = ("甲 {{c4::12 mV ±5%}}，乙 １２㎷±５％，丙 12 MV ±5%，"
+               "重复 12mV± 5 %，对照 − 12mV±5%、12mV±15%")
+        field.fill(raw)
+        for word, number in (("１２㎷±５％", 4), ("12 MV ±5%", 1)):
+            start = raw.index(word)
+            field.evaluate("(el,range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}")
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        preview = loc("#previewCards").inner_text()
+        self.assertNotIn("12mV± 5 %", preview)
+        self.assertIn("− 12mV±5%、12mV±15%", preview)
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("12mV± 5 %", "{{c4::12mV± 5 %}}"))
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(loc("#statCards").inner_text(), "2")
 
     def test_concentration_selection_and_editor_keep_case_sensitive_unit_prefixes(self):
         loc = self.page.locator

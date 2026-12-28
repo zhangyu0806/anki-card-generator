@@ -341,8 +341,10 @@ def main():
                 cards, included = _select_changes(cards, stats["files"], matched, updates, args.limit, changes)
             if updates and (conflict := updates.cloze_conflict(included)):
                 raise BatchReadError(conflict[1])
-            if warning := previous_index.material_warning(cards):
-                print(f"   ⚠️ {warning}")
+            affected = {}
+            if warning := previous_index.material_warning(cards, affected=affected):
+                numbers = "、".join(str(i + 1) for i in list(affected)[:10])
+                print(f"   ⚠️ {warning}本次收录序号 {numbers}{'…' if len(affected) > 10 else ''}。")
             if moved := len(cloze_changes & included):
                 print(f"   其中 {moved} 条填空已整理问答编号、分开连写题目或将答案、解析移至背面")
             if count := len(rejoined & included):

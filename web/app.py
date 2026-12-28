@@ -737,8 +737,10 @@ def upload(editing, checking=False, progress=None):
             stats['restored_matches'] = [i for i, card in zip(indices, cards)
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
-        if warning := previous_index.material_warning(cards):
+        affected = {}
+        if warning := previous_index.material_warning(cards, affected=affected):
             stats['material_warning'] = warning
+            stats['material_checks'] = {indices[i]: reason for i, reason in affected.items()}
         separate.intersection_update(indices)
         separate.difference_update(matched)
         if separate:

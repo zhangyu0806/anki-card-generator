@@ -2596,6 +2596,119 @@ class WebExportTests(unittest.TestCase):
         stats = result["stats"]
         self.assertEqual((stats["cards_generated"], stats["kept_blank_numbers"], stats["matched_changes"]), (3, 1, 0))
 
+    def test_tolerances_restore_historical_groups_even_with_a_scientific_reading_in_the_same_note(self):
+        raw = "比较 ___、___、___、___ 和 ___ 答案：5.0 × 10⁻³ V、5.0x10^-3V、12 mV ±5%、12mV±5%、12 MV ±5%"
+        first = "比较 {{c1::5.0 × 10⁻³ V}}、{{c1::5.0x10^-3V}}、{{c2::12 mV ±5%}}、"
+        prior = first + "{{c3::12mV±5%}} 和 {{c2::12 MV ±5%}}"
+        fresh = first + "{{c2::12mV±5%}} 和 {{c3::12 MV ±5%}}"
+        self.assertEqual(self.client.post("/editor", data=dict(text=raw)).get_json()["notes"][0]["front"], fresh)
+        old = self.client.post("/upload", data=dict(text=prior)).get_json()
+        for text, expected in ((raw, prior), (fresh, fresh), (raw.replace("±5%", "±6%"), fresh.replace("±5%", "±6%"))):
+            ref = io.BytesIO(self.download(old, "apkg"))
+            data = self.client.post("/editor", data=dict(text=text, previous_pdf=(ref, "旧.apkg"))).get_json()
+            self.assertEqual(data["notes"][0]["front"], expected)
+            self.assertEqual(data.get("original_matches", []), [0] if text == raw else [])
+
+    def test_raw_material_cannot_prove_historic_blank_groups_for_the_selected_notes(self):
+        from core.package_index import recover_reference
+
+        raw = ("对照 ___ 和 ___ 答案：35 V、12 mV\n"
+               "甲 ___，乙 ___，丙 ___ 答案：12 mV ±5%、12mV±5%、12 MV ±5%\n"
+               "符号 ___ 与 ___ 答案：−15 mV、-15mV\n"
+               "明示 {{c1::12 mV ±5%}} 和 {{c2::12mV±5%}}")
+        old = self.root / "原稿.txt"
+        old.write_text(raw, encoding="utf-8")
+
+        def send(path, prior=old, **extra):
+            result = self.client.post(path, data=dict(text=raw, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                                                       **extra))
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        for path in ("/check", "/upload"):
+            stats = send(path)["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (4, 0))
+            self.assertEqual(stats["material_checks"], {"1": "blank", "2": "blank"})
+            self.assertIn("2 条下划线题", stats["material_warning"])
+            self.assertNotIn("mV", stats["material_warning"])
+            selected = send(path, edits='{"0":null}', export_indices="[2,3]")["stats"]
+            self.assertEqual(selected["material_checks"], {"2": "blank"})
+            self.assertIn("1 条下划线题", selected["material_warning"])
+            clean = send(path, export_indices="[0,3]")["stats"]
+            self.assertNotIn("material_warning", clean)
+            self.assertNotIn("material_checks", clean)
+
+        package, ref = self.root / "实际.apkg", self.root / "恢复.ankiref"
+        package.write_bytes(self.download(self.client.post("/upload", data=dict(text=raw)).get_json(), "apkg"))
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for prior in (package, ref):
+            stats = send("/check", prior)["stats"]
+            self.assertEqual(stats["previous_matches"], 4)
+            self.assertNotIn("material_warning", stats)
+            self.assertNotIn("material_checks", stats)
+
+    def test_ambiguous_blank_groups_never_displace_a_third_answer_with_the_new_layout(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        raw = "读数 ___、___、___、___ 答案：3 000 mV、3000 mV、2 / 3kg、2/3kg"
+        first = "读数 {{c1::3 000 mV}}、{{c2::3000 mV}}、{{c3::2 / 3kg}}、{{c4::2/3kg}}"
+        second = first.replace("c4::", "c3::")
+        other = "读数 {{c1::5 000 mV}}、{{c1::5000 mV}}、{{c2::1 / 3kg}}、{{c2::1/3kg}}"
+        old = "\n".join((first, second, other))
+        src, package, ref = (self.root / name for name in ("题.txt", "题.apkg", "题.ankiref"))
+        src.write_text(old, encoding="utf-8")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            result = self.client.post("/upload", data=dict(text=old)).get_json()
+        package.write_bytes(self.download(result, "apkg"))
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        prior = PackageIndex(package).guids
+        self.assertEqual(len(prior), 3)
+
+        def send(previous, path, text, **extra):
+            data = dict(text=text, previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                        update_cloze_answers="true", **extra)
+            response = self.client.post(path, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for previous in (src, package, ref):
+            with self.subTest(previous=previous.suffix):
+                for path in ("/check", "/upload"):
+                    for source in (raw, raw + "\n" + first, first + "\n" + raw):
+                        i = int(source.startswith(first))
+                        stats = send(previous, path, source, export_indices=json.dumps([i]))["stats"]
+                        self.assertEqual(stats["material_checks"], {str(i): "conflict"})
+                        self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (0, 0))
+                        self.assertNotIn("mV", stats["material_warning"])
+                    kept = send(previous, path, raw + "\n" + first, edits='{"0":null}')["stats"]
+                    self.assertNotIn("material_warning", kept)
+                    self.assertEqual(kept["previous_matches"], 1)
+                new = self.root / "新增.apkg"
+                new.write_bytes(self.download(send(previous, "/upload", raw, edits="{}"), "apkg"))
+                self.assertTrue(PackageIndex(new).guids.isdisjoint(prior))
+        # 两组旧题都加过补充说明，成品不再完全相同，仍不能覆盖第三组。
+        edits = {str(i): dict(front=f, back=f"旧说明{i}") for i, f in enumerate((first, second))}
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            result = self.client.post("/upload", data=dict(text=old, edits=json.dumps(edits))).get_json()
+        package.write_bytes(self.download(result, "apkg"))
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for previous in (package, ref):
+            for path in ("/check", "/upload"):
+                stats = send(previous, path, raw)["stats"]
+                self.assertEqual(stats["material_checks"], {"0": "conflict"})
+                self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (0, 0))
+                self.assertNotIn("旧说明", str(stats))
+        src.write_text(first + "\n" + other, encoding="utf-8")
+        for source in (raw, first + "\n" + raw):
+            data = self.client.post("/upload", data=dict(text=source, update_cloze_answers="true",
+                                    previous_pdf=(io.BytesIO(src.read_bytes()), src.name))).get_json()
+            stats = data["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (1, 0))
+            if source == raw:
+                self.assertEqual(stats["kept_blank_numbers"], 1)
+            else:
+                self.assertEqual(stats["material_checks"], {"1": "conflict"})
+
     def test_scientific_readings_restore_the_previous_field_strength_numbering(self):
         raw = "比较 ___ 和 ___、___、___ 与 ___ 答案：12mV/m、12 mV /m、5.0 × 10⁻³ mV、5.0x10^-3mV、5.0 × 10⁻³ MV"
         prior = "比较 {{c1::12mV/m}} 和 {{c1::12 mV /m}}、{{c2::5.0 × 10⁻³ mV}}、{{c3::5.0x10^-3mV}} 与 {{c2::5.0 × 10⁻³ MV}}"

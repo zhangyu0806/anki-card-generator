@@ -91,6 +91,8 @@ def previous_blank_fronts(front):
         keys.append(lambda v: _repeat_key(v, previous=_GROUPED_RULES))
     if _POWER_NUMBER.search(plain):
         keys.append(lambda v: _repeat_key(v, previous=_FIELD_RULES))
+    if "±" in plain:
+        keys.append(lambda v: _repeat_key(v, tolerance=False))
     for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
@@ -158,15 +160,20 @@ def _printed_reading(number, unit):
     return number.replace("-", "−") + (" " + _TEMPERATURE_FORMS.get(unit, unit) if unit else "")
 
 
-def _assignment_reading(answer):
-    """仅比较编号时连同容差核对整个读数，不改变选词和自动分组。"""
-    plain = _repeat_text(answer).strip()
+def _tolerance_parts(plain):
+    """只认完整的标称值、± 和带单位的非负容差。不会推断缺失的单位。"""
     if plain.find("±") > 0:
         value, _, margin = plain.partition("±")
         margin = margin.lstrip()
         nominal = _reading_parts(value.rstrip())
         extra = _reading_parts(margin) if margin[:1].isdigit() else None
         return (nominal, extra) if nominal and extra and extra[1] else None
+
+
+def _assignment_reading(answer):
+    plain = _repeat_text(answer).strip()
+    if paired := _tolerance_parts(plain):
+        return paired
     if nominal := _reading_parts(plain):
         return nominal, None
 
@@ -430,6 +437,11 @@ _TRIPLET = re.compile(r"[0-9]{3}(?![0-9])")
 _NEXT_TRIPLET = re.compile(_SPACING.pattern + _TRIPLET.pattern)
 _FRACTION_START = re.compile(rf"[0-9]+{_GAP}/")
 _UNIT_END = rf"(?![A-Za-z0-9_µμΩ]|{_GAP}{_UNIT_TAIL})"
+# 可见题面已折叠行内空格。先查实际出现的完整容差，避免枚举两边的数字与单位写法。
+# 不能从三位分组中间反复扫描余下数字。四位年份后的独立读数仍可匹配。
+_GROUP_START = r"(?:(?<![0-9] )|(?<=[0-9]{4} )|(?![0-9]{3} ))"
+_TOLERANCE = re.compile(rf"{_NUMBER_START}{_GROUP_START}(?:{_TEN}|{_READING})(?: ?{_UNIT})? ?± ?"
+                        rf"(?=[0-9])(?:{_TEN}|{_READING}) ?{_UNIT}{_UNIT_END}", re.I)
 
 
 # 只在比较时展开全角 ASCII、印刷连字、常用单位合字并统一英文词内标点。
@@ -571,7 +583,7 @@ def _repeat_matches(pattern, text, after_blank=False):
             sign = previous(start)
             if sign >= 0 and plain[sign] in "+±−-" and not operator(sign):
                 value = _repeat_text(match[0])
-                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
+                if _reading_parts(value) or _tolerance_parts(value):
                     continue
         elif (plain[start] in "+±−-" and pos > start + 1 and _SPACING.fullmatch(plain[start + 1])
               and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
@@ -581,14 +593,14 @@ def _repeat_matches(pattern, text, after_blank=False):
         if plain[start].isdecimal() or plain[start] in "+±−-":
             if inside_number(start, pos):
                 value = _repeat_text(match[0])
-                if READING.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
+                if _reading_parts(value) or _tolerance_parts(value):
                     continue
         elif start and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
         # 读数后的另一个单位带幂次或除号时，视为完整复合单位，例如 3 m s⁻¹、3 kg m/s²。
         if (product := _PRODUCT.match(plain, pos)) and UNIT.fullmatch(product[1]):
             value = _repeat_text(match[0])
-            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value):
+            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value) or _tolerance_parts(value):
                 continue
         if offsets is None:
             yield start, pos
@@ -636,9 +648,11 @@ def _power_spellings(plain):
     return forms
 
 
-def _repeat_key(value, *, previous=None):
+def _repeat_key(value, *, previous=None, tolerance=True):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
+    if previous is None and tolerance and (parts := _tolerance_parts(value)):
+        return "".join(parts[0]) + "±" + "".join(parts[1])
     if parts := _reading_parts(value, previous):
         return "".join(parts)
     _, unit, _ = previous or _FIELD_RULES
@@ -672,8 +686,26 @@ def _micro_forms(unit):
     return (unit,)
 
 
-def _repeat_forms(value, powers, visible=None):
+def _tolerance_spellings(plain, *, folded=False):
+    forms = {}
+    if "±" in plain:
+        for match in _TOLERANCE.finditer(plain):
+            reading = match[0]
+            key = _repeat_key(reading)
+            if folded:
+                key = key.casefold()
+            forms.setdefault(key, set()).add(reading)
+            if key[0] in "+-":
+                # 如「5 − 12 V ±1%」，是否为减号仍由原文位置判断。
+                forms.setdefault(key[1:], set()).add(reading[1:].lstrip(" "))
+    return forms
+
+
+def _repeat_forms(value, powers, tolerances, visible=None):
     value = _repeat_text(value).strip()
+    if _tolerance_parts(value):
+        key = _repeat_key(value)
+        return tolerances.get(key if visible is not None else key.casefold(), ())
     if power := SCIENTIFIC.fullmatch(value):
         numbers = powers.get(_power_key(power), ())
         unit = power[3]
@@ -732,6 +764,9 @@ def _repeat_pattern(value):
     end = _UNIT_END
     if value[-1] in "WwAa":
         end += rf"(?!{_SPACING.pattern}[hH](?![A-Za-z0-9_]))"
+    if _tolerance_parts(value):
+        # 两段连续容差不能只挖前半段。
+        return (_NUMBER_START, end + rf"(?!{_GAP}±)"), literal
     if MEASUREMENT.fullmatch(value) or power:
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
         return (_NUMBER_START, end), literal
@@ -740,12 +775,14 @@ def _repeat_pattern(value):
     return (left, right), (f"(?i:{literal})" if len(value) > 1 else literal)
 
 
-def _repeated_pattern(values, visible):
+def _repeated_pattern(values, visible, *, tolerances=None):
     plain = _repeat_text(visible)
     folded = plain.casefold()
     powers = _power_spellings(plain)
+    if tolerances is None:
+        tolerances = _tolerance_spellings(plain)
     # 只保留确实出现在题面的写法，避免将所有分数、负号和复合单位的空格组合同时存入内存。
-    repeats = {v for value in values for v in _repeat_forms(value, powers, plain)
+    repeats = {v for value in values for v in _repeat_forms(value, powers, tolerances, plain)
                if v and v.casefold() in folded
                and (v in plain or not (MEASUREMENT.fullmatch(v) or SCIENTIFIC.fullmatch(v)))}
     if not repeats:
@@ -841,8 +878,9 @@ def _crossing_words(parts, blanks, answers):
         return False
 
     powers = _power_spellings(full)
+    tolerances = _tolerance_spellings(full, folded=True)
     for number, answer in answers:
-        if any(crosses_edge(form.casefold()) for form in _repeat_forms(answer, powers)):
+        if any(crosses_edge(form.casefold()) for form in _repeat_forms(answer, powers, tolerances)):
             yield number, answer
 
 
@@ -854,9 +892,11 @@ def _answer_in_another_number(answers, parts, blanks, *, check_context):
     if len(by_number) < 2:
         return False
     groups = {number: "\0".join(values) for number, values in by_number.items()}
+    # 各编号用 NUL 分隔，容差不会跨组。只汇总一次所有写法，仍在其余组中逐一确认。
+    tolerances = _tolerance_spellings(_repeat_text("\0".join(groups.values())))
     for number, values in by_number.items():
         visible = "\0".join(group for other, group in groups.items() if other != number)
-        pattern = _repeated_pattern(values, visible)
+        pattern = _repeated_pattern(values, visible, tolerances=tolerances)
         if pattern and any(_repeat_matches(pattern, visible)):
             return True
     if not check_context:

@@ -1034,6 +1034,7 @@
                             <option value="conflicts" hidden>需核对旧改动</option>
                             <option value="metadata" hidden>仅来源或标签变化</option>
                             <option value="review" hidden>待核对的修订</option>
+                            <option value="material" hidden>需核对旧材料</option>
                         </select>
                         <input id="questionSearch" type="search" class="option-input" placeholder="搜索题面或来源" aria-label="搜索题面或来源">
                         <select id="questionType" class="option-input" aria-label="筛选题型">
@@ -2107,7 +2108,9 @@
             const summary = document.getElementById('previousSummary');
             const conflicts = document.getElementById('sourceConflicts');
             const sourceWarning = sourceConflictWarning(data.stats);
-            conflicts.textContent = (data.stats.material_warning || '') + (sourceWarning ? sourceWarning + '可按「需核对旧改动」筛选。' : '');
+            const material = data.stats.material_warning;
+            conflicts.textContent = (material ? material + '可按「需核对旧材料」筛选。' : '')
+                + (sourceWarning ? sourceWarning + '可按「需核对旧改动」筛选。' : '');
             conflicts.hidden = !conflicts.textContent;
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
