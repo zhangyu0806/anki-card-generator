@@ -46,23 +46,25 @@ function clozeMarkers() {
     return /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 }
 
-// 同页再次编辑时，对照上次已应用的答案，不必把旧稿再次上传。与 moved_cloze_answers 同步。
+// 比较答案的编号归属，整空移动和单独增减重复空不算换号。与 moved_cloze_answers 同步。
 function movedClozeAnswers(before, after) {
     function groups(text) {
-        const order = [], answers = new Map();
+        const numbers = new Set(), answers = new Map();
         for (const [, number, content] of text.matchAll(clozeMarkers())) {
             const answer = content.split('::', 1)[0].trim();
-            order.push(number);
+            numbers.add(number);
             if (!answers.has(answer)) answers.set(answer, new Set());
             answers.get(answer).add(number);
         }
-        return {order: order.join(','), answers};
+        return {numbers, answers};
     }
     const old = groups(before), next = groups(after);
-    if (old.order === next.order) return false;
+    const lost = (a, b) => Array.from(a).some(n => !b.has(n));
+    // 缺号或多出编号仍由服务端给出完整标记的校验提示。
+    if (old.numbers.size !== next.numbers.size || lost(old.numbers, next.numbers)) return false;
     for (const [answer, numbers] of old.answers) {
         const current = next.answers.get(answer);
-        if (current && !Array.from(numbers).some(number => current.has(number))) return true;
+        if (current && lost(numbers, current) && lost(current, numbers)) return true;
     }
     return false;
 }

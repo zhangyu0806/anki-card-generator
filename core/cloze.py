@@ -107,19 +107,18 @@ def cloze_numbers(text: str) -> set:
 
 
 def moved_cloze_answers(before, after):
-    """仅检查改过编号顺序的编辑。单纯改答、整空移动和补挖同号都保留原卡。"""
+    """检查同一答案是否失去原编号又得到其他编号，不依赖空位的出现顺序。"""
     def groups(text):
-        order, answers = [], {}
+        answers = {}
         for match in _CLOZE.finditer(text):
-            number = match[1]
-            order.append(number)
             answer = match[2].partition("::")[0].strip()
-            answers.setdefault(answer, set()).add(number)
-        return order, answers
+            answers.setdefault(answer, set()).add(match[1])
+        return answers
 
-    old_order, old = groups(before)
-    new_order, new = groups(after)
-    return old_order != new_order and any(old[key].isdisjoint(new[key]) for key in old.keys() & new.keys())
+    old, new = groups(before), groups(after)
+    # 单独增减重复空不算换号。即使还留有一个共同编号，也可能交换了其余编号。
+    return any(not old[key].issubset(new[key]) and not new[key].issubset(old[key])
+               for key in old.keys() & new.keys())
 
 
 def cloze_contexts(text):

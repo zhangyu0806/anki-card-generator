@@ -2885,6 +2885,7 @@ class WebExportTests(unittest.TestCase):
         original = "大陆 {{c2::亚洲}} 和城市 {{c5::台北}}"
         text = "问：另题？答：保留\n" + original
         for front in ("大陆 {{c5::亚洲}} 和城市 {{c2::台北}}",
+                      "城市 {{c2::台北::城市}}，洲名 {{c5::亚洲::洲名}}",
                       "大陆 {{c5::亚洲::提示}} 和城市 {{c2::北京}}"):
             edit = dict(front=front, back="")
             preview = self.client.post("/review", json=dict(type="cloze", original_front=original, edit=edit))
@@ -2905,18 +2906,39 @@ class WebExportTests(unittest.TestCase):
             checked = self.client.post("/check", data=dict(text=text, edits=json.dumps(change)))
             self.assertEqual(checked.get_json()["stats"]["cards_generated"], 3)
 
+    def test_cloze_cycles_keep_nonconsecutive_number_groups_even_when_answers_repeat(self):
+        original = "洲 {{c2::亚洲}}，城市 {{c5::台北}}，河 {{c9::淡水河}}，城市 {{c5::台北}}"
+
+        def check(before, after, code):
+            result = self.client.post("/review", json=dict(type="cloze", original_front=before,
+                                                          edit=dict(front=after, back="")))
+            self.assertEqual(result.status_code, code, result.get_json())
+            if code == 400:
+                self.assertIn("复习记录", result.get_json()["error"])
+
+        check(original, "河 {{c2::淡水河}}，洲 {{c5::亚洲}}，城市 {{c9::台北}}，城市 {{c9::台北}}", 400)
+        check(original, "河 {{c9::淡水河}}，城市 {{c5::台北}}，洲 {{c2::亚洲}}", 200)
+        check(original, original.replace("淡水河", "基隆河"), 200)
+        check(original, original + "，又写作 {{c5::台北}}", 200)
+        # 只增减同一答案的重复空仍可编辑。保留一处重复不能掩盖其他编号之间的交换。
+        repeated = "{{c2::甲}} {{c5::乙}} {{c9::甲}} {{c9::乙}}"
+        check(repeated, "{{c2::乙}} {{c5::甲}} {{c9::甲}} {{c9::乙}}", 400)
+        check(repeated, "{{c2::甲}} {{c5::乙}} {{c9::乙}}", 200)
+        check(repeated, repeated + " {{c5::甲}}", 200)
+
     def test_matched_and_restored_cloze_edits_check_the_last_imported_numbering(self):
         text = "旧题 {{c2::甲}}，旧题 {{c5::乙}}"
         prior = json.dumps({"0": dict(front="大陆 {{c2::亚洲}} 和城市 {{c5::台北}}", back="")})
         first = self.client.post("/upload", data=dict(text=text, edits=prior)).get_json()
         package = self.download(first, "apkg")
         before = set((self.root / "output").iterdir())
-        swapped = json.dumps({"0": dict(front="大陆 {{c5::亚洲}} 和城市 {{c2::台北}}", back="")})
-        for base in ("matched_edits", "restored_edits"):
-            data = {"text": text, "previous_pdf": (io.BytesIO(package), "旧包.apkg"), base: prior, "edits": swapped}
-            rejected = self.client.post("/upload", data=data)
-            self.assertEqual(rejected.status_code, 400)
-            self.assertIn("复习记录", rejected.get_json()["error"])
+        for front in ("大陆 {{c5::亚洲}} 和城市 {{c2::台北}}", "城市 {{c2::台北}}，大陆 {{c5::亚洲}}"):
+            swapped = json.dumps({"0": dict(front=front, back="")})
+            for base in ("matched_edits", "restored_edits"):
+                data = {"text": text, "previous_pdf": (io.BytesIO(package), "旧包.apkg"), base: prior, "edits": swapped}
+                rejected = self.client.post("/upload", data=data)
+                self.assertEqual(rejected.status_code, 400)
+                self.assertIn("复习记录", rejected.get_json()["error"])
         self.assertEqual(set((self.root / "output").iterdir()), before)
 
     def test_edit_errors_target_the_modified_note_and_omit_its_contents(self):

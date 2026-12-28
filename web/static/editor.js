@@ -551,10 +551,11 @@ function createNoteEditor(showResult, readyToEdit) {
 
     function movedAppliedCloze(i) {
         const prior = baseline()[i], note = draft[i];
-        if (note.type !== 'cloze' || !note.include || prior.front === note.front
-            || prior.front === originals()[i].front || !movedClozeAnswers(prior.front, note.front)) return false;
+        if (note.type !== 'cloze' || !note.include || prior.front === note.front) return false;
+        const before = prior.front === originals()[i].front && note.blank_base ? note.blank_base : prior.front;
+        if (!movedClozeAnswers(before, note.front)) return false;
         showEditError({noteIndex: i, field: 'front', message: '第 ' + (i + 1)
-            + ' 条笔记与上次应用的版本相比，填空答案换了编号，复习记录可能对应到其他答案。请连同原编号一起移动。'});
+            + ' 条笔记的填空答案换了编号，复习记录可能对应到其他答案。请连同原编号一起移动。'});
         return true;
     }
 

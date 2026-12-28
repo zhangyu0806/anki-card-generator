@@ -9099,14 +9099,17 @@ class BrowserTests(unittest.TestCase):
         link = loc("#downloadButtons a")
         previous = link.get_attribute("href")
         loc("#openEditor").click()
-        swapped = "大陆 {{c5::亚洲}} 和城市 {{c2::台北}}"
-        loc("#noteFront").fill(swapped)
-        for button in ("#tryNote", "#saveNotes"):
-            loc(button).click()
-            loc("#editorError").filter(has_text="复习记录").wait_for()
-            loc("#noteFront:focus[aria-invalid=true]").wait_for()
-            self.assertEqual(loc("#noteFront").input_value(), swapped)
-            self.assertEqual(link.get_attribute("href"), previous)
+        requests = []
+        page.on("request", lambda r: requests.append(r.url) if r.url.endswith(("/upload", "/review")) else None)
+        for swapped in ("大陆 {{c5::亚洲}} 和城市 {{c2::台北}}", "城市 {{c2::台北::城市}}，洲名 {{c5::亚洲::洲名}}"):
+            loc("#noteFront").fill(swapped)
+            for button in ("#tryNote", "#saveNotes"):
+                loc(button).click()
+                loc("#editorError").filter(has_text="复习记录").wait_for()
+                loc("#noteFront:focus[aria-invalid=true]").wait_for()
+                self.assertEqual(loc("#noteFront").input_value(), swapped)
+                self.assertEqual(link.get_attribute("href"), previous)
+        self.assertEqual(requests, [])
         loc("#noteFront").fill("城市 {{c5::台北}}，位于 {{c2::亚洲::洲名}}")
         loc("#tryNote").click()
         loc("#reviewQuestion").filter(has_text="城市 台北，位于 [洲名]").wait_for()
@@ -9117,6 +9120,24 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertNotEqual(link.get_attribute("href"), previous)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_cloze_rotation_checks_each_answer_before_first_save(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("甲 {{c2::一}}，乙 {{c5::二}}，丙 {{c9::三}}，仍是 {{c9::三}}")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteFront").fill("乙 {{c2::二}}，丙 {{c5::三}}，甲 {{c9::一}}，仍是 {{c5::三}}")
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertEqual(posted, [])
+        loc("#noteFront").fill("乙 {{c5::二}}，丙 {{c9::三}}，甲 {{c2::一}}，仍是 {{c9::三}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
 
     def test_try_note_shows_each_cloze_and_returns_to_the_unsaved_draft(self):
         page = self.page
