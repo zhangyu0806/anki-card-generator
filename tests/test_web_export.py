@@ -1088,6 +1088,43 @@ class WebExportTests(unittest.TestCase):
                 fake = {key: json.dumps({"0": dict(front=old, back="改注")})}
                 self.assertEqual(send(old, "改注", **fake).status_code, 400)
 
+    def test_reformatted_tolerances_do_not_transfer_reviews_on_reimport(self):
+        from core.cloze import cloze_reading_front
+        from core.package_index import recover_reference
+
+        def line(a, b, c):
+            return "甲 {{c2::" + a + "}}，乙 {{c5::" + b + "}}，仍是 {{c2::" + a + "}}，丙 {{c8::" + c + "}}"
+
+        old = line("12 mV ±5%", "24 mV ±5%", "36 mV")
+        swapped = line("24mV±5%", "12mV±5%", "38mV")
+        revised = line("12mV±5%", "24mV±5%", "38mV")
+        inputs = [("原稿.txt", old.encode())]
+        for name, style in (("旧", ()), ("新", None)):
+            # 旧版只统一了不含容差的读数，容差仍逐字记录。
+            with patch("core.anki_exporter.cloze_reading_front",
+                       side_effect=lambda front: cloze_reading_front(front, tolerance_style=style)):
+                result = self.client.post("/upload", data=dict(text=old)).get_json()
+            package = self.root / (name + ".apkg")
+            package.write_bytes(self.download(result, "apkg"))
+            inputs.extend([(package.name, package.read_bytes()),
+                           (name + ".ankiref", recover_reference([package], compact=True)[0])])
+
+        for name, content in inputs:
+            def send(path, text=swapped, **extra):
+                return self.client.post(path, data=dict(text=text, update_cloze_answers="true",
+                                                        previous_pdf=(io.BytesIO(content), name), **extra))
+
+            with self.subTest(previous=name):
+                self.assertTrue(send("/editor").get_json()["previous_answers"]["0"]["cloze_conflict"])
+                for path in ("/check", "/upload"):
+                    rejected = send(path, export_indices="[0]")
+                    self.assertEqual(rejected.status_code, 400)
+                    self.assertIn("换了编号", rejected.get_json()["error"])
+                    self.assertNotIn("mV", str(rejected.get_json()))
+                result = send("/upload", revised, full_preview="1").get_json()
+                self.assertEqual(result["stats"]["answers_revised"], 1)
+                self.assertNotIn("mV", str(result))
+
     def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
         old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
         new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")

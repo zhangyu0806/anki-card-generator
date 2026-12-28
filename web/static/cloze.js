@@ -62,6 +62,15 @@ const clozeAnswerKey = (() => {
             .replace(/[\u3380-\u33ff]/g, c => printedUnits[c] || c)
             .replace(/[∕⁄]/g, '/')
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
+        // 仅核对编号时比较完整的标称值和容差。右边必须是无符号且有单位的读数。
+        if (readingOnly && plain.indexOf('±') > 0) {
+            const [left, right, extra] = plain.split('±');
+            const margin = right.trimStart();
+            if (extra !== undefined || !/^[0-9]/.test(margin)
+                    || !(measurement?.test(margin) || scientific?.exec(margin)?.[3])) return null;
+            const nominal = clozeAnswerKey(left, true);
+            return nominal && nominal + '±' + clozeAnswerKey(margin, true);
+        }
         const reading = measurement && measurement.exec(plain);
         const power = scientific && scientific.exec(plain);
         if (power || reading || (!readingOnly && unit?.test(plain))) {

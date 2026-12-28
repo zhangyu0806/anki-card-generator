@@ -163,7 +163,7 @@ def compare_legacy_readings(front, guid, checks, *, neighbors=None):
     spellings = {}
     pending = []
     for (left, a), (right, b) in combinations(forms.items(), 2):
-        # 每对至多 16 种写法。只在旧包确实收录这对读数时核对编号。
+        # 普通读数每对至多 16 种写法，两项都有容差时至多 64 种。只在旧包确实收录这对读数时核对编号。
         for x, y in product(a, b):
             if x == y:
                 continue

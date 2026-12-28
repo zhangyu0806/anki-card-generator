@@ -409,6 +409,34 @@ class PackageIndexTests(unittest.TestCase):
                     self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                     self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_tolerance_swaps_compare_both_readings_and_keep_ambiguous_or_invalid_values_distinct(self):
+        from core.cloze import cloze_reading_front, moved_cloze_answers, single_reading_forms
+
+        def line(a, b):
+            return "甲 {{c2::" + a + "::左}}，乙 {{c5::" + b + "::右}}"
+
+        for before, after in (
+                (("12 mV ±5%", "12 mV ±10%"), ("12mV±5%", "12mV±10%")),
+                (("−1.28 V ± 0.01 V", "−2.56 V ±0.02 V"), ("-1.28V±0.01V", "-2.56V±0.02V")),
+                (("10 µF ±5 %", "47 μF ±5%"), ("10μF±5%", "47μF±5%")),
+                (("5.0 × 10⁻³ V/m ±5%", "12 mV"), ("5.0x10^-3V/m±5%", "12mV"))):
+            old = line(*before)
+            with self.subTest(old=old):
+                self.assertTrue(moved_cloze_answers(old, line(*after[::-1])))
+                self.assertFalse(moved_cloze_answers(old, line(*after)))
+                self.assertFalse(moved_cloze_answers(old, line(after[0], "新值")))
+
+        for a, b in (("12 mV ±5%", "12mV±5%"), ("12 mV ±5", "12 ± -5%"),
+                     ("12 mV ±O.5 V", "12 ± 5% ± 1%")):
+            self.assertEqual(cloze_reading_front(line(a, b)), line(a, b))
+        self.assertFalse(moved_cloze_answers(line("12 mV ±5%", "24 mV ±1%"),
+                                             line("24mV±5%", "12MV±5%")))
+        long = " ".join("{{c%d::−%d µF ± 5 %%}}" % (i, i) for i in range(1, 29))
+        forms = dict(single_reading_forms(long))
+        self.assertEqual(len(forms), 28)
+        self.assertTrue(all(1 <= len(values) <= 8 for values in forms.values()))
+        self.assertEqual(list(single_reading_forms(long + " {{c29::29 µF ±5%}}")), [])
+
     def test_mixed_legacy_reading_styles_require_a_proven_exchange(self):
         from core.package_index import cloze_assignment
 

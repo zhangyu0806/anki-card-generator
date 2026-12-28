@@ -11513,6 +11513,12 @@ class BrowserTests(unittest.TestCase):
                                        repeated + "丙 {{c5::36mV}}，丁 {{c8::24mV}}。",
                                        repeated + "丙 {{c5::24mV}}，丁 {{c8::36mV}}。")
 
+    def test_repeated_values_and_tolerance_spacing_do_not_hide_swapped_review_numbers(self):
+        repeated = "甲 {{c2::12 mV ±5%}}，乙 {{c3::12mV±5%}}，"
+        self.check_independent_clozes(repeated + "丙 {{c5::47 µF ±5 %}}，丁 {{c8::47 µF ±10%}}。",
+                                       repeated + "丙 {{c5::47μF±10%}}，丁 {{c8::47μF±5%}}。",
+                                       repeated + "丙 {{c5::47μF±5%}}，丁 {{c8::47μF±10%}}。")
+
     def test_ambiguous_layout_preserves_independent_cloze_checks(self):
         repeated = "甲 {{c2::北京}}，乙 {{c3::北\u200b京}}，"
         self.check_independent_clozes(repeated + "丙 {{c5::New York}}，丁 {{c8::São Paulo}}。",
@@ -11525,6 +11531,8 @@ class BrowserTests(unittest.TestCase):
         loc("#sourceText").fill(original)
         loc("#generateBtn").click()
         loc("#openEditor").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), original.removesuffix("。"))
         posted = []
         page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
         loc("#noteFront").fill(swapped)

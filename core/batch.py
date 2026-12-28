@@ -11,8 +11,9 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front, moved_cloze_answers,
-                    outside_cloze, previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
+from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
+                    legacy_tolerance_fronts, moved_cloze_answers, outside_cloze, previous_blank_fronts,
+                    reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key)
@@ -244,6 +245,14 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
+def _assignment_fronts(front, readings):
+    yield readings, False
+    yield front, False
+    yield front, True
+    for old in legacy_tolerance_fronts(front):
+        yield old, False
+
+
 def _reassigned_cloze(card, index, guid):
     """True 表示已确认换号，None 表示仍要对照原稿，单编号不会发生跨号修订。"""
     if old := index.originals.get(guid):
@@ -254,17 +263,17 @@ def _reassigned_cloze(card, index, guid):
     if isinstance(index, PackageIndex) and (prior := index.cloze_assignments.get(guid)):
         # 只用于否决已经唯一匹配的修订，不能靠答案集合推断两题相同。
         # 旧版摘要保留答案里的排版字符，必要时再按原写法核对一次。
-        checked = None
+        checked = set()
         readings = cloze_reading_front(card.front)
         subsets = index.cloze_subsets.get(guid, {})
         checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
-        for front, literal in ((readings, False), (card.front, False), (card.front, True)):
+        for front, literal in _assignment_fronts(card.front, readings):
             current = cloze_assignment(front, guid, literal=literal)
-            if not current or current == checked:
+            if not current or tuple(current) in checked:
                 continue
             if prior[0] == current[0]:
                 return prior[1] != current[1]
-            checked = current
+            checked.add(tuple(current))
             # 一处重复空改成新答案时，旧版整组也可能与新版略去该答案的分组相同。
             if current[0] in checks:
                 if checks[current[0]] != current[1]:

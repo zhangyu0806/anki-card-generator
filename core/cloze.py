@@ -158,17 +158,47 @@ def _printed_reading(number, unit):
     return number.replace("-", "−") + (" " + _TEMPERATURE_FORMS.get(unit, unit) if unit else "")
 
 
-def _reading_form(number, unit, style):
+def _assignment_reading(answer):
+    """仅比较编号时连同容差核对整个读数，不改变选词和自动分组。"""
+    plain = _repeat_text(answer).strip()
+    if plain.find("±") > 0:
+        value, _, margin = plain.partition("±")
+        margin = margin.lstrip()
+        nominal = _reading_parts(value.rstrip())
+        extra = _reading_parts(margin) if margin[:1].isdigit() else None
+        return (nominal, extra) if nominal and extra and extra[1] else None
+    if nominal := _reading_parts(plain):
+        return nominal, None
+
+
+# 每项依次表示数值与单位之间的写法、± 两侧间隔、百分号前间隔。空元组表示沿用原文。
+# 两两组合限制在每空八种（含原文），整题共用同一排版时可多核对几种间隔。
+_PAIRED_TOLERANCES = (("",), (" ",), ("printed",), ("micro",), (" ", " ± "), ("", " ± "), (" ", "±"))
+_SHARED_TOLERANCES = ((), *_PAIRED_TOLERANCES, ("", " ±"), (" ", "± "), (" ", " ±", " "),
+                      (" ", " ± ", " "), ("printed", " ± "))
+
+
+def _reading_form(parts, style, operator=None, percent_gap=""):
+    (number, unit), tolerance = parts
     if style is None:
         # 区别于旧版逐字摘要，防止把旧题中两个不同写法误当成一个答案。
-        return "\0" + number + unit
-    if style == "printed":
-        return _printed_reading(number, unit)
-    return number + (style if unit else "") + unit
+        return "\0" + number + unit + ("±" + "".join(tolerance) if tolerance else "")
+    if style == "micro":
+        return _reading_form(parts, " ", operator, percent_gap).replace("μ", "µ")
+    printed = style == "printed"
+    reading = _printed_reading(number, unit) if printed else number + (style if unit else "") + unit
+    if not tolerance:
+        return reading
+    amount, symbol = tolerance
+    if symbol in ("%", "‰"):
+        suffix = amount + percent_gap + symbol
+    else:
+        suffix = _printed_reading(amount, symbol) if printed else amount + style + symbol
+    return reading + (operator or (" ±" if style else "±")) + suffix
 
 
 def single_reading_forms(text):
-    """独占一个编号且只出现一次的读数。每项最多四种完整写法。"""
+    """独占一个编号且只出现一次的读数。普通读数最多四种完整写法，含容差的最多八种。"""
     if len(text) > 4096 or not 2 <= text.count("{{c") <= 28:
         return
     labels = Counter()
@@ -176,25 +206,30 @@ def single_reading_forms(text):
     for match in _CLOZE.finditer(text):
         labels[match[1]] += 1
         answer = match[2].partition("::")[0].strip()
-        if parts := _reading_parts(_repeat_text(answer).strip()):
+        if parts := _assignment_reading(answer):
             readings.setdefault(parts, []).append((match[1], answer))
     for parts, items in readings.items():
         if len(items) != 1:
             continue
         label, answer = items[0]
         if labels[label] == 1:
-            forms = {_reading_form(*parts, style) for style in ("", " ", "printed")}
+            layouts = _PAIRED_TOLERANCES if parts[1] else (("",), (" ",), ("printed",))
+            forms = {_reading_form(parts, *layout) for layout in layouts}
             yield label, sorted(forms | {answer})
 
 
-def cloze_reading_front(text, *, legacy=None):
+def cloze_reading_front(text, *, legacy=None, tolerance_style=None):
     """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
     keys = {}
     for answer in cloze_answer_groups(text, literal=True):
-        parts = _reading_parts(_repeat_text(answer).strip())
+        parts = _assignment_reading(answer)
         if not parts:
             continue
-        keys[answer] = _reading_form(*parts, legacy)
+        if parts[1] and tolerance_style is not None:
+            if tolerance_style:
+                keys[answer] = _reading_form(parts, *tolerance_style)
+        else:
+            keys[answer] = _reading_form(parts, legacy)
     # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
     # 其他读数仍能独立比较，避免放过 24 mV、36 mV 紧排后的换号。
     keys = _unique_forms(keys)
@@ -206,6 +241,18 @@ def cloze_reading_front(text, *, legacy=None):
         return "{{c" + match[1] + "::" + keys.get(value.strip(), value) + sep + hint + "}}"
 
     return _CLOZE.sub(replace, text)
+
+
+def legacy_tolerance_fronts(text):
+    """早期卡包对普通读数消除了间隔，容差则按原文记录。只试整题共用的写法。"""
+    if "±" not in text or len(text) > 4096 or text.count("{{c") > 28:
+        return
+    seen = {text}
+    for layout in _SHARED_TOLERANCES:
+        old = cloze_reading_front(text, tolerance_style=layout)
+        if old not in seen:
+            seen.add(old)
+            yield old
 
 
 def moved_cloze_answers(before, after):
