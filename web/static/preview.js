@@ -54,7 +54,9 @@ function omittedPageWarning(stats) {
         + ' 条旧题所在页未选，已单独保留。若确实移页改答，请在导入前选齐新旧页重新检查。' : '';
     const unverified = stats.unverified_page_answers ? stats.unverified_page_answers
         + ' 条跨页改答无法核实旧页，已单独保留。请在导入前对照旧页，补齐漏题或检查题型。' : '';
-    return omitted + unverified;
+    const other = stats.other_pdf_answers ? stats.other_pdf_answers
+        + ' 条与旧题的 PDF 文件名不同或有重名，已单独保留。若只是改名，请在导入前恢复原文件名并重新检查。' : '';
+    return omitted + unverified + other;
 }
 
 function metadataWarning(stats) {
@@ -210,6 +212,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') {
                 badge.textContent += card.unverified_edit ? ' · 分批改题未合并'
+                    : card.other_pdf ? ' · PDF 文件名不同或重名，未合并'
                     : card.unverified_page ? ' · 旧题第 ' + card.unverified_page + ' 页待核对，未合并'
                     : card.omitted_page ? ' · 旧题所在页未选，未合并' : ' · 同题多答未合并';
             }

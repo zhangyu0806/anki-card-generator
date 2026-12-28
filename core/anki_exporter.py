@@ -25,7 +25,7 @@ import genanki
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, reveal_cloze
 from .output_files import publish_files
-from .package_index import PackageIndex, cloze_prompt, fingerprint, index_entry, write_index, write_reference
+from .package_index import PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key, write_index, write_reference
 from .plain_text import field_text
 
 
@@ -324,6 +324,7 @@ class AnkiExporter:
         self._concept_prompts = {}
         self._cloze_prompts = {}
         self._partial_pages = {}
+        self._pdf_sources = {}
         self.export_timestamp = None
         
     def _decks(self):
@@ -354,6 +355,8 @@ class AnkiExporter:
             self._index.append(index_entry(card, note.guid))
             if card.partial_page:
                 self._partial_pages[note.guid] = card.partial_page
+                if card.source_file:
+                    self._pdf_sources[note.guid] = pdf_name_key(card.source_file)
             if card.card_type == "concept":
                 self._concept_prompts[note.guid] = fingerprint(card.front)
             elif card.card_type == "cloze":
@@ -415,14 +418,16 @@ class AnkiExporter:
                 package.writestr("media", "{}")
                 write_index(package, entries, self.bidirectional, int(self.export_timestamp), concepts, scope,
                             note_versions=versions, no_previous=previous_index is None,
-                            cloze_prompts=self._cloze_prompts, batch_edits=edited, partial_pages=self._partial_pages)
+                            cloze_prompts=self._cloze_prompts, batch_edits=edited,
+                            partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
                 self.reference_count = write_reference(
                     reference_path, previous_index, entries, self.bidirectional,
                     int(self.export_timestamp), concepts, note_versions=versions,
-                    cloze_prompts=self._cloze_prompts, batch_edits=edited, partial_pages=self._partial_pages)
+                    cloze_prompts=self._cloze_prompts, batch_edits=edited,
+                    partial_pages=self._partial_pages, pdf_sources=self._pdf_sources)
         return output_path
     
     def get_stats(self) -> Dict:

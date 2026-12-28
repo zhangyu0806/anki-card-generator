@@ -92,6 +92,62 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
+    def test_same_page_in_different_pdfs_does_not_transfer_meaning_or_leak_other_file_names(self):
+        from core.package_index import PackageIndex, pdf_name_key, recover_reference
+
+        first = "问：bank？答：银行\nbank 指 {{c2::银行}} 和 {{c4::金融机构}}。"
+        second = first.replace("银行", "河岸").replace("金融机构", "河边")
+        a, b = "金融.pdf", "地理.pdf"
+        loan, river = "问：loan？答：贷款", "问：river？答：河流"
+
+        def generate(materials, prior=None, **extra):
+            form = dict(file=[(io.BytesIO(synthetic_pdf([SCAN])), name) for name, _ in materials],
+                        full_preview="1", page_texts=json.dumps(
+                            [dict(file=i, page=1, text=text) for i, (_, text) in enumerate(materials, 1)]))
+            if prior:
+                form.update(previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                            update_answers="true", update_cloze_answers="true")
+            result = self.upload([SCAN], **form, **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            data = result.get_json()
+            output = self.root / "output"
+            reference = data["reference"]
+            return data, output / data["files"]["apkg"], output / Path(reference["url"]).name if reference else None
+
+        _, old, _ = generate([(a, first + "\n" + loan), (b, river)])
+        ref = self.root / "对照.ankiref"
+        ref.write_bytes(recover_reference([old])[0])
+        original = PackageIndex(ref)
+        self.assertEqual(len(original.pdf_sources), 4)
+        changed = [(b, second + "\n" + river), (a, loan)]
+        data, delta, new = generate(changed, old, export_indices="[0,1]")
+        self.assertEqual(data["stats"]["other_pdf_answers"], 2)
+        self.assertEqual(data["stats"]["answers_revised"], 0)
+        self.assertEqual([row["other_pdf"] for row in data["preview"]], [True, True])
+        part = PackageIndex(delta)
+        self.assertTrue(part.guids.isdisjoint(original.guids))
+        self.assertEqual(part.pdf_sources, dict.fromkeys(part.guids, pdf_name_key(b)))
+        self.assertEqual(PackageIndex(new).pdf_sources, original.pdf_sources | part.pdf_sources)
+        self.assertEqual(recover_reference([old, delta]), (new.read_bytes(), 6))
+        self.assertEqual(recover_reference([ref, delta]), (new.read_bytes(), 6))
+        again, _, _ = generate([(a, first + "\n" + loan), (b, second + "\n" + river)], new)
+        self.assertEqual(again["stats"]["previous_matches"], 6)
+        self.assertNotIn("other_pdf_answers", again["stats"])
+
+        # 恢复原名、调换顺序或仅更新原文件时，仍能修订。单份 PDF 没有展示文件名。
+        for materials in ([(b, river), (a, second)], [(a, second)]):
+            result, pkg, _ = generate(materials, ref)
+            self.assertEqual(result["stats"]["answers_revised"], 2)
+            self.assertNotIn("other_pdf_answers", result["stats"])
+            if len(materials) == 1:
+                self.assertFalse(PackageIndex(pkg).pdf_sources)
+        for materials in ([(b, second)], [(a, second), (a, river)]):
+            data, _, _ = generate(materials, ref)
+            self.assertEqual(data["stats"]["other_pdf_answers"], 2)
+        same, _, _ = generate([(b, first)], ref)
+        self.assertEqual(same["stats"]["previous_matches"], 2)
+        self.assertNotIn("other_pdf_answers", same["stats"])
+
     def test_paginated_answer_revisions_keep_other_meanings_and_only_export_selected_page_numbers(self):
         from core.package_index import PackageIndex, recover_reference
 

@@ -4,6 +4,7 @@ import bz2
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
@@ -29,6 +30,11 @@ def fingerprint(value):
     return hashlib.sha256(raw).hexdigest()
 
 
+def pdf_name_key(name):
+    """只核对卡面来源中可见的文件名，忽略路径和 Unicode 组合形式。"""
+    return fingerprint(unicodedata.normalize("NFC", Path(name.replace("\\", "/")).name))
+
+
 def cloze_prompt(front):
     # 区别于旧包缺少摘要，空字符串表示已核对但没有固定文字。
     layout = cloze_layout(front)
@@ -43,7 +49,7 @@ def index_entry(card, guid):
 
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
                   note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False,
-                  partial_pages=None):
+                  partial_pages=None, pdf_sources=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -59,6 +65,14 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if partial_pages:
         # 只记录本索引中实际收录的题目页码，不保存原文件摘要或未选页内容。
         index["partial_pages"] = {row[0]: partial_pages[row[0]] for row in entries if row[0] in partial_pages}
+    if pdf_sources:
+        # 按收录顺序分组，每个可见文件名只写一份摘要，恢复的累计对照也能保持相同顺序。
+        grouped = {}
+        for guid, *_ in entries:
+            if guid in pdf_sources:
+                grouped.setdefault(pdf_sources[guid], []).append(guid)
+        if grouped:
+            index["pdf_sources"] = grouped
     if batch_edits:
         # 只标记本索引中的笔记。分批编辑时被排除的内容和旧标识不随分享包带出。
         index["batch_edits"] = [row[0] for row in entries if row[0] in batch_edits]
@@ -83,17 +97,18 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 
 
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
-                note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None):
+                note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None,
+                pdf_sources=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
                             no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits,
-                            partial_pages=partial_pages)
+                            partial_pages=partial_pages, pdf_sources=pdf_sources)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
-                    note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None):
+                    note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
@@ -102,8 +117,10 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     legacy = set()
     edited = set()
     pages = {}
+    sources = {}
     if previous is not None:
         pages.update(previous.partial_pages)
+        sources.update(previous.pdf_sources)
         edited.update(previous.batch_edits)
         merged.update((row[0], row) for row in previous.entries)
         prompts.update(previous.concept_prompts)
@@ -124,11 +141,14 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     for row in entries:
         versions.pop(row[0], None)
         pages.pop(row[0], None)
+        sources.pop(row[0], None)
+    sources.update(pdf_sources or {})
     versions.update(note_versions or {})
     pages.update(partial_pages or {})
     content = _encode_index(REFERENCE_FORMAT, list(merged.values()), bidirectional, modified, prompts,
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited, compact=previous is not None and previous.compact, partial_pages=pages)
+                            batch_edits=edited, compact=previous is not None and previous.compact,
+                            partial_pages=pages, pdf_sources=sources)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -188,6 +208,7 @@ class NoteIndex:
         self.by_cloze = {}
         self.cloze_prompts = {}
         self.batch_edits = {}  # 已导入的分批手改笔记。标识对应当时的成品摘要。
+        self.pdf_sources = {}  # 标识 -> 多材料制卡时已印在卡片上的 PDF 文件名摘要。
         self.partial_pages = {}  # 仅来自带页码的包或累计对照。旧版完整包可能没有此字段。
         self.cloze_count = 0
         self.originals = {}
@@ -297,6 +318,16 @@ class PackageIndex(NoteIndex):
                                                or not 1 <= page <= 999999999 for guid, page in pages.items())):
             raise ValueError(invalid)
         self.partial_pages = pages
+        sources = data.get("pdf_sources", {})
+        if not isinstance(sources, dict):
+            raise ValueError(invalid)
+        for digest, group in sources.items():
+            if not _DIGEST.fullmatch(digest) or not isinstance(group, list) or not group:
+                raise ValueError(invalid)
+            for guid in group:
+                if not isinstance(guid, str) or guid not in pages or guid in self.pdf_sources:
+                    raise ValueError(invalid)
+                self.pdf_sources[guid] = digest
         # 老卡包只提供整包时间。不能假定此前的章节、来源或标签与这次相同。
         self.note_versions = data.get("note_versions", {})
         if not self.valid_versions(self.note_versions, self.modified):
@@ -335,6 +366,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         raise ValueError(f"第 {references[0]} 份是累计对照，只能放在首位。请核对顺序，后续仅追加已导入的 APKG。")
     rows, timestamps, owners, concepts = {}, {}, {}, {}
     pages = {}
+    sources = {}
     clozes = {}
     edited = set()
     conflicts = set()
@@ -399,7 +431,9 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                     versions[guid] = version
             rows[guid] = row
             pages.pop(guid, None)
+            sources.pop(guid, None)
         pages.update(package.partial_pages)
+        sources.update(package.pdf_sources)
         edited.update(package.batch_edits)
         conflicts.update(package.conflicts.difference(package.concept_prompts.values()))
         concepts.update(package.concept_prompts)
@@ -410,5 +444,5 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         direction = package.bidirectional
     content = _encode_index(REFERENCE_FORMAT, list(rows.values()), direction, latest, concepts,
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
-                            batch_edits=edited, compact=compact, partial_pages=pages)
+                            batch_edits=edited, compact=compact, partial_pages=pages, pdf_sources=sources)
     return content, len(rows)

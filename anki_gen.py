@@ -343,8 +343,14 @@ def main():
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):
                 print(f"   其中 {repaired} 条问答已修正问标，沿用旧卡标识")
-            if updates and (updates.review_revisions or updates.omitted_pages or updates.unverified_pages):
+            if updates and (updates.review_revisions or updates.omitted_pages or updates.unverified_pages
+                            or updates.other_pdfs):
                 positions = sorted(included) if args.changes_only else range(len(cards))
+                other = [n for n, i in enumerate(positions, 1) if i in updates.other_pdfs]
+                if other:
+                    numbers = "、".join(map(str, other[:10])) + ("…" if len(other) > 10 else "")
+                    print(f"   ⚠️ {len(other)} 条与旧题的 PDF 文件名不同或有重名，已单独保留，本次收录序号 {numbers}。"
+                          "若只是改名，请在导入前恢复原文件名并重新检查。")
                 omitted = [n for n, i in enumerate(positions, 1) if i in updates.omitted_pages]
                 if omitted:
                     numbers = "、".join(map(str, omitted[:10])) + ("…" if len(omitted) > 10 else "")

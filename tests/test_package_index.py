@@ -47,6 +47,23 @@ class PackageIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(BatchReadError, "单独"):
             reuse_previous_ids(cards, self.previous * 2, self.types)
 
+    def test_pdf_name_index_requires_one_digest_per_included_paginated_note(self):
+        from core.package_index import pdf_name_key
+
+        with ZipFile(self.path) as package:
+            data = json.loads(package.read(INDEX_FILE))
+        a, b = [row[0] for row in data["notes"][:2]]
+        data["partial_pages"] = {a: 1}
+        key = pdf_name_key("目录/é.pdf")
+        self.assertEqual(key, pdf_name_key("别处\\e\u0301.pdf"))
+        for invalid in ([], {"name": [a]}, {key: []}, {key: a}, {key: [b]}, {key: [[]]},
+                        {key: [a, a]}, {key: [a], pdf_name_key("其他.pdf"): [a]}):
+            with self.subTest(sources=invalid):
+                with ZipFile(self.path, "w") as archive:
+                    archive.writestr(INDEX_FILE, json.dumps(dict(data, pdf_sources=invalid)))
+                with self.assertRaises(ValueError):
+                    PackageIndex(self.path)
+
     def test_old_concept_with_another_answer_blocks_prompt_only_updates_but_not_exact_matches(self):
         root = self.path.parent
         book, table = root / "教材.txt", root / "摘录.tsv"

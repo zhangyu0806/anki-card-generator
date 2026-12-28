@@ -12,7 +12,7 @@ from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_no
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import cloze_back, cloze_numbers, previous_blank_front, reveal_cloze
-from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry
+from .package_index import SCOPES, NoteIndex, PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key
 from .page_checks import ocr_language_warning, possible_columns, symbol_checks
 from .pasted_table import (TableLimitError, TableReadError, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
@@ -256,6 +256,8 @@ class AnswerUpdates:
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
         self.before_edits = {}
         self.unverified_edits = set()
+        self.pdf_names = {}  # 输入序号 -> PDF 文件名摘要。单份 PDF 也可与旧卡可见的文件名核对。
+        self.other_pdfs = set()
         self.selected_pages = {}  # 分别记录各份 PDF 的本次选页。
         self.checked_pages = {}  # 每份 PDF 有题型匹配且无漏题迹象的页，选中扫描页不等于已读到题目。
         self.unverified_pages = {}  # 收录前序号 -> 跨页改答时未能核实的旧页码。
@@ -277,6 +279,8 @@ class AnswerUpdates:
         self.unverified_edits.clear()
         self.unverified_pages.clear()
         self.omitted_pages.clear()
+        self.other_pdfs.clear()
+        self.pdf_counts = Counter(self.pdf_names.values())
         self.review_revisions.clear()
 
     def match_answer(self, i, card, index, claimed=()):
@@ -296,6 +300,13 @@ class AnswerUpdates:
         if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
+        old_name = index.pdf_sources.get(guid)
+        if old_name and card.partial_page:
+            # 不依赖上传顺序。只有文件名对应唯一 PDF，才能继续按页码核对异答。
+            if self.pdf_names.get(card.source_index) != old_name or self.pdf_counts[old_name] != 1:
+                self.ambiguous.add(i)
+                self.other_pdfs.add(i)
+                return None
         old_page = index.partial_pages.get(guid)
         if old_page and card.partial_page and old_page != card.partial_page:
             source = card.source_index
@@ -760,6 +771,7 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
         if is_pdf:
             _pdf_coverage(row, summary, source_issues, matched_pages, check_pages)
             if answer_updates is not None:
+                answer_updates.pdf_names[index] = pdf_name_key(name)
                 # 检查和直接导出都用同一份、未限量也未手工排除的匹配页。字符提示不表示漏题。
                 problems = row.get("page_issues", {})
                 answer_updates.checked_pages[index] = matched_pages.difference(
@@ -859,6 +871,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.review_revisions.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}
         updates.omitted_pages.intersection_update(range(limit))
+        updates.other_pdfs.intersection_update(range(limit))
     for card in cards[limit:]:
         row = stats["files"][card.source_index]
         row["limited_notes"] += 1

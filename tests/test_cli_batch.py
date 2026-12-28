@@ -531,6 +531,25 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(status, 0, log)
         self.assertFalse(self.output.exists())
 
+    def test_changes_only_keeps_new_meanings_when_pdf_files_share_a_page_number(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        a, b = self.root / "金融.pdf", self.root / "地理.pdf"
+        bank = b"BT /F 16 Tf 20 420 Td (Q: bank? A: money) Tj ET"
+        a.write_bytes(synthetic_pdf([bank]))
+        b.write_bytes(synthetic_pdf([QA]))
+        self.export_notes("first", a, b)
+        [ref] = self.output.glob("*.apkg")
+        a.write_bytes(synthetic_pdf([bank.replace(b"bank", b"loan")]))
+        b.write_bytes(synthetic_pdf([QA + b"\n" + bank.replace(b"money", b"water")]))
+        self.output = self.root / "second"
+        status, log = self.run_cli(b, a, "--previous-file", ref, "--changes-only", "--update-answers", "--limit", 1)
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条与旧题的 PDF 文件名不同或有重名，已单独保留，本次收录序号 1", log)
+        [delta] = self.output.glob("*.apkg")
+        self.assertTrue(PackageIndex(delta).guids.isdisjoint(PackageIndex(ref).guids))
+        self.assertEqual(len(PackageIndex(delta.with_suffix(".ankiref")).entries), 3)
+
     def test_changes_only_keeps_different_answers_from_disjoint_page_selections(self):
         from test_pdf_recovery import QA, synthetic_pdf
 
