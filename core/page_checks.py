@@ -80,8 +80,8 @@ _ELECTRICAL_QUANTITY = {
     "F": re.compile(r"电容|\b(?:capacitance|capacitor)\b", re.I),
 }
 _PREFIX_REVIEW = re.compile(
-    r"[+±−-]?\d+(?:[.,·]\d+)?(?:(?P<length>[pu]rn|gm|pm)|"
-    r"(?P<electric>(?:[PgWHB]|[EPVLY]I|1(?:-|\.\.)[IL])[AVWF]|[py]v))[。.]*")
+    r"[+±−-]?\d+(?:[.,·]\d+)?(?:(?P<length>[pu]rn|[gwp]m)|"
+    r"(?P<electric>(?:[PgWHB]|[EPVLY]I|1(?:-|\.\.)[IL])[AVWF]|[py]v|[pg]w))[。.]*")
 _RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
 _OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
 # 只在题目直接问读数时提醒。题中写了单位、限填数字或只有「电阻？」时，裸数字也可能是完整答案。
@@ -342,7 +342,7 @@ def _measurement_issue(row, previous, marker, raw):
         value = "".join(answer.split())
         if _ELECTRICAL_READING.fullmatch(prompt) and re.fullmatch(r"[+±−一-]?\d+(?:[.,·]\d+)?[。.]*", value):
             return "电学读数只识别到数字和符号，请对照原页核对单位是否漏读。"
-        if _LENGTH_UNIT.fullmatch(prompt) and value.rstrip("。.") in {"um", "pm", "prn", "urn", "gm"}:
+        if _LENGTH_UNIT.fullmatch(prompt) and value.rstrip("。.") in {"um", "pm", "prn", "urn", "gm", "wm"}:
             return _MICRO_HINT
     if explicit and not _CODE_CONTEXT.search(question) and (issue := _formula_issue(question, answer)):
         return issue
@@ -421,6 +421,10 @@ def _unit_issue(question, answer):
             if _ELECTRICAL_QUANTITY[unit[1].upper()].search(question):
                 return "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
         if suspect := _PREFIX_REVIEW.fullmatch(compact):
+            # “2pw” 也可能是变量的倍数。不能仅凭题干提到“单位符号”就略过实际读数。
+            if (re.fullmatch(r"[+−-]?\d+[A-Za-z]+[。.]*", answer.strip())
+                    and re.search(r"变量|表达式|\b(?:variable|expression)s?\b", question, re.I)):
+                return None
             if suspect["length"] and _MICRO_LENGTH.search(question) and not re.search(
                     r"时[长间刻]|\b(?:duration|time|hours?)\b", question, re.I):
                 return _MICRO_HINT
@@ -620,17 +624,28 @@ def temperature_variants(value):
                         yield prefix + m["space"] + reading + gap + symbol + m["end"]
 
 
+def _compact_sign(value):
+    return re.sub(r"^([+−-])[ \t]+(?=\d)", r"\1", value)
+
+
+def _same_sign(sign):
+    if sign in ("-", "−"):
+        return ("-", "−", "- ", "− ")
+    return ("+", "+ ") if sign == "+" else ("",)
+
+
 # 仅对照旧答，不凭单独的 Q、PA 或一串数字推断物理量。
 _UNIT_READING = re.compile(
     r"(?P<sign>[+−-]?)(?P<number>\d+(?:\.\d+)?)"
-    r"(?:\s*(?P<unit>[kM]?[QO]|[kM]0|(?<=\s)(?:0|[1Il]<[0OQ]|1-IF)|[mkM]?v|P[AF]|VIA|EIF))?(?P<end>[。.]?)")
+    r"(?:\s*(?P<unit>[kM]?[QO]|[kM]0|(?<=\s)(?:0|[1Il]<[0OQ]|1-IF)|[mkM]?v|"
+    r"(?P<micro>P[AF]|VIA|EIF|[pu]rn|[gw]m|pv|[pg]w|W[AV])))?(?P<end>[。.]?)")
 _MISSING_UNITS = ("Ω", "kΩ", "MΩ", "V", "mV", "A", "mA", "μA", "µA", "F", "μF", "µF", "nF", "pF",
-                  "W", "kW", "Hz", "kHz", "%")
+                  "W", "kW", "Hz", "kHz", "%", "μm", "µm", "μV", "µV")
 
 
 def unit_variants(value):
     """短读数的单位可能漏读、字形相近或大小写有误。数字必须匹配同一条旧题答。"""
-    if len(value) > 64 or not (match := _UNIT_READING.fullmatch(value)):
+    if len(value) > 64 or not (match := _UNIT_READING.fullmatch(_compact_sign(value))):
         return
     unit, number = match["unit"], match["number"]
     numbers = {number}
@@ -643,12 +658,17 @@ def unit_variants(value):
         # 小图可能同时把 4.7 kΩ 读成 47 kQ。只复查数字顺序相同的读数。
         if "." not in number and 2 <= len(number) <= 8:
             numbers.update(number[:i] + "." + number[i:] for i in range(1, len(number)))
+    elif match["micro"]:
+        # 英文识别可把 μm 读成 prn，μV 读成 pv 或 WV，pA 也可能变成 PA。
+        symbol = "m" if unit.endswith(("m", "rn")) else unit[-1].upper()
+        units = ("μ" + symbol, "µ" + symbol)
+        if unit.startswith(("p", "P")):
+            units += ("p" + symbol,)
     elif unit.endswith("v"):
         units = (unit[:-1] + "V",)
     else:
         units = ("μ" + unit[-1], "µ" + unit[-1])
-    signs = ("−", "-") if match["sign"] in ("−", "-") else (match["sign"],)
-    for sign in signs:
+    for sign in _same_sign(match["sign"]):
         for reading in numbers:
             for symbol in units:
                 for space in ("", " "):
@@ -657,13 +677,16 @@ def unit_variants(value):
 
 def decimal_variants(value):
     """只变动小数点位置，数字次序、正负方向和单位须与整条旧答案相符。"""
-    if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):
+    if len(value) > 64:
+        return
+    value = _compact_sign(value)
+    if not (match := _REVISION_READING.fullmatch(value)):
         return
     number = match["number"]
     digits = number.replace(".", "")
     if not 2 <= len(digits) <= 12 or not digits.isascii() or not digits.strip("0"):
         return
-    signs = ("−", "-") if match["sign"] in ("−", "-") else (match["sign"],)
+    signs = _same_sign(match["sign"])
     tails = {value[match.end("number"):]}
     if match["unit"]:
         prefix = value[match.end("number"):match.start("prefix")].rstrip()
@@ -679,15 +702,29 @@ def decimal_variants(value):
 
 def reading_variants(value):
     """只用于与同题的完整旧题答核对。不会将候选值加入导出或传给网页。"""
-    if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):
+    if len(value) > 64:
+        return
+    value = _compact_sign(value)
+    if not (match := _REVISION_READING.fullmatch(value)):
         return
 
     def changed(group, replacements):
         start, end = match.span(group)
         for symbol in replacements:
-            yield value[:start] + symbol + value[end:]
+            # 先改变一处有意义的符号，再核对等价的负号和空格，不能只因排版差异提示改答。
+            other = _REVISION_READING.fullmatch(value[:start] + symbol + value[end:])
+            if not other:
+                continue
+            tails = {other.string[other.start("number"):]}
+            if other["unit"]:
+                digits = other.string[other.start("number"):other.start("prefix")].rstrip()
+                unit = other.string[other.start("prefix"):]
+                tails.update((digits + unit, digits + " " + unit))
+            for sign in _same_sign(other["sign"]):
+                for tail in tails:
+                    yield sign + tail
 
-    yield from changed("sign", ("", "+") if match["sign"] in ("-", "−") else ("-", "−"))
+    yield from changed("sign", ("", "+") if match["sign"] in ("-", "−") else ("-",))
     if match["exponent"] is not None:
         yield from changed("exponent", ("", "⁺") if match["exponent"] == "⁻" else ("⁻",))
     prefix, unit = match["prefix"], match["unit"]

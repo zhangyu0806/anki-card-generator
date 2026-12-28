@@ -1182,6 +1182,55 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("review_revisions", clean)
         self.assertNotIn("unit_revisions", clean)
 
+    def test_micro_readings_with_changed_sign_typography_are_compared_to_complete_prior_answers(self):
+        from core.page_checks import decimal_variants, reading_variants, unit_variants
+
+        for old, new in (("−150 μm", "- 150 pm"), ("-1.5 µA", "−1.5pA"), ("−12.5 V", "12.5V"),
+                         ("− 4.5mV", "-4.5 MV"), ("−15 × 10⁻³ m", "-15 × 10³m")):
+            self.assertIn(old, set(reading_variants(new)))
+            self.assertIn(new, set(reading_variants(old)))
+        self.assertIn("− 1.25 V", set(decimal_variants("- 125V")))
+        for old, new in (("−75 μm", "-75 prn"), ("−2.4 µV", "- 2.4 pv"), ("−3.2 μW", "-3.2 pw"),
+                         ("−0.5 μW", "-0.5 gw"), ("−9.0 pA", "-9.0 PA"), ("−4.0 μV", "-4.0 WV"),
+                         ("−5 μm", "-5"), ("3 µm", "3 wm"), ("4 µA", "4 WA")):
+            self.assertIn(old, set(unit_variants(new)))
+        for old, new in (("−45 mV", "-45 mV"), ("−12 mA", "- 12mA"), ("-75 µm", "-75 μm"),
+                         ("3.2 μW", "-3.2 pw"), ("9 pA", "9.0 PA"), ("4.0 mV", "4.0 WV"), ("3 μm", "4 pm")):
+            self.assertNotIn(old, {*reading_variants(new), *unit_variants(new), *decimal_variants(new)})
+
+        old = ("Q: Sample 11? A: −150 μm\nQ: Sample 18? A: −2.4 μV\nQ: Sample 23? A: −45 mV\n"
+               "读数 {{c2::−3.2 μW::功率}}，序号 {{c5::甲}}")
+        raw = ("Q: Sample 11? A: -150 pm\nQ: Sample 18? A: -2.4 pv\nQ: Sample 23? A: -45 mV\n"
+               "读数 {{c2::-3.2 pw::功率}}，序号 {{c5::甲}}")
+        output = self.root / "output"
+        first = self.client.post("/upload", data={"text": old}).get_json()
+        pkg = output / first["files"]["apkg"]
+
+        def export(**options):
+            return self.upload([SCAN], full_preview="1", update_answers="true", update_cloze_answers="true",
+                               previous_pdf=(io.BytesIO(pkg.read_bytes()), pkg.name),
+                               page_texts=json.dumps([dict(file=1, page=1, text=raw)]), **options).get_json()
+
+        result = export()
+        stats = result["stats"]
+        self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["cards_generated"]), (4, 4, 5))
+        self.assertEqual((stats["review_revisions"], stats["reading_revisions"], stats["unit_revisions"]), (3, 1, 2))
+        self.assertEqual([row["index"] for row in result["preview"] if row.get("review_revision")], [0, 1, 3])
+        for answer in ("−150 μm", "-150 pm", "−2.4 μV", "-2.4 pv", "−3.2 μW", "-3.2 pw"):
+            self.assertNotIn(answer, str(result))
+        clean = export(export_indices="[0,2]", edits=json.dumps({"0": {"front": "Sample 11?", "back": "−150 μm"}}))
+        self.assertNotIn("review_revisions", clean["stats"])
+
+    def test_lowercase_misread_prefixes_in_power_and_length_require_a_matching_quantity(self):
+        from core.page_checks import symbol_checks
+
+        lines = ["问：功率是多少？答：−3.2 pw", "Q: Power? A: -0.5 gw", "长度 {{c2::−24 wm}}",
+                 "问：长度单位？答：wm", "问：功率？答：3.2 pW", "问：功率？答：0.5 GW",
+                 "问：长度？答：24 μm", "问：功率的变量表达式？答：2pw", "Q: Code? A: 3 wm", "问：电压？答：2 pw",
+                 "问：电流是多少，写出数值和单位符号？答：2.5 PA", "Q: Voltage in the expression? A: -0.5 pv"]
+        issues = symbol_checks("\n".join(lines))
+        self.assertEqual({i for group in issues.values() for i in group}, {1, 2, 3, 4, 11, 12})
+
     def test_decimal_changes_use_all_digits_and_only_the_known_unit(self):
         from core.page_checks import decimal_variants
 
