@@ -1329,6 +1329,47 @@ class WebExportTests(unittest.TestCase):
                 self.assertNotIn("separate_answers", result["stats"])
                 self.assertTrue(PackageIndex(self.root / "output" / result["files"]["apkg"]).guids <= before)
 
+    def test_concept_copies_require_manual_edits_and_never_enable_prompt_updates(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        source = "光合作用是植物制造有机物的过程。"
+        opts = dict(text=source, card_types="concept", bidirectional="true")
+        first = self.client.post("/upload", data=opts).get_json()
+        old = self.root / "原解释.apkg"
+        old.write_bytes(self.download(first, "apkg"))
+        saved = PackageIndex(old)
+
+        def export(prior, **flags):
+            data = dict(opts, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name))
+            data.update(flags)
+            response = self.client.post("/upload", data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            info = response.get_json()
+            return info["stats"], self.root / "output" / info["files"]["apkg"]
+
+        edits = json.dumps({"0": dict(front="📖 光合作用", back="植物利用光能合成糖类。")})
+        stats, updated = export(old, edits=edits)
+        self.assertEqual(PackageIndex(updated).guids, saved.guids)
+        self.assertEqual(stats["matched_changes"], 1)
+        choice = dict(edits=edits, separate_answers="[0]")
+        stats, copied = export(old, **choice)
+        index = PackageIndex(copied)
+        self.assertEqual(index.concept_guids, index.guids)
+        self.assertEqual((stats["previous_matches"], stats["separate_answers"]), (0, 1))
+        self.assertTrue(index.guids.isdisjoint(saved.guids))
+        cumulative = self.root / "两种解释.ankiref"
+        reference, count = recover_reference([old, copied])
+        self.assertEqual(count, 2)
+        cumulative.write_bytes(reference)
+        stats, same = export(cumulative, **choice)
+        self.assertEqual(PackageIndex(same).guids, index.guids)
+        self.assertNotIn("separate_answers", stats)
+        stats, changed = export(old, text="光合作用是植物将光能转为化学能的过程。",
+                                card_types="qa,concept", update_answers="true")
+        self.assertEqual(stats["previous_matches"], 0)
+        self.assertTrue(PackageIndex(changed).concept_guids)
+        self.assertTrue(PackageIndex(changed).guids.isdisjoint(saved.guids))
+
     def test_verified_manual_versions_survive_further_edits_but_cannot_claim_another_exact_note(self):
         from core.package_index import INDEX_FILE
 

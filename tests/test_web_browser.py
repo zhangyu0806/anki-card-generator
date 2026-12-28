@@ -6127,6 +6127,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(info["stats"]["answer_conflicts"], 1)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_manual_concept_copy_survives_draft_restore_with_original_reference(self):
+        page, loc = self.page, self.page.locator
+        text = "光合作用是植物制造有机物的过程。"
+        backup = self.root / "概念卡草稿.json"
+
+        def edit():
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(text)
+            loc('input[value="qa"]').uncheck()
+            loc('input[value="cloze"]').uncheck()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files({"name": "旧.txt", "mimeType": "text/plain", "buffer": text.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#noteInfo").filter(has_text="原稿已匹配旧卡").wait_for()
+            loc("#draftTools summary").click()
+
+        edit()
+        self.assertIn("概念", loc("#noteInfo").inner_text())
+        loc("#noteBack").fill("植物利用光能合成糖类。")
+        loc("#separateAnswer").check()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        item.value.save_as(backup)
+        page.reload()
+        edit()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="已恢复 1 条修改").wait_for()
+        self.assertTrue(loc("#separateAnswer").is_checked())
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        result = response.value.json()
+        self.assertEqual((result["preview"][0]["type"], result["preview"][0]["answer_status"]), ("concept", "separate"))
+        self.assertEqual(result["stats"]["previous_matches"], 0)
+
     def test_original_match_can_be_kept_before_or_after_export_without_enabling_prompt_updates(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

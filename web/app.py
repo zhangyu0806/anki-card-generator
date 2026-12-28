@@ -658,8 +658,8 @@ def upload(editing, checking=False, progress=None):
                                               edits, matched_versions, restored_versions)
             cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
-            if not separate.issubset(indices) or any(originals[i].card_type == 'concept' for i in separate):
-                raise ValueError('单独保留的笔记须为本次已勾选的问答或填空，请重新核对。')
+            if not separate.issubset(indices):
+                raise ValueError('单独保留的笔记须已勾选导出，请重新核对。')
             if previous_index:
                 prior_clozes = {}
                 if 'matched_edits' in request.form:

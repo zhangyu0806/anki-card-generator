@@ -440,8 +440,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (pending) {
             byId('oldAnswerSource').textContent += '恢复的编辑尚待核对。若与旧卡完整匹配，继续修改可能更新旧卡。请在应用后核对匹配结果。';
         }
-        byId('separateAnswerBlock').hidden = !note.separate && (note.type === 'concept'
-            || (!old && !originalMatch && !verified && !pending) || !!old?.cloze_conflict);
+        byId('separateAnswerBlock').hidden = !note.separate
+            && ((!old && !originalMatch && !verified && !pending) || !!old?.cloze_conflict);
         separate.checked = !!note.separate;
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
@@ -826,8 +826,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 || ['front', 'back', 'type', 'source'].some(key => typeof entry.original?.[key] !== 'string')
                 || typeof entry.front !== 'string' || typeof entry.back !== 'string'
                 || typeof entry.include !== 'boolean'
-                || (guarded ? typeof entry.separate !== 'boolean' : entry.separate !== undefined)
-                || (entry.separate && entry.original.type === 'concept')) throw new Error(invalid);
+                || (guarded ? typeof entry.separate !== 'boolean' : entry.separate !== undefined)) throw new Error(invalid);
             if (invalidField(entry) || invalidField(entry.original)) {
                 throw new Error('草稿中的字符不完整，本次未恢复。请重新选择完好的 JSON 文件。');
             }

@@ -190,11 +190,9 @@ def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, res
         if guid in used:
             other = used[guid]
             if not restored:
-                action = ("请将需要独立保留的问答或填空勾选为另存，或取消其中一条的导出。"
-                          if any(originals[j].card_type != "concept" for j in (other, i))
-                          else "请取消其中一条的导出。")
                 raise NoteEditError(f"第 {other + 1} 条和第 {i + 1} 条曾匹配同一张旧卡，"
-                                    "不能同时沿用它的复习记录。" + action, i, "separate", duplicate_index=other)
+                                    "不能同时沿用它的复习记录。请将需要独立保留的笔记勾选为另存，或取消其中一条的导出。",
+                                    i, "separate", duplicate_index=other)
             matched.pop(other, None)
             continue
         used[guid] = i
