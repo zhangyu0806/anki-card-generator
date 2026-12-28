@@ -247,7 +247,16 @@ class PackageIndexTests(unittest.TestCase):
     def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
         from core.cloze import moved_cloze_answers
 
+        repeated = "{{c2::北京}} 和 {{c3::北\u200b京}}，"
+        places = repeated + "{{c5::New York}} 和 {{c8::São Paulo}}"
+        # 连编号一起移动可在编辑器保存。空位顺序已变，不属于按原题面自动匹配的用例。
+        self.assertFalse(moved_cloze_answers(places, repeated + "{{c8::São\u202fPaulo}} 和 {{c5::New York}}"))
         for old, new, blocked in (
+                (places, repeated + "{{c5::São\u202fPaulo}} 和 {{c8::New  York}}", True),
+                (repeated + "{{c5::Ber\u2060lin}} 和 {{c8::Pa\u00adris}}",
+                 repeated + "{{c5::Paris}} 和 {{c8::Berlin}}", True),
+                (places, repeated + "{{c5::New  York}} 和 {{c8::São\u202fPaulo}}", False),
+                (places, repeated + "{{c5::New  York}} 和 {{c8::Berlin}}", False),
                 ("{{c2::亚洲}} 和 {{c5::台北}}", "{{c2::台\u200b北}} 和 {{c5::亚\u00ad洲}}", True),
                 ("{{c2::47\u202fkΩ}} 和 {{c5::4.7\xa0kΩ}}", "{{c2::4.7 kΩ}} 和 {{c5::47  kΩ}}", True),
                 ("{{c2::São Paulo}} 和 {{c5::New York}}", "{{c2::New York}} 和 {{c5::Sã\u2060o Paulo}}", True),

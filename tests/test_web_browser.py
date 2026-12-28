@@ -11190,19 +11190,30 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
 
     def test_ambiguous_reading_spelling_preserves_independent_cloze_checks(self):
-        page, loc = self.page, self.page.locator
         repeated = "甲 {{c2::12 mV}}，乙 {{c3::12mV}}，"
+        self.check_independent_clozes(repeated + "丙 {{c5::24 mV}}，丁 {{c8::36 mV}}。",
+                                       repeated + "丙 {{c5::36mV}}，丁 {{c8::24mV}}。",
+                                       repeated + "丙 {{c5::24mV}}，丁 {{c8::36mV}}。")
+
+    def test_ambiguous_layout_preserves_independent_cloze_checks(self):
+        repeated = "甲 {{c2::北京}}，乙 {{c3::北\u200b京}}，"
+        self.check_independent_clozes(repeated + "丙 {{c5::New York}}，丁 {{c8::São Paulo}}。",
+                                       repeated + "丙 {{c5::São\u202fPaulo}}，丁 {{c8::New  York}}。",
+                                       repeated + "丁 {{c8::São\u202fPaulo}}，丙 {{c5::New  York}}。")
+
+    def check_independent_clozes(self, original, swapped, corrected):
+        page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()
-        loc("#sourceText").fill(repeated + "丙 {{c5::24 mV}}，丁 {{c8::36 mV}}。")
+        loc("#sourceText").fill(original)
         loc("#generateBtn").click()
         loc("#openEditor").click()
         posted = []
         page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
-        loc("#noteFront").fill(repeated + "丙 {{c5::36mV}}，丁 {{c8::24mV}}。")
+        loc("#noteFront").fill(swapped)
         loc("#saveNotes").click()
         loc("#editorError").filter(has_text="复习记录").wait_for()
         self.assertEqual(posted, [])
-        loc("#noteFront").fill(repeated + "丙 {{c5::24mV}}，丁 {{c8::36mV}}。")
+        loc("#noteFront").fill(corrected)
         loc("#saveNotes").click()
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(len(posted), 1)

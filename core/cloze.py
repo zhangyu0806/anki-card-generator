@@ -120,11 +120,17 @@ def cloze_answer_groups(text, *, literal=False):
     return answers if literal else _comparison_groups(answers)
 
 
+def _unique_forms(keys):
+    """只替换能唯一还原原写法的答案，避免一组排版歧义影响其他空。"""
+    counts = Counter(keys.values())
+    return {answer: key for answer, key in keys.items() if key and counts[key] == 1}
+
+
 def _comparison_groups(answers):
     """核对编号时消除复制排版痕迹。不同答案若被折叠为同一项，保留逐字比较。"""
-    comparable = {normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", key).split())): numbers
-                  for key, numbers in answers.items()}
-    return comparable if len(comparable) == len(answers) and "" not in comparable else answers
+    keys = _unique_forms({answer: normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", answer).split()))
+                          for answer in answers})
+    return {keys.get(answer, answer): numbers for answer, numbers in answers.items()}
 
 
 def _reading_parts(plain, rules=None):
@@ -170,8 +176,7 @@ def cloze_reading_front(text, *, legacy=None):
         keys[answer] = key
     # 同题并列 12 mV 和 12mV 时，两者各自保留原写法和编号。
     # 其他读数仍能独立比较，避免放过 24 mV、36 mV 紧排后的换号。
-    counts = Counter(keys.values())
-    keys = {answer: key for answer, key in keys.items() if counts[key] == 1}
+    keys = _unique_forms(keys)
     if not keys:
         return text
 
