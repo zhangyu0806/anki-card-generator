@@ -1232,6 +1232,16 @@ class WebExportTests(unittest.TestCase):
         for route in ("/check", "/upload"):
             self.assertEqual(compare(route), {"0": "overwrite", "1": "duplicate", "2": "duplicate"})
             self.assertIsNone(compare(route, edits=edits))
+        for flag, first_risk in (("true", "overwrite"), ("", "duplicate")):
+            data = dict(**fields, previous_pdf=(io.BytesIO(previous), "上次.apkg"), update_answers=flag)
+            editor = self.client.post("/editor", data=data).get_json()
+            self.assertEqual(editor["source_conflicts"], {"0": first_risk, "1": "duplicate", "2": "duplicate"})
+            self.assertNotIn("修订值", str(editor))
+            self.assertNotIn("新代号", str(editor))
+            self.assertNotIn("手改", str(editor))
+            self.assertNotIn("source_conflict", str(editor["notes"]))
+            plain = self.client.post("/editor", data=fields).get_json()
+            self.assertEqual(editor["batch_key"], plain["batch_key"])
         self.assertEqual(compare(export_indices="[1,3]"), {"1": "duplicate"})
         self.assertEqual(compare(edits='{"0":null,"1":null}'), {"2": "duplicate"})
         self.assertEqual(compare(update_answers="", card_limit="1"), {"0": "duplicate"})

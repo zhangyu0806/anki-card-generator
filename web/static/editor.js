@@ -36,7 +36,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     let previousAnswers = {};
     // 核对信息只对应编辑前的原稿。不得合入笔记、草稿或手动指定匹配的依据。
     function priorStatus(data) {
-        return {...data.previous_answers, ...data.unmerged_answers};
+        const result = {...data.previous_answers, ...data.unmerged_answers};
+        for (const [i, risk] of Object.entries(data.source_conflicts ?? {})) {
+            result[i] = {...result[i], source_conflict: risk};
+        }
+        return result;
     }
     let refreshBlankGroups = false;
     let matchedEdits = new Map();
@@ -220,6 +224,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
         previousAnswers = body.get('update_answers') === 'true' || body.get('update_cloze_answers') === 'true'
+            || /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name)
             ? null : {};
         modified = timestamp ?? modified;
     }
@@ -389,7 +394,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('clozeHint').hidden = note.type !== 'cloze';
         const prior = (candidate?.previousAnswers ?? previousAnswers)[index];
         const unmerged = prior?.answer_status === 'ambiguous';
-        const old = unmerged ? null : prior;
+        const old = prior?.package || prior?.back !== undefined ? prior : null;
         byId('oldAnswerBlock').hidden = !prior;
         byId('oldAnswerSource').textContent = old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
@@ -408,6 +413,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         if (old?.unlocated_revision) {
             byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，可以另存为新笔记。';
+        }
+        if (prior?.source_conflict) {
+            const risk = prior.source_conflict === 'overwrite' ? '可能覆盖旧答案' : '可能重复新增';
+            byId('oldAnswerSource').textContent += '原稿需核对旧改动，直接导出' + risk
+                + '。请先读取上次的编辑草稿，或取消「导出这条笔记」保留旧卡。修改后请核对应用结果。';
         }
         byId('separateAnswerBlock').hidden = !note.separate && (!old || !!old.cloze_conflict);
         separate.checked = !!note.separate;
@@ -452,6 +462,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
             if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
+            if (previous[i]?.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
             if (note.separate || note.front !== initial[i].front || note.back !== initial[i].back) add('edited', '已修改内容', i);
             if (note.include) included++;
             else add('excluded', '已排除', i);

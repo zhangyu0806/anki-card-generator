@@ -7,9 +7,11 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.href = data.download_urls[format];
         link.download = filename;
         link.textContent = prefix + formats[format];
-        if (format === 'apkg' && data.stats.review_required) {
+        if (format === 'apkg' && (data.stats.review_required || data.stats.source_conflicts)) {
             link.onclick = event => {
-                if (!confirm(revisionWarning(data.stats) + '\n已核对这些修订，继续下载？')) event.preventDefault();
+                const warnings = [sourceConflictWarning(data.stats), revisionWarning(data.stats)].filter(Boolean);
+                const question = data.stats.source_conflicts ? '已核对上次编辑与本次内容，继续下载？' : '已核对这些修订，继续下载？';
+                if (!confirm([...warnings, question].join('\n'))) event.preventDefault();
             };
         }
         container.append(link);

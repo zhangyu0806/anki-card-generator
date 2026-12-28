@@ -10122,6 +10122,11 @@ class BrowserTests(unittest.TestCase):
         loc("#previousFiles").set_input_files(package)
         loc("#checkBtn").click()
         loc("#checkResult").filter(has_text="1 条可能重复新增").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="原稿需核对旧改动（1 条）")
+        self.assertIn("可能重复新增", loc("#oldAnswerSource").inner_text())
+        self.assertTrue(loc("#separateAnswerBlock").is_hidden())
+        loc("#cancelEdit").click()
         loc("#updateAnswers").check()
         loc("#generateBtn").click()
         loc("#sourceConflicts").filter(has_text="1 条可能覆盖旧答案").wait_for()
@@ -10132,7 +10137,19 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("普通题", loc("#previewCards").inner_text())
         loc("#saveSelection").click()
         loc("#selectionStatus").filter(has_text="1 条可能覆盖旧答案").wait_for()
+        dialogs, downloads = [], []
+        page.on("download", lambda d: downloads.append(d.suggested_filename))
+        for link in ("#downloadButtons a", "#selectionDownloads a"):
+            page.once("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+            loc(link).click()
+        self.assertEqual(len(dialogs), 2)
+        self.assertTrue(all("1 条可能覆盖旧答案" in s and "手改答案" not in s for s in dialogs))
+        self.assertEqual(downloads, [])
         loc("#openEditor").click()
+        loc("#materialScope").select_option(label="原稿需核对旧改动（1 条）")
+        self.assertIn("可能覆盖旧答案", loc("#oldAnswerSource").inner_text())
+        self.assertNotIn("手改答案", loc("#oldAnswerBlock").inner_text())
+        self.assertTrue(loc("#separateAnswerBlock").is_visible())
         loc("#draftTools summary").click()
         loc("#draftFile").set_input_files(draft)
         loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
@@ -10142,6 +10159,9 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#previousMatchFilter").input_value(), "conflicts")
         self.assertEqual(loc("#previewCards article").count(), 0)
         self.assertTrue(loc("#saveSelection").is_hidden())
+        with page.expect_download():
+            loc("#downloadButtons a").click()
+        self.assertEqual(len(downloads), 1)
 
     def test_revise_restored_draft_before_saving_and_keep_the_verified_identity(self):
         from zipfile import ZipFile

@@ -524,9 +524,8 @@ def upload(editing, checking=False, progress=None):
                                           page_texts=page_texts, check_pages=checking, progress=progress,
                                           table_parts=table_parts, plan_table=True,
                                           pasted_table=pasted[0].stream if pasted else None)
-            # 下划线题即使没有打开改答，也要让编辑器和实际导出的旧编号一致。
-            check_blanks = package and any(card.automatic_blanks for card in cards)
-            if cards and references and (not editing or updates is not None or check_blanks):
+            # 即使未打开改答，原稿也可能与上次手改过的卡重复。编辑器按成品规则核对旧包和填空编号。
+            if cards and references and (not editing or updates is not None or package):
                 if progress:
                     progress(stage='compare', previous=True)
                 previous = save_materials(references, folder, 'previous-')
@@ -593,6 +592,8 @@ def upload(editing, checking=False, progress=None):
         # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
         for i, fronts in alternatives.items():
             notes[i]['blank_fronts'] = fronts
+        if package and (conflicts := source_conflicts(cards, previous_index)):
+            data['source_conflicts'] = conflicts
         if updates is not None:
             answers = {}
             for i, old in updates.revised.items():
