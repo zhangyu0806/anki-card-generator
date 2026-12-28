@@ -100,14 +100,15 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
             .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
             .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
             .replace(/[\u3380-\u33ff]/g, c => printedUnits[c] || c)
+            .replace(/[∕⁄]/g, '/')
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
         if (reading || unit?.test(plain)) {
             const symbol = (reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
                 .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
-            return reading ? reading[1].replace(' ', '').replace('−', '-') + symbol : symbol;
+            return reading ? reading[1].replaceAll(' ', '').replace('−', '-') + symbol : symbol;
         }
-        if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return plain.replace(' ', '').replace('−', '-');
+        if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+| ?\/ ?[0-9]+)?$/.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     }
 

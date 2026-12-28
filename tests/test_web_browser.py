@@ -7899,6 +7899,26 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
 
+    def test_fraction_selection_and_repair_do_not_turn_denominators_into_answers(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "读数 {{c2::1/3 kg}} 和 １ ／ ３㎏，另有 3 kg、1⁄3kg、1/3 kg m⁻²、2 / 3 kg"
+        field.fill(raw)
+        for word, number in (("１ ／ ３㎏", 2), ("3 kg", 1)):
+            start = raw.index(word, raw.index("和"))
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("1⁄3kg", "{{c2::1⁄3kg}}"))
+
     def test_printed_area_selection_shares_its_number_and_keeps_volume_separate_when_filling(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

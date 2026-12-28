@@ -1662,6 +1662,19 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_fraction_numbering_keeps_the_previous_printed_unit_version(self):
+        raw = "比较 ___ 和 ___ 与 ___ 及 ___ 答案：12 m²、12㎡、1/3 kg、1 ／ 3㎏"
+        prior = "比较 {{c1::12 m²}} 和 {{c1::12㎡}} 与 {{c2::1/3 kg}} 及 {{c3::1 ／ 3㎏}}"
+        first = self.client.post("/upload", data={"text": raw}).get_json()
+        self.assertEqual(first["stats"]["cards_generated"], 2)
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.client.post("/upload", data={"text": prior}).get_json()
+        ref = io.BytesIO(self.download(old, "apkg"))
+        data = self.client.post("/upload", data=dict(text=raw, previous_pdf=(ref, "旧.apkg"))).get_json()
+        stats = data["stats"]
+        self.assertEqual((stats["cards_generated"], stats["kept_blank_numbers"], stats["previous_matches"]), (3, 1, 1))
+        self.assertEqual(stats["matched_changes"], 0)
+
     def test_printed_unit_blank_numbers_match_each_verified_legacy_grouping_without_guessing(self):
         raw = "比较 ___ 和 ___、___、___ 与 ___ 答案：MW、mW、MWh、mWh、㎿"
 

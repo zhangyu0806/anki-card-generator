@@ -96,6 +96,47 @@ class ClozeBoundaryTests(unittest.TestCase):
         # 平方符号不是下一项小数逗号前的数字。
         self.assertEqual(fill_repeated_clozes("{{c4::mA}} 3m²,4mA"), ("{{c4::mA}} 3m²,4{{c4::mA}}", 1, 0))
 
+    def test_fraction_readings_match_whole_units_and_keep_original_shapes_and_spaces(self):
+        raw = ("读数{{c2::1/3 kg::１ ⁄ ３㎏}}，另有 1 ∕ 3kg 和 １／３㎏，"
+               "1/3 g、1/3 kg/m³、1/3 Kg、11/3kg、2 1/3 kg、−1/3kg")
+        front, warning = cloze_preview(raw)
+        self.assertEqual(front, "读数［…］，另有 ［…］ 和 ［…］，1/3 g、1/3 kg/m³、1/3 Kg、11/3kg、2 1/3 kg、−1/3kg")
+        self.assertIn("同号", warning)
+        clean, removed = remove_revealing_hints(raw)
+        self.assertEqual(removed, 1)
+        expected = clean.replace("1 ∕ 3kg 和 １／３㎏", "{{c2::1 ∕ 3kg}} 和 {{c2::１／３㎏}}")
+        self.assertEqual(fill_repeated_clozes(clean), (expected, 2, 0))
+        self.assertEqual(reveal_cloze(expected), reveal_cloze(raw))
+        self.assertEqual(cloze_warning(expected), "")
+        ambiguous = "{{c1::1/3}} 和 {{c2::1 ／ 3}}，1⁄3"
+        self.assertIn("不同编号", cloze_warning(ambiguous))
+        self.assertEqual(fill_repeated_clozes(ambiguous), (ambiguous, 0, 1))
+
+    def test_fraction_and_concentration_repeats_keep_their_numbers_in_long_notes(self):
+        blanks = "，".join("{{c" + str(i) + "::−" + str(i) + "/101 μg/μL}}" for i in range(1, 101))
+        visible = ["- " + str(i) + " ⁄ 101 µg / µL" for i in range(100, 0, -1)]
+        raw = blanks + "，" + "。".join(visible)
+        repaired, count, skipped = fill_repeated_clozes(raw)
+        expected = ["{{c" + str(i) + "::" + word + "}}" for i, word in enumerate(reversed(visible), 1)]
+        self.assertEqual(repaired, blanks + "，" + "。".join(reversed(expected)))
+        self.assertEqual((count, skipped), (100, 0))
+        self.assertEqual(reveal_cloze(repaired), reveal_cloze(raw))
+        self.assertEqual(cloze_preview(raw)[0].count("［…］"), 200)
+
+    def test_repeats_skip_parts_of_fractions_scientific_notation_and_unit_products(self):
+        for value, rest in (
+                ("3", "3/4、1 / 3、1／3、3 ∕ 2、3⁄5、1.1/3V、3 × 10²、3*10^4、3 × 10 ** 4、3**2、10^{3}、3 1/2"),
+                ("−3", "1/-3、1/− 3、−3/4、−3 × 10²、10^(-3)"), ("1/3", "1/3.5、11/3、-1/3、0.1/3、1/30、2 1/3"),
+                ("3 m", "1/3 m、1 ／ 3m、3m s⁻¹、3m s^-1、3m s^(-2)、3 m * s、3 m **2"),
+                ("3 mg", "1 / 3 mg、3mg kg⁻¹、3 mg kg^-1、3 mg·kg⁻¹、3mg/kg"), ("s", "3 m * s、3 m s⁻¹"),
+                ("kg", "3 kg m/s²、3kg m⁻²、3 kg*m、3 kg m ^ 2")):
+            raw = "{{c1::" + value + "}}，" + rest
+            self.assertEqual(cloze_preview(raw), ("［…］，" + rest, ""))
+            self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+        normal = "{{c1::3}} 和 {{c4::3 V}}，6 ÷ 3、3 × 4、3 V / 4 V"
+        self.assertEqual(fill_repeated_clozes(normal),
+                         ("{{c1::3}} 和 {{c4::3 V}}，6 ÷ {{c1::3}}、{{c1::3}} × 4、{{c4::3 V}} / 4 V", 3, 0))
+
     def test_printed_units_match_in_both_directions_without_swallowing_half_a_unit(self):
         from core.cloze import PRINTED_UNITS
 

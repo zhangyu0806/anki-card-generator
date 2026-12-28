@@ -77,9 +77,12 @@ def previous_blank_fronts(front):
         number = numbers.setdefault(key, len(numbers) + 1)
         return "{{c" + str(number) + "::" + match[2] + "}}"
 
-    # 依次兼容仅忽略大小写、已区分基础单位，以及已区分电能等单位但尚未展开合字的版本。
-    for answer_key in (_answer_key, lambda v: _repeat_key(v, previous=_BASE_RULES),
-                       lambda v: _repeat_key(v, previous=_ENERGY_RULES)):
+    # 兼容仅忽略大小写、区分基础单位、扩展电能等单位、支持印刷合字的不同历史版本。
+    keys = [_answer_key, lambda v: _repeat_key(v, previous=_BASE_RULES),
+            lambda v: _repeat_key(v, previous=_ENERGY_RULES)]
+    if re.search(r"[/／∕⁄]", front):
+        keys.append(lambda v: _repeat_key(v, previous=_PRINTED_RULES))
+    for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
         if front != old and len(numbers) <= 500:
@@ -144,7 +147,8 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 
 # 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
-_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
+_DECIMAL = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
+_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?"
 _BASE = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
          r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
@@ -155,19 +159,24 @@ _ENERGY = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
 _UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
 
 
-def _unit_rules(pattern):
-    return re.compile(f"({_READING}) ?({pattern})", re.I), re.compile(pattern, re.I)
+def _unit_rules(pattern, number=_DECIMAL):
+    return re.compile(f"({number}) ?({pattern})", re.I), re.compile(pattern, re.I)
 
 
 _BASE_RULES = _unit_rules(_BASE)
 _ENERGY_RULES = _unit_rules(_ENERGY)
-MEASUREMENT, UNIT = _unit_rules(_UNIT)
+_PRINTED_RULES = _unit_rules(_UNIT)
+MEASUREMENT, UNIT = _unit_rules(_UNIT, _READING)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 _GAP = f"(?:{_SPACING.pattern})?"
 # 幂次、乘点和除号后的单位属于同一读数。只检查边界，不换算单位，不跨行。
-_POWER = rf"(?:[⁺⁻+−-]?[⁰¹²³⁴⁵⁶⁷⁸⁹]|\^{_GAP}(?:[(\x7b]{_GAP})?(?:[+−-]{_GAP})?[0-9])"
-_UNIT_TAIL = rf"(?:{_POWER}|[/∕⁄·⋅∙×]{_GAP}(?:\({_GAP})?[A-Za-zµμΩ°])"
+_POWER = rf"(?:[⁺⁻+−-]?[⁰¹²³⁴⁵⁶⁷⁸⁹]|(?:\^|\*\*){_GAP}(?:[(\x7b]{_GAP})?(?:[+−-]{_GAP})?[0-9])"
+_UNIT_TAIL = rf"(?:{_POWER}|[/·⋅∙×*]{_GAP}(?:\({_GAP})?[A-Za-zµμΩ°])"
+_PRODUCT = re.compile(rf"{_SPACING.pattern}([A-Za-zµμΩ]{{1,4}}){_GAP}{_UNIT_TAIL}")
+_NUMBER_TAIL = re.compile(rf"{_GAP}(?:/{_GAP}(?:[+±−-]{_GAP})?[0-9]|[×·⋅∙*]{_GAP}10{_GAP}{_POWER})"
+                          rf"|{_SPACING.pattern}[0-9]+{_GAP}/{_GAP}[0-9]")
+_FRACTION_START = re.compile(rf"[0-9]+{_GAP}/")
 _UNIT_END = rf"(?![A-Za-z0-9_µμΩ]|{_GAP}{_UNIT_TAIL})"
 
 
@@ -198,18 +207,20 @@ _LAYOUT = ("\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f"
 _LAYOUT_CHAR = re.compile("[" + _LAYOUT + "]")
 
 
-def _search_text(text, *, expand_units=True):
+def _search_text(text, *, previous=None):
     if _LAYOUT_CHAR.search(text):
         text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
     if _PRINTED.search(text):
         text = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", text.translate(_PLAIN))
-    if expand_units and _SQUARE.search(text):
+    if (previous is None or previous is _PRINTED_RULES) and _SQUARE.search(text):
         text = _SQUARE.sub(lambda m: PRINTED_UNITS[m[0]], text)
+    if previous is None:
+        text = text.replace("∕", "/").replace("⁄", "/")
     return text
 
 
-def _repeat_text(text, *, expand_units=True):
-    return _SPACING.sub(" ", _search_text(text, expand_units=expand_units))
+def _repeat_text(text, *, previous=None):
+    return _SPACING.sub(" ", _search_text(text, previous=previous))
 
 
 def _source_offsets(text, plain):
@@ -248,6 +259,20 @@ def _repeat_matches(pattern, text, after_blank=False):
         return plain[left].isdigit() or plain[left] in ")+±−-" or (
             letter and not re.fullmatch("[A-Za-z]", plain[max(0, left - 1):left]))
 
+    def inside_number(start, end):
+        # 不能从 1/3 m 截取 3 m，或从 3 × 10² 截取 3。保留普通四则运算中的独立读数。
+        if plain[end - 1].isdecimal() and _NUMBER_TAIL.match(plain, end):
+            return True
+        left = previous(start)
+        if left >= 0 and plain[left].isdecimal() and _FRACTION_START.match(plain, start, end):
+            return True  # 2 1/3 中的分数部分。
+        if left >= 0 and plain[left] == "/":
+            top = previous(left)
+            return top >= 0 and plain[top].isdecimal()
+        if left >= 0 and plain[left] in "({":
+            left = previous(left)
+        return left >= 0 and (plain[left] == "^" or plain.endswith("**", 0, left + 1))
+
     def inside_unit(start):
         # 可接在 3MW、3.5MW 的数值后，但不从型号 X3MW 或 kg/m³ 的分母中截取单位。
         if plain[start - 1].isdecimal():
@@ -267,7 +292,7 @@ def _repeat_matches(pattern, text, after_blank=False):
                 left -= 1
             if UNIT.fullmatch(plain[left:op + 1]):
                 return True
-        if op < 0 or plain[op] not in "/∕⁄·⋅∙×":
+        if op < 0 or plain[op] not in "/·⋅∙×*":
             return False
         end = previous(op) + 1
         left = end
@@ -281,16 +306,27 @@ def _repeat_matches(pattern, text, after_blank=False):
         pos = match.end()
         if plain[start].isdigit() and start and _SPACING.fullmatch(plain[start - 1]):
             sign = previous(start)
-            if (sign >= 0 and plain[sign] in "+±−-" and not operator(sign)
-                    and (re.fullmatch(_READING, match[0]) or MEASUREMENT.fullmatch(_repeat_text(match[0])))):
-                continue
+            if sign >= 0 and plain[sign] in "+±−-" and not operator(sign):
+                value = _repeat_text(match[0])
+                if re.fullmatch(_READING, value) or MEASUREMENT.fullmatch(value):
+                    continue
         elif (plain[start] in "+±−-" and pos > start + 1 and _SPACING.fullmatch(plain[start + 1])
               and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
             # 跳过算符，再检查它右边的数值是否也是答案。
             pos = start + 1
             continue
-        if start and not plain[start].isdigit() and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
+        if plain[start].isdecimal() or plain[start] in "+±−-":
+            if inside_number(start, pos):
+                value = _repeat_text(match[0])
+                if re.fullmatch(_READING, value) or MEASUREMENT.fullmatch(value):
+                    continue
+        elif start and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
+        # 读数后的另一个单位带幂次或除号时，视为完整复合单位，例如 3 m s⁻¹、3 kg m/s²。
+        if (product := _PRODUCT.match(plain, pos)) and UNIT.fullmatch(product[1]):
+            value = _repeat_text(match[0])
+            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value):
+                continue
         if offsets is None:
             yield start, pos
         else:
@@ -320,23 +356,27 @@ def _unit_key(unit):
 
 def _repeat_key(value, *, previous=None):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
-    value = _repeat_text(value, expand_units=previous is None).strip()
+    value = _repeat_text(value, previous=previous).strip()
     measurement, unit = previous or (MEASUREMENT, UNIT)
     if reading := measurement.fullmatch(value):
         return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
     if unit.fullmatch(value):
         return _unit_key(value)
-    if re.fullmatch(_READING, value):
+    if re.fullmatch(_DECIMAL if previous else _READING, value):
         return value.replace(" ", "").replace("−", "-")
     return _answer_key(value)
 
 
 def _number_forms(value):
+    prefixes = ("",)
     if value and value[0] in "+±−-":
         signs = "-−" if value[0] in "-−" else value[0]
-        digits = value[1:].lstrip(" ")
-        return tuple(sign + gap + digits for sign in signs for gap in ("", " "))
-    return (value,)
+        prefixes = tuple(sign + gap for sign in signs for gap in ("", " "))
+        value = value[1:].lstrip(" ")
+    if "/" in value:
+        top, bottom = value.replace(" ", "").split("/")
+        return tuple(p + top + bar + bottom for p in prefixes for bar in ("/", " /", "/ ", " / "))
+    return tuple(p + value for p in prefixes)
 
 
 def _micro_forms(unit):
@@ -345,7 +385,7 @@ def _micro_forms(unit):
     return (unit,)
 
 
-def _repeat_forms(value):
+def _repeat_forms(value, visible=None):
     value = _repeat_text(value).strip()
     if reading := MEASUREMENT.fullmatch(value):
         number, unit = reading.groups()
@@ -357,7 +397,14 @@ def _repeat_forms(value):
     units = _unit_forms(unit)
     if not number:
         return tuple(units)
-    return tuple(n + gap + variant for n in _number_forms(number) for gap in ("", " ") for variant in units)
+    numbers = _number_forms(number)
+    if visible is not None and len(numbers) * len(units) > 4:
+        # 带符号的分数和复合单位有上百种写法。先分别筛选，避免每一对组合都扫描整篇。
+        numbers = [n for n in numbers if n in visible]
+        if not numbers:
+            return ()
+        units = [u for u in units if u in visible]
+    return tuple(n + gap + variant for n in numbers for gap in ("", " ") for variant in units)
 
 
 def _unit_forms(unit):
@@ -407,8 +454,9 @@ def _repeat_pattern(value):
 def _repeated_pattern(values, visible):
     plain = _repeat_text(visible)
     folded = plain.casefold()
-    variants = {form for value in values for form in _repeat_forms(value)}
-    repeats = [v for v in variants if v and v.casefold() in folded and (v in plain or not MEASUREMENT.fullmatch(v))]
+    # 只保留确实出现在题面的写法，避免将所有分数、负号和复合单位的空格组合同时存入内存。
+    repeats = {v for value in values for v in _repeat_forms(value, plain)
+               if v and v.casefold() in folded and (v in plain or not MEASUREMENT.fullmatch(v))}
     if not repeats:
         return None
     # 先按长度匹配。仅合并相邻且边界相同的候选，避免为每个读数重复编译同一份单位规则。
