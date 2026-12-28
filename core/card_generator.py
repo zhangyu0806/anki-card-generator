@@ -11,7 +11,7 @@ from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
-from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, previous_blank_front, reveal_cloze
+from .cloze import CLOZE_START, cloze_back, cloze_numbers, mask_cloze, reveal_cloze
 from .choices import choice_block
 from .qa import (DEFINITION, INDEXED_QUESTION, SUBJECT, TERM, ambiguous_statement, blank_sides, inline_questions, is_judgment,
                  join_answer_lines, label_question, labelled_definition, list_statement, method_effect, named_formula,
@@ -34,7 +34,8 @@ class AnkiCard:
     prefilled_sides: Optional[Tuple[str, str]] = None  # 仅记录明确核对过答案的旧选择题
     partial_page: int = 0  # 实际收录的 PDF 原页码，沿用选页包的索引字段
     parsed_prefill: Optional[Tuple[str, str]] = None  # 旧表格去掉问标、答标后的完整预填题和答案
-    prior_blank_front: Optional[str] = None  # 仅下划线题的旧版自动编号
+    automatic_blanks: bool = False  # 仅下划线题允许核对旧版自动编号
+    prior_blank_front: Optional[str] = None  # 核对后实际保留的旧题面
 
     @property
     def kept_blank_numbers(self):
@@ -461,7 +462,7 @@ class AnkiCardGenerator:
             return []
         if filled:
             front, back, original = filled
-            return [AnkiCard(front, back, "cloze", original_sides=original, prior_blank_front=previous_blank_front(front),
+            return [AnkiCard(front, back, "cloze", original_sides=original, automatic_blanks=True,
                              **metadata)] if "cloze" in card_types else []
         labeled = label_question(text)
         joined, previous = join_answer_lines(labeled, lines if labeled == text else labeled.splitlines())

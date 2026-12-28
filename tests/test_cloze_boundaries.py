@@ -96,6 +96,30 @@ class ClozeBoundaryTests(unittest.TestCase):
         # 平方符号不是下一项小数逗号前的数字。
         self.assertEqual(fill_repeated_clozes("{{c4::mA}} 3m²,4mA"), ("{{c4::mA}} 3m²,4{{c4::mA}}", 1, 0))
 
+    def test_energy_capacity_and_data_units_keep_case_and_restore_spacing(self):
+        for symbol, printed, other in (("MWh", "ＭＷ · ｈ", "mWh"), ("mAh", "mA h", "MAh"),
+                                       ("µAh", "μA⋅h", "mAh"), ("MJ", "ＭＪ", "mJ"), ("MN", "ＭＮ", "mN"),
+                                       ("µF", "μF", "mF"), ("MB", "ＭＢ", "Mb"), ("MB/s", "MB / s", "Mb/s"),
+                                       ("Mbps", "Ｍｂｐｓ", "MBps"), ("mW/m²", "mW / m ²", "MW/m²")):
+            with self.subTest(symbol=symbol):
+                for number, next_number in (("", "3"), ("5 ", "5")):
+                    raw = "{{c3::" + number + symbol + "}}，" + next_number + printed + "，" + next_number + other
+                    repeat = (next_number if number else "") + printed
+                    front = "［…］，" + ("" if number else next_number) + "［…］，" + next_number + other
+                    self.assertEqual(cloze_preview(raw)[0], front)
+                    self.assertEqual(fill_repeated_clozes(raw), (raw.replace(repeat, "{{c3::" + repeat + "}}"), 1, 0))
+                text = "比较 ___ 和 ___ 与 ___ 答案：" + "、".join((symbol, printed, other))
+                [note], _ = generate_batch([], ["cloze"], text=text)
+                self.assertEqual(note.front, "比较 {{c1::" + symbol + "}} 和 {{c1::" + printed + "}} 与 {{c2::" + other + "}}")
+
+    def test_unit_matches_do_not_take_only_a_piece_of_a_larger_unit_or_rate(self):
+        for value, rest in (("MW", "5MWh、5MW h、5MW·h、5MW ⋅ h、5ＭＷ/m²"), ("A", "4Ah、4A h、4A·h"),
+                            ("3 MW", "3MW h、3MW·h、3ＭＷ / m²"), ("h", "3MW h、3MW·h、3ＭＷ ∙ h、9 mA h"),
+                            ("MWh", "X3MWh、4kWh、4MW·h/m²、4MW、4mW h"), ("MB", "3Mb、3MB/s、4MBps、3MiB")):
+            raw = "{{c1::" + value + "}} 对 " + rest
+            self.assertEqual(cloze_preview(raw), ("［…］ 对 " + rest, ""))
+            self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+
     def test_standalone_unit_variants_and_longer_readings(self):
         for unit, repeated, other in (("µm", "μm", "mm"), ("℃", "° C", "°F"),
                                       ("mg/L", "ｍｇ／ L", "Mg/L"), ("m/s²", "m / s ²", "m/s"),

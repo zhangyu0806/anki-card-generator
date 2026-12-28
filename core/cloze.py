@@ -67,14 +67,15 @@ def fill_blanks(prompt, key, *, previous=False):
     return front, extra or reveal_cloze(front)
 
 
-def previous_blank_front(front):
-    """只从程序生成的下划线题还原上一版的分组，供旧卡包完整核对。"""
+def previous_blank_front(front, *, normalized=False):
+    """从下划线题还原旧分组，兼容仅忽略大小写和已识别基础单位的两个版本。"""
     if front.count("{{c") < 2:
         return None
     numbers = {}
 
     def prior(match):
-        number = numbers.setdefault(_answer_key(match[2]), len(numbers) + 1)
+        key = _repeat_key(match[2], legacy=True) if normalized else _answer_key(match[2])
+        number = numbers.setdefault(key, len(numbers) + 1)
         return "{{c" + str(number) + "::" + match[2] + "}}"
 
     old = _CLOZE.sub(prior, front)
@@ -140,9 +141,15 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 # 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
 _READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
-_UNIT = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
+_BASE = (r"[kcdmμu]?m(?: ?[²³]|[23])?|km ?/ ?h|m ?/ ?s(?: ?²|2)?|"
          r"[kmμu]?g(?: ?/ ?(?:[kcdmμu]?m(?: ?³|3)|[mμu]?[Ll]))?|[kMmμu]?[AVWΩ]|[kMGm]?Hz|[mμu]?[Ll]|"
          r"[kMm]?Pa|dB|[mμu]?s|min|h|° ?[CF]|℃|℉|%|‰")
+_BASE_UNIT = re.compile(_BASE, re.I)
+_BASE_MEASUREMENT = re.compile(f"({_READING}) ?({_BASE})", re.I)
+# 电能、电荷、能量、力、电容、单位面积功率和带前缀的数据单位。
+_UNIT = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
+         r"[kMGmμu]?W ?/ ?[kcmμu]?m(?: ?²|2)|"
+         r"[kMGT](?:i?B(?: ?/ ?s|ps)?|bit(?: ?/ ?s)?))")
 UNIT = re.compile(_UNIT, re.I)
 MEASUREMENT = re.compile(f"({_READING}) ?({_UNIT})", re.I)
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
@@ -224,6 +231,13 @@ def _repeat_matches(pattern, plain, after_blank=False):
                     left -= 1
             return left > 0 and bool(re.fullmatch("[A-Za-z_]", plain[left - 1]))
         op = previous(start)
+        if plain[start] in "hH" and op >= 0 and plain[op] in "WwAa":
+            # 不能把 kW h 中的 h 单独当作小时。排除以 a 结尾的普通单词。
+            left = op
+            while left and re.fullmatch(r"[A-Za-zµμ]", plain[left - 1]):
+                left -= 1
+            if UNIT.fullmatch(plain[left:op + 1]):
+                return True
         if op < 0 or plain[op] not in "/∕⁄·⋅∙×":
             return False
         end = previous(op) + 1
@@ -269,15 +283,17 @@ def _replace_repeats(pattern, text, replace, after_blank):
 
 
 def _unit_key(unit):
-    return unit.replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
+    unit = unit.replace(" ", "").replace("µ", "μ").replace("℃", "°C").replace("℉", "°F")
+    return re.sub(r"(?<=[WA])[·⋅∙](?=h$)", "", unit, flags=re.I)
 
 
-def _repeat_key(value):
+def _repeat_key(value, *, legacy=False):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value).strip()
-    if reading := MEASUREMENT.fullmatch(value):
+    measurement, unit = (_BASE_MEASUREMENT, _BASE_UNIT) if legacy else (MEASUREMENT, UNIT)
+    if reading := measurement.fullmatch(value):
         return reading[1].replace(" ", "").replace("−", "-") + _unit_key(reading[2])
-    if UNIT.fullmatch(value):
+    if unit.fullmatch(value):
         return _unit_key(value)
     if re.fullmatch(_READING, value):
         return value.replace(" ", "").replace("−", "-")
@@ -320,6 +336,11 @@ def _unit_forms(unit):
         first, last = unit.split("/")
         units = [a + gap + b for a in _micro_forms(first) for b in _micro_forms(last)
                  for gap in ("/", "/ ", " /", " / ")]
+    elif re.search(r"[WA][·⋅∙]?h$", unit, re.I):
+        units = list(_micro_forms(_unit_key(unit)))
+        units += [s[:-1] + " " + s[-1] for s in units] + [
+            s[:-1] + gap + s[-1] for s in units for dot in "·⋅∙"
+            for gap in (dot, dot + " ", " " + dot, " " + dot + " ")]
     elif unit in _TEMPERATURE_FORMS:
         units = [unit, _TEMPERATURE_FORMS[unit]]
         units += ["° " + u[1:] for u in units if u.startswith("°")]
@@ -341,11 +362,14 @@ def _repeat_pattern(value):
     if re.fullmatch(_READING, value):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
         return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
+    end = _UNIT_END
+    if value[-1] in "WwAa":
+        end += rf"(?!{_SPACING.pattern}[hH](?![A-Za-z0-9_]))"
     if MEASUREMENT.fullmatch(value):
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
-        return (_NUMBER_START, _UNIT_END), literal
+        return (_NUMBER_START, end), literal
     if UNIT.fullmatch(value):
-        return (r"(?<![A-Za-z_µμ°Ω])", _UNIT_END), literal
+        return (r"(?<![A-Za-z_µμ°Ω])", end), literal
     return (left, right), (f"(?i:{literal})" if len(value) > 1 else literal)
 
 

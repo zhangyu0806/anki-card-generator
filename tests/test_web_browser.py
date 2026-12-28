@@ -7822,6 +7822,30 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("6MW,7mW", "6{{c3::MW}},7{{c1::mW}}"))
 
+    def test_energy_unit_selection_and_repair_distinguish_case_and_keep_printed_dots(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "电能 {{c3::MWh}}，另有 mWh 和 ＭＷ · ｈ，读数 3MW h、4mW⋅h、5MW。"
+        field.fill(raw)
+        for word, number in (("mWh", 1), ("ＭＷ · ｈ", 3)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}", 1)
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        loc("#openEditor").click()
+        # 中文句号在提取时已作为分句边界，补挖只改动生成后的两处单位。
+        loc("#noteFront").wait_for()
+        extracted = raw.removesuffix("。")
+        self.assertEqual(loc("#noteFront").input_value(), extracted)
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), extracted.replace("3MW h、4mW⋅h", "3{{c3::MW h}}、4{{c1::mW⋅h}}"))
+
     def test_pasted_ligatures_and_word_punctuation_use_the_existing_cloze_number(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

@@ -102,7 +102,7 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
         const reading = measurement && measurement.exec(plain);
         if (reading || unit?.test(plain)) {
             const symbol = (reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
-                .replace('℃', '°C').replace('℉', '°F');
+                .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
             return reading ? reading[1].replace(' ', '').replace('−', '-') + symbol : symbol;
         }
         if (/^[+±−-] ?[0-9]+(?:[.,][0-9]+)?$/.test(plain)) return plain.replace(' ', '').replace('−', '-');

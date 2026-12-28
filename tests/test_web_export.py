@@ -1662,6 +1662,23 @@ class WebExportTests(unittest.TestCase):
         self.assertNotIn("kept_blank_numbers", changed["stats"])
         self.assertEqual(changed["preview"][0]["card_count"], 2)
 
+    def test_mixed_units_keep_a_unique_known_numbering_only_for_automatic_blanks(self):
+        earlier = "单位 {{c1::MW}} 和 {{c1::mW}} 及 {{c2::MWh}} 与 {{c2::mWh}}"
+        later = "单位 {{c1::MW}} 和 {{c2::mW}} 及 {{c3::MWh}} 与 {{c3::mWh}}"
+        current = later.replace("c3::mWh", "c4::mWh")
+        raw = "单位 ___ 和 ___ 及 ___ 与 ___ 答案：MW、mW、MWh、mWh"
+        for previous, source, cards, kept in ((earlier, raw, 2, 1), (later, raw, 3, 1),
+                                              (earlier + "\n" + later, raw, 4, 0), (later, current, 4, 0),
+                                              (later + "\n" + current, raw, 4, 0)):
+            with patch("core.anki_exporter.time", return_value=1750000000):
+                initial = self.client.post("/upload", data={"text": previous}).get_json()
+            old = self.download(initial, "apkg")
+            form = dict(text=source, previous_pdf=(io.BytesIO(old), "旧.apkg"))
+            data = self.client.post("/upload", data=form).get_json()
+            self.assertEqual(data["stats"]["cards_generated"], cards)
+            self.assertEqual(data["stats"].get("kept_blank_numbers", 0), kept)
+            self.assertEqual(data["stats"]["previous_matches"], int(bool(kept) or current in previous))
+
     def test_scored_table_choice_accepts_only_unique_complete_old_fields(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex
