@@ -246,6 +246,30 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
                 self.assertIn("\n\n", ocr._join_fragments(raw.replace(old, new)))
         self.assertIn("\n\n", ocr._join_fragments(raw + "\n710,69,860,107\tQuestion: Right?"))
 
+    def test_join_split_numeric_options_only_for_an_aligned_and_verified_whole_choice(self):
+        from core.batch import generate_batch
+
+        # 选项和数字在两个窄列中，Windows 先给出所有字母，再给出题干和数字。
+        raw = ("83,54,122,80\t问 ：\n78,113,101,134\tA.\n79,169,101,191\tB.\n"
+               "79,226,101,247\tC.\n79,282,101,303\tD.\n147,53,558,81\t下 列 哪 个 数 更 大 ？ (A) （ 2 分 ）\n"
+               "129,113,158,134\t41\n132,169,160,191\t17\n132,226,160,247\t12\n132,282,160,303\t15\n"
+               "80,334,194,363\t答 案 ： A")
+        with patch.object(ocr, "_windows", return_value=raw):
+            text = ocr.recognize_page(self.path, 1, "zh-Hans-CN", join_lines=True)
+        self.assertEqual(text, "问：下列哪个数更大？ (A) （ 2 分）\nA. 41\nB. 17\nC. 12\nD. 15\n答案： A")
+        [card], _ = generate_batch([], ["qa", "concept", "cloze"], text=text)
+        self.assertEqual(card.note_key, ("下列哪个数更大？ （ ） （ 2 分）\nA. 41\nB. 17\nC. 12\nD. 15", "A. 41"))
+
+        for old, new in (("问 ：", "示 例"), ("(A)", "(B)"), ("(A)", ""), ("答 案 ： A", "答 案 ： C"),
+                         ("答 案 ： A", "答 案 A"), ("B.", "C."), ("B.", "B、"), ("\t17", "\t7 cm"),
+                         ("\t17", "\t1 7"), ("132,169,160,191", "141,169,160,191"),
+                         ("132,169,160,191", "132,177,160,188"), ("80,334,194,363", "180,334,294,363"),
+                         ("80,334,194,363", "80,434,194,463"), ("79,169,101,191\tB.\n", "")):
+            with self.subTest(new=new):
+                self.assertIn("A.\n\n41", ocr._join_fragments(raw.replace(old, new)))
+        for extra in ("\n270,169,490,191\tQ: Right?", "\n81,390,190,419\t答 案 ： B"):
+            self.assertIn("A.\n\n41", ocr._join_fragments(raw + extra))
+
     def test_join_lines_restores_verified_underline_between_fragments_or_inside_the_engine_line(self):
         from core.batch import TYPE_NAMES, check_page_text, generate_batch
 

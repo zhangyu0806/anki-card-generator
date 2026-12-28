@@ -18,7 +18,7 @@ from .console import prepare_console
 from .output_files import write_new_files
 from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
-from .choices import QUESTION, QUESTION_LABEL, scored_choice_row
+from .choices import QUESTION, QUESTION_LABEL, choice_block, scored_choice_row
 from .cloze import BLANK
 from .qa import ANSWER, INDEXED_QUESTION, blank_sides, join_page_regions, repairable_blank_key
 
@@ -388,6 +388,51 @@ def _split_choice(bands, index, parts):
     return scored_choice_row(*(part[3].strip() for part in parts), following[0][3].strip())
 
 
+def _join_numeric_options(bands, rows):
+    """只连同一组对齐的选项标号和数值，不能放宽整页的分栏间距。"""
+    for first in range(1, len(rows) - 2):
+        if len(rows[first]) != 2 or not re.fullmatch(r"[AＡ][.．、]", rows[first][0]) or len(rows[first - 1]) != 1:
+            continue
+        prompt = _BETWEEN_CHINESE.sub("", rows[first - 1][0])
+        if not QUESTION.match(prompt) or not re.search(r"[?？]", prompt):
+            continue
+        parts = bands[first][2]
+        if len(parts) != 2:
+            continue
+        left, column = parts[0][0], parts[1][0]
+        height = max(part[2] for part in parts)
+        end = first
+        while end < min(first + 8, len(rows)) and len(rows[end]) == 2:
+            center, _, pair = bands[end]
+            if len(pair) != 2:
+                break
+            label, value = pair
+            if (not re.fullmatch(r"[A-HＡ-Ｈ][.．、]", label[3]) or not re.fullmatch(r"[0-9０-９]{1,6}", value[3])
+                    or label[3][-1] != rows[first][0][-1]
+                    or not 0 <= value[0] - label[1] <= 1.6 * height
+                    or abs(label[0] - left) > 0.3 * height or abs(value[0] - column) > 0.3 * height
+                    or not all(0.8 * height <= item[2] <= 1.2 * height for item in pair)
+                    or not height <= center - bands[end - 1][0] <= 3 * height):
+                break
+            end += 1
+        if (not 2 <= end - first <= 8 or end == len(rows) or len(rows[end]) != 1
+                or not height <= bands[end][0] - bands[end - 1][0] <= 3 * height
+                or any(abs(bands[i][2][0][0] - left) > height or not 0.75 * height <= bands[i][1] <= 1.6 * height
+                       for i in (first - 1, end))):
+            continue
+        # 复用制卡规则核对从 A 开始的连续选项、题干预填和另列的答案，保留识别出的原始文字。
+        choices = [" ".join(row) for row in rows[first:end]]
+        check = [prompt, *choices, _BETWEEN_CHINESE.sub("", rows[end][0])]
+        if not ANSWER.match(check[-1]):
+            continue
+        if end + 1 < len(rows):
+            check.append(_BETWEEN_CHINESE.sub("", " ".join(rows[end + 1])))
+        block = choice_block(check)
+        if block and block.filled and block.sides and len(block.options) == len(choices):
+            for i, choice in enumerate(choices, first):
+                rows[i] = [choice]
+
+
 def _merge_fragments(raw, get_image):
     """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
     boxes = []
@@ -423,7 +468,7 @@ def _merge_fragments(raw, get_image):
             bands.append((center, height, []))
         bands[-1][2].append((left, right, height, text))
 
-    lines = []
+    rows = []
     for index, (center, _, parts) in enumerate(bands):
         parts.sort()
         groups = []
@@ -446,6 +491,11 @@ def _merge_fragments(raw, get_image):
             groups = [" ".join(groups)]
         elif len(groups) == 2 and possible and _printed_blank(get_image, angle, *possible, *groups):
             groups = [" ___ ".join(groups)]
+        rows.append(groups)
+
+    _join_numeric_options(bands, rows)
+    lines = []
+    for groups in rows:
         # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
         if len(groups) > 1 and lines and lines[-1]:
             lines.append("")
