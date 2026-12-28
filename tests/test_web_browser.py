@@ -6422,6 +6422,38 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#separateAnswer").is_checked())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_pdf_text_reference_warning_follows_the_selected_cards_and_clears_on_real_source(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = dict(name="课本.pdf", mimeType="application/pdf", buffer=synthetic_pdf([QA]))
+        loc("#fileInput").set_input_files(pdf)
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("Q: Second? A: Two")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="原文.txt", mimeType="text/plain",
+                                                   buffer=b"Q: Capital of Italy? A: Rome\nQ: Second? A: Two"))
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="重复新增").wait_for()
+        loc("#generateBtn").click()
+        warning = loc("#sourceConflicts")
+        warning.filter(has_text="1 条 PDF").wait_for()
+        self.assertIn("页码", warning.inner_text())
+        self.assertNotIn("Rome", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        for question, expected in (("Italy", True), ("Second", False)):
+            loc("#questionSearch").fill(question)
+            loc("#saveSelection").click()
+            loc("#selectionDownloads a").first.wait_for()
+            self.assertEqual("重复新增" in loc("#selectionStatus").inner_text(), expected)
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(pdf)
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="匹配 1 条").wait_for()
+        self.assertTrue(warning.is_hidden())
+        self.assertEqual(warning.text_content(), "")
+
     def test_answer_revision_is_opt_in_filterable_and_cleared_when_reference_is_removed(self):
         page = self.page
         page.locator("#pasteSummary").click()

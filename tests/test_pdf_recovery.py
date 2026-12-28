@@ -1146,6 +1146,35 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("previous_issues", selected["stats"])
         self.assertNotIn("旧版对照材料", selected["issue_report"])
 
+    def test_text_transcript_cannot_prove_the_original_pdf_identity(self):
+        def generate(**options):
+            return self.upload([QA], text="Q: Second? A: Two", previous_pdf=(
+                io.BytesIO(b"Q: Capital of Italy? A: Rome\nQ: Second? A: Two"), "old.txt"), **options).get_json()
+
+        full = generate()
+        self.assertEqual(full["stats"]["previous_matches"], 2)
+        warning = full["stats"]["material_warning"]
+        self.assertIn("1 条 PDF", warning)
+        self.assertIn("重复新增", warning)
+        self.assertNotIn("Rome", warning)
+        self.assertNotIn("old.txt", warning)
+        self.assertEqual(generate(export_indices="[0]")["stats"]["material_warning"], warning)
+        self.assertNotIn("material_warning", generate(export_indices="[1]")["stats"])
+        raw_pdf = self.upload([QA], previous_pdf=(io.BytesIO(synthetic_pdf([QA])), "原.pdf")).get_json()
+        self.assertEqual(raw_pdf["stats"]["previous_matches"], 1)
+        self.assertNotIn("material_warning", raw_pdf["stats"])
+
+        current, previous = self.root / "current.pdf", self.root / "old.txt"
+        current.write_bytes(synthetic_pdf([QA]))
+        previous.write_text("Q: Capital of Italy? A: Milano", encoding="utf-8")
+        args = ["anki_gen.py", str(current), "--previous-file", str(previous), "--check", "--update-answers"]
+        for flags in ([], ["--changes-only"]):
+            output = io.StringIO()
+            with patch.object(sys, "argv", args + flags), redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertIn(warning, output.getvalue())
+            self.assertNotIn("Milano", output.getvalue())
+
     def test_cli_warns_about_partial_previous_pdf_even_when_changes_only_is_empty(self):
         new, old = self.root / "新.pdf", self.root / "旧.pdf"
         new.write_bytes(synthetic_pdf([QA]))

@@ -2032,6 +2032,7 @@
                 if (stats.separate_answers) info += stats.separate_answers + ' 条按选择保留旧卡，另存新答案。';
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
+                if (stats.material_warning) note(stats.material_warning, true);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
                 if (stats.metadata_only) note(metadataWarning(stats), true);
                 if (stats.review_required) note(revisionWarning(stats, true), true);
@@ -2105,8 +2106,9 @@
             const matched = data.stats.previous_matches;
             const summary = document.getElementById('previousSummary');
             const conflicts = document.getElementById('sourceConflicts');
-            conflicts.hidden = !data.stats.source_conflicts;
-            conflicts.textContent = conflicts.hidden ? '' : sourceConflictWarning(data.stats) + '可按「需核对旧改动」筛选。';
+            const sourceWarning = sourceConflictWarning(data.stats);
+            conflicts.textContent = (data.stats.material_warning || '') + (sourceWarning ? sourceWarning + '可按「需核对旧改动」筛选。' : '');
+            conflicts.hidden = !conflicts.textContent;
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';

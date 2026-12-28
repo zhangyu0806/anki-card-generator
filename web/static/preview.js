@@ -9,7 +9,8 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.textContent = prefix + formats[format];
         if (format === 'apkg' && (data.stats.review_required || data.stats.source_conflicts)) {
             link.onclick = event => {
-                const warnings = [sourceConflictWarning(data.stats), revisionWarning(data.stats)].filter(Boolean);
+                const warnings = [data.stats.material_warning, sourceConflictWarning(data.stats),
+                    revisionWarning(data.stats)].filter(Boolean);
                 const question = data.stats.source_conflicts ? '已核对上次编辑与本次内容，继续下载？' : '已核对这些修订，继续下载？';
                 if (!confirm([...warnings, question].join('\n'))) event.preventDefault();
             };
@@ -161,8 +162,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
-            status.textContent += sourceConflictWarning(result.stats) + metadataWarning(result.stats)
-                + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
+            status.textContent += (result.stats.material_warning || '') + sourceConflictWarning(result.stats)
+                + metadataWarning(result.stats) + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);

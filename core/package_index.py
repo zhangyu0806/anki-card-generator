@@ -403,10 +403,13 @@ class NoteIndex:
         self.partial_pages = {}  # 仅来自带页码的包或累计对照。旧版完整包可能没有此字段。
         self.cloze_count = 0
         self.originals = {}
+        self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
     def add(self, guid, kind, sides, prompt, original=None):
         self.guids.add(guid)
         self.by_note[_note_key(kind, sides)] = guid
+        if original is not None and not original.partial_page:
+            self._text_guids.add(guid)
         if kind == "concept":
             self.concept_guids.add(guid)
         if kind == "cloze":
@@ -418,6 +421,18 @@ class NoteIndex:
             self.by_question[prompt] = None if prompt in self.by_question else guid
             if original is not None:
                 self.originals[guid] = original
+
+    def material_warning(self, cards):
+        """文本匹配不能证明旧卡最初按什么页码生成。只提示当前成品实际沿用的标识。"""
+        if not self._text_guids:
+            return ""
+        count = sum(1 for card in cards if card.partial_page and card.anki_identity
+                    and card.anki_identity[1] in self._text_guids)
+        if not count:
+            return ""
+        return (f"{count} 条 PDF 笔记的标识按旧文本或表格推算。若最初用 PDF 制卡，"
+                "转存的文字缺少原页码，重导可能重复新增。请选原 PDF 和当时的页码，"
+                "或改用已导入的完整 APKG 或累计对照 .ankiref。")
 
     def _add_cloze(self, guid, key):
         self.cloze_prompts[guid] = key
