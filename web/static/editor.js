@@ -32,6 +32,7 @@ function createNoteEditor(showResult, readyToEdit) {
     let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
+    let refreshBlankGroups = false;
     let matchedEdits = new Map();
     // 同一组材料和对照下已导出的修订。只用于修改时间，不代替用户确认的导入历史。
     const sessionVersions = new Map();
@@ -63,6 +64,7 @@ function createNoteEditor(showResult, readyToEdit) {
         source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
+        refreshBlankGroups = false;
         matchedEdits.clear();
         sessionVersions.clear();
         edited = false;
@@ -144,7 +146,15 @@ function createNoteEditor(showResult, readyToEdit) {
     }
 
     function appendEdits(body, items) {
-        if (items) body.set('edits', JSON.stringify(changes(items)));
+        if (items) {
+            const edits = changes(items);
+            body.set('edits', JSON.stringify(edits));
+            const bases = {};
+            items.forEach((note, i) => {
+                if (edits[i] && note.blank_base) bases[i] = note.blank_base;
+            });
+            if (Object.keys(bases).length) body.set('blank_bases', JSON.stringify(bases));
+        }
         if (items && !candidate && matchedEdits.size && sameReference(body)) {
             appendBases(body, 'matched_edits', matchedEdits, items);
         }
@@ -185,12 +195,15 @@ function createNoteEditor(showResult, readyToEdit) {
     function accept(body, timestamp, reuse) {
         if (!reuse) reset();
         else if (!sameReference(body)) {
+            // 换用旧包后下划线的编号可能变化，必须重新读取原题，同时保留已应用的编辑。
+            refreshBlankGroups = notes?.some(note => note.type === 'cloze');
             matchedEdits.clear();
             sessionVersions.clear();
         }
         body.delete('session_versions');
         body.delete('edits');
         body.delete('matched_edits');
+        body.delete('blank_bases');
         body.delete('previous_mod');
         source = body;
         // 重选同名旧文件也必须重读，保留已应用的手工编辑。
@@ -253,11 +266,17 @@ function createNoteEditor(showResult, readyToEdit) {
         }
     }
 
+    function originalForReview() {
+        const original = originals()[index];
+        const base = draft[index].blank_base;
+        return base ? {...original, front: base} : original;
+    }
+
     // 对照本次材料生成的原题，和「旧版材料的答案」分开展示。
     function compareOriginal() {
         originalSides.replaceChildren();
         if (!dialog.open || !comparison.open) return;
-        const original = originals()[index];
+        const original = originalForReview();
         const backLabel = original.type === 'cloze' ? '补充说明' : '答案';
         for (const [key, field, label] of [['front', front, '题面'], ['back', back, backLabel]]) {
             if (draft[index][key] === original[key]) continue;
@@ -284,7 +303,7 @@ function createNoteEditor(showResult, readyToEdit) {
     comparison.ontoggle = compareOriginal;
 
     function refreshComparison() {
-        const original = originals()[index];
+        const original = originalForReview();
         const current = draft[index];
         const option = original.type === 'cloze' ? 'update_cloze_answers' : 'update_answers';
         byId('rematchHint').hidden = original.type === 'concept' || current.front === original.front
@@ -361,7 +380,7 @@ function createNoteEditor(showResult, readyToEdit) {
         byId('oldAnswer').textContent = old?.back ?? '';
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;
-        clozeTools.show(originals()[index]);
+        clozeTools.show(originalForReview());
         back.value = note.back;
         include.checked = note.include;
         refreshCount();
@@ -461,7 +480,7 @@ function createNoteEditor(showResult, readyToEdit) {
         open.disabled = true;
         open.textContent = '正在读取笔记…';
         try {
-            if (!notes || !previousAnswers) {
+            if (!notes || !previousAnswers || refreshBlankGroups) {
                 trigger.after(stopReading);
                 stopReading.hidden = false;
                 stopReading.onclick = () => {
@@ -471,10 +490,20 @@ function createNoteEditor(showResult, readyToEdit) {
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted || !readyToEdit()) return;
                 previousAnswers = data.previous_answers ?? {};
-                if (!notes) {
+                if (!notes || refreshBlankGroups) {
+                    const fresh = data.notes.map(note => ({...note, include: true}));
+                    saved = !notes ? fresh : fresh.map((note, i) => {
+                        const {front, back, include, blank_base, cloze_count} = saved[i];
+                        if (front === notes[i].front && back === notes[i].back) return {...note, include};
+                        const edit = {...note, front, back, include};
+                        if (blank_base && note.blank_fronts?.includes(blank_base)) {
+                            Object.assign(edit, {blank_base, cloze_count});
+                        }
+                        return edit;
+                    });
+                    notes = fresh;
                     batchKey = data.batch_key;
-                    notes = data.notes.map(note => ({...note, include: true}));
-                    saved = notes;
+                    refreshBlankGroups = false;
                 }
             }
             draft = saved.map(note => ({...note}));
@@ -524,7 +553,7 @@ function createNoteEditor(showResult, readyToEdit) {
         clearError();
         review.draft({
             type: originals()[index].type,
-            original_front: originals()[index].front,
+            original_front: originalForReview().front,
             edit: {front: front.value, back: back.value},
             bidirectional: activeSource().get('bidirectional') === 'true'
         }, showEditError);
@@ -540,7 +569,7 @@ function createNoteEditor(showResult, readyToEdit) {
     function updateField(key, value) {
         clearError();
         invalidateParts();
-        const original = originals()[index][key];
+        const original = originalForReview()[key];
         const wasChanged = draft[index][key] !== original;
         draft[index][key] = value;
         // 只有进入或退出改动状态时才重画原文，保留长答案的阅读位置。
@@ -580,9 +609,9 @@ function createNoteEditor(showResult, readyToEdit) {
         items.forEach((note, index) => {
             // 还原到原题或重新勾选，也可能是在撤销本轮打开前已应用的修改。
             if (sameNote(note, initial[index]) && sameNote(note, before[index])) return;
-            const {front, back, include} = note;
-            const {headings, source_index, ...original} = initial[index];
-            entries.push({index, original, front, back, include});
+            const {front, back, include, blank_base} = note;
+            const {headings, source_index, blank_fronts, ...original} = initial[index];
+            entries.push({index, original, front, back, include, blank_base});
         });
         return {format: draftFormat, batch_key: activeBatchKey(), count: initial.length, entries};
     }
@@ -636,11 +665,15 @@ function createNoteEditor(showResult, readyToEdit) {
         const mismatch = '草稿与当前笔记不匹配。请核对文件名、顺序、原题、题型和上限。';
         if (!match && legacy) throw new Error('旧版草稿无法核对整批材料，请勾选「换页或重排后按原题恢复」并逐条核对。');
         if (!match && (file.batch_key !== activeBatchKey() || file.count !== initial.length)) throw new Error(mismatch);
-        const positions = new Map();
+        const positions = new Map(), alternatives = new Map();
         if (match) {
             initial.forEach((note, i) => {
                 const key = originalKey(note);
                 positions.set(key, positions.has(key) ? null : i);
+                for (const front of note.blank_fronts ?? []) {
+                    const prior = originalKey({...note, front});
+                    alternatives.set(prior, alternatives.has(prior) ? null : i);
+                }
             });
         }
         const seen = new Set();
@@ -659,11 +692,15 @@ function createNoteEditor(showResult, readyToEdit) {
             }
             seen.add(entry.index);
             const key = originalKey(entry.original);
-            const target = match ? positions.get(key) : entry.index;
+            // 精确匹配优先。只用当前原题推导出的完整旧编号，绝不按遮挡后的题面猜测。
+            const historical = match && !positions.has(key) && alternatives.has(key);
+            const target = historical ? alternatives.get(key) : match ? positions.get(key) : entry.index;
             const original = initial[target];
+            const base = historical ? entry.original.front : entry.blank_base;
+            const unknown = base !== undefined && !original?.blank_fronts?.includes(base);
             if (match) {
                 const current = currentDraft[target];
-                if (!original || !current.include || originalKey(current) !== key) {
+                if (!original || unknown || !current.include || originalKey(current) !== originalKey(original)) {
                     skipped.push(entry.index + 1);
                     if (!entry.include && (!original || current.include)) {
                         skippedExclusions.add(exclusionPrompt(entry.original));
@@ -671,12 +708,16 @@ function createNoteEditor(showResult, readyToEdit) {
                     }
                     continue;
                 }
-            } else if (originalKey(original) !== key || original.source !== entry.original.source) {
+            } else if (unknown || originalKey(original) !== key || original.source !== entry.original.source) {
                 throw new Error(mismatch);
             }
             if (restored.has(target)) throw new Error(invalid);
             restored.add(target);
             next[target] = {...original, front: entry.front, back: entry.back, include: entry.include};
+            if (base) {
+                next[target].blank_base = base;
+                next[target].cloze_count = new Set(Array.from(base.matchAll(clozeMarkers()), m => m[1])).size;
+            }
         }
         const reviewItems = [];
         if (skippedExclusions.size) {
@@ -689,12 +730,14 @@ function createNoteEditor(showResult, readyToEdit) {
         return {next, restored, skipped, reviewItems};
     }
 
-    function restoreMessage({restored, skipped, reviewItems}, selected = restored) {
+    function restoreMessage({restored, skipped, reviewItems, next}, selected = restored) {
         const detail = skipped.length ? `跳过 ${skipped.length} 条（原序号 ${skipped.slice(0, 5).join('、')}${skipped.length > 5 ? '…' : ''}）。` : '';
         const retained = restored.size - selected.size;
         const kept = retained ? `范围外或冲突的 ${retained} 条保持原样。` : '';
         const warning = reviewItems.length ? `有 ${reviewItems.length} 条与未恢复的排除项同题面，请选择「需核对旧排除项」。` : '';
-        return `已恢复 ${selected.size} 条修改。${detail}${kept}${warning}核对后请点击「应用并更新下载」。`;
+        const numbered = [...selected].filter(i => next[i].blank_base).length;
+        const numbering = numbered ? `其中 ${numbered} 条沿用草稿中的旧填空编号，请逐张试看。` : '';
+        return `已恢复 ${selected.size} 条修改。${detail}${kept}${warning}${numbering}核对后请点击「应用并更新下载」。`;
     }
 
     function sameNote(a, b) {
@@ -878,6 +921,7 @@ function createNoteEditor(showResult, readyToEdit) {
             notes = candidate.notes;
             batchKey = candidate.batchKey;
             previousAnswers = candidate.previousAnswers;
+            refreshBlankGroups = false;
             candidate = null;
         }
         for (const i of data.stats.restored_matches || []) matchedEdits.set(i, restoredEdits.get(i));

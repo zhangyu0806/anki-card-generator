@@ -7107,6 +7107,78 @@ class BrowserTests(unittest.TestCase):
         notes = json.loads(event.value.path().read_bytes())
         self.assertEqual([n["back"] for n in notes], ["公开同文", "其他公开"])
 
+    def test_old_automatic_blank_draft_recovers_edited_notes_and_exclusions_without_dropping_numbers(self):
+        page = self.page
+        loc = page.locator
+        source = "面积 ___ 与 ___ 答案：12 m²、12㎡\n质量 ___ 与 ___ 答案：1/3 kg、1 ／ 3㎏"
+        entries = []
+        for i, front in enumerate(("面积 {{c1::12 m²}} 与 {{c2::12㎡}}", "质量 {{c1::1/3 kg}} 与 {{c2::1 ／ 3㎏}}")):
+            original = dict(type="cloze", front=front, back="", source="粘贴文本")
+            entries.append(dict(index=i, original=original, front=front, back="旧说明" if not i else "", include=not i))
+        draft = self.root / "旧修改.json"
+        draft.write_text(json.dumps(dict(format="anki-card-generator/edits-v1", count=2, entries=entries)), encoding="utf8")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        loc("#draftTools summary").click()
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(draft)
+        loc("#draftStatus").filter(has_text="已恢复 2 条修改").wait_for()
+        self.assertIn("2 条沿用草稿中的旧填空编号", loc("#draftStatus").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "旧说明")
+        self.assertIn("预计 2 张 Anki 卡，排除 1 条", loc("#editorCount").inner_text())
+        self.assertEqual(loc("#noteCloze select option").count(), 2)
+        loc("#tryNote").click()
+        loc("#reviewQuestion").wait_for()
+        self.assertIn("12㎡", loc("#reviewQuestion").inner_text())
+        loc("#showAnswer").click()
+        loc("#nextReview").click()
+        loc("#reviewTitle").filter(has_text="c2").wait_for()
+        self.assertNotIn("12㎡", loc("#reviewQuestion").inner_text())
+        loc("#closeReview").click()
+        with page.expect_download() as backup:
+            loc("#exportDraft").click()
+        self.assertNotIn("blank_fronts", backup.value.path().read_text(encoding="utf8"))
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        data = response.value.json()
+        self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (1, 2))
+        self.assertNotIn("质量", str(data["preview"]))
+
+    def test_changing_the_package_refreshes_old_blank_counts_without_losing_other_edits(self):
+        page = self.page
+        loc = page.locator
+        pkg = self.root / "之前.apkg"
+        prior = "面积 {{c1::12 m²}} 与 {{c2::12㎡}}"
+        other = "\n问：河？答：river"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(prior + other)
+        loc("#generateBtn").click()
+        with page.expect_download() as download:
+            loc("#downloadButtons a").click()
+        download.value.save_as(pkg)
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("面积 ___ 与 ___ 答案：12 m²、12㎡" + other)
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("stream")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pkg)
+        with page.expect_response("**/upload"):
+            loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertIn("预计 3 张", loc("#editorCount").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "stream")
+        loc("#previousNote").click()
+        self.assertEqual(loc("#noteFront").input_value(), prior)
+
     def test_optional_draft_matching_skips_changed_answers_and_current_edits(self):
         page = self.page
         page.locator("#pasteSummary").click()

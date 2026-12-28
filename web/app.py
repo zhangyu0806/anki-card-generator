@@ -29,7 +29,8 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import (MEASUREMENT, PRINTED_UNITS, UNIT, cloze_preview, cloze_warning, fill_repeated_clozes,
                         remove_revealing_hints)
 from core.console import prepare_console
-from core.note_editor import NoteEditError, apply_edits, editable_note, matched_edit_ids, review_side
+from core.note_editor import (NoteEditError, apply_edits, blank_alternatives, editable_note, matched_edit_ids,
+                              restore_blank_bases, review_side)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.package_index import fingerprint, recover_reference
@@ -467,7 +468,9 @@ def upload(editing, checking=False, progress=None):
                                           page_texts=page_texts, check_pages=checking, progress=progress,
                                           table_parts=table_parts, plan_table=True,
                                           pasted_table=pasted[0].stream if pasted else None)
-            if cards and references and (not editing or updates is not None):
+            # 下划线题即使没有打开改答，也要让编辑器和实际导出的旧编号一致。
+            check_blanks = package and any(card.automatic_blanks for card in cards)
+            if cards and references and (not editing or updates is not None or check_blanks):
                 if progress:
                     progress(stage='compare', previous=True)
                 previous = save_materials(references, folder, 'previous-')
@@ -483,6 +486,10 @@ def upload(editing, checking=False, progress=None):
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
                                             cloze_changes=cloze_changes, choice_changes=choice_changes,
                                             prompt_changes=prompt_changes if repair_prompts else None, progress=progress)
+            alternatives = {}
+            if (not references or package) and (editing or 'blank_bases' in request.form):
+                # 上限外的显式题也要保留其编号归属，不能把它的旧草稿转给前面的下划线题。
+                alternatives = dict(blank_alternatives(cards, matched or set(), card_limit))
             limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
@@ -523,6 +530,9 @@ def upload(editing, checking=False, progress=None):
         batch = [[row['name'] for row in stats['files']], notes]
         raw = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
         data = {'success': True, 'notes': notes, 'batch_key': hashlib.sha256(raw).hexdigest()}
+        # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
+        for i, fronts in alternatives.items():
+            notes[i]['blank_fronts'] = fronts
         if updates is not None:
             answers = {}
             for i, old in updates.revised.items():
@@ -554,6 +564,8 @@ def upload(editing, checking=False, progress=None):
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
+            if 'blank_bases' in request.form:
+                originals = restore_blank_bases(originals, alternatives, edits, json.loads(request.form['blank_bases']))
             cards = apply_edits(originals, edits, bidirectional=bidirectional)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if previous_index:

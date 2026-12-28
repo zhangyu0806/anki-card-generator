@@ -1619,6 +1619,85 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data.status_code, 400)
             self.assertIn("修正问标", data.get_json()["error"])
 
+    def test_old_numbering_can_warn_about_a_missing_edit_but_never_identifies_the_note_alone(self):
+        from core.package_index import PackageIndex
+
+        old = "面积 {{c1::12 m²}} 与 {{c2::12㎡}}"
+        raw = "面积 ___ 与 ___ 答案：12 m²、12㎡"
+        edits = json.dumps({"0": dict(front=old, back="旧版手写说明")})
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            initial = self.client.post("/upload", data=dict(text=old, edits=edits)).get_json()
+        path = self.root / "output" / initial["files"]["apkg"]
+
+        def compare(route, **extra):
+            data = dict(text=raw, previous_pdf=(io.BytesIO(path.read_bytes()), "旧.apkg"), **extra)
+            result = self.client.post(route, data=data)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        for route in ("/check", "/upload"):
+            data = compare(route)
+            self.assertEqual(data["stats"]["source_conflicts"], {"0": "duplicate"})
+            self.assertEqual(data["stats"]["previous_matches"], 0)
+            self.assertNotIn("旧版手写说明", str(data))
+        other = PackageIndex(self.root / "output" / data["files"]["apkg"])
+        self.assertTrue(other.guids.isdisjoint(PackageIndex(path).guids))
+        restored = compare("/upload", edits=edits, blank_bases=json.dumps({"0": old}))
+        self.assertNotIn("source_conflicts", restored["stats"])
+        self.assertEqual(restored["stats"]["previous_matches"], 1)
+        self.assertEqual(restored["stats"]["matched_changes"], 0)
+        self.assertEqual(PackageIndex(self.root / "output" / restored["files"]["apkg"]).guids, PackageIndex(path).guids)
+
+    def test_editor_checks_the_package_numbering_even_without_answer_updates(self):
+        prior = "面积 {{c1::12 m²}} 与 {{c2::12㎡}}"
+        source = "面积 ___ 与 ___ 答案：12 m²、12㎡"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.client.post("/upload", data={"text": prior}).get_json()
+        pkg = self.download(old, "apkg")
+
+        def compare(route, **extra):
+            form = dict(text=source, previous_pdf=(io.BytesIO(pkg), "旧.apkg"), **extra)
+            return self.client.post(route, data=form).get_json()
+
+        [note] = compare("/editor")["notes"]
+        self.assertEqual((note["front"], note["cloze_count"]), (prior, 2))
+        self.assertNotIn("blank_fronts", note)
+        for route in ("/check", "/upload"):
+            data = compare(route, edits=json.dumps({"0": dict(front=prior, back="核对后的说明")}))
+            self.assertEqual(data["stats"]["cards_generated"], 2)
+            self.assertEqual(data["stats"]["previous_matches"], 1)
+            self.assertNotIn("blank_fronts", str(data))
+
+    def test_draft_blank_bases_need_a_complete_historical_layout_of_an_unmatched_automatic_note(self):
+        old = "面积 {{c1::12 m²}} 与 {{c2::12㎡}}"
+        current = old.replace("c2", "c1")
+        source = "面积 ___ 与 ___ 答案：12 m²、12㎡"
+        [note] = self.client.post("/editor", data={"text": source}).get_json()["notes"]
+        self.assertEqual(note["blank_fronts"], [old])
+        edit = {"0": dict(front=old, back="手写说明")}
+
+        def apply(raw, bases, edits=edit, **extra):
+            return self.client.post("/upload", data=dict(text=raw, edits=json.dumps(edits),
+                                                         blank_bases=json.dumps(bases), **extra))
+
+        result = apply(source, {"0": old})
+        self.assertEqual(result.status_code, 200, result.get_json())
+        self.assertEqual(result.get_json()["stats"]["cards_generated"], 2)
+        self.assertNotIn("blank_fronts", str(result.get_json()))
+        for invalid in ([], {"1": old}, {"0": old.replace("12", "13")}, {"0": old.replace("c2", "c3")}, {"0": []}):
+            self.assertEqual(apply(source, invalid).status_code, 400)
+        self.assertEqual(apply(current, {"0": old}).status_code, 400)
+        self.assertEqual(apply(source + "\n" + old, {"0": old}).status_code, 400)
+        limited = source + "\n" + old
+        [first] = self.client.post("/editor", data=dict(text=limited, card_limit="1")).get_json()["notes"]
+        self.assertNotIn("blank_fronts", first)
+        self.assertEqual(apply(limited, {"0": old}, card_limit="1").status_code, 400)
+        self.assertEqual(apply(source, {"0": old}, {}).status_code, 400)
+        self.assertEqual(apply(source, {"0": old}, {"0": dict(front=current, back="说明")}).status_code, 400)
+        known = self.client.post("/upload", data={"text": source}).get_json()
+        previous = (io.BytesIO(self.download(known, "apkg")), "旧.apkg")
+        self.assertEqual(apply(source, {"0": old}, previous_pdf=previous).status_code, 400)
+
     def test_legacy_blank_numbers_require_both_original_sides_and_never_displace_explicit_clozes(self):
         from core.package_index import PackageIndex
 

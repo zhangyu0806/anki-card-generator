@@ -23,7 +23,7 @@ from zipfile import ZipFile
 import genanki
 
 from .card_generator import AnkiCard, unique_cards
-from .cloze import cloze_numbers, reveal_cloze
+from .cloze import cloze_numbers, previous_blank_fronts, reveal_cloze
 from .output_files import publish_files
 from .package_index import PackageIndex, cloze_prompt, fingerprint, index_entry, pdf_name_key, write_index, write_reference
 from .plain_text import field_text
@@ -63,10 +63,10 @@ def _source_decks(parent, names):
         yield genanki.Deck(DECK_ID + index + 1, f"{parent}::{leaf}")
 
 
-def _identity_fields(card, model_id):
+def _identity_fields(card, model_id, *, sides=None):
     """生成原材料标识使用的字段，不含后续匹配或编辑继承的标识。"""
     chapter = card.identity_section or ", ".join(card.tags)
-    fields = [*(card.original_sides or card.note_key), chapter, card.source]
+    fields = [*(sides or card.original_sides or card.note_key), chapter, card.source]
     if model_id != MODEL_ID:
         fields.insert(0, str(model_id))
     return fields
@@ -78,6 +78,19 @@ def unversioned_matches(cards, previous):
         return 0
     return sum(card.anki_identity[1] in previous.guids and card.anki_identity[1] not in previous.note_versions
                for card in cards if card.anki_identity)
+
+
+def _source_seen(card, model, previous):
+    if genanki.guid_for(*_identity_fields(card, model)) in previous.guids:
+        return True
+    if card.automatic_blanks and not card.kept_blank_numbers:
+        # 上次手工改过题或补充时，旧原题本身不会完整命中。只用历史编号提示风险，不借用标识。
+        for front in previous_blank_fronts(card.front):
+            sides = (front, card.back)
+            if (not previous.find_note("cloze", sides)
+                    and genanki.guid_for(*_identity_fields(card, model, sides=sides)) in previous.guids):
+                return True
+    return False
 
 
 def source_conflicts(cards, previous, *, indices=None, originals=None):
@@ -100,7 +113,7 @@ def source_conflicts(cards, previous, *, indices=None, originals=None):
                     continue
             elif card.card_type != "qa" or previous.prefilled_choice(card) == guid:
                 continue
-        if genanki.guid_for(*_identity_fields(original, model)) in previous.guids:
+        if _source_seen(original, model, previous):
             conflicts[i] = "overwrite" if guid in previous.guids else "duplicate"
     return conflicts
 

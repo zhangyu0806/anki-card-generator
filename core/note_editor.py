@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
-from .cloze import CLOZE_START, cloze_numbers, reveal_cloze, review_cloze
+from .cloze import CLOZE_START, cloze_numbers, previous_blank_fronts, reveal_cloze, review_cloze
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
 
@@ -29,6 +29,44 @@ def editable_note(card):
     if card.card_type == "cloze":
         note["cloze_count"] = len(cloze_numbers(card.front))
     return note
+
+
+def blank_alternatives(cards, matched, limit):
+    """仅给未命中旧卡的下划线题提供可复核的历史分组，不占用另一条显式填空。"""
+    occupied = {card.note_key for card in cards}
+    for i, card in enumerate(cards):
+        if limit and i >= limit:
+            break
+        if card.automatic_blanks and i not in matched and not card.kept_blank_numbers:
+            fronts = [front for front in dict.fromkeys(previous_blank_fronts(card.front))
+                      if (front, card.back) not in occupied]
+            if fronts:
+                yield i, fronts
+
+
+def restore_blank_bases(cards, alternatives, edits, bases):
+    """恢复编辑前的下划线编号。只接受由本次原题重算出的整条旧题面。"""
+    error = "无法核对草稿中的旧填空编号，请重新检查原材料、旧版对照和草稿。"
+    if not isinstance(bases, dict) or not isinstance(edits, dict) or not bases.keys() <= edits.keys():
+        raise ValueError(error)
+    # 本页换了对照后，原包可能已经按相同编号匹配。无需再改动原题。
+    pending = set(bases)
+    for i, card in enumerate(cards):
+        if card.kept_blank_numbers and bases.get(str(i)) == card.front:
+            pending.discard(str(i))
+    originals = list(cards)
+    for i, fronts in alternatives.items():
+        key = str(i)
+        if key not in pending:
+            continue
+        front = bases[key]
+        if front not in fronts or edits[key] is None:
+            raise NoteEditError(error, i)
+        originals[i] = replace(cards[i], front=front, prior_blank_front=front)
+        pending.remove(key)
+    if pending:
+        raise ValueError(error)
+    return originals
 
 
 def _revise(card, edit, index=None):
