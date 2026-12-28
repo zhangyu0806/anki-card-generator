@@ -34,6 +34,7 @@ function createPageTexts(onChange, options, firstPage) {
     const backup = byId('exportPageText'), restoreFile = byId('importPageText');
     const fileInput = byId('pageTextFile');
     const draftParts = byId('pageDraftParts');
+    let splitDraft;
     const differences = byId('draftDifferences');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const checkPending = byId('checkPendingPages');
@@ -1004,6 +1005,10 @@ function createPageTexts(onChange, options, firstPage) {
         for (const [n, value] of pages) {
             if (copy?.get(n) !== value) count++;
         }
+        // 只有同一批次的分份才能一起恢复。未下载齐时不能用另一次备份里的页补足。
+        if (count && active?.file === file && splitDraft?.sent && splitDraft.current()) {
+            return pages.size - splitDraft.sent;
+        }
         return count;
     }
 
@@ -1034,6 +1039,7 @@ function createPageTexts(onChange, options, firstPage) {
         const count = unbacked(active.file);
         const hint = byId('pageBackupHint');
         hint.textContent = missingHint(pending) + (count ? '本文件有 ' + count + ' 页补录尚未备份，刷新或关闭网页前请下载补录稿。' : '');
+        if (count && splitDraft) hint.textContent += '请下载同一批次的全部分份。';
         hint.hidden = !hint.textContent;
     }
 
@@ -1065,6 +1071,7 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function clearParts() {
+        splitDraft = null;
         draftParts.replaceChildren();
         draftParts.hidden = true;
     }
@@ -1110,15 +1117,22 @@ function createPageTexts(onChange, options, firstPage) {
             backup_pages: coverage, backup_id: version, backup_origins: versions})],
             {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
-        const save = (pages, suffix = '') => {
+        const save = (pages, suffix = '', button) => {
             const link = document.createElement('a');
             link.href = URL.createObjectURL(encode(pages));
             link.download = prefix + suffix + '.json';
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-            const copy = backed.get(active.file) || new Map();
-            for (const {page, text} of pages) copy.set(page, text);
-            backed.set(active.file, copy);
+            if (button && !button.dataset.requested) {
+                splitDraft.sent += pages.length;
+                button.dataset.requested = 'true';
+            }
+            // 分份只在整组都请求下载后计入文件备份。保留此前整组或读入的记录，供撤销后核对。
+            if (groups.length === 1 || splitDraft.sent === pending.size) {
+                const copy = backed.get(active.file) || new Map();
+                for (const [n, value] of pending) copy.set(n, value);
+                backed.set(active.file, copy);
+            }
             showBackupHint();
             const hint = review ? '已附上批核对页码。' : omitReview ? '空间不足以附带上批核对页码，请另行记下。' : '';
             const direction = rotations ? '已记录 ' + rotations.length + ' 个待补页的旋转方向。'
@@ -1158,6 +1172,13 @@ function createPageTexts(onChange, options, firstPage) {
         if (recordPages && recordVersion && !versions && gaps(pending).length) {
             return downloadDraft(digest, {...options, resplit: true});
         }
+        const snapshot = new Map(pending), origins = openVersions(pending), directions = new Map(active.rotations);
+        const draft = {
+            sent: 0,
+            current: () => active.run === run && sameEntries(snapshot, pending)
+                && sameEntries(origins, openVersions(pending)) && sameEntries(directions, active.rotations)
+        };
+        splitDraft = draft;
         groups.forEach((pages, i) => {
             const button = document.createElement('button');
             button.type = 'button';
@@ -1165,13 +1186,14 @@ function createPageTexts(onChange, options, firstPage) {
             const label = '第 ' + (i + 1) + ' 份（' + pages.length + ' 页）';
             button.textContent = '下载' + label;
             button.onclick = () => {
-                if (controller || !candidate.hidden) return;
-                save(pages, '-part' + (i + 1) + '-of-' + groups.length);
+                if (controller || !candidate.hidden || splitDraft !== draft || !draft.current()) return;
+                save(pages, '-part' + (i + 1) + '-of-' + groups.length, button);
                 button.textContent = '已请求' + label;
             };
             draftParts.appendChild(button);
         });
         draftParts.hidden = false;
+        showBackupHint();
         draftParts.firstElementChild.focus();
         status.textContent = '补录稿超过 8 MB，已按原页码分为 ' + groups.length + ' 份，请逐份下载。';
     }
@@ -1240,7 +1262,11 @@ function createPageTexts(onChange, options, firstPage) {
             status.textContent = '第 ' + (oversized + 1) + ' 份补录稿超过 8 MB，请检查文件。本次未合并。';
             return;
         }
-        clearParts();
+        if (!files.length && splitDraft?.current() && splitDraft.sent < pending.size) {
+            draftParts.querySelector('button:not([data-requested])').focus();
+            status.textContent = '请继续下载同一批次的剩余分份。';
+            return;
+        }
         const current = new AbortController();
         controller = current;
         updateActions();
@@ -1251,7 +1277,10 @@ function createPageTexts(onChange, options, firstPage) {
             const hash = await crypto.subtle.digest('SHA-256', bytes);
             const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
             if (controller !== current) return;
-            if (!files.length) return downloadDraft(digest);
+            if (!files.length) {
+                clearParts();
+                return downloadDraft(digest);
+            }
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
             let review, reviewRanges, rotations;
@@ -1594,7 +1623,7 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function renderList(followLine) {
-        clearParts();
+        if (splitDraft && !splitDraft.current()) clearParts();
         const index = page.valueAsNumber;
         movePanel.hidden = !pending.has(index);
         const length = transcriptLength(text.value);

@@ -4192,6 +4192,76 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(buttons.count(), 0)
         self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
 
+    def test_partial_downloads_from_different_backups_do_not_clear_the_refresh_warning(self):
+        from core.page_draft import read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = self.root / "长讲义.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 32))
+        status, hint = loc("#pageTextStatus"), loc("#pageBackupHint")
+        buttons, backup = loc("#pageDraftParts button"), loc("#exportPageText")
+
+        def open_pdf():
+            loc("#fileInput").set_input_files(pdf)
+            loc(".page-text-open").click()
+
+        def save(part, name):
+            with page.expect_download() as result:
+                buttons.nth(part - 1).click()
+            path = self.root / name
+            result.value.save_as(path)
+            return path
+
+        open_pdf()
+        page.evaluate("""() => {
+            const number = document.getElementById('pageTextNumber');
+            const field = document.getElementById('pageTextValue');
+            for (let i = 1; i <= 32; ++i) {
+                number.value = i;
+                number.dispatchEvent(new Event('input'));
+                field.value = i + '甲'.repeat(90000);
+                field.dispatchEvent(new Event('input'));
+            }
+        }""")
+        backup.click()
+        first = save(1, "旧一.json")
+        self.assertFalse(self.can_leave())
+        loc("#pageTextFile").set_input_files(dict(name="损坏.json", mimeType="application/json", buffer=b"{"))
+        status.filter(has_text="本次未合并").wait_for()
+        loc("#pageTextNumber").fill("1")
+        loc("#pageTextNumber").fill("32")
+        self.assertIn("已请求", buttons.first.inner_text())
+        backup.click()
+        self.assertTrue(buttons.last.evaluate("b => b === document.activeElement"))
+        revised = "已改" + "乙" * 90000
+        loc("#pageTextValue").fill(revised)
+        self.assertEqual(buttons.count(), 0)
+        backup.click()
+        second = save(2, "新二.json")
+        self.assertFalse(self.can_leave())
+        self.assertEqual(save(2, "新二副本.json").read_bytes(), second.read_bytes())
+        self.assertFalse(self.can_leave())
+        self.assertIn("31 页补录尚未备份", hint.inner_text())
+        self.assertIn("同一批次", hint.inner_text())
+        complete = save(1, "新一.json")
+        self.assertTrue(self.can_leave())
+        versions = {}
+        rows = [row for path in (second, complete) for row in read_draft(pdf, path, backup_ids=versions)]
+        self.assertEqual(sorted(row["page"] for row in rows), list(range(1, 33)))
+        self.assertEqual(next(row["text"] for row in rows if row["page"] == 32), revised)
+        page.reload()
+        open_pdf()
+        loc("#pageTextFile").set_input_files([first, second])
+        status.filter(has_text="不同备份批次").wait_for()
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        loc("#pageTextFile").set_input_files([second, complete])
+        status.filter(has_text="已读取 32 页").wait_for()
+        loc("#pageTextNumber").fill("32")
+        self.assertEqual(loc("#pageTextValue").input_value(), revised)
+        self.assertTrue(self.can_leave())
+
     def test_imported_alternatives_are_opt_in_per_page_and_scoped_to_one_transcript(self):
         import hashlib
         from test_pdf_recovery import SCAN, synthetic_pdf
