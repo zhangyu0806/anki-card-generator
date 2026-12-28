@@ -620,9 +620,14 @@ _REVISION_READING = re.compile(
 _POWER_READING = re.compile(
     r"(?P<lead>[+−-]?[0-9](?:\.[0-9]+)?\s*[×x]\s*)?"
     r"(?P<base>10|IO)(?:\s*(?P<mark>[A=^])\s*)?(?P<sign>[+−一—–-]?)\s*(?P<digits>[0-9]{1,3})"
-    r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|V\s*/\s*m|Hz)|[kcdm]?m[23²³]|m/s[2²]?))?[。.]*)")
+    r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|V\s*/\s*m|Hz)|[kcdm]?m[23²³]|m\s*/\s*s[2²]?))?[。.]*)")
 _NORMAL_EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 _RAISED = str.maketrans("0123456789+-−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
+
+
+def _operator_spacing(operator):
+    """旧包只有完整题答的摘要。仅在运算符左右各核对零或一个空格。"""
+    return operator, " " + operator, operator + " ", " " + operator + " "
 
 
 def power_variants(value):
@@ -652,7 +657,10 @@ def power_variants(value):
         # 读数与单位之间的单个空格可能消失或新出现，单位及其大小写必须相同。
         suffixes.update((tail.lstrip(), " " + tail.lstrip()))
         if "/" in tail:
-            suffixes.update(re.sub(r"\s*/\s*", "/", suffix) for suffix in tuple(suffixes))
+            # V / m 和 V/m 哪一边来自旧稿都要核对，不能只把本次的空格去掉。
+            left, right = (part.strip() for part in tail.split("/", 1))
+            suffixes.update(space + left + slash + right
+                            for slash in _operator_spacing("/") for space in ("", " "))
     suffixes |= {suffix.translate(_RAISED) for suffix in suffixes}
     powers = {"^" + e for e in exponents} | {e.translate(_RAISED) for e in exponents}
     # 系数的负号可能换了字形。保留正负方向和数字，不用相反的系数核对指数。
@@ -660,7 +668,7 @@ def power_variants(value):
     if lead:
         # 识别时乘号两侧可能被加空格。仅调整分隔，不合并数字。
         coefficient = lead.rstrip()[:-1].rstrip()
-        prefixes.update(coefficient + mark for mark in ("×", " × ", "x", " x "))
+        prefixes.update(coefficient + mark for op in ("×", "x") for mark in _operator_spacing(op))
     if lead.startswith(("-", "−")):
         prefixes |= {("-" if p.startswith("−") else "−") + p[1:] for p in prefixes}
     for prefix in prefixes:

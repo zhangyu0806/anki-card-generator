@@ -1497,6 +1497,27 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("10⁻³", str(data))
             self.assertNotIn("review_required", compare(export_indices="[3,4,5]")["stats"])
 
+    def test_old_field_units_and_multiplication_can_have_spaces_on_either_side(self):
+        from core.page_checks import power_variants
+
+        def layouts(exponent):
+            return {"5.0" + times + exponent + space + "V" + slash + "m"
+                    for times in ("×", " ×", "× ", " × ", "x", " x", "x ", " x ")
+                    for space in ("", " ") for slash in ("/", " /", "/ ", " / ")}
+
+        prior = layouts("10⁻³")
+        for scanned in layouts("1003"):
+            with self.subTest(scanned=scanned):
+                candidates = set(power_variants(scanned))
+                self.assertFalse(prior - candidates)
+                self.assertTrue(candidates.isdisjoint({"5.0 × 1003 V/m", "4.0 × 10⁻³ V/m", "5.0 × 10⁻³ V",
+                                                       "5.0 × 10⁻³ mV/m", "5.0 × 10⁻³ V/M", "−5.0 × 10⁻³ V/m"}))
+        for valid in layouts("10^-3"):
+            self.assertTrue(prior.isdisjoint(power_variants(valid)))
+        self.assertFalse(list(power_variants("5.0 x 10 0 3 V/m")))
+        self.assertIn("−5.0 ×10⁻³ V /m", power_variants("-5.0x 1003 V/ m"))
+        self.assertIn("3× 10⁻³ m/s²", power_variants("3 x 1003 m / s2"))
+
     def test_flat_or_misread_exponents_need_an_exact_old_power_before_warning(self):
         from core.package_index import PackageIndex, recover_reference
 
