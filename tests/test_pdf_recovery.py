@@ -1132,6 +1132,65 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("其中 7 条与旧题只差正负号、指数符号或单位前缀", log.getvalue())
         self.assertNotIn("4.7 pF", log.getvalue())
 
+    def test_flat_or_misread_exponents_need_an_exact_old_power_before_warning(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("问：甲？答：10⁻³", "问：甲？答：1003"),
+            ("问：乙？答：10⁴", "问：乙？答：104"),
+            ("Q: Frequency? A: 3 × 10⁻³ Hz", "Q: Frequency? A: 3 x 1023 Hz"),
+            ("问：面积？答：10² cm²", "问：面积？答：102 cm2"),
+            ("问：电容？答：4.7 × 10⁻⁶ F", "问：电容？答：4.7 x 106 F"),
+            ("问：读数？答：10^−4", "问：读数？答：IOA-4"),
+            ("问：倍率？答：10^-4", "问：倍率？答：10^4"),
+            ("频率 {{c2::3 × 10⁻³ Hz}}，级别 {{c5::甲}}", "频率 {{c2::3 x 1023 Hz}}，级别 {{c5::甲}}"),
+            ("问：结果？答：10^-4", "问：结果？答：10⁴"),
+            ("问：重量？答：1 × 10⁻³ kg", "问：重量？答：1 × 10 ^ 一 3 kg"),
+            ("Q: Distance? A: 10⁻⁶ m", "Q: Distance? A: 10=6 m"),
+            ("问：编号？答：2003", "问：编号？答：1003"),
+            ("问：换单位？答：3 × 10⁻³ V", "问：换单位？答：3 x 1023 Hz"),
+            ("问：系数？答：4 × 10⁻³ Hz", "问：系数？答：3 x 1023 Hz"),
+            ("问：标准写法？答：10⁵", "问：标准写法？答：10^5"),
+            ("问：体积？答：28 m³", "问：体积？答：28 m3"),
+        ]
+        old, current = ["\n".join(rows) for rows in zip(*pairs)]
+
+        def pages(text):
+            return json.dumps([dict(file=1, page=1, text=text)])
+
+        before = self.upload([SCAN], page_texts=pages(old)).get_json()
+        original = self.root / "output" / before["files"]["apkg"]
+        ref = self.root / "历史.ankiref"
+        ref.write_bytes(recover_reference([original], compact=True)[0])
+        for previous in (original, ref):
+            def export(**options):
+                return self.upload([SCAN], page_texts=pages(current), full_preview="1",
+                                   previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                                   update_answers="true", update_cloze_answers="true", **options).get_json()
+
+            result = export()
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["cards_generated"]), (16, 17))
+            self.assertEqual((stats.get("power_revisions"), stats.get("review_revisions")), (11, 11))
+            self.assertEqual([i for i, row in enumerate(result["preview"]) if row.get("power_revision")], list(range(11)))
+            self.assertEqual(PackageIndex(self.root / "output" / result["files"]["apkg"]).guids, PackageIndex(ref).guids)
+            for value in ("1003", "10⁻³", "1023 Hz", "IOA-4"):
+                self.assertNotIn(value, str(result))
+            checked = export(export_indices="[0,11,12]", edits=json.dumps({"0": dict(front="甲？", back="10⁻³")}))
+            self.assertNotIn("review_revisions", checked["stats"])
+            self.assertNotIn("power_revisions", checked["stats"])
+
+        pdf, draft = self.root / "讲义.pdf", self.root / "补录.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        draft.write_text(current, encoding="utf8")
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(draft), "--previous-file", str(ref),
+                "--update-answers", "--update-cloze-answers", "--check", "--changes-only", "--limit", "3"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("3 条需对照旧题核对 10 的上标和指数正负号", log.getvalue())
+        self.assertNotIn("1023 Hz", log.getvalue())
+
     def test_transcript_review_uses_final_notes_independently_of_neighbors(self):
         prior = "问：Room area? 答：20 m²\n问：功率？答：150 mW"
         for tail, expected in [("", 1), ("\n问：功率？答：200 W", 1), ("\n问：功率？答：150 mw", 2)]:

@@ -469,6 +469,41 @@ _REVISION_READING = re.compile(
     r"(?:\s*(?P<prefix>[pµμmMk]?)(?P<unit>[AVFWΩmg]|Hz|°[CF]|[℃℉%]|m/s|[厘千毫]?米|度))?[。.]*")
 
 
+# 英文识别可把 10⁻³ 读成 1003 或 1023，也会把 10^ 读成 IOA 或把上标负号读成等号。单看这些数字无法断定有错。
+_POWER_READING = re.compile(
+    r"(?P<lead>[+−-]?[0-9](?:\.[0-9]+)?\s*[×x]\s*)?"
+    r"(?P<base>10|IO)(?:\s*(?P<mark>[A=^])\s*)?(?P<sign>[+−一-]?)\s*(?P<digits>[0-9]{1,3})"
+    r"(?P<tail>(?:\s*(?:[pµμnmMk]?(?:[AVFCWJΩmg]|Hz)|[kcdm]?m[23²³]|m/s[2²]?))?[。.]*)")
+_NORMAL_EXPONENT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_RAISED = str.maketrans("0123456789+-−", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
+
+
+def power_variants(value):
+    """只提出带明确上标或 ^ 的旧写法。须再核对完整题答，不能用来匹配旧标识。"""
+    if len(value) > 64 or ("10" not in value and "IO" not in value):
+        return
+    text = _TEN_POWER.sub(r"\1^", value).translate(_NORMAL_EXPONENT)
+    if not (part := _POWER_READING.fullmatch(text)):
+        return
+    digits, sign = part["digits"], part["sign"]
+    if part["mark"] == "^" and part["base"] == "10" and sign != "一":
+        # 10^3 与 10³ 数值一致，正常转换记号无需提醒。
+        signs = ("", "+") if sign in ("-", "−") else ("-", "−")
+    elif sign:
+        signs = ("+",) if sign == "+" else ("-", "−")
+    else:
+        signs = ("", "-", "−")
+    exponents = {s + digits for s in signs}
+    if not sign and not part["mark"] and len(digits) > 1 and digits[0] in "02":
+        exponents.update(s + digits[1:] for s in ("-", "−"))
+    lead, tail = part["lead"] or "", part["tail"]
+    powers = {"^" + e for e in exponents} | {e.translate(_RAISED) for e in exponents}
+    for prefix in {lead, lead.replace("x", "×")}:
+        for suffix in {tail, tail.translate(_RAISED)}:
+            for power in powers:
+                yield prefix + "10" + power + suffix
+
+
 def reading_variants(value):
     """只用于与同题的完整旧题答核对。不会将候选值加入导出或传给网页。"""
     if len(value) > 64 or not (match := _REVISION_READING.fullmatch(value)):

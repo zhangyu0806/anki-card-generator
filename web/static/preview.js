@@ -42,7 +42,8 @@ function revisionWarning(stats, checking = false) {
     if (!stats.review_revisions) return '';
     const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions
         + ' 条与旧题只差正负号、指数符号或单位前缀。' : '';
-    return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。' + readings
+    const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
+    return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。' + readings + powers
         + (checking ? '请先对照原页校对。' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。');
 }
 
@@ -212,6 +213,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
             if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
+            else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';
             if (card.manual_edit) badge.textContent += ' · 手动修改';
