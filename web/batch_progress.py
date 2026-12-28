@@ -19,10 +19,11 @@ class _Stopped(Exception):
 
 @batch_progress.after_app_request
 def tag_result(response):
-    """给网页的制卡、校对和自测结果附上请求号和实际 JSON 字节的摘要。"""
+    """给网页的制卡、校对和自测结果附上请求号和实际返回字节的摘要。"""
     key = request.headers.get("X-Anki-Batch")
     if (key and request.method == "POST" and request.blueprint != batch_progress.name
-            and response.status_code == 200 and response.is_json and not response.is_streamed
+            and response.status_code == 200 and not response.is_streamed
+            and (response.is_json or (request.endpoint == "pdf_page" and response.mimetype == "image/png"))
             and re.fullmatch(r"[0-9a-f]{32}", key)):
         response.headers["X-Anki-Batch"] = key
         response.headers["X-Anki-Result-SHA256"] = hashlib.sha256(response.get_data()).hexdigest()

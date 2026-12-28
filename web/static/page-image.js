@@ -64,8 +64,10 @@ function createPageImage(dialog, target, rotation, prefix = '') {
         body.append('page', String(page.number));
         body.append('rotation', rotation.value);
         try {
+            const key = globalThis.crypto?.getRandomValues ? newBatchKey() : null;
             const response = await fetch('/pdf/page-image', {
-                method: 'POST', body, signal: current.signal, cache: 'no-store'
+                method: 'POST', body, signal: current.signal, cache: 'no-store', redirect: 'error',
+                headers: key ? {'X-Anki-Batch': key} : {}
             });
             if (!response.ok) {
                 const data = await response.json();
@@ -75,9 +77,11 @@ function createPageImage(dialog, target, rotation, prefix = '') {
                 }
                 return;
             }
-            const blob = await response.blob();
+            // 能正常解码的 PNG 也可能来自上一页或上一次旋转。
+            if (response.headers.get('Content-Type')?.split(';')[0].trim() !== 'image/png') throw new Error();
+            const bytes = await readBatchBytes(response, key);
             if (controller !== current) return;
-            url = URL.createObjectURL(blob);
+            url = URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
             image.src = url;
             await image.decode();
             if (controller !== current) return;

@@ -123,7 +123,7 @@ function newBatchKey() {
     return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
 }
 
-async function readBatchJSON(response, key) {
+async function readBatchBytes(response, key) {
     const bytes = await response.arrayBuffer();
     // 旧批次或内容有损的结果不能成为修改答案、恢复草稿或下载的依据。
     if (key && response.ok) {
@@ -131,6 +131,11 @@ async function readBatchJSON(response, key) {
         if (globalThis.crypto?.subtle &&
             await sha256Hex(bytes) !== response.headers.get('X-Anki-Result-SHA256')) throw new Error();
     }
+    return bytes;
+}
+
+async function readBatchJSON(response, key) {
+    const bytes = await readBatchBytes(response, key);
     return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 }
 

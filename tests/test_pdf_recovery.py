@@ -1718,8 +1718,8 @@ class MixedPDFTests(unittest.TestCase):
     def test_page_image_is_original_page_without_ocr_cache_or_persistent_artifacts(self):
         content = synthetic_pdf([b"", SCAN], (1, 1, b"\x30"))
 
-        def get(number):
-            return self.client.post("/pdf/page-image", data={
+        def get(number, headers=None):
+            return self.client.post("/pdf/page-image", headers=headers, data={
                 "file": (io.BytesIO(content), "需校对.pdf"), "page": str(number)})
 
         with patch("web.app.ocr._windows") as engine:
@@ -1729,6 +1729,12 @@ class MixedPDFTests(unittest.TestCase):
             with Image.open(io.BytesIO(result.data)) as image:
                 self.assertEqual(image.size, (1500, 2000))
                 self.assertEqual(image.getpixel((750, 1000)), (48, 48, 48))
+            self.assertNotIn("X-Anki-Batch", result.headers)
+            key = "bd" * 16
+            tagged = get(2, {"X-Anki-Batch": key})
+            self.assertEqual(tagged.data, result.data)
+            self.assertEqual(tagged.headers["X-Anki-Batch"], key)
+            self.assertEqual(tagged.headers["X-Anki-Result-SHA256"], hashlib.sha256(result.data).hexdigest())
             self.assertEqual(get(0).status_code, 400)
             self.assertEqual(get(3).status_code, 422)
             engine.assert_not_called()
@@ -2668,8 +2674,6 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("问答卡", report["warnings"][0])
 
     def test_opt_in_page_checks_include_each_result_error_and_end_marker_and_close_on_disconnect(self):
-        import hashlib
-
         key = "01789abc" * 4
 
         def read(batch=key):

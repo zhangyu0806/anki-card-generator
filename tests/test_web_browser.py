@@ -18,11 +18,15 @@ from web.app import app
 
 
 def fulfill_page_json(route, data):
+    body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
+    fulfill_page_bytes(route, body, "application/json")
+
+
+def fulfill_page_bytes(route, body, mime_type):
     """模拟已核对来源和字节的响应，继续检验页码、正文和检查结果自身是否有效。"""
     import hashlib
 
-    body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
-    route.fulfill(body=body, content_type="application/json",
+    route.fulfill(body=body, content_type=mime_type,
                   headers={"X-Anki-Batch": route.request.headers["x-anki-batch"],
                            "X-Anki-Result-SHA256": hashlib.sha256(body).hexdigest()})
 
@@ -1161,7 +1165,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#note-pageImageStatus").inner_text(), "")
         loc("#previousNote").click()
         self.assertEqual(loc("#noteBack").input_value(), "Roma")
-        page.route("**/pdf/page-image", lambda r: r.fulfill(status=200, content_type="image/png", body=b"broken"))
+        page.route("**/pdf/page-image", lambda r: fulfill_page_bytes(r, b"broken", "image/png"))
         toggle.click()
         loc("#note-pageImageStatus").filter(has_text="无法显示原页").wait_for()
         self.assertIsNone(image.get_attribute("src"))
@@ -2341,6 +2345,47 @@ class BrowserTests(unittest.TestCase):
             loc("#fileList .page-text-open").click()
             loc("#pageTextNumber").fill("2")
             self.assertEqual(rotation.input_value(), "0")
+
+    def test_previous_png_with_old_or_current_headers_is_hidden_until_the_correct_page_is_retried(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = synthetic_pdf([QA, QA.replace(b"Italy", b"France").replace(b"Rome", b"Paris")])
+        loc("#fileInput").set_input_files(dict(name="首都.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#fileList .page-text-open").click()
+        toggle, image = loc("#showPageImage"), loc("#pageImage")
+        replies = []
+
+        def intercept(route):
+            response = route.fetch()
+            replies.append(response)
+            if len(replies) == 2:
+                # 上次的 PNG 和摘要都完好，但请求号不对。
+                route.fulfill(response=replies[0])
+            elif len(replies) == 3:
+                # 本次请求的响应头配上另一张仍可解码的图。
+                route.fulfill(response=response, body=replies[0].body())
+            else:
+                route.fulfill(response=response)
+
+        page.route("**/pdf/page-image", intercept)
+        toggle.click()
+        image.wait_for()
+        loc("#pageTextNumber").fill("2")
+        loc("#pageTextValue").fill("答：巴黎")
+        for _ in range(2):
+            toggle.click()
+            loc("#pageImageStatus").filter(has_text="无法显示原页").wait_for()
+            self.assertTrue(image.is_hidden())
+            self.assertIsNone(image.get_attribute("src"))
+            self.assertEqual(loc("#pageTextValue").input_value(), "答：巴黎")
+        toggle.click()
+        image.wait_for()
+        self.assertEqual(image.get_attribute("alt"), "PDF 第 2 页原图")
+        self.assertEqual(len(replies), 4)
+        self.assertNotEqual(replies[0].body(), replies[1].body())
+        self.assertEqual(replies[1].body(), replies[-1].body())
 
     def test_page_image_is_opt_in_zoomable_and_discarded_on_navigation(self):
         page = self.page
