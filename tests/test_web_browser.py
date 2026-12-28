@@ -17,6 +17,16 @@ from werkzeug.serving import make_server
 from web.app import app
 
 
+def fulfill_page_json(route, data):
+    """模拟已核对来源和字节的响应，继续检验页码、正文和检查结果自身是否有效。"""
+    import hashlib
+
+    body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
+    route.fulfill(body=body, content_type="application/json",
+                  headers={"X-Anki-Batch": route.request.headers["x-anki-batch"],
+                           "X-Anki-Result-SHA256": hashlib.sha256(body).hexdigest()})
+
+
 def open_local_app(page):
     from playwright.sync_api import Error
 
@@ -1952,6 +1962,87 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Capital of Italy?", "New?"])
             self.assertNotIn("Rome", loc("#result").inner_text())
 
+    def test_single_pdf_reads_reject_changed_digits_and_other_pages_even_with_valid_json(self):
+        from test_pdf_recovery import QA, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = synthetic_pdf([QA.replace(b"Capital of Italy? A: Rome", b"Current? A: " + value)
+                             for value in (b"4.7 mA", b"2.5 mA")])
+        loc("#fileInput").set_input_files(dict(name="电流.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#fileList .page-text-open").click()
+        field, status = loc("#pageTextValue"), loc("#pageTextStatus")
+        seen = []
+
+        def intercept(route):
+            response = route.fetch()
+            headers, body = response.headers, response.body()
+            self.assertEqual(headers["x-anki-batch"], route.request.headers["x-anki-batch"])
+            self.assertNotIn(headers["x-anki-batch"], [h["x-anki-batch"] for h, _ in seen])
+            seen.append((headers, body))
+            if len(seen) == 1:
+                self.assertIn(b"4.7 mA", body)
+                body = body.replace(b"4.7 mA", b"1.7 mA")
+            elif len(seen) == 2:
+                headers = {k: v for k, v in headers.items() if k != "x-anki-result-sha256"}
+            else:
+                headers, body = seen[0]
+            route.fulfill(headers=headers, body=body)
+
+        page.route("**/pdf/page-text", intercept, times=3)
+        for n in (1, 1, 2):
+            loc("#pageTextNumber").fill(str(n))
+            loc("#loadPageText").click()
+            status.filter(has_text="未收到可核对的结果").wait_for()
+            self.assertEqual(field.input_value(), "")
+            self.assertTrue(loc("#ocrCandidate").is_hidden())
+        loc("#loadPageText").click()
+        status.filter(has_text="已填入原页文字").wait_for()
+        self.assertEqual(field.input_value(), "Q: Current? A: 2.5 mA")
+        self.assertEqual(len(seen), 3)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_single_ocr_and_checks_reject_damaged_results_without_removing_the_manual_entry(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        loc("#fileInput").set_input_files(dict(name="扫描.pdf", mimeType="application/pdf", buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        field, status = loc("#pageTextValue"), loc("#pageTextStatus")
+        original = "Q: Voltage? A: 3.2 V"
+        field.fill(original)
+
+        def damage(route):
+            response = route.fetch()
+            body = response.body()
+            if route.request.url.endswith("/ocr/page"):
+                self.assertIn(b"3.8 V", body)
+                body = body.replace(b"3.8 V", b"8.8 V")
+            else:
+                body = json.dumps(dict(response.json(), notes=0, cards=0)).encode()
+            route.fulfill(response=response, body=body)
+
+        page.route("**/pdf/check-text", damage, times=1)
+        loc("#checkPageText").click()
+        status.filter(has_text="本页检查失败").wait_for()
+        self.assertEqual(field.input_value(), original)
+        loc("#checkPageText").click()
+        status.filter(has_text="检查完成").wait_for()
+        with patch("web.app.ocr.languages", return_value=["en-US"]), \
+                patch("web.app.ocr.recognize_page", return_value="Q: Voltage? A: 3.8 V"):
+            loc("#loadOcr").click()
+            page.route("**/ocr/page", damage, times=1)
+            loc("#readOcr").click()
+            status.filter(has_text="未收到可核对的结果").wait_for()
+            self.assertTrue(loc("#ocrCandidate").is_hidden())
+            self.assertEqual(field.input_value(), original)
+            loc("#readOcr").click()
+            loc("#useOcr").wait_for()
+            self.assertEqual(loc("#ocrPreview").input_value(), "Q: Voltage? A: 3.8 V")
+            self.assertEqual(field.input_value(), original)
+            loc("#keepPageText").click()
+            self.assertEqual(field.input_value(), original)
+
     def test_ocr_never_overwrites_manual_text_without_a_choice_or_after_switching_pages(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 480})
@@ -1985,7 +2076,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(text.input_value(), "刚刚修改" if action == "type" else "")
             self.assertTrue(page.locator("#ocrCandidate").is_hidden())
         page.unroute("**/ocr/page")
-        page.route("**/ocr/page", lambda r: r.fulfill(json={"text": "问：第几页？答：新识别稿"}))
+        page.route("**/ocr/page", lambda r: fulfill_page_json(r, {"text": "问：第几页？答：新识别稿"}))
         read.click()
         page.locator("#pageTextStatus").filter(has_text="请核对").wait_for()
         self.assertEqual(text.input_value(), "问：第几页？答：新识别稿")
@@ -2072,7 +2163,7 @@ class BrowserTests(unittest.TestCase):
         targets = loc("#pageTextTargets option")
         old = targets.all_text_contents()
         loc("#moveToPage").fill("3")
-        page.route("**/pdf/selected-pages", lambda r: r.fulfill(json={"total": 5, "pages": [2]}), times=1)
+        page.route("**/pdf/selected-pages", lambda r: fulfill_page_json(r, {"total": 5, "pages": [2]}), times=1)
         loc("#movePage").click()
         status.filter(has_text="原补录已保留").wait_for()
         self.assertEqual(loc("#pageTextNumber").input_value(), "9")
@@ -2081,14 +2172,14 @@ class BrowserTests(unittest.TestCase):
         for spec, pages in (("3-5", [3, 3, 5]), ("5，3—4", [3, 5]), ("1,2", [2, 1]), ("1", ["1"]),
                             ("1-2", [1, 3]), ("1-3", [1, 2, 3, 4]), ("6", [6]), ("1-999999999", [1])):
             total = 999999999 if spec == "1-999999999" else 5
-            page.route("**/pdf/selected-pages", lambda r: r.fulfill(json={"total": total, "pages": pages}), times=1)
+            page.route("**/pdf/selected-pages", lambda r: fulfill_page_json(r, {"total": total, "pages": pages}), times=1)
             loc("#reviewRange").fill(spec)
             loc("#setReviewRange").click()
             status.filter(has_text="原列表已保留").wait_for()
             self.assertEqual(targets.all_text_contents(), old)
             self.assertEqual(loc("#pageTextValue").input_value(), original)
-        page.route("**/pdf/selected-pages", lambda r: r.fulfill(
-            content_type="application/json", body=b'{"total":5,"pages":[3],"extra":"\xff"}'), times=1)
+        page.route("**/pdf/selected-pages", lambda r: fulfill_page_json(
+            r, b'{"total":5,"pages":[3],"extra":"\xff"}'), times=1)
         loc("#reviewRange").fill("3")
         loc("#setReviewRange").click()
         status.filter(has_text="原列表已保留").wait_for()
@@ -2100,7 +2191,7 @@ class BrowserTests(unittest.TestCase):
                      pages=[dict(page=2, text="问：第二题？答：新稿")])
         file = {"name": "稿.json", "mimeType": "application/json", "buffer": json.dumps(draft).encode()}
         for result in ({"total": 5, "pages": [1, 2]}, {"total": 3, "pages": [1]}):
-            page.route("**/pdf/selected-pages", lambda r: r.fulfill(json=result), times=1)
+            page.route("**/pdf/selected-pages", lambda r: fulfill_page_json(r, result), times=1)
             with page.expect_response("**/pdf/selected-pages"):
                 loc("#pageTextFile").set_input_files(file)
             status.filter(has_text="未合并").wait_for()
@@ -4226,7 +4317,7 @@ class BrowserTests(unittest.TestCase):
                 reports[6] = {"warnings": [], "issues": {}}
             elif len(sizes) == 3:
                 reports[6]["issues"] = {"不可信的行号": [2]}
-            route.fulfill(json=data)
+            fulfill_page_json(route, data)
 
         page.route("**/pdf/check-texts", incomplete)
         run = loc("#checkPendingPages")
@@ -4250,7 +4341,7 @@ class BrowserTests(unittest.TestCase):
         field, status = loc("#pageTextValue"), loc("#pageTextStatus")
         field.fill("问：手写？答：保留")
         bad = dict(notes=1, cards=0, warnings=[], issues={})
-        page.route("**/pdf/page-text", lambda r: r.fulfill(json={"text": "新稿", "check": bad}), times=1)
+        page.route("**/pdf/page-text", lambda r: fulfill_page_json(r, {"text": "新稿", "check": bad}), times=1)
         loc("#loadPageText").click()
         status.filter(has_text="检查结果不完整").wait_for()
         self.assertEqual(field.input_value(), "问：手写？答：保留")
@@ -4296,6 +4387,44 @@ class BrowserTests(unittest.TestCase):
             loc("#generateBtn").click()
         self.assertEqual(result.value.json()["stats"]["notes_generated"], 8)
 
+    def test_other_page_ranges_and_valid_but_changed_check_totals_are_not_applied(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        loc("#fileInput").set_input_files(dict(name="校对.pdf", mimeType="application/pdf",
+                                               buffer=synthetic_pdf([SCAN] * 8)))
+        loc("#fileList .page-text-open").click()
+        for i in range(1, 9):
+            loc("#pageTextNumber").fill(str(i))
+            loc("#pageTextValue").fill(f"问：第{i}题？答：保留")
+        loc("#reviewPages summary").click()
+        status = loc("#pageTextStatus")
+        targets = loc("#pageTextTargets option")
+        before = targets.all_text_contents()
+
+        def damage(route):
+            response = route.fetch()
+            data = response.json()
+            if "checks" in data:
+                data["checks"][1].update(notes=0, cards=0)
+            else:
+                data["total"] += 1
+            route.fulfill(response=response, body=json.dumps(data).encode())
+
+        loc("#reviewRange").fill("1-8")
+        page.route("**/pdf/selected-pages", damage, times=1)
+        loc("#setReviewRange").click()
+        status.filter(has_text="原列表已保留").wait_for()
+        self.assertEqual(targets.all_text_contents(), before)
+        loc("#setReviewRange").click()
+        page.route("**/pdf/check-texts", damage, times=1)
+        check = loc("#checkPendingPages").filter(has_text="剩余补录 8 页")
+        check.click()
+        status.filter(has_text="第 1 页检查失败").wait_for()
+        check.click()
+        status.filter(has_text="本次检查 8 页，其中 0 页待校对").wait_for()
+        self.assertEqual(loc("#pageTextValue").input_value(), "问：第1题？答：保留")
+
     def test_grouped_transcript_check_recovers_from_a_short_response_and_keeps_unselected_text_local(self):
         from core.page_draft import write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
@@ -4318,7 +4447,7 @@ class BrowserTests(unittest.TestCase):
         def interrupt(route):
             submitted.append(route.request.post_data_buffer)
             if len(submitted) == 2:
-                route.fulfill(json={"checks": [{"issues": {}, "warnings": []}]})
+                fulfill_page_json(route, {"checks": [{"issues": {}, "warnings": []}]})
             else:
                 route.continue_()
 
@@ -4382,7 +4511,7 @@ class BrowserTests(unittest.TestCase):
         loc("#fileList .page-text-open").click()
         run, status, field = loc("#batchPageText"), loc("#pageTextStatus"), loc("#pageTextValue")
         broken = b'{"text":"Q: Test? A: A\xffB"}'
-        page.route("**/pdf/page-text", lambda r: r.fulfill(body=broken, content_type="application/json"), times=1)
+        page.route("**/pdf/page-text", lambda r: fulfill_page_json(r, broken), times=1)
         loc("#loadPageText").click()
         status.filter(has_text="无法读取原页文字").wait_for()
         self.assertEqual(field.input_value(), "")

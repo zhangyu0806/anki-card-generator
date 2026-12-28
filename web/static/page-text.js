@@ -59,9 +59,14 @@ function createPageTexts(onChange, options, firstPage) {
         for (const [name, value] of Object.entries(options())) body.append(name, value);
     }
 
-    async function readPageJSON(response) {
-        const bytes = await response.arrayBuffer();
-        return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    async function requestPageJSON(url, body, signal) {
+        // 页码和统计都正确时，页内的一个数字仍可能已经变了。沿用制卡请求的批次和字节校验。
+        const key = body && globalThis.crypto?.getRandomValues ? newBatchKey() : null;
+        const response = await fetch(url, {
+            method: body ? 'POST' : 'GET', body, signal, cache: 'no-store', redirect: 'error',
+            headers: key ? {'X-Anki-Batch': key} : {}
+        });
+        return {response, data: await readBatchJSON(response, key)};
     }
 
     function validCheck(report, value) {
@@ -422,10 +427,9 @@ function createPageTexts(onChange, options, firstPage) {
                 status.textContent = multiple ? '正在检查第 ' + numbers[checked] + ' 页，已完成 ' + checked + ' / ' + numbers.length
                     : '正在检查本页…';
                 const grouped = end - checked > 1;
-                const response = await fetch(grouped ? '/pdf/check-texts' : '/pdf/check-text',
-                    {method: 'POST', body, signal: current.signal});
+                const {response, data} = await requestPageJSON(grouped ? '/pdf/check-texts' : '/pdf/check-text',
+                    body, current.signal);
                 if (!response.ok) throw new Error();
-                const data = await readPageJSON(response);
                 if (controller !== current) return;
                 const reports = grouped ? data.checks : [data];
                 if (!Array.isArray(reports) || reports.length !== end - checked) throw new Error();
@@ -608,10 +612,7 @@ function createPageTexts(onChange, options, firstPage) {
         status.textContent = fromLayer ? '正在读取第 ' + page.value + ' 页文字层…'
             : body ? '正在本机识别第 ' + page.value + ' 页…' : '正在读取本机识别语言…';
         try {
-            const response = await fetch(url, {
-                method: body ? 'POST' : 'GET', body, signal: current.signal, cache: 'no-store'
-            });
-            const data = await readPageJSON(response);
+            const {response, data} = await requestPageJSON(url, body, current.signal);
             if (controller !== current) return;
             if (!response.ok) {
                 status.textContent = data.error || '读取失败，请重试或手动补录。';
@@ -633,7 +634,7 @@ function createPageTexts(onChange, options, firstPage) {
                 }
             }
         } catch {
-            if (controller === current) status.textContent = '无法读取' + source + '，请重试或手动补录。';
+            if (controller === current) status.textContent = '无法读取' + source + '，未收到可核对的结果。原稿已保留，请重试或手动补录。';
         } finally {
             if (controller === current) {
                 controller = null;
@@ -744,7 +745,7 @@ function createPageTexts(onChange, options, firstPage) {
     // 一份 PDF 只发送一次。网络分块可能落在 UTF-8 字符或某一页 JSON 的中间。
     async function* readPages(response) {
         if (!response.ok) {
-            yield await readPageJSON(response);
+            yield await readBatchJSON(response);
             return;
         }
         const reader = response.body.getReader();
@@ -1042,8 +1043,7 @@ function createPageTexts(onChange, options, firstPage) {
         const body = new FormData();
         body.append('file', active.file);
         body.append('pages', spec);
-        const response = await fetch('/pdf/selected-pages', {method: 'POST', body, signal: current.signal});
-        const data = await readPageJSON(response);
+        const {response, data} = await requestPageJSON('/pdf/selected-pages', body, current.signal);
         if (!response.ok) return {error: data.error || '无法核对页码，请重试。'};
         if (controller !== current) throw new Error();
         if (!matchesSelection(spec, data) || (active.total && active.total !== data.total)) throw new Error();

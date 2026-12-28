@@ -118,18 +118,27 @@ function completeBatch(path, data, body) {
     return !anki || preview.length !== count || cards === data.stats.cards_generated;
 }
 
+function newBatchKey() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+}
+
+async function readBatchJSON(response, key) {
+    const bytes = await response.arrayBuffer();
+    // 旧批次或内容有损的结果不能成为修改答案、恢复草稿或下载的依据。
+    if (key && response.ok) {
+        if (response.headers.get('X-Anki-Batch') !== key) throw new Error();
+        if (globalThis.crypto?.subtle &&
+            await sha256Hex(bytes) !== response.headers.get('X-Anki-Result-SHA256')) throw new Error();
+    }
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+}
+
 async function requestCardData(path, options, onProgress, onStopped) {
     let response, key, data;
     try {
         ({response, key} = await fetchBatch(path, options, onProgress, onStopped));
-        const bytes = await response.arrayBuffer();
-        // 旧批次或内容有损的结果不能成为修改答案、恢复草稿或下载的依据。
-        if (key && response.ok) {
-            if (response.headers.get('X-Anki-Batch') !== key) throw new Error();
-            if (globalThis.crypto?.subtle &&
-                await sha256Hex(bytes) !== response.headers.get('X-Anki-Result-SHA256')) throw new Error();
-        }
-        data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+        data = await readBatchJSON(response, key);
     } catch (err) {
         if (options.signal?.aborted || err.batchSize || (!response && !(err instanceof TypeError))) throw err;
         // 本机服务中断，或响应只读到一部分。保留原结果，不能自动重发可能已完成的导出。
@@ -161,8 +170,7 @@ async function fetchBatch(path, options, onProgress, onStopped) {
     }
     const {signal} = options;
     if (!signal || !globalThis.crypto?.getRandomValues) return {response: await fetch(path, options)};
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const key = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+    const key = newBatchKey();
     const headers = {'X-Anki-Batch': key};
     async function send() {
         const response = await fetch(path, {...options, headers: {...options.headers, ...headers}});
