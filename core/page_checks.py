@@ -679,7 +679,7 @@ def power_variants(value):
 
 _TEMPERATURE_READING = re.compile(
     r"(?P<sign>[+±−一–—-]?)(?P<space>\s*)(?P<number>(?:\d+(?:\.\d+)?\s*(?:to|至|到|~|–|—|-)\s*[+−-]?)?"
-    r"\d+(?:\.\d+)?|O)\s*(?:(?P<mark>[oO。•])?\s*(?P<unit>[CFcf]))?(?P<end>[。.]?)")
+    r"\d+(?:\.\d+)?|O)\s*(?:(?P<mark>[oO。•]|(?<=\s)0)?\s*(?P<unit>[CFcf]))?(?P<end>[。.]?)")
 
 
 def temperature_variants(value):
@@ -687,7 +687,12 @@ def temperature_variants(value):
     if len(value) > 64 or not (m := _TEMPERATURE_READING.fullmatch(value)):
         return
     sign, number = m["sign"], m["number"]
-    signs = ("−", "-") if sign in ("−", "-", "–", "—", "一") else (sign,)
+    signs = set(_same_sign("-" if sign in ("–", "—", "一") else sign))
+    if m["space"]:
+        signs.update(prefix.rstrip() + m["space"] for prefix in tuple(signs))
+    if not sign:
+        # 负号与度数符号可能一起漏读。只有旧题含明确的温度单位才能命中。
+        signs.update(_same_sign("-"))
     if number == "O":
         if not m["unit"]:
             return
@@ -700,7 +705,7 @@ def temperature_variants(value):
             for prefix in signs:
                 for reading in values:
                     for gap in ("", " "):
-                        yield prefix + m["space"] + reading + gap + symbol + m["end"]
+                        yield prefix + reading + gap + symbol + m["end"]
 
 
 def _compact_sign(value):
@@ -710,7 +715,7 @@ def _compact_sign(value):
 def _same_sign(sign):
     if sign in ("-", "−"):
         return ("-", "−", "- ", "− ")
-    return ("+", "+ ") if sign == "+" else ("",)
+    return (sign, sign + " ") if sign in ("+", "±") else ("",)
 
 
 # 仅对照旧答，不凭单独的 Q、PA 或一串数字推断物理量。
@@ -760,6 +765,20 @@ def unit_variants(value):
                     yield sign + reading + space + symbol + match["end"]
 
 
+def _reading_tails(match):
+    """仅在核对其他差异时兼容同一温标的两种写法，保留指数、单位前缀和句末符号。"""
+    value = match.string
+    tails = {value[match.end("number"):]}
+    if match["unit"]:
+        power = value[match.end("number"):match.start("prefix")].rstrip()
+        units = [value[match.start("prefix"):]]
+        other = {"°C": "℃", "℃": "°C", "°F": "℉", "℉": "°F"}.get(match["unit"])
+        if other and not match["prefix"]:
+            units.append(other + value[match.end("unit"):])
+        tails.update(power + gap + unit for gap in ("", " ") for unit in units)
+    return tails
+
+
 def decimal_variants(value):
     """只变动小数点位置，数字次序、正负方向和单位须与整条旧答案相符。"""
     if len(value) > 64:
@@ -772,11 +791,7 @@ def decimal_variants(value):
     if not 2 <= len(digits) <= 12 or not digits.isascii() or not digits.strip("0"):
         return
     signs = _same_sign(match["sign"])
-    tails = {value[match.end("number"):]}
-    if match["unit"]:
-        prefix = value[match.end("number"):match.start("prefix")].rstrip()
-        unit = value[match.start("prefix"):]
-        tails.update((prefix + unit, prefix + " " + unit))
+    tails = _reading_tails(match)
     for i in range(1, len(digits) + 1):
         reading = digits if i == len(digits) else digits[:i] + "." + digits[i:]
         if reading != number:
@@ -800,14 +815,10 @@ def reading_variants(value):
             other = _REVISION_READING.fullmatch(value[:start] + symbol + value[end:])
             if not other:
                 continue
-            tails = {other.string[other.start("number"):]}
-            if other["unit"]:
-                digits = other.string[other.start("number"):other.start("prefix")].rstrip()
-                unit = other.string[other.start("prefix"):]
-                tails.update((digits + unit, digits + " " + unit))
+            tails = _reading_tails(other)
             for sign in _same_sign(other["sign"]):
                 for tail in tails:
-                    yield sign + tail
+                    yield sign + other["number"] + tail
 
     yield from changed("sign", ("", "+") if match["sign"] in ("-", "−") else ("-",))
     if match["exponent"] is not None:

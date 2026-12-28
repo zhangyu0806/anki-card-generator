@@ -1577,6 +1577,44 @@ class MixedPDFTests(unittest.TestCase):
         self.assertIn("3 条需对照旧题核对 10 的上标和指数正负号", log.getvalue())
         self.assertNotIn("1023 Hz", log.getvalue())
 
+    def test_negative_temperature_review_allows_spacing_and_equivalent_units_but_not_another_scale(self):
+        from core.package_index import recover_reference
+
+        pairs = [
+            ("−18 °C", "18℃"), ("−18℃", "18 °C"), ("−40 °F", "40℉"), ("40℉", "− 40°F"),
+            ("−18℃", "- 180C"), ("− 18 °C", "-180C"), ("− 40℉", "-400 F"), ("−40 °F", "一 40 0F"),
+            ("−18 ℃", "18"), ("−18℃", "180C"), ("−40°F", "− 40"), ("± 0.5 °C", "±0.5 oc"),
+            ("−1.8℃", "-18 °C"), ("− 4.0 °F", "-40℉"),
+            ("−18℃", "18 ℉"), ("−18℃", "19 °C"), ("−18℃", "-18 °C"), ("−40 °F", "− 40℉"),
+            ("−18℃", "180F"), ("18 C", "180C"), ("18 °C", "18℃"), ("−18℃", "1 8 0C"),
+        ]
+
+        def rows(version):
+            return "\n".join(("问：测点%s？答：%s" if i % 2 == 0 else "测点%s {{c2::%s::读数}}")
+                             % (chr(65 + i), pair[version]) for i, pair in enumerate(pairs))
+
+        def upload(version, **options):
+            return self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=rows(version))]),
+                               full_preview="1", **options).get_json()
+
+        package = self.root / "output" / upload(0)["files"]["apkg"]
+        ref = self.root / "温度.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for prior in (package, ref):
+            def export(**options):
+                return upload(1, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                              update_answers="true", update_cloze_answers="true", **options)
+
+            result = export()
+            self.assertEqual(result["stats"]["answers_revised"], len(pairs))
+            for key, group in (("reading", range(4)), ("temperature", range(4, 12)), ("decimal", range(12, 14))):
+                self.assertEqual([p["index"] for p in result["preview"] if p.get(key + "_revision")], list(group))
+            self.assertFalse(any(p.get("review_revision") for p in result["preview"][14:21]))
+            for private in ("−18", "180C", "40℉", "0.5 oc"):
+                self.assertNotIn(private, str(result))
+            clean = export(export_indices="[0,16]", edits=json.dumps({"0": dict(front="测点A？", back="−18 °C")}))
+            self.assertNotIn("review_revisions", clean["stats"])
+
     def test_temperature_revisions_need_the_complete_previous_reading_for_ambiguous_numbers(self):
         from core.package_index import PackageIndex, recover_reference
 
