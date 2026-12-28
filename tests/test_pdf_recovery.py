@@ -2219,6 +2219,26 @@ class MixedPDFTests(unittest.TestCase):
                  "问：面积？答：90\n问：体积为 40 m³，长是多少？答：10 m\nQ3: 面积？\nA4: 1 cm")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_damaged_power_markers_in_readings_are_visible_before_the_first_import(self):
+        text = ("Q: Distance? A: 10=6 m\nQ: Mass? A: 1 x 10A-3 kg\nQ: Small reading?\nA: IOA-4\n"
+                "问：重量？答：1 × 10 ^ 一 3 kg\n问：读数？答：10 ^ 一 4\n问：频率？答：3 × IO^-3 Hz\n"
+                "质量 {{c5::1 x IOA-3}} kg\n问：距离 ___ m？答：１０＝６")
+        report = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((report["notes"], report["cards"]), (8, 8))
+        self.assertEqual([rows for msg, rows in report["symbols"].items() if "指数" in msg],
+                         [[1, 2, 4, 5, 6, 7, 8, 9]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        result = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertIn("指数", result["issue_report"])
+        self.assertNotIn("IOA-4", str(report) + result["issue_report"])
+        data = {"file": (io.BytesIO(synthetic_pdf([SCAN])), "教材.pdf"), "page_texts": pages}
+        notes = self.client.post("/editor", data=data).get_json()["notes"]
+        self.assertEqual([row["back"] for row in notes[:3]], ["10=6 m", "1 x 10A-3 kg", "IOA-4"])
+        clean = ("问：电流？答：10 A\n问：电流？答：10A-3 mA\n问：读数？答：10^−4\n问：长度？答：1003 m\n"
+                 "Q: Code for small reading? A: IOA-4\n问：质量？答：1 × 10⁻³ kg\n问：算式？答：10=10\n"
+                 "Q: Reading? A: 10 = 10\nQ: Distance? A: 10-6 m\n质量 {{c5::10^-3}} kg")
+        self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
+
     def test_flattened_exponents_warn_only_in_context_without_rewriting_the_answer(self):
         text = ("问：用科学记数法表示一千？答：1 × 1 03\n问：二万的科学计数氵去？答：2 × 104\n"
                 "问：一微米等于多少米？答：1 × 1 0 一 6 m\n问：一公顷等于多少平方米？答：1 × 104 m2\n"

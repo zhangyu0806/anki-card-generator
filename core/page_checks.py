@@ -261,6 +261,29 @@ def _degree_reading(question, answer):
     return bool(_DEGREE_READING.fullmatch(value))
 
 
+_POWER_HINT = "科学记数法的符号可能识别有误，请核对 10、上标和指数的正负号。"
+
+
+def _damaged_power(question, answer):
+    """单看 1003 无法判断是否丢了上标，只检查短读数中异常的指数标记。"""
+    if len(answer) > 64 or ("10" not in answer and "IO" not in answer):
+        return False
+    part = _POWER_READING.fullmatch(answer.strip())
+    if not part or not part["mark"] or _CODE_CONTEXT.search(question):
+        return False
+    if not (_QUANTITY.search(question) or _NOTATION.search("".join(question.split()))
+            or re.search(r"读数|量级|指数|电荷|能量|\b(?:reading|charge|energy|exponent)\b", question, re.I)):
+        return False
+    if part["mark"] == "^":
+        return part["sign"] == "一" or part["base"] == "IO"
+    unit = part["tail"].strip(" 。.")
+    if part["mark"] == "=":
+        return bool(unit)
+    # OCR 会将 ^ 认作 A。不要把 10 A 或 10A-3 mA 这样的电流运算当成指数。
+    return part["sign"] in {"-", "−", "一", "+"} and (
+        part["base"] == "IO" or (bool(unit) and not unit.endswith("A")))
+
+
 def _measurement_issue(row, previous, marker, raw):
     # 问句后「答 ·」等仍由制卡流程拦截。在同一行或紧接的答案行上提前提示读数疑点。
     if not marker and (damaged := _DAMAGED_ANSWER.search(row)):
@@ -293,6 +316,8 @@ def _measurement_issue(row, previous, marker, raw):
             return _MICRO_HINT
     if explicit and not _CODE_CONTEXT.search(question) and (issue := _formula_issue(question, answer)):
         return issue
+    if explicit and _damaged_power(question, answer):
+        return _POWER_HINT
     if explicit and "=" in answer and _equation_issue(answer, question, raw):
         return "等式可能有误，请对照原页核对运算符、等号和数字。"
     # WinRT 可能把十的负指数读成方框或部首「囗」，不把汉字「口」当作占位符。
@@ -332,8 +357,11 @@ def _blank_unit_issues(row, previous, marker):
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
         suffix = re.split(r"[,.，。;；、!?！？]", after, 1)[0].strip()
-        if issue := _ohm_issue(before, answer + " " + suffix if suffix else answer):
+        reading = answer + " " + suffix if suffix else answer
+        if issue := _ohm_issue(before, reading):
             yield issue
+        if _damaged_power(before, reading):
+            yield _POWER_HINT
         question = before.rstrip("是为 ") + "?"
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
         issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
