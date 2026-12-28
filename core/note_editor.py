@@ -164,7 +164,8 @@ def card_side(card, position, bidirectional, reveal):
     return result
 
 
-def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False, cloze_bases=None):
+def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False,
+                     cloze_bases=None, separate=()):
     """已应用的版本必须完整匹配。刚恢复的草稿可能尚未导入，只采用唯一的完整匹配。"""
     error = "上次编辑的内容与当前对照不符，请重新生成后再修改。"
     if not isinstance(edits, dict) or not edits.keys() <= {str(i) for i in indices}:
@@ -179,11 +180,22 @@ def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, res
             if restored:  # 恢复后才改对的旧稿不能作为匹配依据。
                 continue
             raise
-        if not guid or guid in used:
+        if not guid:
             if not restored:
                 raise ValueError(error)
-            if guid:
-                matched.pop(used[guid], None)
+            continue
+        # 另存仍须核对旧稿，但不占用旧标识。若成品又与旧卡完全一致，后续会优先匹配成品。
+        if i in separate:
+            continue
+        if guid in used:
+            other = used[guid]
+            if not restored:
+                action = ("请将需要独立保留的问答或填空勾选为另存，或取消其中一条的导出。"
+                          if any(originals[j].card_type != "concept" for j in (other, i))
+                          else "请取消其中一条的导出。")
+                raise NoteEditError(f"第 {other + 1} 条和第 {i + 1} 条曾匹配同一张旧卡，"
+                                    "不能同时沿用它的复习记录。" + action, i, "separate", duplicate_index=other)
+            matched.pop(other, None)
             continue
         used[guid] = i
         matched[i] = guid

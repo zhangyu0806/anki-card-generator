@@ -6080,6 +6080,48 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(info["stats"]["answer_conflicts"], 1)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_reinclude_two_manual_matches_and_choose_which_one_keeps_the_old_scores(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：术语甲？答：原甲\n问：术语乙？答：原乙")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files({"name": "旧题.txt", "mimeType": "text/plain",
+                                               "buffer": "问：bank？答：河岸".encode()})
+        loc("#generateBtn").click()
+
+        def match():
+            loc("#noteFront").fill("bank？")
+            loc("#noteBack").fill("河岸")
+            loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+
+        loc("#openEditor").click()
+        match()
+        loc("#openEditor").click()
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        match()
+        loc("#openEditor").click()
+        loc("#previousNote").click()
+        loc("#includeNote").check()
+        loc("#noteBack").fill("岸边")
+        loc("#nextNote").click()
+        loc("#noteBack").fill("河堤")
+        loc("#saveNotes").click()
+        loc("#separateAnswer:focus[aria-invalid=true]").wait_for()
+        self.assertIn("曾匹配同一张旧卡", loc("#editorError").inner_text())
+        loc("#duplicateNote").filter(has_text="第 1 条").click()
+        self.assertEqual(loc("#noteBack").input_value(), "岸边")
+        loc("#separateAnswer").check()
+        self.assertTrue(loc("#duplicateNote").is_hidden())
+        with page.expect_response("**/upload") as response:
+            loc("#saveNotes").click()
+        first, second = response.value.json()["preview"]
+        self.assertEqual(first["answer_status"], "separate")
+        self.assertTrue(second["matched_edit"])
+        self.assertNotIn("河岸", str(response.value.json()))
+
     def test_verified_manual_match_overrides_original_ambiguity_and_allows_separate_answer(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

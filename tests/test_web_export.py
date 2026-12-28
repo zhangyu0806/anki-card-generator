@@ -968,6 +968,46 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(sum("金融机构" in r[0] for r in fields), 1)
                 self.assertEqual(sum("岸边" in r[0] for r in fields), 1)
 
+    def test_separating_one_shared_edit_leaves_the_other_verified_identity_available(self):
+        import zipfile
+        from core.package_index import INDEX_FILE
+
+        def ids(data):
+            with zipfile.ZipFile(io.BytesIO(self.download(data, "apkg"))) as archive:
+                return [row[0] for row in json.loads(archive.read(INDEX_FILE))["notes"]]
+
+        text = "问：甲？答：原甲\n问：乙？答：原乙"
+        prior = dict(front="bank？", back="河岸")
+        revised = {str(i): dict(front="bank？", back=value) for i, value in enumerate(("岸边", "河堤"))}
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            old = self.client.post("/upload", data={"text": "问：bank？答：河岸"}).get_json()
+        original, = ids(old)
+        package = self.download(old, "apkg")
+
+        def export(field, bases, edits=revised, **options):
+            return self.client.post("/upload", data=dict(text=text, edits=json.dumps(edits),
+                previous_pdf=(io.BytesIO(package), "旧.apkg"), **{field: json.dumps(bases)}, **options))
+
+        for which in (0, 1):
+            other = 1 - which
+            bases = {str(which): prior, str(other): prior}
+            blocked = export("matched_edits", bases)
+            self.assertEqual(blocked.status_code, 400)
+            error = blocked.get_json()
+            self.assertEqual((error["note_index"], error["duplicate_index"], error["field"]), (other, which, "separate"))
+            self.assertNotIn("河岸", str(error))
+            for field in ("matched_edits", "restored_edits"):
+                result = export(field, bases, separate_answers=json.dumps([which])).get_json()
+                self.assertTrue(result["preview"][other]["matched_edit"])
+                self.assertEqual(result["preview"][which]["answer_status"], "separate")
+                identifiers = ids(result)
+                self.assertEqual(identifiers[other], original)
+                self.assertNotEqual(identifiers[which], original)
+                exact = export(field, bases, edits={**revised, str(which): prior},
+                               separate_answers=json.dumps([which])).get_json()
+                self.assertEqual(ids(exact)[which], original)
+                self.assertFalse(exact["preview"][other]["previous_match"])
+
     def test_separate_answers_rejects_invalid_or_unavailable_targets(self):
         params = dict(text="问：词义？答：新词\n问：另一题？答：保留", update_answers="true", edits='{"1":null}')
         for key in ("[true]", "[1]", "[2]", "[-1]", "[0,0]", "[]", "{}", "["):

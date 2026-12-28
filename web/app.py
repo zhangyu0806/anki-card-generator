@@ -659,10 +659,11 @@ def upload(editing, checking=False, progress=None):
                 prior_clozes = {}
                 if 'matched_edits' in request.form:
                     prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
-                                                   cloze_fronts=prior_clozes, cloze_bases=bases)
+                                                   cloze_fronts=prior_clozes, cloze_bases=bases, separate=separate)
                 if package and 'restored_edits' in request.form:
                     candidates = matched_edit_ids(originals, indices, restored_versions, previous_index,
-                                                  cloze_fronts=prior_clozes, restored=True, cloze_bases=bases)
+                                                  cloze_fronts=prior_clozes, restored=True, cloze_bases=bases,
+                                                  separate=separate)
                     # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
                     original_matches = matched.difference(updates.revised) if updates else matched
                     taken = set(prior_edits.values())

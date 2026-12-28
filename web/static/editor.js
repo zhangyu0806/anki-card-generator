@@ -250,18 +250,21 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         duplicate.onclick = null;
         front.removeAttribute('aria-invalid');
         back.removeAttribute('aria-invalid');
+        separate.removeAttribute('aria-invalid');
+        include.removeAttribute('aria-invalid');
     }
 
-    function offerDuplicate(other, message, followGroup) {
+    function offerDuplicate(other, message, followGroup, sharedMatch) {
         const outside = group && !group.has(other);
-        duplicate.textContent = '查看重复的第 ' + (other + 1) + ' 条' + (outside ? '（筛选外）' : '');
+        duplicate.textContent = (sharedMatch ? '查看匹配同一旧卡的第 ' : '查看重复的第 ')
+            + (other + 1) + ' 条' + (outside ? '（筛选外）' : '');
         duplicate.hidden = false;
         duplicate.onclick = () => {
             const from = index;
             matchesOnly.checked = followGroup && !outside;
             display(other);
             error.textContent = message;
-            offerDuplicate(from, message, followGroup);
+            offerDuplicate(from, message, followGroup, sharedMatch);
             duplicate.focus();
         };
     }
@@ -277,9 +280,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             queueMicrotask(() => byId('exportDraft').focus());
         }
         if (Number.isInteger(err.duplicateIndex) && draft[err.duplicateIndex]) {
-            offerDuplicate(err.duplicateIndex, err.message, followGroup);
+            offerDuplicate(err.duplicateIndex, err.message, followGroup, err.field === 'separate');
         }
-        const field = err.field === 'front' ? front : err.field === 'back' ? back : null;
+        const field = err.field === 'front' ? front : err.field === 'back' ? back
+            : err.field === 'separate' ? (byId('separateAnswerBlock').hidden ? include : separate) : null;
         if (field) {
             field.setAttribute('aria-invalid', 'true');
             // 在请求结束、对话框解除 inert 后把光标放回出错的输入框。
