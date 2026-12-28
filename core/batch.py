@@ -11,7 +11,7 @@ from pdfplumber.utils.exceptions import PdfminerException
 from .anki_exporter import CLOZE_MODEL_ID, MODEL_ID, REVERSE_MODEL_ID, assign_note_ids
 from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
-from .cloze import (cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
+from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, moved_cloze_answers,
                     previous_blank_fronts, reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, cloze_assignment, cloze_prompt, fingerprint,
                             index_entry, pdf_name_key)
@@ -22,7 +22,8 @@ from .pasted_table import (TableLimitError, TableReadError, header_delimiter, jo
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text
-from .qa import BLANK_KEY_ISSUE, INDEXED_QUESTION, group_split_scores, indexed_pair, repairable_blank_key, split_qa
+from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, group_split_scores, indexed_pair, inline_questions,
+                 repairable_blank_key, split_qa)
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -1019,6 +1020,12 @@ def _cloze_label_match(card, index):
         if ((pair and pair[0] == card.front and cloze_back(*pair) == card.back)
                 or (normalized != front and normalized == card.front and reveal_cloze(normalized) == card.back)):
             candidates.add(index.find_note("cloze", card.original_sides))
+
+        # 旧版把前一题的答案一并写入填空正面。只沿用原文中唯一、内容和编号不变的填空。
+        if card.back == reveal_cloze(card.front):
+            parts = inline_questions(normalized)
+            if len(parts) > 1 and [p for p in parts if CLOZE_START.search(p)] == [card.front]:
+                candidates.add(index.find_note("cloze", card.original_sides))
 
     # 部分旧包已把补充移到背面，只保留了题面开头的编号。要同时核对完整旧题面和背面。
     if prefix := INDEXED_QUESTION.match(front):

@@ -2074,7 +2074,7 @@
             if (data.stats.unversioned_matches) summary.textContent += versionWarning(data.stats);
             summary.textContent += metadataWarning(data.stats) + revisionWarning(data.stats);
             const moved = data.stats.cloze_labels_moved || 0;
-            if (moved) summary.textContent += moved + ' 条填空已整理问答编号或将答案、解析移至背面。';
+            if (moved) summary.textContent += moved + ' 条填空已整理问答编号、分开连写题目或将答案、解析移至背面。';
             const masked = data.stats.choices_masked || 0;
             if (masked) summary.textContent += masked + ' 条选择题已隐藏题干预填答案。';
             const prompts = data.stats.ocr_prompts_repaired || 0;

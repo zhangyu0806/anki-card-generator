@@ -184,6 +184,22 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(cards[0].original_sides, ("一加一？", "二。问：三加三？答：六。"))
         self.assertEqual(cards[4].original_sides, ("首题？", "甲 问：次题？答：乙 问：末题？"))
 
+    def test_attached_question_labels_need_a_complete_second_question_or_cloze(self):
+        parser = PDFParser("")
+        parser.parse_pages(["问：河流？答：尼罗河问：城市？答：巴黎\n"
+                            "Q: A city? A: TokyoQ: Country? A: Japan\n"
+                            "问：洲名？答：亚洲Q: City {{c5::台北::见 Q: X? A: Y}}\n"
+                            "问：问句？答：请问：还有什么？\n问：简称？答：FAQ: Name? A: Fred\n"
+                            "问：格式？答：例如问：谁？答：甲\n问：术语？答：反问：真的？"])
+        self.assertFalse(parser.issues)
+        cards = AnkiCardGenerator().generate_from_keypoints([vars(p) for p in parser.key_points])
+        self.assertEqual([c.note_key for c in cards], [
+            ("河流？", "尼罗河"), ("城市？", "巴黎"), ("A city?", "Tokyo"), ("Country?", "Japan"),
+            ("洲名？", "亚洲"), ("Q: City {{c5::台北::见 Q: X? A: Y}}", "Q: City 台北"),
+            ("问句？", "请问：还有什么？"), ("简称？", "FAQ: Name? A: Fred"),
+            ("格式？", "例如问：谁？答：甲"), ("术语？", "反问：真的？")])
+        self.assertEqual(cards[0].original_sides, ("河流？", "尼罗河问：城市？答：巴黎"))
+
     def test_inline_clozes_do_not_expose_the_previous_answer_or_split_hints(self):
         line = "问：二加二？答：四 问：元素{{c1::氢}}和{{c2::氧}} 答：氢、氧"
         generator = AnkiCardGenerator()

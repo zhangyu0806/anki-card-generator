@@ -340,7 +340,7 @@ def main():
             if updates and (conflict := updates.cloze_conflict(included)):
                 raise BatchReadError(conflict[1])
             if moved := len(cloze_changes & included):
-                print(f"   其中 {moved} 条填空已整理问答编号或将答案、解析移至背面")
+                print(f"   其中 {moved} 条填空已整理问答编号、分开连写题目或将答案、解析移至背面")
             if masked := len(choice_changes & included):
                 print(f"   其中 {masked} 条选择题已隐藏题干预填答案")
             if repaired := len(prompt_changes & included):

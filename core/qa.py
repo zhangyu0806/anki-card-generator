@@ -814,6 +814,10 @@ def join_answer_lines(text, lines):
 
 _NEXT_QUESTION = re.compile(r"(?<=[\s。.!！;；}])" + QUESTION_LABEL, re.IGNORECASE)
 _STACKED_PROMPT = re.compile(r"[?？\s]" + QUESTION_LABEL, re.IGNORECASE)
+# 按行识别可能漏掉两个问答之间的空格。排除「请问」「反问」等词，以及 FAQ: 一类缩写。
+_ATTACHED_QUESTION = re.compile(
+    r"(?<=[a-zA-Z\d\u3400-\u9fff])(?<![请反提疑追访询发质试如例])问题?\s*[:：]\s*"
+    r"|(?<=[a-z\d\u3400-\u9fff])Q(?:uestion)?\s*[:：]\s*")
 
 
 def inline_questions(line):
@@ -823,21 +827,27 @@ def inline_questions(line):
         return [line]
     visible = outside_cloze(line)
     starts = [m.start() for m in _NEXT_QUESTION.finditer(visible)]
+    attached = {m.start() for m in _ATTACHED_QUESTION.finditer(visible)}
+    starts.extend(attached)
     if CLOZE_START.search(line):
         # 「{{c1::甲}}。答案：甲。{{c1::乙}}。答案：乙」也有两套独立答标。
         starts.extend(m.end() for m in re.finditer(r"。\s*", visible)
                       if CLOZE_START.match(line, m.end()))
-        starts.sort()
     if not starts:
         return [line]
+    starts.sort()
     parts = []
     start = 0
     for pos, stop in zip(starts, starts[1:] + [len(line)]):
         following = line[pos:stop].strip()
+        pair = split_qa(following)
+        # 问标紧贴上一个答案时，后题还要有明确的问答或原生填空，不能只凭一个问号截断。
+        if pos in attached and not (CLOZE_START.search(following) or (pair and pair[0].endswith(("?", "？")))):
+            continue
         current = line[start:pos].strip()
         # 已完整作答的普通问答之后，句首的原生填空即使没有答标也应单独出题。
         separate_cloze = CLOZE_START.match(following) and not CLOZE_START.search(current)
-        if not (split_qa(following) or following.endswith(("?", "？")) or
+        if not (pair or following.endswith(("?", "？")) or
                 (QUESTION.match(following) and CLOZE_START.search(following)) or separate_cloze):
             continue
         # 解析后的新题必须另起一句，不能把「例如 问：…答：…」拆成练习。

@@ -1114,6 +1114,38 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(existing["stats"]["restored_matches"], [1])
         self.assertEqual(identities(existing), original_ids)
 
+    def test_split_off_an_attached_question_only_when_the_full_old_cloze_is_verified(self):
+        from core import AnkiCard, AnkiExporter
+        from core.cloze import reveal_cloze
+        from core.package_index import PackageIndex, recover_reference
+
+        line = "问：河流？答：尼罗河问：地区{{c2::东北非}}，国家{{c5::埃及}}"
+        extra = "问：诗人？答：杜甫问：诗名？答：{{c7::春望}}"
+        old = AnkiExporter()
+        old.add_cards([AnkiCard(line, reveal_cloze(line), "cloze", [], ""),
+                       AnkiCard(extra, "另有补充", "cloze", [], "")])
+        pkg = self.root / "old.apkg"
+        old.export(str(pkg))
+        guid, other = (row[0] for row in PackageIndex(pkg).entries)
+        for name, raw in (("原.apkg", pkg.read_bytes()), ("原.ankiref", recover_reference([pkg])[0])):
+            def generate(text, **fields):
+                data = dict(text=text, previous_pdf=(io.BytesIO(raw), name), full_preview="1", **fields)
+                return self.client.post("/upload", data=data).get_json()
+
+            result = generate(line + "\n" + extra)
+            stats = result["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"]), (4, 5))
+            self.assertEqual((stats["previous_matches"], stats["cloze_labels_moved"]), (1, 1))
+            self.assertEqual(result["reference"]["count"], 5)
+            for answer in ("尼罗河", "东北非", "埃及", "杜甫", "春望"):
+                self.assertNotIn(answer, str(result["preview"]))
+            exported = PackageIndex(self.root / "output" / result["files"]["apkg"])
+            self.assertEqual(exported.entries[1][0], guid)
+            self.assertNotIn(other, exported.guids)
+            self.assertEqual(generate(line, export_indices="[0]")["stats"]["previous_matches"], 0)
+            for changed in (line.replace("c2", "c1"), line.replace("尼罗河", "长江"), line.replace("埃及", "南非")):
+                self.assertEqual(generate(changed)["stats"]["previous_matches"], 0)
+
     def test_old_embedded_cloze_key_is_a_change_but_missing_or_changed_extras_are_not_matches(self):
         from core import AnkiCard, AnkiExporter
         from core.cloze import reveal_cloze
