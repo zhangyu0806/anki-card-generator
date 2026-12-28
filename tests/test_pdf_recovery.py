@@ -3054,6 +3054,68 @@ class MixedPDFTests(unittest.TestCase):
                  "Q: Length of time? A: 2 pm\n问：缩写？答：15 pm\n问：功率？答：15 MW")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": clean}).get_json())
 
+    def test_damaged_electrical_readings_need_the_matching_quantity_and_a_complete_short_value(self):
+        from core.page_checks import symbol_checks
+
+        lines = [
+            "Q: Power 12? A: 3.2 rnW", "问：功率？答：−3.2 rnW", "电压 {{c2::+10 rnV}}",
+            "Q: Current? A: 0.3 rnA", "Q: Capacitance 3? A: IO pF", "问：电容？答：IO nF",
+            "问：电容值？答：IO HF", "Q: Voltage 8? A: IO WV", "Q: Current 8? A: IO PA",
+            "Q: Power? A: IO gW", "Q: Voltage? A: 3.2 gv", "问：电容器？答：３.２ ｒｎＦ",
+            "电容 ___ pF。答：IO", "Q: Voltages? A: 12 mV and 13 rnV",
+            "电压 {{c2::15 mV}} 和 {{c5::IO WV}}", "问：电容 ___ 和 ___。答：15 pF；IO pF",
+            "Q: Capacitances? A: 5 nF and IO pF", "问：电流？答：3.2 mA 和 IO PA",
+        ]
+        for text in lines:
+            with self.subTest(text=text):
+                self.assertTrue(symbol_checks(text))
+        self.assertEqual(list(symbol_checks("问：电容值？\n答：IO pF").values()), [[2]])
+        clean = [
+            "Q: Capacitance? A: 10 pF", "问：电容器？答：10 µF", "Q: Current? A: 12 pA",
+            "Q: Power? A: 3.2 MW", "Q: Voltage? A: 10 μV", "Q: Power? A: 3.2 mW",
+            "问：电容值？答：10 mF", "问：温度？答：10 °F", "Q: Sample? A: 3.2 rnW",
+            "问：电压表型号？答：IO WV", "Q: Power model? A: 3.2 rnW", "Q: Voltage variable? A: 3gv",
+            "问：电压表达式？答：2rnV", "Q: Current? A: IO pF", "问：功率？答：3.2 rnV",
+            "问：电容？答：IOpF", "问：电容？答：I/O pF", "问：电流？答：2 nA", "问：功率？答：3.2 rnW + x",
+            "Q: Voltage variables? A: IO WV and 3.2 rnV", "问：电容？答：15 pF 和 IO pF + x",
+        ]
+        for text in clean:
+            with self.subTest(text=text):
+                self.assertFalse(symbol_checks(text))
+
+    def test_electrical_ocr_candidates_verify_the_whole_prior_reading_and_never_replace_text(self):
+        from core.page_checks import unit_variants
+
+        cases = [("3.2 rnW", "3.2 mW"), ("−3.2 rnV", "-3.2mV"), ("0.3 rnA", "0.3 mA"),
+                 ("IO pF", "10 pF"), ("IO pF", "10 μF"), ("IO HF", "10 µF"),
+                 ("IO WV", "10 μV"), ("IO PA", "10 µA"), ("IO gW", "10 μW"), ("3.2 gv", "3.2 µV")]
+        for damaged, old in cases:
+            with self.subTest(damaged=damaged, old=old):
+                self.assertIn(old, set(unit_variants(damaged)))
+        for damaged, old in (("IO pF", "11 μF"), ("3.2 rnW", "3.2 MW"), ("IO WV", "−10 μV"),
+                             ("−3.2 rnW", "3.2 mW"), ("IOpF", "10 pF"), ("IO PA", "10 µV")):
+            self.assertNotIn(old, set(unit_variants(damaged)))
+
+        old = "Q: Sample? A: 10 μF\n读数 {{c2::3.2 mW}} 和 {{c5::4.2 mW}}"
+        scan = old.replace("10 μF", "IO pF").replace(" mW", " rnW")
+        prior = self.client.post("/upload", data={"text": old}).get_json()
+        package = self.root / "output" / prior["files"]["apkg"]
+
+        def compare(**options):
+            return self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), "old.apkg"),
+                               update_answers="true", update_cloze_answers="true", full_preview="1",
+                               page_texts=json.dumps([dict(file=1, page=1, text=scan)]), **options).get_json()
+
+        data = compare()
+        self.assertEqual((data["stats"]["answers_revised"], data["stats"]["review_revisions"]), (2, 2))
+        self.assertTrue(all(item["review_revision"] for item in data["preview"]))
+        self.assertNotIn("10 μF", str(data))
+        self.assertNotIn("3.2 mW", str(data))
+        corrected = compare(edits=json.dumps({"0": {"front": "Sample?", "back": "10 μF"},
+                                              "1": {"front": old.splitlines()[1], "back": ""}}))
+        self.assertEqual(corrected["stats"]["previous_matches"], 2)
+        self.assertNotIn("review_revisions", corrected["stats"])
+
     def test_corrected_micro_units_clear_revision_alerts_for_qa_and_cloze(self):
         old = "Q: Length reading? A: 12 μm\n电流{{c2::12 μA}}"
         text = "Q: Length reading? A: 13 prn\n电流{{c2::15 PA}}"

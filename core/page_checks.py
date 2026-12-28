@@ -86,6 +86,11 @@ _PREFIX_REVIEW = re.compile(
 _RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
 _OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
 _ELECTRICAL_CASE = "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
+# Windows 低清扫描中，数字 10 和单位前缀可能同时变形。纯字母读数必须与单位有间隔。
+_SCANNED_ELECTRIC = re.compile(
+    r"(?P<sign>[+±−-]?)(?:(?P<ten>IO|I0|1O)\s+(?P<unit>[pµμnmMk]?[AVWF]|PA|HF|WV|gW)|"
+    r"(?P<number>\d+(?:[.·,]\d+)?)\s*(?P<broken>rn[AVWF]|gv))(?P<end>[。.]?)")
+_EXPRESSION = re.compile(r"变量|表达式|公式|\b(?:variable|expression|formula)s?\b", re.I)
 _READING_SEPARATOR = re.compile(r"[;、和与及或至]|(?<!\d),|\b(?:and|or|to)\b", re.I)
 _SHORT_VALUE = re.compile(_DEGREE_NUMBER + r"([a-zA-ZμΩ°。•]{1,4}?)[。.]*")
 _PROBE_LABEL = re.compile(
@@ -386,9 +391,14 @@ def _parallel_reading_issue(question, answers):
         return
     units = []
     for answer in answers:
-        if len(answer) > 64 or not (part := _SHORT_VALUE.fullmatch("".join(answer.split()))):
+        if len(answer) > 64:
             return
-        units.append(part[1])
+        if part := _SHORT_VALUE.fullmatch("".join(answer.split())):
+            units.append(part[1])
+        elif scan := _SCANNED_ELECTRIC.fullmatch(_compact_sign(answer)):
+            units.append(scan["unit"] or scan["broken"])
+        else:
+            return
     # 低清扫描的探头读数可能都写成 mv。要求每项都像同类读数，避开动量公式里的 mv。
     if (_PROBE_LABEL.fullmatch(question.strip()) and len({unit.lower() for unit in units}) == 1
             and units[0].lower() in {"mv", "ma"} and any(unit[-1].islower() for unit in units)):
@@ -524,6 +534,14 @@ def _unit_issue(question, answer):
                 return "电容读数的单位可能识别有误，请对照原页核对 nF。"
     if len(answer) <= 64 and _QUANTITY.search(question) and not _CODE_CONTEXT.search(question):
         compact = "".join(answer.split())
+        if not _EXPRESSION.search(question) and (scan := _SCANNED_ELECTRIC.fullmatch(_compact_sign(answer.strip()))):
+            unit = scan["unit"] or scan["broken"]
+            if _ELECTRICAL_QUANTITY[unit[-1].upper()].search(question):
+                if scan["ten"]:
+                    return _LOOKALIKE_DIGIT
+                if unit.startswith("rn"):
+                    return "电学单位中的 rn 可能是毫的符号 m，请对照原页核对。"
+                return "电压单位可能识别有误，请对照原页核对微符号 μ 和字母大小写。"
         if (re.search(r"功率|\bpower\b", question, re.I)
                 and re.fullmatch(r"[+±−-]?\d+(?:[.,]\d+)?[mM]w[。.]*", compact)):
             return "功率单位大小写可能有误，请对照原页核对 mW（毫瓦）或 MW（兆瓦）。"
@@ -774,11 +792,28 @@ _MISSING_UNITS = ("Ω", "kΩ", "MΩ", "V", "mV", "A", "mA", "μA", "µA", "F", "
 
 def unit_variants(value):
     """短读数的单位可能漏读、字形相近或大小写有误。数字必须匹配同一条旧题答。"""
-    if len(value) > 64 or not (match := _UNIT_READING.fullmatch(_compact_sign(value))):
+    if len(value) > 64:
+        return
+    value = _compact_sign(value)
+    scan = _SCANNED_ELECTRIC.fullmatch(value)
+    match = scan or _UNIT_READING.fullmatch(value)
+    if not match:
         return
     unit, number = match["unit"], match["number"]
+    if scan:
+        unit, number = unit or scan["broken"], number or "10"
     numbers = {number}
-    if not unit:
+    if scan and unit.startswith("rn"):
+        units = ("m" + unit[-1],)
+    elif scan and unit in ("PA", "HF", "WV", "gW", "gv", "pF"):
+        # 只在完整旧答案也相符时提醒，不能把独立的 pF 判为 μF 或直接写回 10。
+        symbol = unit[-1].upper()
+        units = ("μ" + symbol, "µ" + symbol)
+        if unit in ("PA", "pF"):
+            units += ("p" + symbol,)
+    elif scan:
+        units = (unit,)
+    elif not unit:
         units = _MISSING_UNITS
     elif "<" in unit:
         units = ("kΩ",)
