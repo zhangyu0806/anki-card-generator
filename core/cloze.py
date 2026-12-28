@@ -134,9 +134,12 @@ _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 
 
-# 只折叠全角 ASCII，一对一转换后仍可按相同位置取回原文。避免用 NFKC 合并上标等字符。
-_WIDE = re.compile(r"[\uff01-\uff5e]")
-_NARROW = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
+# 只折叠全角 ASCII、印刷连字和英文词内标点。不能对整行做 NFKC，避免合并上标等字符。
+_LIGATURES = {c: normalize("NFKC", c) for c in "ﬀﬁﬂﬃﬄﬅﬆ"}
+_PRINTED = re.compile(r"[\uff01-\uff5e\ufb00-\ufb06’‐‑]")
+_PLAIN = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
+_PLAIN.update(str.maketrans(_LIGATURES))
+_IN_WORD = re.compile(r"(?<=[A-Za-z])[’‐‑](?=[A-Za-z])")
 
 
 # 只在比较时忽略排版和双向文字控制字符。保留表情和其他文字中的连接符 U+200C、U+200D。
@@ -148,7 +151,9 @@ _LAYOUT_CHAR = re.compile("[" + _LAYOUT + "]")
 def _search_text(text):
     if _LAYOUT_CHAR.search(text):
         text = normalize("NFC", _LAYOUT_CHAR.sub("", text))
-    return text.translate(_NARROW) if _WIDE.search(text) else text
+    if _PRINTED.search(text):
+        text = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", text.translate(_PLAIN))
+    return text
 
 
 def _repeat_text(text):
@@ -156,7 +161,8 @@ def _repeat_text(text):
 
 
 def _source_offsets(text, plain):
-    offsets = [i for i, c in enumerate(text) if c not in _LAYOUT]
+    # 同一连字展开出的几个字母指回同一个原文位置。
+    offsets = [i for i, c in enumerate(text) if c not in _LAYOUT for _ in _LIGATURES.get(c, c)]
     if len(offsets) == len(plain):
         return offsets, offsets
     # 零宽空格可能正好隔开字母和重音符。用分解后的码点数对齐合成字与原文。
@@ -207,8 +213,8 @@ def _replace_repeats(pattern, text, replace, after_blank):
     parts = []
     start = 0
     plain = _search_text(text)
-    # 有不可见排版字符时才建立位置表。补挖保留原词内部的所有字符，不改写相邻正文。
-    offsets = _source_offsets(text, plain) if len(plain) != len(text) else None
+    # 去除排版字符和展开连字可能恰好抵消，长度相同也要对齐原文。
+    offsets = _source_offsets(text, plain) if len(plain) != len(text) or _LAYOUT_CHAR.search(text) else None
     for match in _repeat_matches(pattern, plain, after_blank):
         left, right = match.span()
         if offsets is not None:
@@ -367,7 +373,8 @@ def _crossing_words(parts, blanks, answers):
             chunks.append(piece)
             length += len(piece)
             edges.append(length)
-    full = "".join(chunks)
+    # 弯撇号、连字符恰在空的边界时，拼接后才能确认两侧都是英文字母。
+    full = _search_text("".join(chunks))
 
     def crosses_edge(word):
         if len(word) < 2:

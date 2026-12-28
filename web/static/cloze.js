@@ -95,7 +95,8 @@ function attachClozeTools(field, tools, {send, pasteFormat, onChecking}) {
     function answerKey(value) {
         // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
         const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
-            .replace(/[\uff01-\uff5e]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+            .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
+            .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, letter, mark) => letter + (mark === '’' ? "'" : '-'))
             .replace(/[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g, ' ');
         const reading = measurement && measurement.exec(plain);
         if (reading) {

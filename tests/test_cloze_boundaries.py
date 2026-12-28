@@ -237,6 +237,32 @@ class ClozeBoundaryTests(unittest.TestCase):
                 self.assertEqual(fill_repeated_clozes(phrase), ("{{c1::Café}} / {{c1::" + word + "}} / {{c1::CAFÉ}}", 2, 0))
         self.assertEqual(cloze_preview("{{c1::👩‍💻}} 👩💻"), ("［…］ 👩💻", ""))
 
+    def test_printed_english_variants_keep_word_boundaries_and_original_offsets(self):
+        for answer, variant in [("office", "oﬃce"), ("oﬀer", "offer"), ("ﬁle", "FILE"),
+                                ("flow", "ﬂow"), ("waﬄe", "waffle"), ("lost", "loﬆ"),
+                                ("don't", "don’t"), ("ﬁrst‐class", "FIRST‑CLASS")]:
+            with self.subTest(variant=variant):
+                raw = "{{c3::" + answer + "::" + variant + "}} 看 " + variant + "。"
+                front, warning = cloze_preview(raw)
+                self.assertEqual(front, "［…］ 看 ［…］。")
+                self.assertIn("未挖空", warning)
+                self.assertIn("提示与同号", warning)
+                fixed, count = remove_revealing_hints(raw)
+                self.assertEqual(count, 1)
+                self.assertEqual(fill_repeated_clozes(fixed),
+                                 ("{{c3::" + answer + "}} 看 {{c3::" + variant + "}}。", 1, 0))
+        # 连字多出的两个字母与排版字符、重音合成抵消，不能用转换后的下标切原文。
+        sentence = "{{c2::office}} 与 {{c5::café}} 读 oﬃce 和 cafe\u200b\u0301。"
+        self.assertEqual(fill_repeated_clozes(sentence),
+                         ("{{c2::office}} 与 {{c5::café}} 读 {{c2::oﬃce}} 和 {{c5::cafe\u200b\u0301}}。", 2, 0))
+        self.assertIn("不同编号", cloze_warning("{{c1::lost}} 和 {{c3::loﬅ}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::office}} 或 o{{c3::ﬃce desk}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::don't}} don’{{c2::t show}}"))
+        self.assertIn("相邻文字", cloze_warning("{{c1::first-class}} ﬁrst‑{{c2::class ticket}}"))
+        raw = "{{c1::off}} oﬃce {{c3::file}} ﬁles {{c2::3 m²}} 3 m2 {{c4::A-B}} A−B"
+        self.assertEqual(cloze_preview(raw), ("［…］ oﬃce ［…］ ﬁles ［…］ 3 m2 ［…］ A−B", ""))
+        self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+
     def test_warning_finds_repeated_answers_and_visible_hints_without_disclosing_them(self):
         for text in ["{{c1::Paris}}和{{c1::Paris}}", "{{c1::巴黎::城市}}和{{c3::罗马::城市}}",
                      "{{c2::甲::乙}}和{{c5::乙}}"]:

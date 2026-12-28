@@ -7802,6 +7802,23 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
         self.assertEqual(loc("#noteFront").input_value(), raw.replace("15mg／L", "{{c4::15mg／L}}"))
 
+    def test_pasted_ligatures_and_word_punctuation_use_the_existing_cloze_number(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = "词语{{c3::office}} 同 oﬃce，{{c5::ﬁrst-class}} 同 FIRST‑CLASS，{{c8::don't}} 同 don’t。"
+        field.fill(raw)
+        for word, number in (("oﬃce", 3), ("FIRST‑CLASS", 5), ("don’t", 8)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw.replace(word, "{{c" + str(number) + "::" + word + "}}")
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "3")
+        self.assertTrue(loc("#clozeFilter").is_hidden())
+
     def test_pasted_fullwidth_phrase_reuses_the_number_and_preserves_the_selected_spelling(self):
         page = self.page
         loc = page.locator
