@@ -7446,6 +7446,72 @@ class BrowserTests(unittest.TestCase):
             loc("#saveNotes").click()
         self.assertEqual(result.value.json()["stats"]["previous_matches"], 1)
 
+    def test_manual_answer_draft_requires_evidence_after_reopening_without_a_supplement(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸"
+        previous = app.test_client().post("/upload", data=dict(text=old, bidirectional="true")).get_json()
+        backup = self.root / "备份.json"
+
+        def start(proof=""):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：bank？答：堤岸")
+            loc("#bidirectional").check()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(self.root / "output" / previous["files"]["apkg"])
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            if proof:
+                loc("#previousOriginal").set_input_files({
+                    "name": "校对.txt", "mimeType": "text/plain", "buffer": proof.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+
+        start()
+        loc("#noteBack").fill("河岸")
+        with page.expect_response("**/upload") as first:
+            loc("#saveNotes").click()
+        self.assertTrue(first.value.json()["no_changes"])
+        loc("#openEditor").click()
+        loc("#noteBack").fill("河畔")
+        loc("#draftTools summary").click()
+        with page.expect_download() as dl:
+            loc("#exportDraft").click()
+        before = json.loads(dl.value.path().read_bytes())
+        self.assertEqual(before["format"], "anki-card-generator/edits-v4")
+        self.assertIn("补充原稿", loc("#draftStatus").inner_text())
+        with page.expect_response("**/upload") as same_tab:
+            loc("#saveNotes").click()
+        self.assertTrue(same_tab.value.json()["preview"][0]["matched_edit"])
+        with page.expect_download() as saved:
+            loc("#backupApplied").click()
+        saved.value.save_as(backup)
+        self.assertEqual(json.loads(backup.read_bytes()), before)
+        self.assertIn("河畔", str(before))
+        for private in ("银行", "河岸"):
+            self.assertNotIn(private, str(before))
+        for proof in ("", "问：bank？答：银行", "问：bank？答：河岸"):
+            start(proof)
+            loc("#draftFile").set_input_files(backup)
+            loc("#draftStatus").filter(has_text="1 条已指定旧卡").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), "河畔")
+            with page.expect_response("**/upload") as result:
+                loc("#saveNotes").click()
+            if "河岸" not in proof:
+                self.assertEqual(result.value.status, 400)
+                self.assertEqual(result.value.json()["field"], "answer_link")
+                loc("#editorError").filter(has_text="请重选对应的旧包").wait_for()
+                self.assertTrue(loc("#editor").is_visible())
+            else:
+                data = result.value.json()
+                self.assertEqual(data["stats"]["answer_links"], 1)
+                self.assertEqual(data["stats"]["cards_generated"], 2)
+                self.assertTrue(data["preview"][0]["previous_match"])
+                self.assertEqual(data["reference"]["count"], 2)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

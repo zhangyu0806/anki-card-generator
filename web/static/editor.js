@@ -169,12 +169,14 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return /\.(apkg|ankiref)$/i.test(body.get('previous_pdf')?.name);
     }
 
-    function originalAnswerLink(note, i, exact) {
+    function originalAnswerLink(note, i, exact, backup = false) {
         if (note.answer_link) return note.answer_link;
         if (!exact || note.separate || note.front !== originals()[i].front
             || note.front !== exact.front || note.back === exact.back) return;
         const prior = candidate?.previousAnswers ?? previousAnswers;
-        return prior?.[i]?.group?.choices.find(v => v.back === exact.back)?.key;
+        const key = prior?.[i]?.group?.choices.find(v => v.back === exact.back)?.key;
+        // 本页仍可用完整手改版本核实。离开本页只带核对键，须重新附上旧稿，不能凭摘要更新。
+        return key ?? (backup ? exact.draftKey : undefined);
     }
 
     // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
@@ -218,6 +220,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 else next.set(i, matchedEdits.get(i));
             }
         }
+        for (const [i, exact] of next) {
+            const key = data.stats.draft_answer_keys?.[i];
+            if (key) exact.draftKey = key;
+        }
         matchedEdits = next;
         edited = saved.some(note => note.separate || note.answer_link) || Object.keys(changes(saved)).length > 0;
         if (!edited || !data.no_changes) needsBackup = false;
@@ -230,7 +236,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (item.answer_link) continue;
             // 换了分组或还原到自动编号时，不得沿用先前选中的那组复习记录。
             if (field === 'matched_edits' && item.blank_base !== saved[i].blank_base) continue;
-            if (item.include && (before.front !== item.front || before.back !== item.back)) bases[i] = before;
+            if (item.include && (before.front !== item.front || before.back !== item.back)) {
+                bases[i] = {front: before.front, back: before.back};
+            }
         }
         if (Object.keys(bases).length) body.set(field, JSON.stringify(bases));
     }
@@ -1131,7 +1139,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         items.forEach((note, index) => {
             // 先应用完整旧答、再手动订正的路径也有明确对应关系。只保存核对键，不抄入旧稿答案。
             const exact = (!candidate && matchedEdits.get(index)) || restoredEdits.get(index);
-            const link = originalAnswerLink(note, index, exact);
+            const link = originalAnswerLink(note, index, exact, true);
             // 还原到原题或重新勾选，也可能是在撤销本轮打开前已应用的修改。
             if (!link && sameNote(note, initial[index]) && sameNote(note, before[index])) return;
             const {front, back, include, blank_base} = note;
@@ -1145,6 +1153,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const format = linked ? linkFormat : guarded ? separateFormat : draftFormat;
         return {format, batch_key: activeBatchKey(), count: initial.length, entries};
     }
+    function draftAnswerHint(file) {
+        if (!file.entries.some(entry => entry.answer_link)) return '';
+        return '恢复旧卡选择时，请同时添加对应旧包和补充原稿。可用只含该题完整旧问答的 TXT。';
+    }
     byId('backupApplied').onclick = () => {
         if (!edited || !saved || candidate) return;
         const result = byId('backupAppliedStatus');
@@ -1157,7 +1169,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const message = document.createElement('small');
         draftFiles.download(file, result, () => {
             needsBackup = false;
-            message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
+            message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。' + draftAnswerHint(file);
             result.append(message);
         });
     };
@@ -1191,6 +1203,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             for (const entry of file.entries) draftCopies.set(entry.index, entry);
             if (!candidate && draft.every((note, i) => sameNote(note, saved[i]))) needsBackup = false;
             status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
+            status.textContent += draftAnswerHint(file);
             if (indices.length) status.textContent += '另保留 ' + indices.length + ' 条待核对提醒，未自动套用旧决定。';
         });
     };

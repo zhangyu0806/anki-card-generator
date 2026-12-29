@@ -194,14 +194,25 @@ def card_side(card, position, bidirectional, reveal):
     return result
 
 
+def _answer_key(guid, old):
+    # 前半只用于识别已经导入且整条命中同一旧卡的成品。要改答仍须核对后半和补充原稿。
+    return fingerprint(("qa", guid)) + fingerprint((guid, old.note_key))
+
+
+def draft_answer_key(original, old, index, guid):
+    """只记同题手改后完整命中的旧答。摘要随草稿恢复，不能凭它单独改写旧卡。"""
+    if (old and original.card_type == old.card_type == "qa" and old.front == original.front
+            and old.back != original.back and guid not in index.concept_guids and index.exact(old) == guid):
+        return _answer_key(guid, old)
+
+
 def _verified_answers(index, updates):
     """只认用户补充、完整命中旧包的问答。草稿中的摘要不能独立确定旧卡。"""
     if not updates or not updates.qa or updates.table_batch:
         return
     for guid, old in updates.verified_originals.items():
         if old.card_type == "qa" and guid not in index.concept_guids:
-            # 前半只用于识别已经导入且整条命中同一旧卡的成品。要改答仍须核对后半和补充原稿。
-            yield fingerprint(("qa", guid)) + fingerprint((guid, old.note_key)), guid, old
+            yield _answer_key(guid, old), guid, old
 
 
 def original_answer_groups(cards, index, updates, unmerged):
@@ -264,7 +275,7 @@ def selected_old_answers(originals, cards, indices, index, updates, links, separ
     return selected
 
 
-def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False,
+def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, answer_bases=None, restored=False,
                      cloze_bases=None, separate=()):
     """已应用的版本必须完整匹配。刚恢复的草稿可能尚未导入，只采用唯一的完整匹配。"""
     error = "上次编辑的内容与当前对照不符，请重新生成后再修改。"
@@ -299,6 +310,8 @@ def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, res
         matched[i] = guid
         if cloze_fronts is not None and prior.card_type == "cloze":
             cloze_fronts[guid] = prior.front
+        if answer_bases is not None and prior.card_type == "qa":
+            answer_bases[guid] = prior
     return matched
 
 

@@ -2331,15 +2331,24 @@ class WebExportTests(unittest.TestCase):
 
         first = send()
         self.assertEqual(first["stats"]["unchanged_edits"], [1, 3])
+        key = first["stats"]["draft_answer_keys"]["1"]
+        self.assertRegex(key, r"^[a-f0-9]{128}$")
+        self.assertEqual(first["stats"]["draft_answer_keys"], {"1": key})
         self.assertEqual(first["stats"]["unchanged_notes"], 3)
         self.assertEqual([n["index"] for n in first["preview"]], [0])
         self.assertNotIn("limited_bases", first["stats"])
         for other in (send("/check"), send(full_preview="0"), send(export_indices="[0,1,3]")):
             self.assertNotIn("unchanged_edits", other["stats"])
+            self.assertNotIn("draft_answer_keys", other["stats"])
+        for other in (send(separate_answers="[1]"), send(update_answers="false")):
+            self.assertNotIn("draft_answer_keys", other["stats"])
         edits["1"] = dict(front="bank？", back="河堤")
         limited = send(matched_edits=json.dumps({"1": exact}))
         self.assertEqual(limited["stats"]["unchanged_edits"], [3])
         self.assertEqual(limited["stats"]["limited_bases"], [1])
+        self.assertEqual(limited["stats"]["draft_answer_keys"], {"1": key})
+        restored = send(restored_edits=json.dumps({"1": exact}), card_limit="0")
+        self.assertEqual(restored["stats"]["draft_answer_keys"], {"1": key})
         self.assertEqual(limited["stats"]["files"][0]["limited_notes"], 1)
         self.assertNotIn("limited_bases", send()["stats"])
         self.assertNotIn("limited_bases", send(separate_answers="[1]")["stats"])
@@ -2353,6 +2362,7 @@ class WebExportTests(unittest.TestCase):
                 self.assertNotIn(value.encode(), raw)
             self.assertNotIn(b"unchanged_edits", raw)
             self.assertNotIn(b"limited_bases", raw)
+            self.assertNotIn(key.encode(), raw)
 
     def test_changes_only_uses_final_edits_and_never_broadens_a_selection(self):
         text = "Q: Shared? A: old\nQ: Private? A: unchanged\nQ: Edit? A: first"

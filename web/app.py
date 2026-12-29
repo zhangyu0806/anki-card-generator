@@ -32,7 +32,7 @@ from core.cloze import (PRINTED_UNITS, browser_reading_patterns, cloze_preview, 
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
 from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
-                              confirmed_cloze_bases, editable_note, matched_edit_ids, original_answer_groups,
+                              confirmed_cloze_bases, draft_answer_key, editable_note, matched_edit_ids, original_answer_groups,
                               restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
@@ -793,6 +793,8 @@ def upload(editing, checking=False, progress=None):
     changed.update(cloze_changes.intersection(indices))
     changed.update(choice_changes.intersection(indices))
     changed.update(prompt_changes.intersection(indices))
+    remember = (not checking and selection is None and 'edits' in request.form
+                and request.form.get('full_preview') == '1')
     if 'edits' in request.form or selection is not None:
         try:
             edits = json.loads(request.form.get('edits', '{}'))
@@ -821,11 +823,17 @@ def upload(editing, checking=False, progress=None):
                 raise ValueError('单独保留的笔记须已勾选导出，请重新核对。')
             if previous_index:
                 prior_clozes = {}
+                # 成品匹配会重新计算歧义。先记下编辑前需要区分同题旧答的序号。
+                conflicts = (updates.answer_conflicts if remember and package and updates
+                             and updates.qa and not updates.table_batch else set())
+                answer_bases = {} if conflicts else None
                 if 'matched_edits' in request.form or matched_versions:
                     prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
+                                                   answer_bases=answer_bases,
                                                    cloze_fronts=prior_clozes, cloze_bases=bases, separate=separate)
                 if package and 'restored_edits' in request.form:
                     candidates = matched_edit_ids(originals, indices, restored_versions, previous_index,
+                                                  answer_bases=answer_bases,
                                                   cloze_fronts=prior_clozes, restored=True, cloze_bases=bases,
                                                   separate=separate)
                     # 原题的完整匹配及已确认的修改优先。只靠题面推断的修订不占用标识。
@@ -846,6 +854,17 @@ def upload(editing, checking=False, progress=None):
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
                                               prior_edits=prior_edits, prompt_changes=prompt_changes,
                                               separate=separate, edited=edited, progress=progress)
+                if conflicts:
+                    for i, card in zip(indices, cards):
+                        if i not in conflicts or i not in matched or i in separate or i in linked:
+                            continue
+                        guid = card.anki_identity[1]
+                        # 一次完整命中，或沿用上次手改完整命中的那条。题面推断和被占用的旧卡都不算。
+                        if i in changed and prior_edits.get(i) != guid:
+                            continue
+                        old = answer_bases.get(guid) if i in changed else card
+                        if key := draft_answer_key(originals[i], old, previous_index, guid):
+                            stats.setdefault('draft_answer_keys', {})[i] = key
                 if linked:
                     for i, card in zip(indices, cards):
                         if i in linked and (i not in matched or card.anki_identity[1] != linked[i]):
@@ -884,9 +903,7 @@ def upload(editing, checking=False, progress=None):
         # 同预览中的「未匹配或已改动」取交集，始终保留材料原序号供换号校验和逐题核对。
         keep = []
         unchanged = 0
-        # 编辑器仍可继续改整批笔记。只回传已核实的手改序号，不把跳过的题答放入预览或下载。
-        remember = (not checking and selection is None and 'edits' in request.form
-                    and request.form.get('full_preview') == '1')
+        # 编辑器仍可继续改整批笔记。按序号保留已核实的手改，不把跳过的题答放入预览或下载。
         for i, card in zip(indices, cards):
             row = stats['files'][card.source_index]
             if i in matched and i not in changed:
