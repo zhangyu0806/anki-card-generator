@@ -245,9 +245,9 @@ def _issue_lines(issues, is_pdf):
         yield f"{page}第 {issue['line']} 行，{issue['message']}"
 
 
-def _reassigned_cloze(card, index, guid):
+def _reassigned_cloze(card, index, guid, old):
     """True 表示已确认换号，None 表示仍要对照原稿，单编号不会发生跨号修订。"""
-    if old := index.originals.get(guid):
+    if old is not None:
         return moved_cloze_answers(old.front, card.front)
     if len(cloze_numbers(card.front)) < 2:
         return False
@@ -346,6 +346,7 @@ class AnswerUpdates:
         self.period_prompts = {}  # 仅按句提取的原题可另核对句末标点，显式手改不补标点。
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
+        self.verified_originals = {}  # 只用于已匹配修订的核对，不补写旧包的来源、页码或标识。
         self.ambiguous = set()
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
@@ -370,6 +371,22 @@ class AnswerUpdates:
         self.checked_pages = {}  # 每份 PDF 有题型匹配且无漏题迹象的页，选中扫描页不等于已读到题目。
         self.unverified_pages = {}  # 收录前序号 -> 跨页改答时未能核实的旧页码。
         self.omitted_pages = set()  # 旧题在另一个选页批次，不能只凭题面改答。
+
+    def verify_original(self, index, document, *, progress=None):
+        """补充原稿可只含部分题。只有完整命中旧包的题答能作为人工对照和换号依据。"""
+        if not isinstance(index, PackageIndex) or not (self.qa or self.cloze):
+            raise BatchReadError("补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。")
+        if Path(document[1]).suffix.lower() not in TEXT_SUFFIXES:
+            raise BatchReadError("补充原稿请选择一份 TXT、CSV 或 TSV。")
+        kinds = [kind for kind, enabled in (("qa", self.qa), ("cloze", self.cloze)) if enabled]
+        try:
+            notes, _ = generate_batch([document], kinds, max_text_chars=100_000, progress=progress)
+        except BatchReadError as exc:
+            raise BatchReadError(f"补充原稿读取失败。{exc}") from exc
+        self.verified_originals = {guid: note for note in notes if (guid := index.exact(note))}
+        if not self.verified_originals:
+            raise BatchReadError("补充原稿没有与旧对照完全一致的题答。请核对启用的题型、上次导入的答案、"
+                                 "填空编号和补充说明，或移除补充原稿。")
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
@@ -502,10 +519,10 @@ class AnswerUpdates:
         if key == period:
             # 仍然需要核对来源和编号。先还原已核实的完整题面，旧版整句对照才能发现换位。
             card.front, card.back = _cloze_sentence_sides(card)
-        self.revised[i] = index.originals.get(guid)
+        self.revised[i] = index.originals.get(guid) or self.verified_originals.get(guid)
         self.review_pdf_revision(i, card, index, guid)
         if card.card_type == "cloze":
-            reassigned = _reassigned_cloze(card, index, guid)
+            reassigned = _reassigned_cloze(card, index, guid, self.revised[i])
             if reassigned:
                 self.reassigned_clozes.add(i)
             elif reassigned is None:

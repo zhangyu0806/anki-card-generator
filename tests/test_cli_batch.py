@@ -606,6 +606,60 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotIn("无法核实", log)
         self.assertFalse(self.output.exists())
 
+    def test_old_original_supplements_only_exact_old_notes_and_never_supplies_new_ids(self):
+        from core.package_index import recover_reference
+
+        def line(n, a="Paris", b="Berlin", c="Seoul"):
+            values = [a, b, c] + [f"Town{i}" for i in range(4, n + 1)]
+            return f"地名表{n} " + "、".join("{{c%d::%s::地名}}" % (i, v) for i, v in enumerate(values, 1))
+
+        source, proof, current = (self.root / name for name in ("旧.txt", "原稿.txt", "新版.txt"))
+        source.write_text(line(9) + "\n" + line(12) + "\n问：问候？答：早安", encoding="utf8")
+        old = self.export_notes("old", source)
+        package, = self.output.glob("*.apkg")
+        legacy = json.loads(recover_reference([package])[0])
+        del legacy["cloze_pairs"]
+        ref = self.root / "早期.ankiref"
+        ref.write_text(json.dumps(legacy), encoding="utf8")
+        self.output = self.root / "rejected"
+        flags = [current, "--previous-file", ref, "--changes-only", "--update-cloze-answers",
+                 "--update-answers", "--previous-original", proof]
+        proof.write_text(line(9) + "\n" + line(12, c="过时旧答") + "\n问：问候？答：早安\n问：私题？答：保密", encoding="utf8")
+        current.write_text("问：新增？答：新增\n" + line(9, "Berlin", "Paris", "Oslo"), encoding="utf8")
+        for extra in ([], ["--check"]):
+            status, log = self.run_cli(*flags, *extra)
+            self.assertNotEqual(status, 0, log)
+            self.assertIn("换了编号", log)
+            self.assertNotIn("Berlin", log)
+        status, log = self.run_cli(*flags, "--check", "--limit", "1")
+        self.assertEqual(status, 0, log)
+        self.assertNotIn("换了编号", log)
+        self.assertFalse(self.output.exists())
+        current.write_text("\n".join([line(9, c="Oslo"), line(12, c="Oslo"), "问：问候？答：午安",
+                                      "问：私题？答：新答"]), encoding="utf8")
+        status, log = self.run_cli(*flags, "--check")
+        self.assertEqual(status, 0, log)
+        self.assertIn("3 条修订中，2 条旧题答与补充原稿完全一致", log)
+        self.assertIn("本次收录序号 2 的旧题答未能用补充原稿核实", log)
+        self.assertIn("无法核实全部编号，本次收录序号 2", log)
+        self.assertNotIn("过时旧答", log)
+        self.assertNotIn("保密", log)
+        revised = self.export_notes("delta", *flags)
+        self.assertEqual(len(revised), 4)
+        for front in (line(9), line(12), "问候？"):
+            self.assertEqual(revised[front.replace("Seoul", "Oslo")][0], old[front][0])
+        self.assertFalse(any("原稿" in row[-1] for row in revised.values()))
+        delta, = self.output.glob("*.ankiref")
+        self.assertIsNone(PackageIndex(delta).find_note("qa", ("私题？", "保密")))
+        proof.write_text(line(12) + " 答：过时补充", encoding="utf8")
+        for extra, error in ((flags, "没有与旧对照完全一致"), (flags[:-2] + ["--previous-original", ref], "TXT"),
+                             ([current, "--previous-file", source, "--update-cloze-answers", "--previous-original", proof],
+                              "APKG"),
+                             ([current, "--previous-file", ref, "--previous-original", proof], "--update-answers")):
+            status, log = self.run_cli(*extra, "--check")
+            self.assertNotEqual(status, 0, log)
+            self.assertIn(error, log)
+
     def test_cloze_revisions_keep_one_identity_through_limited_deltas_and_recovered_history(self):
         from core.package_index import recover_reference
 

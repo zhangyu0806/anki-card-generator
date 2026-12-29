@@ -146,6 +146,10 @@ def parse_args():
         "--previous-file", "--previous-pdf", type=Path, action="append", default=[], metavar="FILE",
         help="单独指定本工具生成的完整 APKG 或累计 .ankiref，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV"
     )
+    parser.add_argument(
+        "--previous-original", type=Path, metavar="FILE",
+        help="修订旧 APKG 或累计 .ankiref 时补充一份旧稿 TXT、CSV 或 TSV，按完整题答核对旧版填空编号"
+    )
     parser.add_argument("--confirm-legacy-full", action="store_true",
                         help="确认无范围标记的旧 APKG 是完整包。旧增量包请先用 recover_reference.py 恢复对照")
     args = parser.parse_args()
@@ -156,6 +160,11 @@ def parse_args():
     if args.repair_ocr_prompts and (len(args.previous_file) != 1
                                     or args.previous_file[0].suffix.lower() not in {".apkg", ".ankiref"}):
         parser.error("--repair-ocr-prompts 需要 --previous-file 指定完整 APKG 或累计 .ankiref")
+    if args.previous_original:
+        if len(args.previous_file) != 1 or args.previous_file[0].suffix.lower() not in {".apkg", ".ankiref"}:
+            parser.error("--previous-original 需要 --previous-file 指定完整 APKG 或累计 .ankiref")
+        if not (args.update_answers or args.update_cloze_answers):
+            parser.error("--previous-original 需要开启 --update-answers 或 --update-cloze-answers")
     if args.update_cloze_answers and not args.previous_file:
         parser.error("--update-cloze-answers 需要 --previous-file 指定旧版材料")
     if args.update_answers and not args.previous_file:
@@ -252,7 +261,7 @@ def main():
     args = parse_args()
     
     paths = args.files
-    for path in paths + args.previous_file:
+    for path in paths + args.previous_file + ([args.previous_original] if args.previous_original else []):
         if not path.is_file():
             print(f"❌ 找不到输入文件 {path}")
             return 1
@@ -317,6 +326,8 @@ def main():
                 if not args.check:
                     raise BatchReadError(warning)
                 print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
+            if args.previous_original:
+                updates.verify_original(previous_index, (str(args.previous_original), args.previous_original.name))
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates,
                                         cloze_changes=cloze_changes, choice_changes=choice_changes,
                                         prompt_changes=prompt_changes if args.repair_ocr_prompts else None)
@@ -339,6 +350,15 @@ def main():
             if args.changes_only:
                 changes = cloze_changes | choice_changes | prompt_changes
                 cards, included = _select_changes(cards, stats["files"], matched, updates, args.limit, changes)
+            if args.previous_original:
+                revisions = updates.revised.keys() & included
+                positions = sorted(included) if args.changes_only else range(len(cards))
+                missing = [n for n, i in enumerate(positions, 1) if i in revisions and updates.revised[i] is None]
+                print(f"   本次收录的 {len(revisions)} 条修订中，{len(revisions) - len(missing)} 条旧题答与补充原稿完全一致。"
+                      "请另行确认题意和来源。")
+                if missing:
+                    numbers = "、".join(map(str, missing[:10])) + ("…" if len(missing) > 10 else "")
+                    print(f"   ⚠️ 本次收录序号 {numbers} 的旧题答未能用补充原稿核实，仍只按旧对照核对。")
             if updates and (conflict := updates.cloze_conflict(included)):
                 raise BatchReadError(conflict[1])
             affected = {}
@@ -389,6 +409,7 @@ def main():
                     numbers = "、".join(map(str, unchecked[:10])) + ("…" if len(unchecked) > 10 else "")
                     print(f"   ⚠️ {len(unchecked)} 条填空修订无法核实全部编号，本次收录序号 {numbers}。"
                           "换号会让复习记录对应到其他答案。请先对照旧原文逐空核对，无法确认时请勿导入。")
+                    print("      可用 --previous-original 指定上次导入的旧题答 TXT、CSV 或 TSV 重新检查。")
                     for n in unchecked[:10]:
                         if hint := updates.cloze_layout_hints.get(positions[n - 1]):
                             print(f"      第 {n} 条中，{hint}")
