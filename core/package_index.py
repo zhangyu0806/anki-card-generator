@@ -101,7 +101,7 @@ def unverified_layout_hint(front, guid, checks):
     return next((hint for items, hint in layout_aliases(front) if _assignment_key(items, guid) not in checks), "")
 
 
-def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
+def incompatible_repeats(front, guid, checks, subset_count, *, literal=False, pair_keys=None):
     """已按空位匹配。两种答案若只增减重复空，旧编号应是现有编号的子集或超集。"""
     slots = front.count("{{c")
     if not 3 <= slots <= 28 or len(front) > 4096:
@@ -136,7 +136,14 @@ def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
                 continue
             if slots <= 8 and m == len(left) and n == len(right) and len(left | right) > 1:
                 continue  # 短题编号数不变的多编号组合已核对，长题只核对了近邻。
-            expected = checks.get(fingerprint([guid, [(a, m), (b, n)]]))
+            # 只缓存答案和次数的查找键。编号归属、兼容性和剩余核对次数仍须逐一重算。
+            key = (guid, a, m, b, n)
+            digest = pair_keys.get(key) if pair_keys is not None else None
+            if digest is None:
+                digest = fingerprint([guid, [(a, m), (b, n)]])
+                if pair_keys is not None and len(pair_keys) < 4096:
+                    pair_keys[key] = digest
+            expected = checks.get(digest)
             if expected:
                 for x, y in product(compatible(left, m), compatible(right, n)):
                     if slots > 8:

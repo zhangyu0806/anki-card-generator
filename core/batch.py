@@ -261,6 +261,8 @@ def _reassigned_cloze(card, index, guid, old):
         readings = cloze_reading_front(card.front)
         subsets = index.cloze_subsets.get(guid, {})
         checks = index.cloze_checks(guid)
+        # 同一题会试几种旧排版。只在本次核对中复用未随排版变化的两空摘要。
+        pair_keys = {}
         for front, literal in assignment_fronts(card.front, readings, guid, checks, len(subsets)):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or tuple(current) in checked:
@@ -279,7 +281,7 @@ def _reassigned_cloze(card, index, guid, old):
                     return True
             result = compare_cloze_pairs(front, guid, checks, literal=literal)
             if result or (result is None and incompatible_repeats(
-                    front, guid, checks, len(subsets), literal=literal)):
+                    front, guid, checks, len(subsets), literal=literal, pair_keys=pair_keys)):
                 return True
             if result is False:
                 status = False

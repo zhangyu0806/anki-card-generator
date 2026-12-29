@@ -304,6 +304,37 @@ class PackageIndexTests(unittest.TestCase):
             self.assertEqual(updates.reassigned_clozes, {i for i, row in enumerate(cases) if row[3]})
         self.assertNotIn(b"Alpha", ref.read_bytes())
 
+    def test_cached_repeat_keys_never_replace_label_checks_or_lookup_in_the_current_index(self):
+        from core import package_index
+
+        def question(words):
+            return "地名 " + "、".join("{{c%d::%s}}" % (i, word) for i, word in enumerate(words, 1))
+
+        names = [f"Place{i:02d}" for i in range(12)]
+        before = question(names)
+        swapped = question([names[1], names[0], *names[2:]])
+        prior = package_index.cloze_neighbors(before, "old")
+        other = package_index.cloze_neighbors(swapped, "old")
+        keys = {}
+
+        def incompatible(front, checks, guid="old"):
+            return package_index.incompatible_repeats(front, guid, checks, 0, pair_keys=keys)
+
+        self.assertFalse(incompatible(before, prior))
+        self.assertTrue(keys)
+        with patch.object(package_index, "fingerprint", wraps=package_index.fingerprint) as build, \
+                patch.object(package_index, "_assignment_labels", wraps=package_index._assignment_labels) as labels:
+            self.assertTrue(incompatible(swapped, prior))
+            self.assertFalse(incompatible(swapped, other))
+            self.assertTrue(incompatible(before, other))
+            # 仍核对实际编号，只有相同的两种答案和相同次数的查找键不必重建。
+            self.assertGreater(labels.call_count, 0)
+            self.assertEqual(build.call_count, labels.call_count)
+        self.assertTrue(incompatible(swapped, package_index.cloze_neighbors(before, "new"), "new"))
+        full = {i: "occupied" for i in range(4096)}
+        self.assertTrue(package_index.incompatible_repeats(swapped, "old", prior, 0, pair_keys=full))
+        self.assertEqual(len(full), 4096)
+
     def test_long_repeat_checks_keep_uncertain_when_the_search_budget_is_used_up(self):
         from unittest.mock import patch
         from core import package_index
