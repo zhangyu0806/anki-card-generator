@@ -179,6 +179,15 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return key ?? (backup ? exact.draftKey : undefined);
     }
 
+    // 「还原本条」只还原题答。若仍沿用手动匹配的旧卡，即使题答与本批原文相同也须保留选择。
+    function savedAnswerLink(note, i) {
+        if (note.answer_link) return note.answer_link;
+        const exact = matchedEdits.get(i);
+        if (exact?.draftKey && !note.separate && note.front === exact.front && note.back !== exact.back) {
+            return exact.draftKey;
+        }
+    }
+
     // 只在本页、同一批原题和同一对照内保留完整匹配过的手动版本。推断的修订不算。
     function rememberMatches(data) {
         for (const [guid, version] of Object.entries(data.session_versions || {})) sessionVersions.set(guid, version);
@@ -194,7 +203,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (!saved[i]?.include || saved[i].separate) continue;
             delete saved[i].answer_link;
             const {front, back} = saved[i];
-            next.set(i, {front, back});
+            if (front !== notes[i].front || back !== notes[i].back) next.set(i, {front, back});
         }
         for (const i of data.stats.limited_bases || []) {
             if (matchedEdits.has(i)) next.set(i, matchedEdits.get(i));
@@ -225,7 +234,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (key) exact.draftKey = key;
         }
         matchedEdits = next;
-        edited = saved.some(note => note.separate || note.answer_link) || Object.keys(changes(saved)).length > 0;
+        edited = hasAnswerLinks() || saved.some(note => note.separate) || Object.keys(changes(saved)).length > 0;
         if (!edited || !data.no_changes) needsBackup = false;
     }
 
@@ -258,10 +267,12 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             const independent = [];
             const bases = {};
             const links = {};
+            const switching = items === saved && matchedEdits.size && !sameReference(body);
             items.forEach((note, i) => {
                 if (note.include && note.separate) independent.push(i);
                 if (edits[i] && note.blank_base) bases[i] = note.blank_base;
-                if (note.include && note.answer_link) links[i] = note.answer_link;
+                const key = switching ? savedAnswerLink(note, i) : note.answer_link;
+                if (note.include && key) links[i] = key;
             });
             if (Object.keys(links).length) body.set('answer_links', JSON.stringify(links));
             if (independent.length) body.set('separate_answers', JSON.stringify(independent));
@@ -331,6 +342,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         else if (!sameReference(body)) {
             // 换用旧包后下划线的编号可能变化，必须重新读取原题，同时保留已应用的编辑。
             refreshBlankGroups = notes?.some(note => note.type === 'cloze');
+            // 仅在新对照成功处理后转成需复核的旧卡选择。失败或取消时原页仍能用完整手改继续。
+            for (const i of matchedEdits.keys()) {
+                const key = savedAnswerLink(saved[i], i);
+                if (key) saved[i].answer_link = key;
+            }
             matchedEdits.clear();
             sessionVersions.clear();
         }
@@ -353,7 +369,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function hasAnswerLinks() {
-        return saved?.some(item => item.answer_link);
+        return saved?.some(savedAnswerLink);
     }
 
     async function send(path, body, signal, onProgress) {

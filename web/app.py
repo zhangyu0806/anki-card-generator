@@ -783,6 +783,7 @@ def upload(editing, checking=False, progress=None):
     indices = range(len(cards))
     prior_edits = {}
     linked = {}
+    requested_links = {}
     restored = {}
     if ('matched_edits' in request.form or 'restored_edits' in request.form) and (
             not previous_index or 'edits' not in request.form):
@@ -844,8 +845,9 @@ def upload(editing, checking=False, progress=None):
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
                 if 'answer_links' in request.form:
+                    requested_links = json.loads(request.form['answer_links'])
                     linked = selected_old_answers(originals, cards, indices, previous_index, updates,
-                                                  json.loads(request.form['answer_links']), separate, prior_edits)
+                                                  requested_links, separate, prior_edits)
                     prior_edits.update(linked)
                 # 只核对手改实际沿用的旧页。此时不再解析材料或开启按题面改答。
                 edited = {int(i) for i, value in edits.items() if value is not None}
@@ -909,8 +911,9 @@ def upload(editing, checking=False, progress=None):
             if i in matched and i not in changed:
                 unchanged += 1
                 row['unchanged_notes'] = row.get('unchanged_notes', 0) + 1
-                if remember and i not in separate and card.note_key != originals[i].note_key:
-                    # match_package_edits 只把完整匹配的成品留在未改动组。
+                if (remember and i not in separate
+                        and (card.note_key != originals[i].note_key or str(i) in requested_links)):
+                    # 只回传完整匹配的成品。切换到已导入的累计对照时，原文未改的旧答选择也应解除。
                     stats.setdefault('unchanged_edits', []).append(i)
             elif card_limit and len(keep) >= card_limit:
                 row['limited_notes'] += 1

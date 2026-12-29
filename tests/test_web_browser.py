@@ -7512,6 +7512,85 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(data["reference"]["count"], 2)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_switching_reference_after_reset_keeps_the_target_of_an_exact_manual_match(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸"
+        first = app.test_client().post("/upload", data=dict(text=old, bidirectional="true")).get_json()
+        package = self.root / "output" / first["files"]["apkg"]
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：堤岸")
+        loc("#bidirectional").check()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("河岸")
+        loc("#saveNotes").click()
+        loc("#openEditor").click()
+        loc("#resetNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "堤岸")
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertTrue(applied.value.json()["preview"][0]["matched_edit"])
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(loc("#backupApplied").is_visible())
+        with page.expect_download() as dl:
+            loc("#backupApplied").click()
+        saved = json.loads(dl.value.path().read_bytes())
+        self.assertTrue(saved["entries"][0]["answer_link"])
+        self.assertNotIn("河岸", str(saved))
+
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        self.assertTrue(loc("#matchEdits").is_visible())
+        for action, path in (("#checkBtn", "/check"), ("#generateBtn", "/upload")):
+            with page.expect_response("**" + path) as failed:
+                loc(action).click()
+            self.assertEqual(failed.value.status, 400)
+            self.assertEqual(failed.value.json()["field"], "answer_link")
+            self.assertNotIn("河岸".encode(), failed.value.request.post_data_buffer)
+            self.assertTrue(loc("#comparisonNotice").is_visible())
+        loc("#matchEdits").click()
+        loc("#answerLinkHint").filter(has_text="未核实的选择无法导出").wait_for()
+        loc("#cancelEdit").click()
+        loc("#previousOriginal").set_input_files({
+            "name": "旧答.txt", "mimeType": "text/plain", "buffer": "问：bank？答：河岸".encode()})
+        for action, path in (("#checkBtn", "/check"), ("#generateBtn", "/upload"), ("#generateBtn", "/upload")):
+            with page.expect_response("**" + path) as result:
+                loc(action).click()
+            self.assertTrue(result.value.ok, result.value.json().get("error"))
+            stats = result.value.json()["stats"]
+            self.assertEqual((stats["answer_links"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 2))
+        with page.expect_download() as again:
+            loc("#backupApplied").click()
+        self.assertEqual(json.loads(again.value.path().read_bytes()), saved)
+        with page.expect_download() as updated:
+            loc("#batchReference a").first.click()
+        cumulative = self.root / "新对照.ankiref"
+        updated.value.save_as(cumulative)
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(cumulative)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        with page.expect_response("**/upload") as exact:
+            loc("#generateBtn").click()
+        self.assertTrue(exact.value.json()["no_changes"])
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertTrue(loc("#answerLinkBlock").is_hidden())
+        loc("#noteBack").fill("河边")
+        with page.expect_response("**/upload") as latest:
+            loc("#saveNotes").click()
+        self.assertTrue(latest.value.ok, latest.value.json().get("error"))
+        self.assertEqual(latest.value.json()["stats"]["matched_changes"], 1)
+        self.assertNotIn(b"answer_links", latest.value.request.post_data_buffer)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})
