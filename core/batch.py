@@ -439,7 +439,7 @@ class AnswerUpdates:
             return i, (f"第 {i + 1} 条笔记的填空答案与旧版相比换了编号，复习记录可能对应到其他答案。"
                        "请核对原编号或先排除这条笔记。网页中可将题面和补充说明完整改回旧版并应用。")
 
-    def _can_revise_page(self, i, card, index, guid):
+    def can_revise_page(self, i, card, index, guid):
         """同批的文本和表格也不能越过 PDF 的选页、漏页和文件名检查。"""
         if not isinstance(index, PackageIndex):
             # 两边各一份原稿时允许改名和移页。混合多本时不按上传顺序或同一页码推断来自同一本。
@@ -505,7 +505,7 @@ class AnswerUpdates:
         if not guid or key in self.multiple_answers or self.current[key] != 1 or guid in claimed:
             self.ambiguous.add(i)
             return None
-        if not self._can_revise_page(i, card, index, guid):
+        if not self.can_revise_page(i, card, index, guid):
             self.ambiguous.add(i)
             return None
         if self.table_batch:

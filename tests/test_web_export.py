@@ -1125,6 +1125,66 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["answers_revised"], 1)
                 self.assertNotIn("mV", str(result))
 
+    def test_selected_old_answer_is_rechecked_by_complete_note_even_after_reordering(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        history = "问：bank？答：银行\n问：bank？答：河岸\n问：树？答：桦树"
+        old = self.client.post("/upload", data=dict(text=history, bidirectional="true")).get_json()
+        package = self.root / "旧.apkg"
+        package.write_bytes(self.download(old, "apkg"))
+        prior = PackageIndex(package)
+        ref = recover_reference([package], compact=True)[0]
+        current = "问：bank？答：堤岸\n问：bank？答：储蓄所\n问：树？答：松树"
+
+        def send(route, text=current, *, original=history, links=None, **params):
+            data = dict(text=text, full_preview="1", update_answers="true", bidirectional="true",
+                        previous_pdf=(io.BytesIO(ref), "旧.ankiref"))
+            if original is not None:
+                data["previous_original"] = (io.BytesIO(original.encode()), "摘录.txt")
+            if links is not None:
+                data.update(answer_links=json.dumps(links), edits="{}")
+            return self.client.post(route, data={**data, **params})
+
+        self.assertNotIn("original_groups", send("/editor", original=None).get_json())
+        editor = send("/editor").get_json()
+        group, = editor["original_groups"]
+        self.assertEqual([v["original_group"] for v in editor["unmerged_answers"].values()], [0, 0])
+        self.assertEqual(group["count"], 2)
+        choices = {v["back"]: v["key"] for v in group["choices"]}
+        self.assertEqual(set(choices), {"银行", "河岸"})
+        self.assertTrue(prior.guids.isdisjoint(choices.values()))
+        subset, = send("/editor", original=history.replace("河岸", "过时")).get_json()["original_groups"]
+        self.assertEqual((subset["count"], len(subset["choices"])), (2, 1))
+        self.assertEqual(subset["choices"][0]["key"], choices["银行"])
+        links = {0: choices["河岸"], 1: choices["银行"]}
+        for route in ("/check", "/upload"):
+            base = send(route).get_json()["stats"]
+            self.assertEqual((base["answer_conflicts"], base["previous_matches"]), (2, 1))
+            for bad, options in [
+                    ({0: "0" * 64}, {}), ({2: choices["银行"]}, {}), ({5: choices["河岸"]}, {}),
+                    ({0: [], 1: 1}, {}), ([], {}), (dict.fromkeys(links, choices["银行"]), {}),
+                    (links, dict(edits='{"0": null}')), (links, dict(separate_answers="[0]")),
+                    (links, dict(original=None)), (links, dict(update_answers="")),
+                    (links, dict(original=history.replace("河岸", "过时"))),
+                    (links, dict(edits=json.dumps({"0": dict(front="别题？", back="堤岸")}))),
+                    ({0: choices["银行"]}, dict(text=current.replace("储蓄所", "银行")))]:
+                rejected = send(route, links=bad, **options)
+                self.assertEqual(rejected.status_code, 400, (bad, options))
+                self.assertNotIn("银行", str(rejected.get_json()))
+            res = send(route, links=links, original="\n".join(reversed(history.splitlines())))
+            self.assertEqual(res.status_code, 200)
+            stats = res.get_json()["stats"]
+            self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["answer_links"]), (3, 3, 2))
+            for private in ("银行", "河岸", "桦树", choices["银行"], "original_groups"):
+                self.assertNotIn(private, str(res.get_json()))
+        saved = self.root / "新.apkg"
+        saved.write_bytes(self.download(res.get_json(), "apkg"))
+        result = PackageIndex(saved)
+        for before, after in (("银行", "储蓄所"), ("河岸", "堤岸")):
+            self.assertEqual(prior.find_note("qa", ("bank？", before)), result.find_note("qa", ("bank？", after)))
+        part = send("/upload", links=links, export_indices="[1]").get_json()
+        self.assertEqual((part["stats"]["answer_links"], part["stats"]["cards_generated"]), (1, 2))
+
     def test_supplementary_original_only_exposes_verified_answers_in_the_editor(self):
         from core.package_index import recover_reference
 

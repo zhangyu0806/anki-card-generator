@@ -6516,6 +6516,172 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").first.click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_manual_answer_links_follow_the_original_after_reload_and_check_the_current_package(self):
+        from core.package_index import PackageIndex
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        previous = self.root / "上次.apkg"
+        raw = "问：bank？答：银行\n问：bank？答：河岸\n问：旧题？答：保密"
+        current = ["问：bank？答：河堤", "问：bank？答：储蓄所"]
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw)
+        loc("#bidirectional").check()
+        loc("#generateBtn").click()
+        with page.expect_download() as dl:
+            loc("#downloadButtons a").first.click()
+        dl.value.save_as(previous)
+
+        def edit(lines, proof):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("\n".join(lines))
+            loc("#bidirectional").check()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(previous)
+            loc("#updateAnswers").check()
+            loc("#previousOriginal").set_input_files({
+                "name": "旧稿.txt", "mimeType": "text/plain", "buffer": proof.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+
+        edit(current, raw)
+        self.assertEqual(loc("#answerLink").input_value(), "")
+        self.assertNotIn("保密", loc("#editor").inner_text())
+        loc("#answerLink").select_option(label="缺少旧页码 · 河岸")
+        self.assertEqual(loc("#noteBack").input_value(), "河堤")
+        loc("#nextNote").click()
+        loc("#answerLink").select_option(label="缺少旧页码 · 河岸")
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="同一张旧卡").wait_for()
+        self.assertEqual(loc("#noteIndex").input_value(), "2")
+        loc("#answerLink").select_option(label="缺少旧页码 · 银行")
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        backup = self.root / "草稿.json"
+        saved.value.save_as(backup)
+        draft = json.loads(backup.read_bytes())
+        self.assertEqual(draft["format"], "anki-card-generator/edits-v4")
+        for term in ("银行", "河岸", "保密"):
+            self.assertNotIn(term, str(draft))
+        loc("#cancelEdit").click()
+        self.assertFalse(loc("#result").is_visible())
+
+        edit([current[0].replace("河堤", "河滩"), current[1]], raw)
+        loc("#draftTools summary").click()
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="未恢复的排除项或旧卡选择").wait_for()
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="未匹配的旧卡选择不会套用").wait_for()
+        loc('#exclusionReview [value="review"]').click()
+        loc('#materialScope option[value="review-exclusions"]:checked').wait_for(state="attached")
+        self.assertEqual(loc("#noteBack").input_value(), "河滩")
+        self.assertEqual(loc("#answerLink").input_value(), "")
+        loc("#cancelEdit").click()
+
+        for stale in (True, False):
+            proof = "\n".join(reversed(raw.splitlines()))
+            edit(reversed(current), proof.replace("银行", "旧银行") if stale else proof)
+            loc("#draftTools summary").click()
+            loc("#matchDraft").check()
+            loc("#draftFile").set_input_files(backup)
+            loc("#draftStatus").filter(has_text="2 条已指定旧卡").wait_for()
+            loc("#materialScope").select_option("answer-links")
+            self.assertEqual(loc("#noteBack").input_value(), "储蓄所")
+            if stale:
+                loc("#answerLinkHint").filter(has_text="未核实的选择无法导出").wait_for()
+                loc("#saveNotes").click()
+                loc("#editorError").filter(has_text="无法核对所选旧答案").wait_for()
+                loc("#cancelEdit").click()
+            else:
+                self.assertEqual(loc("#linkedAnswer").inner_text(), "银行")
+                loc("#nextNote").click()
+                self.assertEqual(loc("#linkedAnswer").inner_text(), "河岸")
+                loc("#saveNotes").click()
+                loc("#previousSummary").filter(has_text="2 条将更新手选的旧卡").wait_for()
+        result = loc("#result").inner_text()
+        self.assertNotIn("河岸", result)
+        self.assertNotIn("银行", result)
+        with page.expect_download() as dl:
+            loc("#downloadButtons a").first.click()
+        updated = self.root / "新版.apkg"
+        dl.value.save_as(updated)
+        for before, after in [("银行", "储蓄所"), ("河岸", "河堤")]:
+            self.assertEqual(PackageIndex(previous).find_note("qa", ("bank？", before)),
+                             PackageIndex(updated).find_note("qa", ("bank？", after)))
+        with page.expect_download() as reference:
+            loc("#batchReference a").first.click()
+        cumulative = self.root / "累计.ankiref"
+        reference.value.save_as(cumulative)
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(updated)
+        with page.expect_response("**/check") as resp:
+            loc("#checkBtn").click()
+        self.assertIn("未覆盖全部旧笔记", resp.value.json()["error"])
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(cumulative)
+        with page.expect_response("**/check") as resp:
+            loc("#checkBtn").click()
+        self.assertTrue(resp.value.ok, resp.value.json())
+        stats = resp.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (2, 0))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_repeated_generation_keeps_a_manually_matched_answer_in_the_applied_backup(self):
+        page, loc = self.page, self.page.locator
+        old = "问：bank？答：银行\n问：bank？答：河岸"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old)
+        loc("#generateBtn").click()
+        previous = self.root / "旧版.apkg"
+        with page.expect_download() as dl:
+            loc("#downloadButtons a").first.click()
+        dl.value.save_as(previous)
+
+        def open_editor():
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：bank？答：河堤")
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(previous)
+            loc("#updateAnswers").check()
+            loc("#previousOriginal").set_input_files({
+                "name": "旧稿.txt", "mimeType": "text/plain", "buffer": old.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+
+        open_editor()
+        loc("#noteBack").fill("河岸")
+        loc("#saveNotes").click()
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="完整匹配旧卡").wait_for()
+        loc("#noteBack").fill("河边的斜坡")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        with page.expect_response("**/upload") as again:
+            loc("#generateBtn").click()
+        self.assertEqual(again.value.json()["stats"]["answer_links"], 1)
+        with page.expect_download() as saved:
+            loc("#backupApplied").click()
+        backup = self.root / "继续修订.json"
+        saved.value.save_as(backup)
+        data = json.loads(backup.read_bytes())
+        self.assertTrue(data["entries"][0]["answer_link"])
+        self.assertNotIn("河岸", str(data))
+        open_editor()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="1 条已指定旧卡").wait_for()
+        self.assertEqual(loc("#linkedAnswer").inner_text(), "河岸")
+        self.assertEqual(loc("#noteBack").input_value(), "河边的斜坡")
+        with page.expect_response("**/upload") as result:
+            loc("#saveNotes").click()
+        self.assertEqual(result.value.json()["stats"]["previous_matches"], 1)
+
     def test_review_unmerged_answers_before_export_without_revealing_old_choices_or_saving_status(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 580})

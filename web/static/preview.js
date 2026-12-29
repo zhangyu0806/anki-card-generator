@@ -180,6 +180,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
+            if (result.stats.answer_links) status.textContent += result.stats.answer_links + ' 条将更新手选的旧卡。';
             status.textContent += (result.stats.material_warning || '') + sourceConflictWarning(result.stats)
                 + metadataWarning(result.stats) + originalSummary(result.stats)
                 + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
@@ -314,7 +315,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.previous_match !== undefined) {
                 source.textContent += card.previous_match ? ' · 已匹配旧版' : ' · 未匹配旧版';
                 if (card.previous_changed && card.answer_status !== 'revised') source.textContent += ' · 内容已改动';
-                if (card.matched_edit) source.textContent += ' · 将更新上次编辑匹配的旧卡';
+                if (card.answer_linked) source.textContent += ' · 将更新手选的旧卡';
+                else if (card.matched_edit) source.textContent += ' · 将更新上次编辑匹配的旧卡';
                 else if (card.manual_edit && card.previous_changed && !card.answer_status)
                     source.textContent += ' · 手工修改将更新旧卡';
                 if (card.metadata_only) source.textContent += ' · 仅来源或标签变化';

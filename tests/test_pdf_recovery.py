@@ -92,6 +92,42 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
+    def test_selected_old_answer_still_requires_the_relevant_scan_pages(self):
+        from core.package_index import recover_reference
+
+        before = ["问：bank？答：银行", "问：bank？答：河岸"]
+        original = self.upload([SCAN, SCAN], page_texts=json.dumps(
+            [dict(file=1, page=i, text=t) for i, t in enumerate(before, 1)])).get_json()
+        package = self.root / "output" / original["files"]["apkg"]
+        ref = json.loads(recover_reference([package])[0])
+
+        def send(path, *pages, **params):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN, SCAN])), "讲义.pdf"),
+                        previous_pdf=(io.BytesIO(json.dumps(ref).encode()), "旧.ankiref"),
+                        previous_original=(io.BytesIO("\n".join(before).encode()), "摘录.txt"),
+                        update_answers="true", pages="1" if len(pages) == 1 else "",
+                        page_texts=json.dumps([dict(file=1, page=i, text=t) for i, t in enumerate(pages, 1) if t]))
+            return self.client.post(path, data={**data, **params})
+
+        current, other = "问：bank？答：河堤", "问：loan？答：贷款"
+        for known in (True, False):
+            if not known:
+                del ref["partial_pages"]
+            choices = send("/editor", current).get_json()["original_groups"][0]["choices"]
+            choice = next(x for x in choices if x["back"] == "河岸")
+            self.assertEqual(choice["page"], 2 if known else None)
+            flags = dict(edits="{}", answer_links=json.dumps({"0": choice["key"]}))
+            for path in ("/check", "/upload"):
+                for args in [(current,), (current, None)]:
+                    blocked = send(path, *args, **flags)
+                    self.assertEqual(blocked.status_code, 400)
+                    self.assertIn("选齐", blocked.get_json()["error"])
+                result = send(path, current, other, **flags).get_json()
+                stats = result["stats"]
+                self.assertEqual((stats["previous_matches"], stats["answer_links"], stats["review_required"]), (1, 1, 1))
+                self.assertEqual(stats["cross_page_revisions" if known else "unlocated_revisions"], 1)
+                self.assertNotIn("河岸", str(result))
+
     def test_same_page_in_different_pdfs_does_not_transfer_meaning_or_leak_other_file_names(self):
         from core.package_index import PackageIndex, pdf_name_key, recover_reference
 

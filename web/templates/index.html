@@ -610,7 +610,7 @@
             #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
         }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
-        #oldAnswer, #originalNote .original-text {
+        #oldAnswer, #linkedAnswer, #originalNote .original-text {
             white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto;
         }
         #originalNote .original-text { margin: 6px 0 10px; }
@@ -968,7 +968,7 @@
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
-                <small>材料、题型或上限有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
+                <small>材料、题型、上限或重导对照有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
                 <button type="button" class="editor-button" id="matchEdits">按原题匹配并查看答案</button>
             </div>
             <div class="generate-actions">
@@ -1306,6 +1306,12 @@
                     <div id="oldAnswerBlock" hidden>
                         <small id="oldAnswerSource"></small>
                         <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
+                    </div>
+                    <div id="answerLinkBlock" hidden>
+                        <label class="option-label" for="answerLink">同题旧答 · 选择要修订的旧卡</label>
+                        <select class="option-input" id="answerLink" aria-describedby="answerLinkHint"></select>
+                        <small id="answerLinkHint" role="status"></small>
+                        <div id="linkedAnswer" tabindex="0" aria-label="选中的完整旧答"></div>
                     </div>
                     <div id="separateAnswerBlock" hidden>
                         <label><input type="checkbox" id="separateAnswer"> 保留旧卡，把不同答案另存为新笔记</label>
@@ -1840,6 +1846,9 @@
                 let title = lastTitle;
                 const options = selectedOptions(), previous = previousFiles();
                 const stale = preview.setComparisonCurrent(sameComparison(options, previous));
+                if (stale && editor.hasAnswerLinks() && !changed && sameSelection) {
+                    document.getElementById('matchChanges').hidden = false;
+                }
                 comparisonNotice.hidden = !stale;
                 document.getElementById('appliedDraft').hidden = !editor.hasEdits();
                 if (stale) editor.cancelRead();
@@ -2074,6 +2083,7 @@
                 }
                 info += keptBlankNumbers(stats);
                 if (stats.separate_answers) info += stats.separate_answers + ' 条按选择保留旧卡，另存新答案。';
+                if (stats.answer_links) info += stats.answer_links + ' 条将更新手选的旧卡并沿用复习记录。';
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.material_warning) note(stats.material_warning, true);
@@ -2171,6 +2181,7 @@
             const prompts = data.stats.ocr_prompts_repaired || 0;
             summary.textContent += keptBlankNumbers(data.stats);
             if (data.stats.separate_answers) summary.textContent += data.stats.separate_answers + ' 条按选择保留旧卡，另存新答案。';
+            if (data.stats.answer_links) summary.textContent += data.stats.answer_links + ' 条将更新手选的旧卡并沿用复习记录。';
             if (prompts) summary.textContent += prompts + ' 条问答已修正问标，沿用旧卡标识。';
             const changed = data.stats.matched_changes - (data.stats.answers_revised || 0) - moved - masked - prompts;
             if (changed > 0) summary.textContent += '沿用旧标识的笔记中有 ' + changed + ' 条手工改动了内容。';

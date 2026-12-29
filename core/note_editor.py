@@ -1,11 +1,13 @@
 """编辑原始生成结果，保留每条笔记的类型、来源和导入身份。"""
 
+from collections import Counter
 from dataclasses import replace
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
 from .cloze import (CLOZE_START, cloze_layout, cloze_numbers, moved_cloze_answers, previous_blank_fronts,
                     reveal_cloze, review_cloze)
+from .package_index import fingerprint
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
 
@@ -187,6 +189,76 @@ def card_side(card, position, bidirectional, reveal):
     if reveal:
         result["answer"] = card.front if position and not cloze else card.plain_sides()[1]
     return result
+
+
+def _verified_answers(index, updates):
+    """只认用户补充、完整命中旧包的问答。草稿中的摘要不能独立确定旧卡。"""
+    if not updates or not updates.qa or updates.table_batch:
+        return
+    for guid, old in updates.verified_originals.items():
+        if old.card_type == "qa" and guid not in index.concept_guids:
+            # 前半只用于识别已经导入且整条命中同一旧卡的成品。要改答仍须核对后半和补充原稿。
+            yield fingerprint(("qa", guid)) + fingerprint((guid, old.note_key)), guid, old
+
+
+def original_answer_groups(cards, index, updates, unmerged):
+    """同题多答只在编辑器里列一次，不能按旧页码或材料顺序替用户选择。"""
+    rows = {i: cards[i].front for i in sorted(updates.answer_conflicts) if cards[i].card_type == "qa"}
+    groups = {front: [] for front in rows.values()}
+    if not groups:
+        return []
+    for key, guid, old in _verified_answers(index, updates):
+        if old.front in groups:
+            groups[old.front].append(dict(back=old.back, key=key, page=index.partial_pages.get(guid)))
+    totals = Counter(prompt for _, kind, _, prompt in index.entries if kind == "qa")
+    positions = {}
+    result = []
+    for front, choices in groups.items():
+        if choices:
+            positions[front] = len(result)
+            result.append(dict(count=totals[fingerprint(front)], choices=choices))
+    for i, front in rows.items():
+        if front in positions:
+            unmerged[str(i)]["original_group"] = positions[front]
+    return result
+
+
+def selected_old_answers(originals, cards, indices, index, updates, links, separate, prior_edits):
+    """用当前旧包和补充稿重新核实每项手选，再由整批成品匹配检查是否重复占用。"""
+    invalid = "无法核对所选旧答案。请重选对应的旧包和补充原稿，或在编辑器里取消沿用。"
+    if not isinstance(links, dict) or not links or not links.keys() <= {str(i) for i in indices}:
+        raise ValueError(invalid)
+    choices = {key: (guid, old) for key, guid, old in _verified_answers(index, updates)}
+    available = updates.answer_conflicts if updates else set()
+    taken = {guid: i for i, guid in prior_edits.items()}
+    selected = {}
+    for i, card in zip(indices, cards):
+        if str(i) not in links:
+            continue
+        key = links[str(i)]
+        if (not isinstance(key, str) or len(key) != 128 or any(c not in "0123456789abcdef" for c in key)
+                or i in separate or card.card_type != "qa" or card.front != originals[i].front):
+            raise NoteEditError(invalid, i, "answer_link")
+        if (exact := index.exact(card)) and key[:64] == fingerprint(("qa", exact)):
+            # 已切换为刚导入的成品包。无需再持有旧稿，不能凭这一项更新任何答案。
+            continue
+        if key not in choices or i not in available:
+            raise NoteEditError(invalid, i, "answer_link")
+        guid, old = choices[key]
+        if card.front != old.front or prior_edits.get(i, guid) != guid:
+            raise NoteEditError("所选旧答与本次原题、题面或已核对的旧卡不符。请重新选择。", i, "answer_link")
+        if not updates.can_revise_page(i, card, index, guid):
+            page = index.partial_pages.get(guid)
+            reason = f"旧第 {page} 页或文件名" if page else "旧题来源"
+            raise NoteEditError(f"无法核实所选旧答的{reason}。请核对文件、选齐并补录漏页，或先排除本题。",
+                                i, "answer_link")
+        if guid in taken and taken[guid] != i:
+            other = taken[guid]
+            raise NoteEditError(f"第 {other + 1} 条和第 {i + 1} 条选中了同一张旧卡。请核对两条笔记。",
+                                i, "answer_link", duplicate_index=other)
+        taken[guid] = i
+        selected[i] = guid
+    return selected
 
 
 def matched_edit_ids(originals, indices, edits, index, *, cloze_fronts=None, restored=False,

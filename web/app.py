@@ -32,7 +32,8 @@ from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, SCIENTIFIC, UNIT, c
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
 from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
-                              confirmed_cloze_bases, editable_note, matched_edit_ids, restore_blank_bases, review_side)
+                              confirmed_cloze_bases, editable_note, matched_edit_ids, original_answer_groups,
+                              restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.package_index import fingerprint, recover_reference
@@ -86,7 +87,7 @@ def review_transcript_location(note, updates, i, card):
 
 
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
-                 metadata_only=False, separate=False, prior_edit=False):
+                 metadata_only=False, separate=False, prior_edit=False, linked=False):
     """先遮住整条笔记的答案再截短，避免把截断的填空标记发给浏览器。"""
     cloze = card.card_type == 'cloze'
     reverse = bidirectional and not cloze
@@ -114,6 +115,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['previous_changed'] = True
             if prior_edit:
                 note['matched_edit'] = True
+            if linked:
+                note['answer_linked'] = True
         if metadata_only:
             note['metadata_only'] = True
     if updates is not None:
@@ -514,6 +517,8 @@ def upload(editing, checking=False, progress=None):
     if update_cloze and (not references or 'cloze' not in card_types):
         return jsonify(error='修订填空答案需要添加旧版材料并选择填空卡。'), 400
     supplemental = request.files.getlist('previous_original')
+    if 'answer_links' in request.form and (editing or 'edits' not in request.form or not package):
+        return jsonify(error='沿用手选的旧答需要开启问答修订、添加旧包和补充原稿，或在编辑器里取消沿用。'), 400
     if supplemental:
         if not package or not (update_answers or update_cloze):
             return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
@@ -674,6 +679,10 @@ def upload(editing, checking=False, progress=None):
             data['previous_answers'] = answers
             if updates.ambiguous:
                 data['unmerged_answers'] = {str(i): unmerged_answer(updates, i) for i in updates.ambiguous}
+                if supplemental:
+                    groups = original_answer_groups(cards, previous_index, updates, data['unmerged_answers'])
+                    if groups:
+                        data['original_groups'] = groups
             for i in updates.reassigned_clozes:
                 answers[str(i)]['cloze_conflict'] = True
                 if supplemental and (old := updates.revised[i]):
@@ -700,6 +709,7 @@ def upload(editing, checking=False, progress=None):
 
     indices = range(len(cards))
     prior_edits = {}
+    linked = {}
     restored = {}
     if ('matched_edits' in request.form or 'restored_edits' in request.form) and (
             not previous_index or 'edits' not in request.form):
@@ -752,6 +762,10 @@ def upload(editing, checking=False, progress=None):
                     restored = {i: guid for i, guid in candidates.items()
                                 if i not in original_matches and i not in prior_edits and guid not in taken}
                     prior_edits.update(restored)
+                if 'answer_links' in request.form:
+                    linked = selected_old_answers(originals, cards, indices, previous_index, updates,
+                                                  json.loads(request.form['answer_links']), separate, prior_edits)
+                    prior_edits.update(linked)
                 # 只核对手改实际沿用的旧页。此时不再解析材料或开启按题面改答。
                 edited = {int(i) for i, value in edits.items() if value is not None}
                 if updates is None and (edited or prior_edits):
@@ -759,6 +773,11 @@ def upload(editing, checking=False, progress=None):
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
                                               prior_edits=prior_edits, prompt_changes=prompt_changes,
                                               separate=separate, edited=edited, progress=progress)
+                if linked:
+                    for i, card in zip(indices, cards):
+                        if i in linked and (i not in matched or card.anki_identity[1] != linked[i]):
+                            raise NoteEditError('已有其他成品匹配旧卡，或本题完整匹配了另一张旧卡。'
+                                                '请核对这条笔记的旧答选择。', i, 'answer_link')
                 # 先核实实际沿用的标识。前一次编辑的答案可能与最初的原文完全不同。
                 if switched:
                     # 本次原稿命中的另一旧组不能借给草稿，必须命中草稿成品或经完整核实的旧版本。
@@ -797,6 +816,8 @@ def upload(editing, checking=False, progress=None):
             stats['restored_matches'] = [i for i, card in zip(indices, cards)
                                          if i in changed and restored.get(i) == card.anki_identity[1]]
         stats['previous_matches'] = len(matched.intersection(indices))
+        if chosen := linked.keys() & indices & changed:
+            stats['answer_links'] = len(chosen)
         affected = {}
         # 用户主动选择另存时，新增是预期结果。这里只跳过对应条目的误匹配提示。
         separate_positions = {i for i, idx in enumerate(indices) if idx in separate} if separate else ()
@@ -959,7 +980,7 @@ def upload(editing, checking=False, progress=None):
         download_urls={kind: url_for('download', filename=name) for kind, name in files.items()},
         preview=[preview_note(card, bidirectional, index, full, updates, matched, changed,
                               manual=card.note_key != originals[index].note_key, metadata_only=index in metadata_only,
-                              separate=index in separate,
+                              separate=index in separate, linked=index in linked,
                               prior_edit=index in prior_edits and prior_edits[index] == card.anki_identity[1])
                  for index, card in zip(indices, preview_cards)],
     )
