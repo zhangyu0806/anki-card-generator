@@ -10305,6 +10305,105 @@ class BrowserTests(unittest.TestCase):
         cards = json.loads(download.value.path().read_text("utf-8"))
         self.assertEqual([c["back"] for c in cards], ["一号", "三"])
 
+    def test_second_backup_keeps_unreviewed_exclusions_local_after_reload_and_reorder(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        rows = ["问：旁题？答：私人内容", "问：公开题？答：旧文", "私密编号 {{c2::内部答案}}"]
+
+        def start(lines):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("\n".join(lines))
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+            loc("#draftTools summary").click()
+
+        def download(name):
+            with page.expect_download() as item:
+                loc("#exportDraft").click()
+            path = self.root / name
+            item.value.save_as(path)
+            return path
+
+        start(rows)
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("修订")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        first = download("先前.json")
+        start([rows[0].replace("私人内容", "变更"), rows[1], rows[2].replace("内部答案", "新值")])
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(first)
+        loc("#draftStatus").filter(has_text="有 2 条与未恢复的排除项同题面").wait_for()
+        second = download("再备份.json")
+        loc("#draftStatus").filter(has_text="2 条待核对").wait_for()
+        data = json.loads(second.read_bytes())
+        self.assertEqual(data["format"], "anki-card-generator/edits-v5")
+        self.assertEqual([item["index"] for item in data["entries"]], [1])
+        self.assertEqual(data["review"]["indices"], [0, 2])
+        for hidden in ("旁题", "私人内容", "私密编号", "内部答案", "变更", "新值"):
+            self.assertNotIn(hidden, str(data))
+
+        start([rows[0].replace("私人内容", "变更"), rows[1], rows[2].replace("内部答案", "新值")])
+        invalid = self.root / "缺损.json"
+        data["review"]["indices"][0] = 99
+        invalid.write_text(json.dumps(data), encoding="utf-8")
+        loc("#draftFile").set_input_files(invalid)
+        loc("#editorError").filter(has_text="待核对").wait_for()
+        data["review"]["indices"][0] = 1
+        invalid.write_text(json.dumps(data), encoding="utf-8")
+        loc("#draftFile").set_input_files(invalid)
+        loc("#editorError").filter(has_text="待核对").wait_for()
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "旧文")
+        loc("#draftFile").set_input_files(second)
+        loc("#draftStatus").filter(has_text="需核对旧排除项").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "修订")
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="仍勾选 2 条").wait_for()
+        loc('#exclusionReview [value="review"]').click()
+        loc('#materialScope option[value="review-exclusions"]:checked').wait_for(state="attached")
+        self.assertEqual(loc("#noteIndex").input_value(), "1")
+        self.assertTrue(loc("#includeNote").is_checked())
+
+        start([rows[2].replace("c2::内部答案", "c5::重排后"), rows[0], "问：无关？答：无关", rows[1]])
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(second)
+        loc("#draftStatus").filter(has_text="需核对旧排除项").wait_for()
+        self.assertIn("重排后按题面定位到 2 条", loc("#draftStatus").inner_text())
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="仍勾选 2 条").wait_for()
+        loc('#exclusionReview [value="review"]').click()
+        loc('#materialScope option[value="review-exclusions"]:checked').wait_for(state="attached")
+        self.assertIn("重排后", loc("#noteFront").input_value())
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "私人内容")
+        loc("#excludeMatches").click()
+        last = json.loads(download("已核对.json").read_bytes())
+        self.assertNotIn("review", last)
+        with page.expect_response("**/upload") as res:
+            loc("#saveNotes").click()
+        self.assertEqual([n["index"] for n in res.value.json()["preview"]], [2, 3])
+
+        # 只剩提醒、没有改答也能中途保存。缺少题面摘要时，重排后不能按旧序号划范围。
+        data = json.loads(second.read_bytes())
+        data["review"]["prompts"] = None
+        data["entries"] = []
+        fallback = self.root / "无摘要.json"
+        fallback.write_text(json.dumps(data), encoding="utf-8")
+        start(rows[::-1])
+        loc("#matchDraft").check()
+        loc("#draftFile").set_input_files(fallback)
+        loc("#draftStatus").filter(has_text="重排后请核对整批").wait_for()
+        self.assertIn("排除 0 条", loc("#editorCount").inner_text())
+        only_review = json.loads(download("仅提醒.json").read_bytes())
+        self.assertEqual(only_review["entries"], [])
+        self.assertEqual(only_review["review"]["indices"], [0, 1, 2])
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="仍勾选 3 条").wait_for()
+
     def test_partial_draft_conflict_cannot_silently_discard_keep_old_answer_choice(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 540})

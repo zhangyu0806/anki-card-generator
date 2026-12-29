@@ -1107,6 +1107,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     const separateFormat = 'anki-card-generator/edits-v3';
     // 旧版无法识别指定旧卡的决定，不能静默退回按题面猜测或作为新增。
     const linkFormat = 'anki-card-generator/edits-v4';
+    // 暂未采用的决定只能提示核对。旧版不能在看不到提醒时直接应用这份草稿。
+    const reviewFormat = 'anki-card-generator/edits-v5';
     const draftFiles = createEditDraftFiles();
     const parts = byId('editParts');
     function invalidateParts() {
@@ -1151,19 +1153,35 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         });
     };
 
-    byId('exportDraft').onclick = () => {
+    byId('exportDraft').onclick = async () => {
         clearError();
         status.textContent = '';
         parts.replaceChildren();
         if (draft.some(damagedEdit)) return;
         const file = draftData(draft);
-        if (!file.entries.length) {
+        const review = draftReview();
+        const indices = review.reviewItems;
+        if (!file.entries.length && !indices.length) {
             status.textContent = '暂时没有要保存的修改。';
             return;
+        }
+        if (indices.length) {
+            dialog.inert = true;
+            try {
+                file.review = {format: file.format, indices, prompts: await reviewPrompts(indices),
+                    separate: review.skippedSeparate, links: review.skippedLinks};
+                file.format = reviewFormat;
+            } catch {
+                error.textContent = '待核对记录未能备份。请保留原草稿，核对后重新下载。';
+                return;
+            } finally {
+                dialog.inert = false;
+            }
         }
         draftFiles.download(file, parts, () => {
             for (const entry of file.entries) draftCopies.set(entry.index, entry);
             status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
+            if (indices.length) status.textContent += '另保留 ' + indices.length + ' 条待核对提醒，未自动套用旧决定。';
         });
     };
 
@@ -1186,15 +1204,59 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return (cloze ? 'cloze:' : 'plain:') + prompt.normalize('NFC').trim();
     }
 
-    function mergeDraft(file, initial, currentDraft, match, prior) {
+    // 同批可核对原序号。重排后只用遮挡过的题面摘要找出需要复核的题，绝不据此应用编辑或旧卡选择。
+    async function reviewPrompts(indices) {
+        if (!globalThis.crypto?.subtle) return null;
+        const encoder = new TextEncoder(), initial = originals(), keys = [];
+        for (let start = 0; start < indices.length; start += 64) {
+            const batch = indices.slice(start, start + 64).map(i => {
+                const prompt = exclusionPrompt(draftOriginal(initial[i]));
+                return sha256Hex(encoder.encode(prompt));
+            });
+            keys.push(...await Promise.all(batch));
+        }
+        return keys;
+    }
+
+    async function restoreReview(file, match) {
+        const invalid = '草稿中的待核对记录不完整，本次未恢复。';
+        if (file?.format !== reviewFormat) {
+            if (file?.review !== undefined) throw new Error(invalid);
+            return null;
+        }
+        const review = file.review;
+        if (![draftFormat, separateFormat, linkFormat].includes(review?.format)
+            || typeof review.separate !== 'boolean' || typeof review.links !== 'boolean'
+            || !Array.isArray(review.indices) || !review.indices.length
+            || new Set(review.indices).size !== review.indices.length
+            || review.indices.some(i => !Number.isSafeInteger(i) || i < 0 || i >= file.count)
+            || (review.prompts !== null && (!Array.isArray(review.prompts)
+                || review.prompts.length !== review.indices.length
+                || review.prompts.some(k => typeof k !== 'string' || !/^[0-9a-f]{64}$/.test(k))))) throw new Error(invalid);
+        const same = file.batch_key === activeBatchKey() && file.count === originals().length;
+        if (same) {
+            const keys = review.prompts && await reviewPrompts(review.indices);
+            if (keys && keys.some((key, i) => key !== review.prompts[i])) throw new Error(invalid);
+            return review;
+        }
+        if (!match) return review; // 交给整批校验报告不匹配。
+        const all = originals().map((_, i) => i);
+        const keys = review.prompts && await reviewPrompts(all);
+        if (!keys) return {...review, indices: all, unlocated: true};
+        const wanted = new Set(review.prompts);
+        return {...review, indices: all.filter(i => wanted.has(keys[i])), reordered: true};
+    }
+
+    function mergeDraft(file, initial, currentDraft, match, prior, review = null) {
         const invalid = '草稿格式无效，请选择通过「下载草稿」保存的 JSON 文件。';
-        const legacy = file?.format === 'anki-card-generator/edits-v1';
-        const linked = file?.format === linkFormat;
-        const guarded = linked || file?.format === separateFormat;
-        const current = (guarded || file?.format === draftFormat) && typeof file.batch_key === 'string'
+        const format = review?.format ?? file?.format;
+        const legacy = format === 'anki-card-generator/edits-v1';
+        const linked = format === linkFormat;
+        const guarded = linked || format === separateFormat;
+        const current = (guarded || format === draftFormat) && typeof file.batch_key === 'string'
             && /^[a-f0-9]{64}$/.test(file.batch_key);
         if ((!legacy && !current) || !Number.isSafeInteger(file.count)
-            || !Array.isArray(file.entries) || !file.entries.length || file.entries.length > file.count) {
+            || !Array.isArray(file.entries) || (!file.entries.length && !review) || file.entries.length > file.count) {
             throw new Error(invalid);
         }
         const mismatch = '草稿与当前笔记不匹配。请核对文件名、顺序、原题、题型和上限。';
@@ -1215,8 +1277,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const restored = new Set();
         const skipped = [];
         const skippedExclusions = new Set();
-        let skippedSeparate = false;
-        let skippedLinks = false;
+        let skippedSeparate = !!review?.separate;
+        let skippedLinks = !!review?.links;
         const next = currentDraft.slice();
         for (const entry of file.entries) {
             if (!entry || !Number.isSafeInteger(entry.index) || seen.has(entry.index)
@@ -1276,13 +1338,14 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 next[target].cloze_count = new Set(Array.from(base.matchAll(clozeMarkers()), m => m[1])).size;
             }
         }
-        const reviewItems = [];
+        const items = new Set(review?.indices);
         if (skippedExclusions.size) {
             initial.forEach((note, i) => {
                 if (next[i].include && (skippedExclusions.has(exclusionPrompt(note))
-                        || skippedExclusions.has(exclusionPrompt(next[i])))) reviewItems.push(i);
+                        || skippedExclusions.has(exclusionPrompt(next[i])))) items.add(i);
             });
         }
+        const reviewItems = [...items];
         if (!restored.size && !reviewItems.length) throw new Error('没有可恢复的原题。请核对题型、原答案和已有修改。');
         return {next, restored, skipped, reviewItems, skippedSeparate, skippedLinks};
     }
@@ -1308,7 +1371,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 else if (key !== 'exclude') skippedLinks = true;
             }
         }
-        return {reviewItems: [...items], skippedSeparate, skippedLinks};
+        const reviewItems = [...items].filter(i => keepScope || draft[i].include);
+        return {reviewItems, skippedSeparate, skippedLinks};
     }
 
     function restoreMessage({restored, skipped, reviewItems, next, skippedSeparate, skippedLinks}, selected = restored) {
@@ -1464,8 +1528,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         dialog.inert = true;
         try {
             const file = await draftFiles.read(files);
-            const merged = mergeDraft(file, originals(), draft, byId('matchDraft').checked,
-                                      candidate?.previousAnswers ?? previousAnswers);
+            const match = byId('matchDraft').checked;
+            const review = await restoreReview(file, match);
+            const merged = mergeDraft(file, originals(), draft, match,
+                                      candidate?.previousAnswers ?? previousAnswers, review);
             const selected = await selectRestored(merged);
             if (!selected) return;
             parts.replaceChildren();
@@ -1483,6 +1549,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             prepareScopes(selected.size ? selected : null);
             display(selected.size ? order[0] : merged.reviewItems[0]);
             status.textContent = restoreMessage({...merged, ...draftReview()}, selected);
+            if (review?.unlocated) status.textContent = '缺少题面摘要，重排后请核对整批笔记。' +
+                restoreMessage({...merged, reviewItems: []}, selected);
+            if (review?.reordered) status.textContent += '原草稿有 ' + file.review.indices.length +
+                ' 条待核对提醒，重排后按题面定位到 ' + review.indices.length + ' 条。改过题面的请回看原草稿。';
         } catch (err) {
             error.textContent = err instanceof SyntaxError ? '无法解析草稿，请检查 JSON 文件。' : err.message;
         } finally {
@@ -1559,7 +1629,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (draft.some((note, i) => note.include && damagedEdit(note, i))) return;
         if (draft.some((_, i) => movedAppliedCloze(i, true))) return;
         const review = draftReview();
-        const included = review.reviewItems.filter(i => draft[i].include).length;
+        const included = review.reviewItems.length;
         if (included && !(await confirmExclusions(included, review))) return;
         const body = copySource(activeSource());
         appendEdits(body, draft);
