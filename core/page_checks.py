@@ -410,6 +410,23 @@ _READING_FRAGMENT = re.compile(
     r"(?:[pμnmMk]?(?:[AVCJFΩWmg]|Hz)|m/s)")
 _DAMAGED_START = "读数开头的「住」可能是数字和小数点，请对照原页核对。"
 _LOOKALIKE_DIGIT = "读数中有形似数字的字母或汉字，请对照原页核对数值。"
+_MISSING_EXPONENT = re.compile(
+    r"[+−-]?[1-9](?:[ \t]*[.,][ \t]*[0-9]+)?[ \t]*[×x][ \t]*10[ \t]*"
+    r"(?:\^[ \t]*[+−一—–-]?|[+−一—–-])(?:[ \t]*[pμnmMk]?(?P<unit>Hz|[CVAFWΩgJ]))?[。.]*")
+_EXPONENT_HINT = "指数符号后是否漏了上标数字"
+_EXPONENT_WARNING = "请对照原页核对" + _EXPONENT_HINT + "。"
+
+
+def _missing_exponent(question, value):
+    # 低清页的「1 ． 7 × 10 一」可能只剩指数的符号。限直接量名，不推算位数或正负号。
+    if not (part := _MISSING_EXPONENT.fullmatch(value.strip())):
+        return False
+    if not _SHORT_MEASUREMENT.fullmatch("".join(question.split())):
+        return False
+    unit = part["unit"]
+    if not unit:
+        return True
+    return bool(_EXPONENT_QUANTITIES[unit].search(question))
 
 
 def _isolated_reading(row, previous):
@@ -427,6 +444,8 @@ def _isolated_reading(row, previous):
 def _incomplete_reading(question, answer):
     if len(answer) > 48 or len(question) > 80:
         return
+    if _missing_exponent(question, answer):
+        return _EXPONENT_WARNING
     value = "".join(answer.split()).rstrip("。.")
     # 低清扫描的 0.5 mA、0.42 mm 可能读成「住 5 mA」「住 42 mm」。只核对有单位的短答。
     if (value.startswith("住") and value[1:2].isdigit() and _MEASUREMENT.fullmatch(value[1:])
@@ -574,6 +593,8 @@ def _measurement_issue(row, previous, marker, raw):
     # 科学记数法的上标可能变成普通数字或直接消失。没有题干提示时只检查异常负号和换算单位。
     if len(answer) <= 64 and (power := _FLAT_POWER.fullmatch("".join(answer.split()))):
         tail = power["tail"]
+        if tail == "一":
+            return _EXPONENT_WARNING
         if (_NOTATION.search("".join(question.split())) or tail.startswith("一")
                 or (power["unit"] and "等于多少" in question and re.fullmatch(r"[1-9]", tail))):
             return "请核对科学记数法中 10 的上标和负号，留意指数被读成普通数字或遗漏。"
@@ -1028,6 +1049,10 @@ def decimal_variants(value):
 
 
 _PREFIX_QUANTITIES = {**_ELECTRICAL_QUANTITY, "Ω": _RESISTANCE, "Hz": re.compile(r"频率|\bfrequency\b", re.I)}
+_EXPONENT_QUANTITIES = {
+    **_PREFIX_QUANTITIES, "C": re.compile(r"电荷|\bcharge\b", re.I),
+    "g": re.compile(r"质量|重量|\b(?:mass|weight)\b", re.I), "J": re.compile(r"能量|\benergy\b", re.I),
+}
 _METER_PREFIXES = {"A": "mμµn", "V": "mμµk", "F": "mμµnp", "W": "mμµkM", "Hz": "kM", "Ω": "M"}
 
 
@@ -1321,6 +1346,7 @@ def scan_model_codes(value):
 
 SCAN_FRAGMENTS = {
     "missing_factor": "乘号与单位之间是否漏了数字或指数",
+    "missing_exponent": _EXPONENT_HINT,
     "unclear_unit": "单位字母和上标",
     "unclear_power": "数字 10、上标和指数的正负号",
     "unclear_degree": "温度读数中的度数符号",
@@ -1333,6 +1359,8 @@ def scan_fragment(question, answer, *, include_symbols=False):
         return
     prompt = " ".join(normalize("NFKC", question).split())
     value = normalize("NFKC", answer).strip().rstrip("。.")
+    if _missing_exponent(prompt, value):
+        return "missing_exponent"
     # 限定直接问电荷的短题。不把公式中的变量 C、普通倍率或电池型号当成缺失指数。
     if (re.fullmatch(r"[+−-]?\d[ \t]*[.,][ \t]*\d+\s*[×x]\s*C", value)
             and re.fullmatch(r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?",

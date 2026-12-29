@@ -2815,6 +2815,72 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("10⁻¹⁹", str(revised))
                 self.assertEqual(PackageIndex(output / revised["files"]["apkg"]).guids, PackageIndex(pkg).guids)
 
+    def test_missing_exponent_after_sign_stays_visible_across_first_scan_and_verified_revision(self):
+        from core.package_index import recover_reference
+
+        low = ("问：电荷量？答：1 ． 7 × 10 一\nQ: Charge? A: 1.7 × 10 一 C\n"
+               "Q: Frequency? A: 2.0 x 10^- Hz\nQ: Mass? A: 1.7 x 10⁻ kg\n"
+               "电荷量为 {{c2::1 ． 7 × 10 一}} C，频率为 {{c2::2.0 x 10^-}} Hz。")
+        old = ("问：电荷量？答：1.7 × 10⁻¹⁹ C\nQ: Charge? A: 1.7 × 10⁻¹⁹ C\n"
+               "Q: Frequency? A: 2.0 x 10^-2 Hz\nQ: Mass? A: 1.7 x 10⁻³ kg\n"
+               "电荷量为 {{c2::1.7 × 10⁻¹⁹}} C，频率为 {{c2::2.0 x 10^-2}} Hz。")
+        controls = ("Q: Charge? A: 1.7 × 10 C\nQ: Charge formula? A: 1.7 × 10 - C\n"
+                    "Q: Model? A: 1.7 x 10- C\nQ: Charge? A: 1.7 × 10^-19 C\nQ: Range? A: 10—14 m\n"
+                    "Q: Mass? A: 1.7 × 10^- Hz\nQ: Frequency? A: 1.7 × 10^+ kg\nQ: Area? A: 10 cm²\n"
+                    "问：型号？答：IOA-3\n问：电荷？答：1.7 × 10⁻¹⁹ C\n电荷为 {{c2::1.7 × 10^-19}} C。")
+
+        def send(route, source, prior=None, **opts):
+            if prior:
+                opts["previous_pdf"] = (io.BytesIO(prior.read_bytes()), prior.name)
+            response = self.client.post(route, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "读数.pdf"),
+                                        full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=source)]),
+                                        **opts))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        page = self.client.post("/pdf/check-text", data=dict(text=low)).get_json()
+        self.assertEqual({line for hint, lines in page["symbols"].items() if "指数符号" in hint for line in lines},
+                         {1, 2, 3, 4, 5})
+        single = self.client.post("/pdf/check-text", data=dict(text="电荷量为 ___ C。答：1 ． 7 × 10 一")).get_json()
+        self.assertEqual([ns for message, ns in single["symbols"].items() if "指数" in message], [[1]])
+        clean = self.client.post("/pdf/check-text", data=dict(text=controls)).get_json()
+        self.assertNotIn("指数符号", str(clean))
+        self.assertNotIn("scan_fragments", send("/editor", controls))
+        editor = send("/editor", low)
+        self.assertEqual(editor["notes"][0]["back"], "1 ． 7 × 10 一")
+        self.assertEqual(editor["notes"][3]["back"], "1.7 x 10⁻ kg")
+        self.assertNotIn("scan_fragments", self.client.post("/editor", data=dict(text=low)).get_json())
+        hint = editor["scan_fragments"]["4"]["reading_hint"]
+        for n in (1, 2):
+            self.assertIn(f"c2 第 {n} 处（指数符号", hint)
+        expected = {str(i): "missing_exponent" for i in range(4)}
+        for route in ("/check", "/upload"):
+            result = send(route, low)
+            self.assertEqual(result["stats"]["scan_fragments"], {**expected, "4": {"reading_hint": hint}})
+            self.assertNotIn("1 ． 7", str(result))
+            self.assertNotIn("1.7 x 10", str(result))
+        output = self.root / "output"
+        previous = send("/upload", old, save_original="true")
+        self.assertNotIn("scan_fragments", previous["stats"])
+        pkg = output / previous["files"]["apkg"]
+        original = output / previous["files"]["original"]
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for prior in (pkg, ref):
+            for route in ("/check", "/upload"):
+                checked = send(route, low, prior)["stats"]
+                self.assertEqual(checked["material_checks"], expected)
+                self.assertEqual(checked["scan_fragments"], {"4": {"reading_hint": hint}})
+                changed = send(route, low, prior, update_answers="true", update_cloze_answers="true",
+                               previous_original=(io.BytesIO(original.read_bytes()), original.name))
+                self.assertEqual(changed["stats"]["review_required"], 5)
+                self.assertNotIn("10⁻¹⁹", str(changed))
+                if route == "/upload":
+                    self.assertEqual(changed["preview"][4]["reading_hint"], hint)
+            after = send("/check", old, prior)["stats"]
+            self.assertEqual(after["previous_matches"], 5)
+            self.assertNotIn("material_checks", after)
+
     def test_scan_fragments_follow_split_decimal_and_unit_glyphs_without_rewriting_cards(self):
         from core.package_index import PackageIndex, recover_reference
 
