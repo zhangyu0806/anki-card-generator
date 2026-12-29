@@ -931,10 +931,13 @@ def _numeric_unit_spans(text):
     return spans
 
 
-def cloze_unit_layout(text):
+def cloze_unit_layout(text, *, multiple=False):
     """用核实过的整份题答比较混排，只忽略空外单位前和斜线两侧的一格。"""
+    spans = _numeric_unit_spans(text)
+    if multiple and len(spans) < 2:
+        return
     offset, pieces = 0, []
-    for m in _numeric_unit_spans(text):
+    for m in spans:
         pieces.extend((text[offset:m.start()], re.sub(r" ?/ ?", "/", m["unit"])))
         offset = m.end()
     if pieces:

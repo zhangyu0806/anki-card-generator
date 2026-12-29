@@ -723,6 +723,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             byId('oldAnswerSource').textContent += '补录原稿与旧题对照 · ' + transcriptDifference(prior.transcript_check)
                 + '。原样导入会新增笔记。请查看原页和旧稿，核对后修改或排除本条。';
             if (prior.spacing_hint) byId('oldAnswerSource').textContent += '对照稿中，' + prior.spacing_hint + '。';
+            else if (['unit_spacing', 'unit_spacing_period'].includes(prior.transcript_check)) {
+                byId('oldAnswerSource').textContent += '整题摘要无法定位哪一空。请在「补充旧稿核对答案」加入核对稿，或逐空核对单位前和斜线两侧的空格。';
+            }
         }
         showSpacingReview(prior?.spacing_review);
         if (prior?.source_conflict) {

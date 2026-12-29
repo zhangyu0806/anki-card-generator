@@ -47,6 +47,56 @@ class PackageIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(BatchReadError, "单独"):
             reuse_previous_ids(cards, self.previous * 2, self.types)
 
+    def test_unit_layouts_use_full_exported_notes_only_and_cannot_match_identities(self):
+        from core.package_index import recover_reference, unit_layout_digest
+
+        first = "测点 {{c2::5.74::值}} V / m 与 {{c2::5.74::值}}V/m，电流 {{c5::20}}mA"
+        new = first.replace("}} V / m", "}}V/m").replace("}}mA", "}} mA")
+        notes, _ = generate_batch([], self.types, text=first + "\n解析：传感器\n"
+                                  "单项 {{c8::13}} mA\n问：型号？答：20X\n"
+                                  "未选择 {{c2::6.54}} V/m 与 {{c3::7}} mA")
+        self.assertEqual(len(notes), 4)
+        ids = assign_note_ids(notes)
+        keys = [ids[note.note_key][1] for note in notes]
+        self.assertEqual(notes[0].back, "解析：传感器")
+        export = AnkiExporter()
+        export.add_cards(notes[:-1])
+        path = self.path.with_name("测点.apkg")
+        export.export(str(path))
+        with ZipFile(path) as archive:
+            raw = archive.read(INDEX_FILE).decode()
+        data = json.loads(raw)
+        known = {keys[0]: unit_layout_digest(notes[0])}
+        self.assertEqual(data["unit_layouts"], known)
+        self.assertRegex(known[keys[0]], r"^[0-9a-f]{64}$")
+        for secret in ("传感器", "5.74", "6.54", "20mA", "V/m", "未选择", keys[3], unit_layout_digest(notes[3])):
+            self.assertNotIn(secret, raw)
+        reference = path.with_suffix(".ankiref")
+        reference.write_bytes(recover_reference([path], compact=True)[0])
+        for prior in (PackageIndex(path), PackageIndex(reference)):
+            self.assertEqual(prior.unit_layouts, known)
+            notes[0].has_transcript = True
+            self.assertIsNone(prior.transcript_conflict(notes[0]))
+            for line, extra, expected in ((new, "传感器", "unit_spacing"), (new, "改说明", None),
+                                          (new.replace("5.74", "5.75"), "传感器", None),
+                                          (new.replace("mA", "MA"), "传感器", None),
+                                          (new.replace("::值", "::读数"), "传感器", None),
+                                          (new.replace("c5::", "c6::"), "传感器", None)):
+                item = generate_batch([], self.types, text=line + "\n解析：" + extra)[0][0]
+                item.has_transcript = True
+                self.assertIsNone(prior.exact(item))
+                details = {}
+                self.assertEqual(prior.transcript_conflict(item, details=details), expected, line)
+                self.assertFalse(details)
+        broken = self.path.with_name("bad.apkg")
+        digest = known[keys[0]]
+        for records in ([], {keys[0]: True}, {keys[0]: "1"}, {keys[2]: digest}, {keys[3]: digest}):
+            with ZipFile(broken, "w") as archive:
+                archive.writestr("collection.anki2", b"")
+                archive.writestr(INDEX_FILE, json.dumps(dict(data, unit_layouts=records)))
+            with self.assertRaises(ValueError):
+                PackageIndex(broken)
+
     def test_tolerance_counts_contain_only_exported_readings_and_no_answer_text(self):
         from core.package_index import recover_reference
 

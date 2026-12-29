@@ -294,6 +294,23 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "旧卡包"):
                 PackageIndex(self.package("bad", 102, [one], cloze_assignments=data, cloze_pairs=bad))
 
+    def test_unit_layouts_follow_changed_and_unchanged_notes_across_legacy_batches(self):
+        one = entry("tw", "甲 {{c2::10}} mA 和 {{c5::20}}mA", "原题", "cloze")
+        two = entry("tw", "甲 {{c2::12}} mA 和 {{c5::20}}mA", "新题", "cloze")
+        old = {"tw": fingerprint("old")}
+        new = {"tw": fingerprint("new")}
+        history = [self.package("first", 100, [one, self.river], unit_layouts=old)]
+        previous = PackageIndex(history[0])
+        for step, (row, supplied, expected) in enumerate((
+                (self.apple, {}, old), (one, {}, old), (two, new, new), (one, {}, {})), 101):
+            history.append(self.package(str(step), step, [row], unit_layouts=supplied))
+            write_reference(self.out, previous, [row], False, step, {}, unit_layouts=supplied)
+            previous = PackageIndex(self.out)
+            self.assertEqual(previous.unit_layouts, expected)
+            self.assertEqual(recover_reference(history), (self.out.read_bytes(), 3))
+        with self.assertRaisesRegex(ValueError, "更早"):
+            recover_reference([history[0], history[-1], history[-2]])
+
     def test_changed_cloze_assignments_follow_the_note_through_legacy_packages_and_recovery(self):
         from core.package_index import cloze_assignment, cloze_prompt
 

@@ -2231,7 +2231,11 @@ class MixedPDFTests(unittest.TestCase):
         raw, ref = self.root / "原题.txt", self.root / "累计.ankiref"
         raw.write_text(old, encoding="utf8")
         ref.write_bytes(recover_reference([package], compact=True)[0])
-        for prior in (raw, package, ref):
+        legacy = self.root / "无间距摘要.ankiref"
+        old_index = json.loads(recover_reference([package])[0])
+        self.assertEqual(len(old_index.pop("unit_layouts")), 5)
+        legacy.write_text(json.dumps(old_index), encoding="utf8")
+        for prior in (raw, package, ref, legacy):
             def send(path, text=new, verify=True, **options):
                 data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), full_preview="1",
                             previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), update_cloze_answers="true",
@@ -2281,6 +2285,14 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(len(PackageIndex(output / result["files"]["apkg"]).guids
                                      & PackageIndex(package).guids), 1)
                 self.assertEqual(send("/check", verify=False)["stats"]["material_checks"]["3"], "unit_spacing")
+                for route in ("/check", "/upload"):
+                    result = send(route, verify=False)
+                    self.assertEqual(result["stats"]["material_checks"],
+                                     {"3": "unit_spacing"} if prior == legacy else expected)
+                    self.assertEqual(result["stats"]["previous_matches"], 1)
+                    self.assertNotIn("spacing_reviews", result)
+                    self.assertNotIn("unit_layouts", str(result))
+                self.assertEqual(set(send("/editor", verify=False)["spacing_hints"]), {"3"})
                 # 另一份能通过文件核对的旧稿仍可能夹有未导入的排版，不能把这一条当成证据。
                 unverified = (line("电流", "11010") + "\n" + line("场强", "23453245")).encode()
                 trial = send("/editor", verify=False, previous_original=(io.BytesIO(unverified), "部分旧稿.txt"))
@@ -2290,7 +2302,11 @@ class MixedPDFTests(unittest.TestCase):
                 # 只交一份确实已导入的旧排版，仍可能有另一组评分。不能直接采用第一份。
                 partial = (line("电流", "10101") + "\n" + line("多版", "10011")).encode()
                 trial = send("/editor", verify=False, previous_original=(io.BytesIO(partial), "部分旧稿.txt"))
-                self.assertIn("2", trial["spacing_hints"])
+                if prior == legacy:
+                    self.assertIn("2", trial["spacing_hints"])
+                else:
+                    self.assertEqual(trial["transcript_checks"]["2"], "multiple_spacing")
+                    self.assertNotIn("2", trial["spacing_hints"])
                 self.assertFalse(any("units" in row for row in trial.get("spacing_reviews", {}).values()))
             for bad in ("::13}} mA", "::12::值}} mA", "::12}} MA", "::12}} μA"):
                 different = new.splitlines()[0].replace("::12}}mA", bad, 1)
