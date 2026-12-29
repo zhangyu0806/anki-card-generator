@@ -107,6 +107,9 @@ function transcriptDifference(kind) {
         case 'missing_factor': return '请核对乘号与单位之间是否漏了数字或指数';
         case 'unclear_unit': return '请核对单位字母和上标';
         case 'reading_format': return '读数写法不同';
+        case 'unit_spacing': return '填空后的单位间距不同';
+        case 'unit_spacing_period': return '单位间距和句末的中文句号不同';
+        case 'cloze_period': return '句末的中文句号不同';
         default: return '';
     }
 }

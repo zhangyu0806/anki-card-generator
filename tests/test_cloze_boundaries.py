@@ -753,6 +753,21 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
 
+    def test_external_unit_spacing_variants_do_not_enumerate_combinations_or_shorten_units(self):
+        from core.cloze import cloze_unit_spacing_variants
+
+        def line(n):
+            return "，".join("{{c" + str(i) + "::5.0}} V / m" for i in range(1, n + 1))
+
+        before = line(16)
+        candidates = list(cloze_unit_spacing_variants(before))
+        self.assertLessEqual(len(candidates), 16 * 7 + 8)
+        self.assertIn(before.replace(" V / m", "V/m"), candidates)
+        self.assertIn(before.replace(" V / m", " V/ m", 1), candidates)
+        for text in (line(17), "甲" * 1024 + line(1), "{{c1::5}}C#", "{{c1::5}}nH/mm", "{{c1::5}}m/s³",
+                     "{{c1::5}}V/mm²", "{{c1::5}}A1", "{{c1::5m}}A", "{{c1::甲}}mA", "{{c1::5}}PC"):
+            self.assertFalse(list(cloze_unit_spacing_variants(text)), text)
+
     def test_compact_measurement_gaps_never_pack_two_values_in_one_blank(self):
         prompt = "电流 ___ mA 与 ___mA。"
         key = "10、20"

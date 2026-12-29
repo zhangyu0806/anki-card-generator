@@ -2064,6 +2064,81 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(fixed["stats"]["previous_matches"], 1)
         self.assertNotIn("material_warning", fixed["stats"])
 
+    def test_transcribed_units_next_to_blanks_require_complete_old_sides(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("电流 {{c2::10}} mA 和 {{c7::20}} mA", "电流 {{c2::10}}mA 和 {{c7::20}}mA"),
+            ("电荷 {{c2::1.6 × 10⁻¹⁹::值}} C", "电荷 {{c2::1.6 × 10⁻¹⁹::值}}C"),
+            ("场强 {{c3::5.0}}V / m", "场强 {{c3::5.0}} V/m"),
+            ("比值 {{c2::8}}% 和 {{c2::8}}%", "比值 {{c2::8}} % 和 {{c2::8}}%"),
+            ("气温 {{c4::−18}}°C 答：室外", "气温 {{c4::−18}} °C 答：室外"),
+            ("电容 {{c3::22}}μF", "电容 {{c3::22}} µF"),
+            ("功率 {{c3::50}} W 答：旧注", "功率 {{c3::50}}W 答：改注"),
+            ("电量 {{c1::2::值}} C", "电量 {{c1::2::提示}}C"),
+            ("电压 {{c2::3}} mV", "电压 {{c2::3}}MV"),
+            ("速度 {{c3::22}} m/s", "速度 {{c3::22}}m/s²"),
+            ("气温差 {{c2::−3}} °C", "气温差 {{c2::3}}°C"),
+            ("长度 {{c1::12}} cm", "长度 {{c2::12}}cm"),
+            ("距离 {{c1::12}} cm", "距离 {{c1::12cm}}"),
+            ("代号 {{c2::10}} PC", "代号 {{c2::10}}PC"),
+            ("代码 {{c2::10}} C++", "代码 {{c2::10}}C++"),
+            ("选项 {{c1::3}} A1", "选项 {{c1::3}}A1"),
+            ("保持 {{c1::42}} m", "保持 {{c1::42}} m"),
+        ]
+        old, new = ("\n".join(p[i] for p in pairs) for i in (0, 1))
+
+        def scan(text, path=None, **extra):
+            if path:
+                extra["previous_pdf"] = (io.BytesIO(path.read_bytes()), path.name)
+            result = self.upload([SCAN], full_preview="1",
+                                 page_texts=json.dumps([dict(file=1, page=1, text=text)]), **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        output = self.root / "output"
+        first = output / scan(old)["files"]["apkg"]
+        prior = PackageIndex(first).guids
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([first], compact=True)[0])
+        for path in (first, ref):
+            result = scan(new, path)
+            stats = result["stats"]
+            self.assertEqual(stats["material_checks"], {str(i): "unit_spacing" for i in range(5)})
+            self.assertEqual(stats["previous_matches"], 1)
+            self.assertEqual(len(PackageIndex(output / result["files"]["apkg"]).guids & prior), 1)
+            self.assertNotIn("1.6", stats["material_warning"])
+            edited = {"0": dict(front=pairs[0][0], back=""), "1": None}
+            fixed = scan(new, path, edits=json.dumps(edited), export_indices="[0,16]")
+            self.assertNotIn("material_checks", fixed["stats"])
+            self.assertEqual(fixed["stats"]["previous_matches"], 2)
+            self.assertLess(PackageIndex(output / fixed["files"]["apkg"]).guids, prior)
+            pasted = self.client.post("/check", data=dict(text=new, previous_pdf=(io.BytesIO(path.read_bytes()),
+                                                                                  path.name))).get_json()
+            self.assertNotIn("material_warning", pasted["stats"])
+
+    def test_unit_spacing_check_retains_evidence_of_a_split_period_after_manual_edits(self):
+        def scan(text, path=None, **extra):
+            if path:
+                extra["previous_pdf"] = (io.BytesIO(path.read_bytes()), path.name)
+            result = self.upload([SCAN], full_preview="1",
+                                 page_texts=json.dumps([dict(file=1, page=1, text=text)]), **extra)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        first = scan("电流 ___ mA 与 ___ mA。答：10、20")
+        base = self.root / "output" / first["files"]["apkg"]
+        spaced = "电流 {{c1::10}} mA 与 {{c2::20}} mA"
+        raw = spaced.replace("}} mA", "}}mA")
+        self.assertNotIn("material_checks", scan(raw, base)["stats"])
+        result = scan(raw + "。", base)["stats"]
+        self.assertEqual(result["material_checks"], {"0": "unit_spacing_period"})
+        self.assertEqual(result["previous_matches"], 0)
+        for front in (spaced, spaced + "。", spaced.replace("20", "21")):
+            edited = scan(raw + "。", base, edits=json.dumps({"0": dict(front=front, back="")}))["stats"]
+            self.assertEqual(edited["previous_matches"], int(front.endswith("。")))
+            self.assertEqual(edited.get("material_checks"), {"0": "cloze_period"} if front == spaced else None)
+
     def test_transcribed_meter_prompt_and_units_can_be_corrected_independently(self):
         from core.package_index import PackageIndex, recover_reference
 

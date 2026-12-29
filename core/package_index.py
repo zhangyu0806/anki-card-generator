@@ -10,9 +10,9 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
-                    legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
-                    single_reading_forms)
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_unit_spacing_variants,
+                    distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts, previous_blank_fronts,
+                    printed_reading_forms, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_reading_candidates, short_meter_prompt, short_meter_reading, tolerance_count,
                           unit_variants)
@@ -540,6 +540,25 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
+    def _other_cloze_spacing(self, card):
+        """只提示完整匹配的空外间距或按句提取时省略的句号，不据此沿用标识。"""
+        if len(card.front) + len(card.back) > 1024 or card.front.count("{{c") > 16:
+            return
+        repeat = reveal_cloze(card.front) == card.back
+
+        def known(front):
+            return self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
+
+        # 手改空格后不能替用户恢复标点，但仍要提示与旧题的最后一处差异。
+        period = card.cloze_sentence and not card.front.endswith("。")
+        if period and known(card.front + "。"):
+            return "cloze_period"
+        for front in cloze_unit_spacing_variants(card.front):
+            if known(front):
+                return "unit_spacing"
+            if period and known(front + "。"):
+                return "unit_spacing_period"
+
     def previous_tolerances(self, guid):
         original = self.originals.get(guid)
         return tolerance_count(original) if original else self.tolerance_counts.get(guid, 0)
@@ -561,6 +580,8 @@ class NoteIndex:
             return
         if self._other_reading_form(card):
             return "reading_format"
+        if card.card_type == "cloze":
+            return self._other_cloze_spacing(card)
         if card.card_type != "qa":
             return
         if self.other_question_mark(card):
@@ -676,6 +697,13 @@ class NoteIndex:
         if readings := transcripts["reading_format"]:
             warnings.append(f"{readings} 条补录笔记与旧题同题面，读数写法不同。原样导入会新增笔记。"
                             "请核对负号、单位和间距，若是同一读数，请改回旧写法或排除本条。")
+        if spaced := transcripts["unit_spacing"]:
+            warnings.append(f"{spaced} 条补录填空与旧题的单位间距不同。原样导入会新增笔记。"
+                            "请核对空位与单位之间、斜线两侧的空格。同一题可改回旧写法或排除。")
+        for reason, part in (("unit_spacing_period", "单位间距和句末的中文句号"), ("cloze_period", "句末的中文句号")):
+            if count := transcripts[reason]:
+                warnings.append(f"{count} 条补录填空与旧题的{part}不同。原样导入会新增笔记。"
+                                "请对照旧稿，核实分句前的句号，再修改或排除。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

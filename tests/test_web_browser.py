@@ -7533,6 +7533,49 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_review_unit_spacing_outside_the_blank_without_exposing_the_value(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        original = "场强 {{c2::5.74::读数}} V / m"
+        old = original + "\nQ: Model? A: 10A"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="练习.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill(old.replace(" V / m", "V/m"))
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateClozeAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="单位间距").wait_for()
+        self.assertNotIn("5.74", loc("#checkResult").inner_text())
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="单位间距").wait_for()
+        loc("#previousMatchFilter").select_option(label="需核对旧材料（1 条）")
+        self.assertIn("单位间距", loc(".preview-card").inner_text())
+        self.assertNotIn("5.74", loc("#result").inner_text())
+        messages = []
+        page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("单位间距", messages[0])
+        self.assertNotIn("5.74", messages[0])
+        loc("#batchEdit").click()
+        loc("#oldAnswerSource").filter(has_text="单位间距").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        loc("#noteFront").fill(original)
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#previousSummary").filter(has_text="与旧版匹配 2 条").wait_for()
+        self.assertNotIn("单位间距", loc("#result").inner_text())
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_find_duplicate_scan_risks_before_export_and_keep_applied_corrections(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

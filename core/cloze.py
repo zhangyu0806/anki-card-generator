@@ -587,6 +587,7 @@ _TRIPLET = re.compile(r"[0-9]{3}(?![0-9])")
 _NEXT_TRIPLET = re.compile(_SPACING.pattern + _TRIPLET.pattern)
 _FRACTION_START = re.compile(rf"[0-9]+{_GAP}/")
 _UNIT_END = rf"(?![A-Za-z0-9_µμΩ]|{_GAP}{_UNIT_TAIL})"
+_OUTSIDE_UNIT = re.compile(rf" ?(?P<unit>{_UNIT}){_UNIT_END}(?=$|[\s，,。.;；、!?！？()（）与和及或至])")
 # 可见题面已折叠行内空格。先查实际出现的完整容差，避免枚举两边的数字与单位写法。
 # 不能从三位分组中间反复扫描余下数字。四位年份后的独立读数仍可匹配。
 _GROUP_START = r"(?:(?<![0-9] )|(?<=[0-9]{4} )|(?![0-9]{3} ))"
@@ -879,6 +880,41 @@ def _repeat_forms(value, powers, tolerances, visible=None):
             return ()
         units = [u for u in units if u in visible]
     return tuple(n + gap + variant for n in numbers for gap in ("", " ") for variant in units)
+
+
+def cloze_unit_spacing_variants(text):
+    """只试算数字空外紧接的完整单位。单独核对每处，再试统一排版，不组合各空的候选。"""
+    if len(text) > 1024 or text.count("{{c") > 16:
+        return
+    spans = []
+    for blank in _CLOZE.finditer(text):
+        suffix = _OUTSIDE_UNIT.match(text, blank.end())
+        if not suffix:
+            continue
+        value = blank[2].partition("::")[0].strip()
+        parts = len(value) <= 64 and _reading_parts(_repeat_text(value))
+        if parts and not parts[1]:
+            spans.append(suffix)
+    if not spans:
+        return
+    # 保留符号、前缀与大小写，只试单位前及斜线两侧的空格。16 空至多 16 × 7 + 8 种。
+    slashes = ("/", " /", "/ ", " / ") if any("/" in m["unit"] for m in spans) else ("/",)
+    seen = set()
+    for gap in ("", " "):
+        for slash in slashes:
+            offset, pieces = 0, []
+            for match in spans:
+                replacement = gap + re.sub(r" ?/ ?", slash, match["unit"])
+                if replacement == match[0]:
+                    continue
+                key = match.start(), replacement
+                if key not in seen:
+                    seen.add(key)
+                    yield text[:match.start()] + replacement + text[match.end():]
+                pieces.extend((text[offset:match.start()], replacement))
+                offset = match.end()
+            if len(pieces) > 2:
+                yield "".join(pieces) + text[offset:]
 
 
 def _unit_forms(unit):
