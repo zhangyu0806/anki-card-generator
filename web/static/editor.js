@@ -109,9 +109,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function matchesOptions(options, previous) {
-        if (!source || !Object.entries(options).every(([key, value]) => source.get(key) === value)) return false;
-        const reference = source.getAll('previous_pdf');
-        return reference.length === previous.length && reference.every((file, i) => file === previous[i]);
+        if (!source) return false;
+        function sameFiles(key, selected) {
+            const files = source.getAll(key);
+            return files.length === selected.length && files.every((file, i) => file === selected[i]);
+        }
+        return sameFiles('previous_pdf', previous) && Object.entries(options).every(([key, value]) =>
+            Array.isArray(value) ? sameFiles(key, value) : source.get(key) === value);
     }
 
     function materials() {

@@ -1308,7 +1308,7 @@ python anki_gen.py deck.tsv --previous-file 历史.ankiref --update-answers --ch
 仍包含待核对填空的整包和筛选包，在下载 APKG 时都会再次提醒。命令行会列出本次收录序号，
 请在导入前核对，或改用上次导入时的原文作对照。提示本身不会排除这些题或改变答案。
 
-如果仍有上次导入的题答，可同时用旧包和一份补充原稿复核。尤其适合早期 9 空、12 空等长题。
+如果仍有上次导入的题答，可同时用旧包和补充原稿复核。尤其适合早期 9 空、12 空等长题。
 
 **下次还要修订时，另存本次核对稿。** 网页选择 Anki 或全部格式后，可勾选「另存本次核对稿」。
 勾选期间，生成卡包、应用编辑和另存筛选结果都会在本机制卡服务的输出目录写入明文核对稿，即使没有点击下载。
@@ -1324,11 +1324,15 @@ python anki_gen.py 旧版.txt --save-original
 python anki_gen.py 修订.txt --previous-file 上次.apkg --previous-original 上次_original.json --update-answers --update-cloze-answers --check
 ```
 
-使用上次实际导入的完整 APKG 或累计对照文件，将命令中的文件名换成保存的路径。每次只选一份补充旧稿。
+使用上次实际导入的完整 APKG 或累计对照文件，将命令中的文件名换成保存的路径。
 每份核对稿只记录本批问答和填空，不含概念卡、原页或旧卡标识，也不会补回筛选、排除、限量或增量时没导出的题。
-如需核对另一批旧卡，请选对应的核对稿。核对稿上限 8 MB，超过请分批或取消另存。只检查时不会写文件。
+例如首次导入了甲、乙两题，后来增量修订了乙。下次两题都要改时，请选最新累计对照，在「补充旧稿核对答案」中
+一次选中首次和增量两份核对稿 JSON。重选会替换整个列表。命令行重复使用 `--previous-original` 即可。
+只采用与同一份对照完整匹配的题答。早期旧答不会覆盖已修订的乙，重复题答只计一次。
+核对稿合计最多 8 MB，超过请分次核对。TXT、CSV、TSV 仍只选一份，不能与 JSON 混选。只检查时不会写文件。
 
 ```bash
+python anki_gen.py 新版.txt --previous-file 最新.ankiref --previous-original 首次_original.json --previous-original 增量_original.json --update-answers --update-cloze-answers --check
 python anki_gen.py 新版.txt --previous-file 上次.ankiref --previous-original 旧稿.txt --update-cloze-answers --changes-only --check
 ```
 
@@ -1721,7 +1725,7 @@ Anki 按秒比较笔记修改时间。网页手改后只要实际更新旧卡，
 | `--update-answers` | 配合旧版对照，仅修订新旧版中题面相同且各有唯一答案的问答卡 | 关闭 |
 | `--update-cloze-answers` | 配合旧版对照，按相同固定题干、编号、空位和提示修订唯一的填空笔记，含背面补充 | 关闭 |
 | `--save-original` | 与 APKG 分开另存本批问答、填空的明文核对稿 JSON | 关闭 |
-| `--previous-original FILE` | 修订旧 APKG 或累计 .ankiref 时，用一份核对稿 JSON、TXT、CSV 或 TSV 核对完整旧题答和填空编号 | 无 |
+| `--previous-original FILE` | 修订旧 APKG 或累计 .ankiref 时，可重复指定核对稿 JSON（合计最多 8 MB），或用一份 TXT、CSV 或 TSV 核对完整旧题答和填空编号 | 无 |
 | `--changes-only` | 配合旧版对照，跳过未变笔记，导出未匹配项、明确的答案修订、填空题面补充的更正和预填选项的隐藏，再应用数量上限 | 关闭 |
 | `--previous-pages` | 指定首次生成时的旧版 PDF 页码范围，配合 `--previous-file` | 旧版全部页 |
 | `--all-issues` | 在终端列出每份材料的完整问题位置与提示 | 关闭 |

@@ -970,12 +970,12 @@
                 </div>
                 <div id="originalTools" hidden>
                     <div class="file-row">
-                        <input id="previousOriginal" type="file" accept=".txt,.csv,.tsv,.json" hidden>
+                        <input id="previousOriginal" type="file" accept=".txt,.csv,.tsv,.json" multiple hidden>
                         <button type="button" class="editor-button" id="pickOriginal" aria-describedby="originalHint">补充旧稿核对答案</button>
                         <button type="button" class="file-remove" id="clearOriginal" hidden>移除旧稿</button>
                     </div>
                     <small id="originalName" role="status"></small>
-                    <small id="originalHint">可选上次另存的核对稿 JSON（最多 8 MB），或一份 TXT、CSV、TSV（最多 10 万字符）。可只摘录待核对的完整旧题答。与旧包一致的旧答可在编辑器中查看，用于核对填空编号。旧稿不能证明原页码或题意。</small>
+                    <small id="originalHint">可一次选中多批核对稿 JSON（合计最多 8 MB），或选一份 TXT、CSV、TSV（最多 10 万字符）。重选会替换旧稿。只有与旧对照完整匹配的题答可用于核对填空编号。旧稿不能证明原页码或题意。</small>
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
@@ -1486,15 +1486,15 @@
         const previousInput = document.getElementById('previousFiles');
         const originalInput = document.getElementById('previousOriginal');
         const clearOriginal = document.getElementById('clearOriginal');
-        let originalFile = null;
+        let originalFiles = [];
         document.getElementById('pickOriginal').onclick = () => originalInput.click();
         originalInput.onchange = () => {
-            if (originalInput.files.length) originalFile = originalInput.files[0];
+            if (originalInput.files.length) originalFiles = [...originalInput.files];
             originalInput.value = '';
             updateAction();
         };
         clearOriginal.onclick = () => {
-            originalFile = null;
+            originalFiles = [];
             updateAction();
             document.getElementById('pickOriginal').focus();
         };
@@ -1665,7 +1665,7 @@
             const list = document.getElementById(previous ? 'previousNames' : 'fileList');
             const prefix = previous ? '旧版' : '';
             if (previous) {
-                originalFile = null;
+                originalFiles = [];
                 references = files;
                 recovery.reset(packageSelected ? files : []);
                 const cumulative = packageSelected && /\.ankiref$/i.test(files[0].name);
@@ -1776,7 +1776,7 @@
                 previous_pages: previousInput.disabled ? '' : previousRanges.value(),
                 page_texts: pageTexts.value(selectedFiles),
                 previous_page_texts: pageTexts.value(previousFiles()),
-                ...(!originalInput.disabled && originalFile ? {previous_original: originalFile} : {}),
+                previous_original: originalInput.disabled ? [] : originalFiles,
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled),
@@ -1788,7 +1788,7 @@
         function sameComparison(options, previous) {
             return editor.matchesOptions({
                 previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
-                previous_original: options.previous_original ?? null,
+                previous_original: options.previous_original,
                 update_cloze_answers: options.update_cloze_answers,
                 update_answers: options.update_answers, repair_ocr_prompts: options.repair_ocr_prompts
             }, previous);
@@ -1850,8 +1850,9 @@
                 && [updateAnswers, updateCloze].some(item => item.checked && !item.disabled);
             document.getElementById('originalTools').hidden = !allowOriginal;
             originalInput.disabled = !allowOriginal;
-            clearOriginal.hidden = !originalFile;
-            document.getElementById('originalName').textContent = originalFile ? '补充旧稿 · ' + originalFile.name : '';
+            clearOriginal.hidden = !originalFiles.length;
+            document.getElementById('originalName').textContent = originalFiles.length
+                ? '补充旧稿 ' + originalFiles.length + ' 份 · ' + originalFiles.map(file => file.name).join('、') : '';
             // 检查与导出前的编辑只对应点击时的材料和选项。
             if (pendingCheck && pendingCheck === pendingUpload) {
                 pendingCheck.abort();
@@ -1970,7 +1971,10 @@
                 if (longQuestions) formData.append('paste_questions', '1');
             }
             const options = selectedOptions();
-            for (const [key, value] of Object.entries(options)) formData.append(key, value);
+            for (const [key, value] of Object.entries(options)) {
+                if (Array.isArray(value)) value.forEach(file => formData.append(key, file));
+                else formData.append(key, value);
+            }
             formData.append('full_preview', '1');
             formData.append('all_issues', '1');
             const reuse = !editing && editor.prepare(formData);

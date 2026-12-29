@@ -14,7 +14,7 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
                     moved_cloze_answers, outside_cloze, previous_blank_fronts,
                     reordered_cloze_fronts, reveal_cloze)
-from .original_notes import read_original
+from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
@@ -48,6 +48,12 @@ class BatchReadError(ValueError):
         self.pdf_issues = pdf_issues
         self.page_batches = page_batches
         self.table_plan = table_plan
+
+
+def check_original_files(names):
+    suffixes = {Path(name).suffix.lower() for name in names}
+    if suffixes != {".json"} and not (len(names) == 1 and suffixes <= TEXT_SUFFIXES):
+        raise BatchReadError("补充原稿请选择一份 TXT、CSV、TSV，或一份或多份本工具的核对稿 JSON。")
 
 
 class PDFReadError(BatchReadError):
@@ -382,22 +388,21 @@ class AnswerUpdates:
         self.unverified_pages = {}  # 收录前序号 -> 跨页改答时未能核实的旧页码。
         self.omitted_pages = set()  # 旧题在另一个选页批次，不能只凭题面改答。
 
-    def verify_original(self, index, document, *, progress=None):
+    def verify_originals(self, index, documents, *, progress=None):
         """补充原稿可只含部分题。只有完整命中旧包的题答能作为人工对照和换号依据。"""
         if not isinstance(index, PackageIndex) or not (self.qa or self.cloze):
             raise BatchReadError("补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。")
-        suffix = Path(document[1]).suffix.lower()
-        if suffix not in TEXT_SUFFIXES and suffix != ".json":
-            raise BatchReadError("补充原稿请选择一份 TXT、CSV、TSV 或本工具的核对稿 JSON。")
+        check_original_files([name for _, name in documents])
         kinds = [kind for kind, enabled in (("qa", self.qa), ("cloze", self.cloze)) if enabled]
         try:
-            if suffix == ".json":
-                notes = read_original(*document, kinds)
+            if Path(documents[0][1]).suffix.lower() == ".json":
+                notes = read_originals(documents, kinds)
             else:
-                notes, _ = generate_batch([document], kinds, max_text_chars=100_000, progress=progress)
+                notes, _ = generate_batch(documents, kinds, max_text_chars=100_000, progress=progress)
+            # 旧稿可跨批次重复，或含有更早版本。以同一份对照的完整题答为准，不按文件次序覆盖。
+            self.verified_originals = {guid: note for note in notes if (guid := index.exact(note))}
         except ValueError as exc:
             raise BatchReadError(f"补充原稿读取失败。{exc}") from exc
-        self.verified_originals = {guid: note for note in notes if (guid := index.exact(note))}
         if not self.verified_originals:
             raise BatchReadError("补充原稿没有与旧对照完全一致的题答。请核对启用的题型、上次导入的答案、"
                                  "填空编号和补充说明，或移除补充原稿。")

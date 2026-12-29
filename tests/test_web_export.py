@@ -1250,6 +1250,52 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(concept["stats"]["original_notes"], 0)
         self.assertFalse(list((self.root / "output").glob("*original.json")))
 
+    def test_supplementary_snapshots_share_a_limit_and_never_supply_outdated_answers(self):
+        old = "问：bank？答：银行\n问：站名？答：北站\n问：季节？答：初春"
+        result = self.client.post("/upload", data=dict(text=old, save_original="true")).get_json()
+        package = self.download(result, "apkg")
+        original = json.loads(self.download(result, "original"))
+        rows = original["notes"]
+
+        def snapshot(*notes):
+            return json.dumps({**original, "notes": notes}, ensure_ascii=False).encode()
+
+        first = snapshot(rows[0], dict(rows[1], back="过期答案"))
+        second = snapshot(rows[1], rows[0], dict(rows[2], back="私密"))
+        new = old.replace("银行", "河岸").replace("北站", "南站").replace("初春", "夏天")
+
+        def submit(route, *parts):
+            return self.client.post(route, data=dict(
+                text=new, update_answers="true", previous_pdf=(io.BytesIO(package), "旧.apkg"),
+                previous_original=[(io.BytesIO(part), "核对稿.JSON") for part in parts]))
+
+        for a, b in ((first, second), (second, first)):
+            data = submit("/editor", a, b).get_json()
+            answers = data["previous_answers"]
+            self.assertEqual([answers[str(i)].get("back") for i in range(3)], ["银行", "北站", None])
+            self.assertFalse(answers["2"]["verified_original"])
+            self.assertNotIn("过期答案", str(data))
+            self.assertNotIn("私密", str(data))
+        limit = len(first) + len(second)
+        with patch("core.original_notes.MAX_BYTES", limit):
+            stats = submit("/check", first, second).get_json()["stats"]
+            self.assertEqual((stats["verified_originals"], stats["missing_originals"]), (2, 1))
+        for route in ("/check", "/editor", "/upload"):
+            with patch("core.original_notes.MAX_BYTES", limit - 1):
+                error = submit(route, first, second)
+                self.assertEqual(error.status_code, 422)
+                self.assertIn("8 MB", error.get_json()["error"])
+            for number, pair in enumerate(((b"{", first), (first, b"{}")), 1):
+                error = submit(route, *pair)
+                self.assertEqual(error.status_code, 422)
+                self.assertIn(f"第 {number} 份核对稿", error.get_json()["error"])
+        self.assertFalse(any(self.uploads.glob("*")))
+        data = submit("/upload", second, first).get_json()
+        self.assertEqual(data["stats"]["verified_originals"], 2)
+        self.assertEqual(set(data["files"]), {"apkg"})
+        for word in ("过期答案", "私密", "银行", "北站"):
+            self.assertNotIn(word, str(data))
+
     def test_supplementary_original_only_exposes_verified_answers_in_the_editor(self):
         from core.package_index import recover_reference
 

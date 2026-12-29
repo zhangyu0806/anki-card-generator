@@ -1699,6 +1699,53 @@ class BrowserTests(unittest.TestCase):
         loc("#editBeforeExport").click()
         loc("#oldAnswer").filter(has_text="Oslo").wait_for()
 
+    def test_multiple_saved_batches_follow_the_current_reference_and_clear_on_change(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        client = app.test_client()
+        original = "问：站名？答：北站\n问：季节？答：初春"
+        first = client.post("/upload", data=dict(text=original, save_original="true")).get_json()
+        output = self.root / "output"
+        with (output / first["files"]["apkg"]).open("rb") as earlier:
+            part = client.post("/upload", data=dict(
+                text=original.replace("初春", "盛夏"), previous_pdf=(earlier, "第一批.apkg"),
+                update_answers="true", export_indices="[1]", save_original="true")).get_json()
+        previous = self.root / "第二批.ankiref"
+        with client.get(part["reference"]["url"]) as response:
+            previous.write_bytes(response.get_data())
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：站名？答：南站\n问：季节？答：深秋")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(previous)
+        loc("#updateAnswers").check()
+        files = [output / batch["files"]["original"] for batch in (part, first)]
+        loc("#previousOriginal").set_input_files(files)
+        self.assertIn("补充旧稿 2 份", loc("#originalName").inner_text())
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="2 条修订的旧题答与补充原稿完全一致").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#oldAnswer").filter(has_text="北站").wait_for()
+        loc("#nextNote").click()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "盛夏")
+        self.assertNotIn("初春", loc("#editor").inner_text())
+        loc("#saveNotes").click()
+        loc("#previousSummary").filter(has_text="2 条修订的旧题答与补充原稿完全一致").wait_for()
+        self.assertTrue(loc("#comparisonNotice").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#previousOriginal").set_input_files(files[0])
+        self.assertTrue(loc("#comparisonNotice").is_visible())
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="1 条修订的旧题答未能用补充原稿核实").wait_for()
+        self.assertTrue(loc("#comparisonNotice").is_hidden())
+        loc("#openEditor").click()
+        loc("#materialScope").select_option("missing-original")
+        self.assertEqual(loc("#noteBack").input_value(), "南站")
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#cancelEdit").click()
+        loc("#clearOriginal").click()
+        self.assertEqual(loc("#originalName").inner_text(), "")
+        self.assertTrue(loc("#comparisonNotice").is_visible())
+
     def test_partial_original_can_be_checked_and_excluded_before_export_without_leaking_old_answers(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

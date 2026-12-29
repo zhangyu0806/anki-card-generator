@@ -28,16 +28,24 @@ def original_bytes(cards):
     return data
 
 
-def read_original(path, name, kinds):
-    """读取本工具的核对稿。任何行都须由调用者与指定旧包的完整题答再次匹配。"""
-    invalid = "无法读取核对稿。请选本工具另存的核对稿 JSON，或使用上次实际导入的 TXT、CSV 或 TSV。"
-    try:
-        with Path(path).open("rb") as f:
-            raw = f.read(MAX_BYTES + 1)
-    except OSError as error:
-        raise ValueError(invalid) from error
-    if len(raw) > MAX_BYTES:
-        raise ValueError("补充核对稿超过 8 MB，请选择本工具另存的单批核对稿。")
+def read_originals(documents, kinds):
+    """共用原有的读取上限。逐份核实格式，任何一份损坏都不能按部分结果继续。"""
+    remaining = MAX_BYTES
+    for number, (path, name) in enumerate(documents, 1):
+        invalid = f"无法读取第 {number} 份核对稿。" if len(documents) > 1 else "无法读取核对稿。"
+        invalid += "请选本工具另存的核对稿 JSON，或使用上次实际导入的 TXT、CSV 或 TSV。"
+        try:
+            with Path(path).open("rb") as f:
+                raw = f.read(remaining + 1)
+        except OSError as error:
+            raise ValueError(invalid) from error
+        remaining -= len(raw)
+        if remaining < 0:
+            raise ValueError("补充核对稿合计超过 8 MB，请选择需要核对的批次，分次修订。")
+        yield from _decode_original(raw, name, kinds, invalid)
+
+
+def _decode_original(raw, name, kinds, invalid):
     try:
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError) as error:
@@ -45,11 +53,9 @@ def read_original(path, name, kinds):
     if (not isinstance(data, dict) or set(data) != {"format", "notes"} or data["format"] != FORMAT
             or not isinstance(data["notes"], list) or not data["notes"]):
         raise ValueError(invalid)
-    notes = []
     for row in data["notes"]:
         if (not isinstance(row, dict) or set(row) != {"type", "front", "back"} or row["type"] not in _KINDS
                 or any(not isinstance(s, str) or not s.strip() or has_surrogate(s) for s in (row["front"], row["back"]))):
             raise ValueError(invalid)
         if row["type"] in kinds:
-            notes.append(AnkiCard(row["front"], row["back"], row["type"], [], name))
-    return notes
+            yield AnkiCard(row["front"], row["back"], row["type"], [], name)

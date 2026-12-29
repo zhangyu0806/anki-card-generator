@@ -19,7 +19,7 @@ Options:
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照本工具的完整 APKG、累计 .ankiref 或首次导入的材料
-    --previous-original FILE 与旧包或累计对照一起核实上次的原文或核对稿
+    --previous-original FILE 与旧包或累计对照一起核实旧稿，可重复指定核对稿 JSON
     --save-original      另存本批问答和填空的明文核对稿，仅供自己留存
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
@@ -150,8 +150,8 @@ def parse_args():
         help="单独指定本工具生成的完整 APKG 或累计 .ankiref，或按原顺序多次指定旧版 PDF、TXT、CSV、TSV"
     )
     parser.add_argument(
-        "--previous-original", type=Path, metavar="FILE",
-        help="修订旧 APKG 或累计 .ankiref 时补充一份旧稿 TXT、CSV、TSV 或本工具的核对稿 JSON"
+        "--previous-original", type=Path, action="append", default=[], metavar="FILE",
+        help="修订旧 APKG 或累计 .ankiref 时，补充一份 TXT、CSV、TSV 或多次指定核对稿 JSON（合计最多 8 MB）"
     )
     parser.add_argument("--save-original", action="store_true",
                         help="另存本次实际导出的问答与填空，核对稿 JSON 含明文答案，请勿分享")
@@ -268,7 +268,7 @@ def main():
     args = parse_args()
     
     paths = args.files
-    for path in paths + args.previous_file + ([args.previous_original] if args.previous_original else []):
+    for path in paths + args.previous_file + args.previous_original:
         if not path.is_file():
             print(f"❌ 找不到输入文件 {path}")
             return 1
@@ -334,7 +334,7 @@ def main():
                     raise BatchReadError(warning)
                 print(f"   ⚠️ {warning} 以下匹配数量仅供核对。")
             if args.previous_original:
-                updates.verify_original(previous_index, (str(args.previous_original), args.previous_original.name))
+                updates.verify_originals(previous_index, [(str(p), p.name) for p in args.previous_original])
             matched = reuse_package_ids(cards, previous_index, args.bidirectional, updates,
                                         cloze_changes=cloze_changes, choice_changes=choice_changes,
                                         prompt_changes=prompt_changes if args.repair_ocr_prompts else None)

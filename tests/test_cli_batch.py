@@ -748,6 +748,49 @@ class CliBatchTests(unittest.TestCase):
             self.assertNotEqual(status, 0, log)
             self.assertIn(error, log)
 
+    def test_multiple_original_snapshots_do_not_drop_an_earlier_swap_check(self):
+        from core.package_index import recover_reference
+
+        def route(n):
+            values = ["Paris", "Berlin", "Seoul"] + [f"Town{i}" for i in range(4, n + 1)]
+            return f"路线{n} " + "、".join("{{c%d::%s}}" % (i, v) for i, v in enumerate(values, 1))
+
+        lines = [route(9), route(12)]
+        source = self.root / "材料.txt"
+        proofs = []
+        for i, text in enumerate([*lines, "\n".join(lines)]):
+            source.write_text(text, encoding="utf8")
+            self.output = self.root / f"batch{i}"
+            status, log = self.run_cli(source, "--save-original")
+            self.assertEqual(status, 0, log)
+            if i < 2:
+                proofs.append(next(self.output.glob("*_original.json")))
+        legacy = json.loads(recover_reference([next(self.output.glob("*.apkg"))])[0])
+        del legacy["cloze_pairs"]
+        ref = self.root / "旧.ankiref"
+        ref.write_text(json.dumps(legacy), encoding="utf8")
+        self.output = self.root / "out"
+        flags = [source, "--previous-file", ref, "--changes-only", "--update-cloze-answers"]
+        valid = "\n".join(lines).replace("Seoul", "Oslo")
+        swapped = valid.replace("Paris", "Berlin", 1).replace("c2::Berlin", "c2::Paris", 1)
+        for a, b in (proofs, proofs[::-1]):
+            args = [*flags, "--previous-original", a, "--previous-original", b]
+            source.write_text(swapped, encoding="utf8")
+            for extra in (["--check"], []):
+                status, log = self.run_cli(*args, *extra)
+                self.assertNotEqual(status, 0, log)
+                self.assertIn("换了编号", log)
+                self.assertNotIn("Berlin", log)
+            source.write_text(valid, encoding="utf8")
+            status, log = self.run_cli(*args, "--check")
+            self.assertEqual(status, 0, log)
+            self.assertIn("2 条修订中，2 条旧题答与补充原稿完全一致", log)
+            self.assertNotIn("无法核实全部编号", log)
+        status, log = self.run_cli(*flags, "--previous-original", source, "--previous-original", proofs[1])
+        self.assertNotEqual(status, 0, log)
+        self.assertIn("JSON", log)
+        self.assertFalse(self.output.exists())
+
     def test_cloze_revisions_keep_one_identity_through_limited_deltas_and_recovered_history(self):
         from core.package_index import recover_reference
 
