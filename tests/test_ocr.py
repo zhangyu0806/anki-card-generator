@@ -316,6 +316,46 @@ for i, raw in enumerate(sys.stdin.buffer, 1):
             page.save(target)
         self.assertNotIn("___", ocr._join_fragments(raw, target))
 
+    def test_verified_measurement_line_may_use_its_aligned_numeric_answer(self):
+        from core.batch import generate_batch
+
+        path = self.root / "aligned.png"
+        with Image.new("L", (720, 240), 255) as page:
+            page.paste(0, (278, 61, 362, 64))
+            page.save(path)
+        index = "30,32,57,52\t04\n"
+        question = "110,20,255,60\tQ: Length\n388,28,447,52\tcm."
+        key = "\n111,106,195,134\tA: 12"
+        target = "Q: Length ___ cm.\nA: 12"
+        for prefix in ("", index):
+            raw = prefix + question + key
+            text = ocr._join_fragments(raw, path)
+            self.assertEqual(text, ("04\n\n" if prefix else "") + target)
+            [note], _ = generate_batch([], ["qa", "cloze"], text=text)
+            self.assertEqual(note.front, "Length {{c1::12}} cm.")
+            self.assertNotIn("___", ocr._join_fragments(raw))
+        raw = question.replace("Q: Length", "问 ： 电 流").replace("cm.", "mA。") + key.replace("A: 12", "答 ： −12.5")
+        with patch.object(ocr, "_render", return_value=[path]), patch.object(ocr, "_windows", return_value=raw):
+            self.assertEqual(ocr.recognize_page(self.path, 1, "zh-Hans-CN", join_lines=True),
+                             "问：电流 ___ mA。\n答： −12.5")
+        for bad in (key.replace("111,106,195", "390,106,474"), key.replace("106,195,134", "174,195,202"),
+                    key.replace("134", "120"), key.replace("12", "1O"), key.replace("12", "10、20"),
+                    key.replace("12", "12 cm"), key.replace("A: 12", "12"), key.replace("A: 12", "A. 12"),
+                    key + "\n210,106,310,134\tB. 20", key + "\n110,155,250,185\tB. 20",
+                    key + "\n110,155,250,185\tAnswer: 25"):
+            self.assertNotIn("___", ocr._join_fragments(index + question + bad, path), bad)
+        for left in (index.replace("04", "code") + question, question.replace("cm.", "cm0"),
+                     question.replace("cm.", "A."), question.replace("Length", "Length model"),
+                     question.replace("Length", "Another? Q: Length"), question.replace("Length", "Value? A: Length"),
+                     question.replace("cm.", "cm. A: 12"), question.replace("28,447,52", "33,447,47")):
+            self.assertNotIn("___", ocr._join_fragments(left + key, path), left)
+        self.assertNotIn("___", ocr._join_fragments("Angle=7000\n" + question + key, path))
+        with Image.new("L", (720, 240), 255) as page:
+            page.paste(0, (278, 61, 308, 64))
+            page.paste(0, (322, 61, 362, 64))
+            page.save(path)
+        self.assertNotIn("___", ocr._join_fragments(question + key, path))
+
     def test_multiple_underlines_need_one_stroke_per_answer_and_explicit_pairing(self):
         from core.batch import TYPE_NAMES, check_page_text
 

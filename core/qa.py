@@ -764,6 +764,21 @@ def unit_blank_spaces(text, *, mixed_key=""):
     return places
 
 
+def measurement_blank_pair(left, right, value):
+    """检查单个量名、独立单位和明示数字答案。不能只凭文字间距补横线。"""
+    question, answer = QUESTION.match(left), ANSWER.match(value)
+    if (not question or not answer or not READING.fullmatch(value[answer.end():].strip())
+            or not re.fullmatch(r"[A-Za-z][A-Za-z²³23]{0,4}[.。．]?", right)
+            or re.search(QUESTION_LABEL, left[question.end():], re.I) or ANSWER.search(left)
+            or BLANK.search(left) or not unit_blank_spaces(left + " ___" + right)):
+        return False
+    candidate = left + " ___ " + right
+    try:
+        return not choice_block([candidate, value]) and bool(blank_sides(candidate + "\n" + value))
+    except ValueError:
+        return False
+
+
 def repairable_unit_spaces(row, following):
     """只给逐空试算成功、答案都是完整数字的一行返回需加的空格数。"""
     if (len(row) > 1024 or "\t" in row or len(ANSWER.findall(row)) != 1 or INDEXED_QUESTION.search(row)

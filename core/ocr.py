@@ -19,10 +19,10 @@ from .output_files import write_new_files
 from .page_draft import PendingReview, pdf_digest, read_draft, read_progress, save_progress, write_draft
 from .pdf_parser import PageRangeError, page_numbers, page_ranges
 from .plain_text import transcript_text
-from .choices import QUESTION, QUESTION_LABEL, choice_block, scored_choice_row
+from .choices import QUESTION, QUESTION_LABEL, choice_block, option_line, scored_choice_row
 from .cloze import BLANK
 from .qa import (ANSWER, INDEXED_QUESTION, blank_sides, join_blank_fragments, join_page_regions,
-                 repairable_blank_key)
+                 measurement_blank_pair, repairable_blank_key)
 
 
 class OCRError(ValueError):
@@ -454,6 +454,35 @@ def _join_numeric_options(bands, rows):
                 rows[i] = [choice]
 
 
+def _join_measurement_keys(bands, rows, get_image, angle):
+    """核对带印刷横线的量名与单位。只接紧邻、左对齐且单独成行的数字答标。"""
+    for i in range(len(rows) - 1):
+        center, _, parts = bands[i]
+        following, _, answers = bands[i + 1]
+        if (len(parts) not in (2, 3) or len(rows[i]) != len(parts) or len(answers) != 1
+                or len(rows[i + 1]) != 1):
+            continue
+        # 同高的独立题号不属于题干，继续保留为空行隔开的原片段。
+        if len(parts) == 3 and not re.fullmatch(r"[0-9０-９]{1,4}[.．、)]?", parts[0][3].strip()):
+            continue
+        prompt, unit = parts[-2:]
+        key = answers[0]
+        height = prompt[2]
+        if (not height <= following - center <= 3 * height or abs(key[0] - prompt[0]) > 0.6 * height
+                or not all(0.55 * height <= box[2] <= 1.4 * height for box in (key, unit))
+                or not 1.1 * height < unit[0] - prompt[1] <= 8 * height):
+            continue
+        left, right, value = (_BETWEEN_CHINESE.sub("", box[3].strip()) for box in (prompt, unit, key))
+        if not measurement_blank_pair(left, right, value):
+            continue
+        if i + 2 < len(rows) and any(ANSWER.match(_BETWEEN_CHINESE.sub("", row.strip())) or option_line(row)
+                                     for row in rows[i + 2]):
+            continue
+        if _underline(get_image, angle, prompt[1], unit[0], center, height, right):
+            rows[i][-2:] = [" ___ ".join(rows[i][-2:]) + "\n" + rows[i + 1][0]]
+            rows[i + 1] = []
+
+
 def _merge_fragments(raw, get_image):
     """只重排当前裁剪区域。按文字框中线分组，再从左到右连接相邻、字号接近的片段。"""
     boxes = []
@@ -517,8 +546,12 @@ def _merge_fragments(raw, get_image):
         rows.append(groups)
 
     _join_numeric_options(bands, rows)
+    if abs(angle) <= math.radians(5):
+        _join_measurement_keys(bands, rows, get_image, angle)
     lines = []
     for groups in rows:
+        if not groups and lines and not lines[-1]:
+            continue  # 题号、填空及答案已经一起输出，并留了空行。
         # 多个独立片段同高时，上一行的右栏也不能接下一行的左栏。
         if len(groups) > 1 and lines and lines[-1]:
             lines.append("")
