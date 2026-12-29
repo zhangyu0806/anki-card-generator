@@ -2193,6 +2193,7 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(editor["transcript_checks"]["4"], "multiple_spacing")
             hints = editor["spacing_hints"]
             self.assertEqual(set(hints), set("01235"))
+            self.assertNotIn("spacing_reviews", editor)  # 没有核对稿，只列提示。
             self.assertIn("c2 第 2 处", hints["0"])
             self.assertNotIn("c7", hints["0"])
             self.assertIn("单位前留一格", hints["0"])
@@ -2248,6 +2249,23 @@ class MixedPDFTests(unittest.TestCase):
             self.assertIn("c4 第 1 处，单位前不留空格", editor["spacing_hints"]["0"])
             self.assertIn("斜线", editor["spacing_hints"]["1"])
             self.assertNotIn("2", editor["spacing_hints"])
+            reviews = editor["spacing_reviews"]
+            self.assertEqual(set(reviews), set("013"))
+            for i, old_i in ((0, 0), (1, 1), (3, 4)):
+                review = reviews[str(i)]
+                self.assertFalse(review["period"])
+                value = new.splitlines()[i]
+                for start, size, gaps in reversed(review["units"]):
+                    self.assertEqual(value[start-2:start], "}}")
+                    unit = list(value[start:start+size].replace(" ", ""))
+                    for gap in gaps:
+                        unit.insert(gap, " ")
+                    value = value[:start] + "".join(unit) + value[start+size:]
+                self.assertEqual(value, old.splitlines()[old_i])
+            self.assertEqual(len(reviews["1"]["more"]), 4)
+            self.assertIn("c8 第 1 处", reviews["1"]["more"][-1])
+            self.assertNotIn("V/m", str(reviews))
+            self.assertNotIn("::", str(reviews))
             # 文本中的整题可核对排版，但不能证明原 PDF 的页码。
             reported = {**expected, "4": "page"} if prior == raw else expected
             for path in ("/check", "/upload"):
@@ -2256,7 +2274,10 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["previous_matches"], 1)
                 self.assertNotIn("::12", str(result))
                 self.assertNotIn("spacing_hints", result)
+                self.assertNotIn("spacing_reviews", result)
             if prior != raw:
+                self.assertEqual(send("/editor", verify=False)["spacing_reviews"],
+                                 {"3": {"more": reviews["3"]["more"]}})
                 self.assertEqual(len(PackageIndex(output / result["files"]["apkg"]).guids
                                      & PackageIndex(package).guids), 1)
                 self.assertEqual(send("/check", verify=False)["stats"]["material_checks"]["3"], "unit_spacing")
@@ -2265,6 +2286,12 @@ class MixedPDFTests(unittest.TestCase):
                 trial = send("/editor", verify=False, previous_original=(io.BytesIO(unverified), "部分旧稿.txt"))
                 self.assertNotIn("0", trial.get("spacing_hints", {}))
                 self.assertEqual(trial["spacing_hints"]["1"], editor["spacing_hints"]["1"])
+                self.assertEqual(trial["spacing_reviews"], {i: {"more": reviews[i]["more"]} for i in ("1", "3")})
+                # 只交一份确实已导入的旧排版，仍可能有另一组评分。不能直接采用第一份。
+                partial = (line("电流", "10101") + "\n" + line("多版", "10011")).encode()
+                trial = send("/editor", verify=False, previous_original=(io.BytesIO(partial), "部分旧稿.txt"))
+                self.assertIn("2", trial["spacing_hints"])
+                self.assertFalse(any("units" in row for row in trial.get("spacing_reviews", {}).values()))
             for bad in ("::13}} mA", "::12::值}} mA", "::12}} MA", "::12}} μA"):
                 different = new.splitlines()[0].replace("::12}}mA", bad, 1)
                 self.assertNotIn("material_checks", send("/check", different)["stats"], bad)

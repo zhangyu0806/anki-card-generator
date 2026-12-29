@@ -676,6 +676,8 @@ def upload(editing, checking=False, progress=None):
                     continue
                 if details.get("spacing"):
                     data.setdefault("spacing_hints", {})[i] = details["spacing"]
+                if details.get("spacing_review"):
+                    data.setdefault("spacing_reviews", {})[i] = details["spacing_review"]
                 if issue == 'question_mark':
                     marks.append(i)
                 else:

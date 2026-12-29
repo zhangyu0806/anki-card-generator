@@ -7673,6 +7673,77 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_verified_unit_spacing_review_never_overwrites_edits_and_can_be_undone(self):
+        import io
+
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = synthetic_pdf([SCAN])
+        old = ("𠀀路 {{c2::5.74::值}} V / m、{{c3::6}}V /m、{{c4::7}} V/ m、"
+               "{{c2::5.74::值}}V/m、{{c6::9}} V / m")
+        new = ("𠀀路 {{c2::5.74::值}}V/m、{{c3::6}} V/m、{{c4::7}}V/m、"
+               "{{c2::5.74::值}} V / m、{{c6::9}}V/m")
+        files = app.test_client().post("/upload", data=dict(
+            file=(io.BytesIO(pdf), "练习.pdf"), save_original="true",
+            page_texts=json.dumps([dict(file=1, page=1, text=old + "\n长度 ___ cm。答：12")]))).get_json()["files"]
+        loc("#fileInput").set_input_files(dict(name="练习.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill(new + "\n长度 {{c1::12}}cm。")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / files["apkg"])
+        loc("#updateClozeAnswers").check()
+        loc("#previousOriginal").set_input_files(self.root / "output" / files["original"])
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="单位间距").wait_for()
+        loc("#editBeforeExport").click()
+        panel, action = loc("#spacingReview"), loc("#applyOldSpacing")
+        front, back = loc("#noteFront"), loc("#noteBack")
+        panel.locator("summary").filter(has_text="其余 2 处").click()
+        self.assertIn("c2 第 2 处", panel.inner_text())
+        self.assertIn("c6 第 1 处", panel.inner_text())
+        self.assertNotIn("5.74", panel.inner_text())
+        self.assertIn("5 处", action.inner_text())
+        self.assertEqual(front.input_value(), new)
+        for field in (front, back):
+            original = field.input_value()
+            field.fill(original + "手改")
+            self.assertTrue(action.is_disabled())
+            self.assertEqual(field.input_value(), original + "手改")
+            field.fill(original)
+        loc("#includeNote").uncheck()
+        self.assertTrue(action.is_disabled())
+        loc("#includeNote").check()
+        action.click()
+        self.assertTrue(action.is_disabled())
+        self.assertEqual(front.input_value(), old)
+        loc("#resetNote").click()
+        self.assertEqual(front.input_value(), new)
+        panel.locator("summary").click()
+        action.click()
+        loc("#nextNote").click()
+        self.assertFalse(panel.evaluate("el => el.open"))
+        panel.locator("summary").click()
+        self.assertIn("补回句末", action.inner_text())
+        self.assertNotIn("c2 第", panel.inner_text())
+        action.click()
+        self.assertEqual(front.input_value(), "长度 {{c1::12}} cm。")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#draftTools summary").click()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        saved = item.value.path().read_text("utf8")
+        for hidden in ("spacing_review", "spacing_hint", "斜线两侧"):
+            self.assertNotIn(hidden, saved)
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        stats = applied.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["cards_generated"]), (2, 5))
+        self.assertNotIn("material_checks", stats)
+        self.assertNotIn("5.74", loc("#result").inner_text())
+
     def test_ambiguous_unit_spacing_keeps_both_review_candidates_private(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
@@ -7699,6 +7770,7 @@ class BrowserTests(unittest.TestCase):
         loc("#noteFront").fill(old.splitlines()[0])
         loc("#nextNote").click()
         self.assertIn("多种旧写法", source.inner_text())
+        self.assertTrue(loc("#spacingReview").is_hidden())
         self.assertNotIn("单位前留一格", source.inner_text())
         self.assertNotIn("3.61", source.inner_text())
         self.assertEqual(loc("#oldAnswer").inner_text(), "")

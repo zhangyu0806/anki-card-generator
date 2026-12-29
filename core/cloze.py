@@ -974,9 +974,9 @@ def cloze_unit_spacing_variants(text):
                 yield "".join(pieces) + text[offset:]
 
 
-def cloze_spacing_hint(text, prior):
-    """已核实完整题答后，只说明旧写法中有差异的空位，不返回读数或单位。"""
-    positions, changes = Counter(), []
+def cloze_spacing_details(text, prior, *, verified):
+    """只说明空位和间距。核实过整份旧稿时，另给编辑器可撤销的空格操作，不返回题答。"""
+    positions, changes, units = Counter(), [], []
     for now, old in zip(_CLOZE.finditer(text), _CLOZE.finditer(prior)):
         positions[now[1]] += 1
         current = _OUTSIDE_UNIT.match(text, now.end())
@@ -992,12 +992,24 @@ def cloze_spacing_hint(text, prior):
                       (False, True): "仅右侧留一格", (False, False): "两侧不留空格"}
             parts.append("斜线" + spaces[left.endswith(" "), right.startswith(" ")])
         changes.append("，".join(parts))
+        if verified and current[0].replace(" ", "") == previous[0].replace(" ", ""):
+            # 按 Unicode 字符计数，不能把含扩展汉字的题面当成 UTF-16 下标。
+            units.append([current.start(), len(current[0]), [i for i, ch in enumerate(previous[0]) if ch == " "]])
     summary = changes[:3]
     if len(changes) > 3:
         summary.append(f"另有 {len(changes) - 3} 处需逐空核对")
-    if prior.endswith("。") and not text.endswith("。"):
+    period = prior.endswith("。") and not text.endswith("。")
+    if period:
         summary.append("句末保留「。」")
-    return "。".join(summary)
+    result = {"spacing": "。".join(summary)}
+    review = {}
+    if len(changes) > 3:
+        review["more"] = changes[3:]
+    if units and len(units) == len(changes):
+        review.update(units=units, period=period)
+    if review:
+        result["spacing_review"] = review
+    return result
 
 
 def _unit_forms(unit):

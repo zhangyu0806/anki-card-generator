@@ -10,7 +10,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_hint, cloze_unit_layout,
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_details, cloze_unit_layout,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
                     previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
@@ -509,6 +509,7 @@ class NoteIndex:
         self.cloze_count = 0
         self.originals = {}
         self._unit_layouts = {}  # 仅本次核对的旧题面。不会写入索引或用于匹配标识。
+        self._all_clozes_reviewed = False
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
     def add(self, guid, kind, sides, prompt, original=None):
@@ -544,15 +545,21 @@ class NoteIndex:
     def review_unit_layouts(self, notes):
         """旧原文和补充稿均须匹配整条旧题答。每组最多保留两种排版，足以确认有无歧义。"""
         self._unit_layouts.clear()
+        reviewed = set()
         for note in notes:
-            if note.card_type != "cloze" or len(note.front) + len(note.back) > 1024:
+            if note.card_type != "cloze" or not (guid := self.exact(note)):
+                continue
+            reviewed.add(guid)
+            if len(note.front) + len(note.back) > 1024:
                 continue
             layout = cloze_unit_layout(note.front)
-            if layout and self.exact(note):
+            if layout:
                 extra = "" if note.back == reveal_cloze(note.front) else note.back
                 examples = self._unit_layouts.setdefault((layout, extra), [])
                 if len(examples) < 2 and note.front not in examples:
                     examples.append(note.front)
+        # 部分核对稿可能漏掉同题另一种已评分的排版。仍列差异，但不提供直接采用。
+        self._all_clozes_reviewed = len(reviewed) == self.cloze_count
 
     def _matching_cloze_spacings(self, card):
         """只提示完整匹配的空外间距或按句提取时省略的句号，不据此沿用标识。"""
@@ -566,18 +573,18 @@ class NoteIndex:
         # 手改空格后不能替用户恢复标点，但仍要提示与旧题的最后一处差异。
         period = card.cloze_sentence and not card.front.endswith("。")
         if period and known(card.front + "。"):
-            yield "cloze_period", card.front + "。"
+            yield "cloze_period", card.front + "。", False
         if self._unit_layouts and (layout := cloze_unit_layout(card.front)):
             extra = "" if repeat else card.back
             for suffix in (("", "。") if period else ("",)):
                 for front in self._unit_layouts.get((layout + suffix, extra), ()):
                     if front != card.front + suffix and known(front):
-                        yield ("unit_spacing_period" if suffix else "unit_spacing"), front
+                        yield ("unit_spacing_period" if suffix else "unit_spacing"), front, self._all_clozes_reviewed
         for front in cloze_unit_spacing_variants(card.front):
             if known(front):
-                yield "unit_spacing", front
+                yield "unit_spacing", front, False
             if period and known(front + "。"):
-                yield "unit_spacing_period", front + "。"
+                yield "unit_spacing_period", front + "。", False
 
     def previous_tolerances(self, guid):
         original = self.originals.get(guid)
@@ -616,11 +623,11 @@ class NoteIndex:
         if card.card_type == "cloze":
             matches = self._matching_cloze_spacings(card)
             if first := next(matches, None):
-                kind, front = first
-                if any(other != front for _, other in matches):
+                kind, front, verified = first
+                if any(other != front for _, other, _ in matches):
                     return "multiple_spacing"
                 if details is not None:
-                    details["spacing"] = cloze_spacing_hint(card.front, front)
+                    details.update(cloze_spacing_details(card.front, front, verified=verified))
                 return kind
             if card.automatic_blanks:
                 risks = set()

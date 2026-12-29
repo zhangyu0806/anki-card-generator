@@ -17,6 +17,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     const back = byId('noteBack');
     const comparison = byId('originalNote');
     const originalSides = byId('originalSides');
+    const spacingPanel = byId('spacingReview');
+    const applySpacing = byId('applyOldSpacing');
+    let spacingReview;
     const include = byId('includeNote');
     const separate = byId('separateAnswer');
     const blankChoice = byId('blankChoice');
@@ -51,7 +54,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         for (const i of data.question_mark_checks ?? []) result[i] = {...result[i], question_mark: true};
         for (const [i, kind] of Object.entries(data.transcript_checks ?? {})) {
-            result[i] = {...result[i], transcript_check: kind, spacing_hint: data.spacing_hints?.[i]};
+            result[i] = {...result[i], transcript_check: kind, spacing_hint: data.spacing_hints?.[i],
+                         spacing_review: data.spacing_reviews?.[i]};
         }
         for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
         for (const [i, kind] of Object.entries(data.inferred_matches ?? {})) {
@@ -403,6 +407,50 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
     comparison.ontoggle = compareOriginal;
 
+    function showSpacingReview(review) {
+        spacingReview = review;
+        spacingPanel.hidden = !review;
+        spacingPanel.open = false;
+        const list = spacingPanel.querySelector('ul');
+        list.replaceChildren();
+        if (!review) return;
+        const {more = [], units, period} = review;
+        spacingPanel.querySelector('summary').textContent = more.length
+            ? '查看其余 ' + more.length + ' 处间距' : '对照旧稿调整间距';
+        for (const change of more) {
+            const row = document.createElement('li');
+            row.textContent = change;
+            list.append(row);
+        }
+        list.hidden = !more.length;
+        applySpacing.hidden = spacingPanel.querySelector('small').hidden = !units;
+        applySpacing.textContent = units ? '采用旧稿的 ' + units.length + ' 处间距' + (period ? '并补回句末「。」' : '') : '';
+    }
+
+    function canApplySpacing() {
+        const note = draft[index], original = originals()[index];
+        return !!spacingReview?.units && !checking && note.include && !note.separate && !note.blank_base
+            && note.type === 'cloze' && front.value === original.front && back.value === original.back;
+    }
+
+    applySpacing.onclick = () => {
+        if (!canApplySpacing()) return;
+        // 下标按 Unicode 字符计。倒序调整空外的空格，保留每一个原字符和填空编号。
+        const chars = Array.from(front.value);
+        for (const [start, size, spaces] of spacingReview.units.slice().reverse()) {
+            const unit = chars.slice(start, start + size).filter(c => c !== ' ');
+            if (chars[start - 2] !== '}' || chars[start - 1] !== '}' || !unit.length || unit.some(c => /[{}\n]/.test(c))) return;
+            for (const pos of spaces) {
+                if (pos < 0 || pos > unit.length) return;
+                unit.splice(pos, 0, ' ');
+            }
+            chars.splice(start, size, ...unit);
+        }
+        front.value = chars.join('') + (spacingReview.period ? '。' : '');
+        front.dispatchEvent(new Event('input', {bubbles: true}));
+        front.focus();
+    };
+
     function refreshComparison() {
         const original = originalForReview();
         const current = draft[index];
@@ -410,6 +458,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('rematchHint').hidden = original.type === 'concept' || current.front === original.front
             || activeSource().get(option) !== 'true';
         comparison.hidden = original.front === current.front && original.back === current.back;
+        applySpacing.disabled = !canApplySpacing();
         if (comparison.hidden) comparison.open = false;
         if (comparison.open) compareOriginal();
     }
@@ -675,6 +724,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 + '。原样导入会新增笔记。请查看原页和旧稿，核对后修改或排除本条。';
             if (prior.spacing_hint) byId('oldAnswerSource').textContent += '对照稿中，' + prior.spacing_hint + '。';
         }
+        showSpacingReview(prior?.spacing_review);
         if (prior?.source_conflict) {
             const risk = prior.source_conflict === 'overwrite' ? '可能覆盖旧答案' : '可能重复新增';
             byId('oldAnswerSource').textContent += '原稿需核对旧改动，直接导出' + risk
@@ -998,6 +1048,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         invalidateParts();
         draft[index].separate = separate.checked;
         refreshBlankChoice();
+        applySpacing.disabled = !canApplySpacing();
     };
     include.onchange = () => {
         clearError();
@@ -1404,6 +1455,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('oldAnswer').replaceChildren();
         clozeDiff.reset();
         byId('oldAnswerSource').replaceChildren();
+        showSpacingReview();
         byId('linkedAnswer').replaceChildren();
         resetAnswerComparison();
         answerLink.replaceChildren();

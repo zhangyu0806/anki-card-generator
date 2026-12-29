@@ -610,8 +610,10 @@
             #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
         }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
-        #clozeDiff { margin: 8px 0; padding: 6px 10px; background: white; border-radius: 8px; }
-        #clozeDiff summary { color: #4338ca; cursor: pointer; padding: 5px 0; }
+        #spacingReview, #clozeDiff { margin: 8px 0; padding: 6px 10px; background: white; border-radius: 8px; }
+        #spacingReview summary, #clozeDiff summary { color: #4338ca; cursor: pointer; padding: 5px 0; }
+        #spacingReview ul { padding-left: 20px; margin: 6px 0; }
+        #spacingReview button { max-width: 100%; white-space: normal; }
         #clozeDiff select { width: 100%; margin-top: 6px; padding: 8px; }
         #clozeDiff dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
         #clozeDiff dt { color: #475569; font-size: .85rem; }
@@ -1326,6 +1328,12 @@
                     <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
                     <div id="oldAnswerBlock" hidden>
                         <small id="oldAnswerSource"></small>
+                        <details id="spacingReview" hidden>
+                            <summary></summary>
+                            <ul></ul>
+                            <button type="button" class="editor-button" id="applyOldSpacing"></button>
+                            <small>只调整本条未改动的草稿，保留读数和空号。可用「还原本条」撤销。应用后请核对页码和匹配数。</small>
+                        </details>
                         <details id="clozeDiff" hidden>
                             <summary></summary>
                             <select class="option-input" aria-label="按编号核对填空答案"></select>
