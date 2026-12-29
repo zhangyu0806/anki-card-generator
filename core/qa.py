@@ -5,10 +5,10 @@ from unicodedata import normalize
 
 from .equations import continues_equation
 from .choices import (ANSWER_KEYWORD, BRACKETED_ANSWER, CHOICE_KEY_ISSUE, ENGLISH_ANSWER, EXAMPLE_ANSWER,
-                      EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, named_blank, option_line,
-                      split_score_end)
-from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, cloze_back, cloze_numbers, fill_blanks,
-                    outside_cloze, reveal_cloze, split_sentences)
+                      EXPLANATION, QUESTION, QUESTION_LABEL, choice_block, damaged_choice_key, measurement_prompt,
+                      named_blank, option_line, split_score_end)
+from .cloze import (BLANK, CLOZE_EXPLANATION, CLOZE_START, READING, SCIENTIFIC, cloze_back, cloze_contexts,
+                    cloze_numbers, fill_blanks, outside_cloze, reveal_cloze, split_sentences)
 
 
 _CHINESE_ANSWER = r"(?:答案?|(?:参考|正确)答案)"
@@ -50,6 +50,12 @@ _BLANK_KEY_ISSUE = re.compile(
 _UNPAIRED_QUESTION = "请补全问答，答案应标在同一行或紧接的下一行。"
 _INCOMPLETE_CHOICE = "请用从 A 开始的连续选项并明确标注答案（例如「答案：B」或「答案：A、C」），请勿混用填空。"
 BLANK_KEY_ISSUE = "下划线后的答标可能识别有误，请对照原页核对冒号，只保留一处正确答案。"
+UNIT_SPACE_ISSUE = "下划线与单位连写，可能漏掉空位。请在下划线和单位之间加空格，再核对答案个数。"
+UNIT_SPACE_HINT = "下划线与单位连写。若想将问答改成填空，请在下划线和单位之间加空格。改题型会生成新笔记。"
+_ATTACHED_UNIT = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?=[A-Za-z])")
+_QUANTITY_BLANK = re.compile(r"(?<![a-zA-Z_＿])[_＿]{3,}(?![_＿])")
+_BLANK_UNIT = re.compile(r"(?:[pnumk]?C|[pnumkM]?[AVW]|[pnum]?F|[pnumk]?H|[kmMG]?Hz|[mcdukn]?m(?:[²³23])?)"
+                         r"(?=$|[\s。，.．,；;、?？!！()（）和与及或至答])")
 BLANK_JOINER = re.compile(r"and|or|to|[、,，和与及或至]", re.I)
 BLANK_HEADING = re.compile(r"[^\W\d_]{2,} +[A-HＡ-Ｈ][:：]")
 _ORPHAN_ANSWER = "这行答案缺少与之配对的问题。请检查上一行，填空题在空位补上 ___，问答题在开头加「问：」。"
@@ -728,6 +734,59 @@ def _blank_divider(text, start=0, *, keep_qa=False):
     return divider
 
 
+def unit_blank_spaces(text, *, mixed_key=""):
+    """定位紧邻明确量名的空。只查题干，不扩大普通下划线规则去匹配代码标识符。"""
+    if not _ATTACHED_UNIT.search(text) or CLOZE_START.search(text):
+        return []
+    if divider := _blank_divider(text):
+        text = text[:divider.start()]
+    # 已有普通空位而数字答案更多时，未知题名也不能把几个数挤进一空。仅拦截，不据此给出修正。
+    values = re.split(r"[、;；，,]", mixed_key.strip().rstrip("。")) if mixed_key else []
+    crowded = (len(values) > 1 and len(values) > len(BLANK.findall(text))
+               and all(READING.fullmatch(v.strip()) for v in values))
+    places, context, end = [], "", 0
+    for blank in _QUANTITY_BLANK.finditer(text):
+        before = text[max(end, blank.start() - 96):blank.start()].strip()
+        # 「电流 ___ μA 与 ___mA」的第一个空已能单独识别，只借用连接词前的量名。
+        between = normalize("NFKC", before).replace("μ", "u")
+        if end and (previous := _BLANK_UNIT.match(between)):
+            between = between[previous.end():].strip()
+        if not end or not (BLANK_JOINER.fullmatch(between) or between.lower() == "vs"):
+            context = before
+        end = blank.end()
+        unit = _BLANK_UNIT.match(text, end)
+        if not unit or re.search(r"型号|编号|代码|\b(?:model|code|variable)\b", context, re.I):
+            continue
+        name = unit[0].replace("2", "²").replace("3", "³")
+        suffix = name[-2:] if name.endswith(("Hz", "²", "³")) else name[-1]
+        if crowded or measurement_prompt(context, suffix, prefixed=name != suffix):
+            places.append(blank.end())
+    return places
+
+
+def repairable_unit_spaces(row, following):
+    """只给逐空试算成功、答案都是完整数字的一行返回需加的空格数。"""
+    if (len(row) > 1024 or "\t" in row or len(ANSWER.findall(row)) != 1 or INDEXED_QUESTION.search(row)
+            or ANSWER.match(following) or _SUSPECT_ANSWER.match(following)):
+        return
+    positions = unit_blank_spaces(row)
+    # 还有未知的 ___Q 或混入代码时，不能把「10,20」误当成仅一空的小数。
+    if not 1 <= len(positions) <= 8 or len(re.findall(r"[_＿]{3,}(?=[A-Za-z])", row)) != len(positions):
+        return
+    for pos in reversed(positions):
+        row = row[:pos] + " " + row[pos:]
+    try:
+        sides = blank_sides(row.strip())
+    except ValueError:
+        return
+    if not sides or choice_block([row.strip()]):
+        return
+    for _, value, _ in cloze_contexts(sides[0]):
+        if not READING.fullmatch(value) and not ((power := SCIENTIFIC.fullmatch(value)) and not power[3]):
+            return
+    return len(positions)
+
+
 def blank_sides(text, answer=None):
     """解析带答案的下划线题。显式编号填空和答案中的代码沿用原格式。"""
     blank = BLANK.search(text)
@@ -745,6 +804,8 @@ def blank_sides(text, answer=None):
         text = text[:divider.start()].rstrip(" ，,")
     if _BLANK_KEY_ISSUE.search(text, blank.end()) or has_extra_answer(text[blank.end():]):
         raise ValueError(BLANK_KEY_ISSUE)
+    if unit_blank_spaces(text, mixed_key=answer or ""):
+        raise ValueError(UNIT_SPACE_ISSUE)
     prompt = re.sub(r"^填空题?\s*[:：]\s*", "", text[start:])
     key = answer or ""
     # CSV / TSV 的右列可能自带答案标签。仅移除开头的一次，不拆答案正文。
@@ -1410,6 +1471,13 @@ def numbered_rows(rows, report=None, *, with_previous=False, cloze_periods=None)
         judgment = is_judgment(line)
         if not judgment:
             line = label_question(line, i < len(lines) and ANSWER.match(lines[i]))
+            # 已识别为问答的题保留旧题型。无问标的紧排题不能静默漏掉。
+            if not QUESTION.match(line) and unit_blank_spaces(line):
+                if report:
+                    report(number, UNIT_SPACE_ISSUE)
+                if next_answer and not _blank_divider(line):
+                    i += 1
+                continue
         if judgment and i < len(lines) and ANSWER.match(lines[i]) and not _DIVIDER.search(outside_cloze(line)):
             line = "判断：" + _JUDGMENT.sub("", line) + "\n" + lines[i]
             i += 1

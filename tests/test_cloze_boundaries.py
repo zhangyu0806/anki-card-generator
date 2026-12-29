@@ -753,6 +753,74 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
 
+    def test_compact_measurement_gaps_never_pack_two_values_in_one_blank(self):
+        prompt = "电流 ___ mA 与 ___mA。"
+        key = "10、20"
+        for raw in (prompt + "答：" + key, "问：" + prompt + "\n答案：" + key, prompt + "\t" + key,
+                    '题面,答案\n' + prompt + ',' + key, "电荷量为 ___C。答：1.7 × 10⁻¹⁹", "长度___cm\n答案：5"):
+            with self.subTest(raw=raw):
+                cards, stats = generate_batch([], ["qa", "cloze"], text=raw)
+                self.assertFalse(cards)
+                self.assertIn("单位之间", str(stats["files"][0]["issues"]))
+                self.assertNotIn(key, str(stats))
+        for raw in (prompt + "答：" + key, prompt + "\t" + key):
+            cards, _ = generate_batch([], ["qa", "cloze"], text=raw.replace("___mA", "___ mA"))
+            self.assertEqual([c.front for c in cards], ["电流 {{c1::10}} mA 与 {{c2::20}} mA。"])
+        # 以前能生成的独立问答和表格仍保留原来的题型。改成填空后会另建笔记。
+        for raw in ("问：电流 ___mA。答：10", "电流 ___mA。\t10", "电流 ___mA？答：10"):
+            cards, _ = generate_batch([], ["qa", "cloze"], text=raw)
+            self.assertEqual([(c.card_type, c.back) for c in cards], [("qa", "10")])
+
+    def test_review_unit_spacing_only_when_the_raw_line_checks_out(self):
+        from core.batch import check_page_text
+
+        types = ["qa", "cloze"]
+        first = "  📐 电压是___V，电流是＿＿＿mA。答：3.3、10  "
+        second = "Q: Charge ___C. Answer: 1823"
+        third = "电荷量为 ___C。答：1.7 × 10⁻¹⁹"
+        report = check_page_text(first + "\n\n" + second + "\n" + third, types)
+        self.assertEqual(report["notes"], 1)
+        self.assertEqual(report["unit_spaces"], {1: 2, 3: 1, 4: 1})
+        self.assertEqual(list(report["issues"].values()), [[1, 4]])
+        self.assertIn([3], report["symbols"].values())
+        for value in ("3.3", "1.7", "10⁻¹⁹", "1823"):
+            self.assertNotIn(value, str(report))
+        for value in ("电流 ___ mA 与 ___mA。答：10", "电流 ___mA。答：1O", "长度 ___cm。答：5 cm",
+                      "长度 ___cm。", "长度 ___cm。答：5 答：6", "长度 ___cm。答：5\n答案：6",
+                      "长度 ___cm。答：5\n答 · 6", "电流 ___mA 与 ___Q。答：10,20",
+                      "Q: Current ___A. 10 B. 20 Answer: B", "问：电流 ___mA。答：{{c1::10}}"):
+            self.assertNotIn("unit_spaces", check_page_text(value, types), value)
+        for value in ("问：型号 ___C。答：10", "Q: Length ___cmd. A: 3", "问：温度传感器型号 ___C。答：10",
+                      "问：代码 x___mA。答：10", "问：电荷 ___PC。答：10", "问：电荷 ___C++。答：10",
+                      "问：电流 ___mA01。答：10", "问：电流 ___mA/s。答：10", "问：电压 ___A。答：10",
+                      "问：电流 ___ｍＡ。答：10", "Q: Charge ___Ｃ. A: 18", "问：温度 ___mC。答：10",
+                      "问：什么是变量？答：电流 ___mA。", "电流 ___ mA。答：10", "电荷 {{c2::10}}C。"):
+            with self.subTest(value=value):
+                checked = check_page_text(value, types)
+                self.assertNotIn("unit_spaces", checked)
+                self.assertNotIn("单位之间", str(checked))
+                self.assertEqual(checked["notes"], 1)
+        self.assertNotIn("unit_spaces", check_page_text(first, ["qa"]))
+
+    def test_mixed_unit_blanks_keep_the_first_printed_unit_and_require_numeric_evidence(self):
+        from core.batch import check_page_text
+
+        types = ["qa", "cloze"]
+        for first in ("μA", "µA", "Ａ", "ｍＡ", "mA"):
+            row = f"电流 ___ {first} 与 ___mA（复测）。答：10、20"
+            result = check_page_text(row, types)
+            self.assertEqual((result["notes"], result["unit_spaces"]), (0, {1: 1}))
+            [note], _ = generate_batch([], types, text=row.replace("___mA", "___ mA"))
+            self.assertIn("{{c1::10}} " + first + " 与 {{c2::20}} mA", note.front)
+        for row in ("实测 ___ mA 与 ___mA。答：10、20", "电流 ___ 安 与 ___mA。答：10、20"):
+            result = check_page_text(row, types)
+            self.assertEqual(result["notes"], 0)
+            self.assertIn("单位之间", str(result["issues"]))
+            self.assertNotIn("unit_spaces", result)
+        code = "常量 ___mA 的值为 ___。答：10"
+        [note], _ = generate_batch([], types, text=code)
+        self.assertIn("常量 ___mA 的值为 {{c1::10}}", note.front)
+
     def test_offer_single_dot_repair_only_for_one_checkable_blank_and_one_answer(self):
         from core.batch import check_page_text
 

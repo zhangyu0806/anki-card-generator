@@ -6,7 +6,8 @@ from unicodedata import normalize
 from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, temperature_prompt
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts, cloze_layout
-from .qa import ANSWER, BLANK_JOINER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
+from .qa import (ANSWER, BLANK_JOINER, INDEXED_QUESTION, UNIT_SPACE_HINT, blank_sides, indexed_pair, label_question,
+                 numbered_rows, split_qa, symbol_rows, unit_blank_spaces)
 
 
 _FORMULA = re.compile(r"化学式|分子式|化学方程式|氧化[\u4e00-\u9fff]{1,3}\s*\?|(?:chemical|molecular)\s+formula\b", re.I)
@@ -1424,6 +1425,10 @@ def symbol_checks(text):
         # 仅把紧邻的显式答案和上一行放在同一语境内，不跨段借用题干。
         marker = ANSWER.search(row)
         context = previous + "\n" + row if marker and marker.start() == 0 else row
+        # 全角字母和 μ 已能紧接下划线。不能只看 NFKC 后的字母就提示用户改变题型。
+        if (unit_blank_spaces(row) and not BLANK.search(row) and QUESTION.match(label_question(row, True))
+                and unit_blank_spaces(raw_rows[number - 1]) and not choice_block([row])):
+            checks.setdefault(UNIT_SPACE_HINT, []).append(number)
         if _FORMULA.search(context) and _ZERO.search(compact):
             checks.setdefault(_FORMULA_ZERO, []).append(number)
         if (_TEMPERATURE.search(context) and _DEGREE.search(compact) and not ELECTRICAL_CF.search(context)

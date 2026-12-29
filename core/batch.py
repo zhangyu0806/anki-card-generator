@@ -27,9 +27,10 @@ from .pasted_table import (TableLimitError, TableReadError, check_digit_separato
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
                          joint_page_text_batches, page_numbers, page_text_batches, page_text_sizes)
 from .plain_text import transcript_text, would_join_digits
-from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, WORD_GLOSS_ISSUE,
-                 group_split_scores, indexed_pair, inline_questions, page_entries, repairable_blank_key,
-                 repairable_word_marks, split_blank_rows, split_qa)
+from .qa import (BLANK_KEY_ISSUE, INDEXED_QUESTION, INLINE_INDEXED_QUESTION, UNIT_SPACE_HINT,
+                 UNIT_SPACE_ISSUE, WORD_GLOSS_ISSUE, group_split_scores, indexed_pair, inline_questions,
+                 page_entries, repairable_blank_key, repairable_unit_spaces, repairable_word_marks,
+                 split_blank_rows, split_qa)
 
 
 DELIMITERS = {".csv": ",", ".tsv": "\t"}
@@ -1168,6 +1169,15 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
     symbols = symbol_checks(text)
     if symbols:
         report["symbols"] = symbols
+    rows = set(report["issues"].get(UNIT_SPACE_ISSUE, ())) | set(symbols.get(UNIT_SPACE_HINT, ()))
+    if rows and not columns and "cloze" in card_types:
+        lines = text.splitlines()
+        for n in sorted(rows):
+            if not 1 <= n <= len(lines):
+                continue
+            following = next((lines[i].strip() for i in range(n, len(lines)) if lines[i].strip()), "")
+            if count := repairable_unit_spaces(lines[n - 1], following):
+                report.setdefault("unit_spaces", {})[n] = count
     return report
 
 

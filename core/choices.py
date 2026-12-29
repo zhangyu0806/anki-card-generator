@@ -28,6 +28,12 @@ _MEASUREMENTS = {
     "C": r"电荷量?|电量|\bcharge\b",
     "F": r"电容量?|\bcapacitance\b",
     "H": r"电感量?|\binductance\b",
+    "V": r"电压|\bvoltage\b",
+    "W": r"功率|\bpower\b",
+    "Hz": r"频率|\bfrequency\b",
+    "m": r"长度|高度|宽度|距离|路程|\b(?:length|height|width|distance)\b",
+    "m²": r"面积|\barea\b",
+    "m³": r"体积|容积|\bvolume\b",
 }
 _QUANTITY_END = r"(?:约?[为是]|等于|\s+(?:is|equals))?$"
 _UNIT_PROMPTS = {key: re.compile(f"(?:{term})" + _QUANTITY_END, re.I) for key, term in _MEASUREMENTS.items()}
@@ -153,6 +159,11 @@ def temperature_prompt(text):
     return bool(_TEMP_QUANTITY.search(text.rstrip(" \t?？:：,，"))) and not ELECTRICAL_CF.search(text)
 
 
+def measurement_prompt(prompt, unit, *, prefixed=False):
+    return bool(_UNIT_PROMPTS[unit].search(prompt)
+                or (not prefixed and unit in ("C", "F") and temperature_prompt(prompt)))
+
+
 def named_blank(text, marker):
     """Probe A: ___ 的字母属于名称。避开问号后的选项和已出现空位后的答标。"""
     if not re.fullmatch(r"[A-HＡ-Ｈ][ \t]*[:：][ \t]*", marker[0], re.I):
@@ -170,7 +181,7 @@ def _measurement_blank(visible, block, option):
     if not blank or (blank[0].startswith("}") and not CLOZE_START.match(block, blank.start())):
         return None
     prompt = visible[:blank.start()].rstrip()
-    if _UNIT_PROMPTS[unit].search(prompt) or (unit in ("C", "F") and temperature_prompt(prompt)):
+    if measurement_prompt(prompt, unit):
         return blank
 
 

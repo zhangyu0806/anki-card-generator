@@ -3292,6 +3292,40 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(fix.is_hidden())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_spaces_after_measurement_blanks_preserves_keys_and_undo(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = Path(__file__).resolve().parents[1] / "examples" / "demo_ai_textbook.pdf"
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, undo = loc("#fixAnswerMark"), loc("#undoAnswerMark")
+        line = "  📐 电压是___V，电流是＿＿＿mA。答：3.3、10  "
+        raw = "记录 📖\u2028" + line + "\nQ: Charge ___C. Answer: 18"
+        spaced = raw.replace("___V", "___ V").replace("＿＿＿mA", "＿＿＿ mA")
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertTrue(fix.is_hidden())
+        loc("#gotoPageLine").click()
+        self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), line)
+        self.assertIn("2 处", fix.inner_text())
+        self.assertNotIn("3.3", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), spaced)
+        undo.click()
+        summary.filter(has_text="1 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        loc("#pageCheckLine").select_option("3")
+        self.assertIn("问答", loc("#pageCheckMessage").inner_text())
+        self.assertTrue(fix.is_hidden())
+        loc("#gotoPageLine").click()
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("___C", "___ C"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_blank_key_only_leaves_scanned_numbers_and_units_for_review(self):
         self.page.set_viewport_size({"width": 320, "height": 568})
         loc = self.page.locator

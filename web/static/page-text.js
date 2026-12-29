@@ -146,10 +146,15 @@ function createPageTexts(onChange, options, firstPage) {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
             const candidate = answerMark();
-            const rows = candidate?.prompt ? symbols : issues;
+            const rows = candidate?.prompt || (candidate?.units && !issues.has(candidate.number)) ? symbols : issues;
             const mark = rows.has(Number(line.value)) && candidate;
             needsLocation = mark?.insert || mark?.gap ? mark : null;
             fixMark.hidden = !mark || !!needsLocation;
+            if (mark?.units) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，核实空位和答案。';
+                fixMark.textContent = '确认是填空，补入 ' + mark.units + ' 处单位前的空格';
+                return;
+            }
             if (mark?.blankStart) {
                 const range = '第 ' + mark.blankStart + ' 至 ' + mark.blankEnd + ' 行';
                 byId('pageCheckMessage').textContent = [...report.warnings, ...reasons,
@@ -334,6 +339,13 @@ function createPageTexts(onChange, options, firstPage) {
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
         const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
         if (end) return scoreGap(rows, n, offset, end);
+        const units = active.checks.get(page.valueAsNumber)?.unit_spaces?.[n];
+        if (units) {
+            // 只在原行下划线后插入空格。服务端仅返回核实过的数量，不传回答案。
+            const after = question.replace(/[_＿]{3,}(?=[A-Za-z])/g, '$& ');
+            if (after.length - question.length !== units) return;
+            return {number: n, start: offset, before: question, after, label: '单位间距', insert: true, units};
+        }
         if (active.checks.get(page.valueAsNumber)?.word_marks?.includes(n)) {
             // 只在试算通过且原行仍是英文问句和短中文词义时，允许定位后手动补标。
             if (!/^[A-Za-z][A-Za-z'’ \t-]+[?？]$/.test(question.trim())
