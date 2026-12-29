@@ -18,9 +18,10 @@ from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (SCAN_FRAGMENTS, decimal_variants, ocr_language_warning, possible_columns, power_variants,
-                          reading_positions, reading_variants, revision_variants, scan_cloze_hint, scan_fragment,
-                          symbol_checks, temperature_variants, tolerance_count, unit_variants)
+from .page_checks import (SCAN_FRAGMENTS, cloze_meter_units, decimal_variants, meter_unit, ocr_language_warning,
+                          possible_columns, power_variants, reading_positions, reading_variants, revision_variants,
+                          scan_cloze_hint, scan_fragment, symbol_checks, temperature_variants, tolerance_count,
+                          unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -335,10 +336,16 @@ def _revised_reading(card, index, guid, variants):
     if len(card.front) + len(card.back) > 1024:
         return False
     if card.card_type != "cloze":
+        unit = meter_unit(card.front) if variants is reading_variants else None
         return any(index.find_note(card.card_type, (card.front, value)) == guid
-                   for value in revision_variants(card.back, variants))
+                   for value in revision_variants(card.back, variants, expected_unit=unit))
     repeat = reveal_cloze(card.front) == card.back
-    for front in cloze_answer_variants(card.front, lambda value: revision_variants(value, variants), shared_style=True):
+    units = cloze_meter_units(card.front) if variants is reading_variants else {}
+
+    def alternatives(value):
+        return revision_variants(value, variants, expected_unit=units.get(value))
+
+    for front in cloze_answer_variants(card.front, alternatives, shared_style=True):
         if index.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back)) == guid:
             return True
     return False

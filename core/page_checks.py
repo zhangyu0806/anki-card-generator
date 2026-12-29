@@ -1024,7 +1024,23 @@ def decimal_variants(value):
                     yield sign + reading + tail
 
 
-def reading_variants(value):
+_PREFIX_QUANTITIES = {**_ELECTRICAL_QUANTITY, "Ω": _RESISTANCE, "Hz": re.compile(r"频率|\bfrequency\b", re.I)}
+_METER_PREFIXES = {"A": "mμµn", "V": "mμµk", "F": "mμµnp", "W": "mμµkM", "Hz": "kM", "Ω": "M"}
+
+
+def meter_unit(question):
+    """只给明确的单一量名核对前缀缺失，排除型号、公式及其他单位恰好相同的短答。"""
+    if not short_meter_prompt(question) or _IDENTIFIER.search(question):
+        return
+    # "Current speed?" 中的 current 不是电流。只认直接量名、常见限定词及元件编号。
+    prompt = re.sub(r"^(?:input|output|rated|total|peak|nominal|supply|operating|load)\s+", "", question, flags=re.I)
+    compact = "".join(prompt.split()).replace("？", "?")
+    if (_SHORT_MEASUREMENT.fullmatch(compact)
+            or re.fullmatch(r"(?:电容值?C|电阻R|capacitanceC|resistanceR)[0-9]{1,4}\?", compact, re.I)):
+        return next((unit for unit, pattern in _PREFIX_QUANTITIES.items() if pattern.search(question)), None)
+
+
+def reading_variants(value, *, expected_unit=None):
     """只用于与同题的完整旧题答核对。不会将候选值加入导出或传给网页。"""
     if len(value) > 64:
         return
@@ -1055,6 +1071,12 @@ def reading_variants(value):
             yield from changed("prefix", ("M" if prefix == "m" else "m",))
     elif unit == "Ω" and prefix in ("", "k"):
         yield from changed("prefix", ("k" if not prefix else "",))
+    # 两种读数都可能正确。数值、单位及题干明确相符时才核对前缀的增减。
+    if unit and unit == expected_unit and (prefixes := _METER_PREFIXES.get(unit)):
+        if not prefix:
+            yield from changed("prefix", prefixes)
+        elif prefix in prefixes:
+            yield from changed("prefix", ("",))
 
 
 def _reading_with_tolerance(value):
@@ -1119,7 +1141,8 @@ def _parallel_pairs(original, card):
         if (len(set(left)) != len(left) or len(set(right)) != len(right)
                 or any(a != b and (a in right or b in left) for a, b in zip(left, right))):
             return
-    return ((f"第 {i} 项", old, new) for i, (old, new) in enumerate(zip(old_values, new_values), 1))
+    unit = meter_unit(card.front)
+    return ((f"第 {i} 项", old, new, unit) for i, (old, new) in enumerate(zip(old_values, new_values), 1))
 
 
 def _located_blanks(front, layout):
@@ -1129,11 +1152,28 @@ def _located_blanks(front, layout):
         yield f"c{number} 第 {occurrences[number]} 处", context
 
 
+def _blank_meter(before, previous):
+    return previous if BLANK_JOINER.fullmatch(before) else meter_unit(_blank_prompt(before))
+
+
+def cloze_meter_units(front):
+    """按答案复查旧摘要时，相同答案所在的每处空都须明确对应同一物理量。"""
+    units = {}
+    unit = None
+    for before, answer, _ in cloze_contexts(front):
+        unit = _blank_meter(before, unit)
+        if units.setdefault(answer, unit) != unit:
+            units[answer] = None
+    return units
+
+
 def _cloze_pairs(original, card, layout):
-    for (position, (_, current, _)), (_, old, _) in zip(
+    unit = None
+    for (position, (before, current, _)), (_, old, _) in zip(
             _located_blanks(card.front, layout), cloze_contexts(original.front)):
+        unit = _blank_meter(before, unit)
         if old != current:
-            yield position, old, current
+            yield position, old, current, unit
 
 
 def reading_positions(original, card, checks):
@@ -1152,7 +1192,7 @@ def reading_positions(original, card, checks):
     else:
         return
     positions = {}
-    for position, old, current in pairs:
+    for position, old, current, unit in pairs:
         if old == current:
             continue
         if ("±" not in current and _complete_tolerance(old)
@@ -1160,7 +1200,7 @@ def reading_positions(original, card, checks):
             positions.setdefault("tolerance", position)
         # 其他项或补充说明可以同时修订。旧读数须完整命中，不拼接多项候选。
         for kind, variants in checks.items():
-            if kind not in positions and old in revision_variants(current, variants):
+            if kind not in positions and old in revision_variants(current, variants, expected_unit=unit):
                 positions[kind] = position
                 break
     return positions
@@ -1178,7 +1218,7 @@ def tolerance_count(card, *, include_partial=False):
     return sum(_complete_tolerance(value) for value in answers)
 
 
-def _margin_variants(value, variants):
+def _margin_variants(value, variants, expected_unit):
     """标称值和单位不变时也核对容差。只生成能与完整旧答逐字比对的候选。"""
     if (variants not in (decimal_variants, reading_variants, unit_variants)
             or len(value) > 64 or "\r" in value or "\n" in value):
@@ -1200,6 +1240,8 @@ def _margin_variants(value, variants):
         readings = (margin["number"] + gap + unit + end for gap in ("", " ") for unit in units)
     elif variants is unit_variants:
         return
+    elif variants is reading_variants and nominal["unit"] == expected_unit:
+        readings = reading_variants(margin.string, expected_unit=expected_unit)
     else:
         readings = variants(margin.string)
     heads = {sign + nominal["number"] + tail for sign in _same_sign(nominal["sign"])
@@ -1211,11 +1253,13 @@ def _margin_variants(value, variants):
             continue
         # 同一印刷符号可能两次都读错，如 22 μF ±0.2 μF 变成 22 pF ±0.2 pF。
         # 两侧均无指数，且容差不带符号，reading_variants 在这里仅替换单位前缀。
+        candidates = heads
         if same_unit and (prior := _REVISION_READING.fullmatch(reading)):
             prefixes = ("μ", "µ") if prior["prefix"] in ("μ", "µ") else (prior["prefix"],)
-            heads.update(sign + nominal["number"] + gap + prefix + nominal["unit"]
-                         for sign in _same_sign(nominal["sign"]) for gap in ("", " ") for prefix in prefixes)
-        for head in heads:
+            # 当前候选只搭配自己的前缀，不让上一轮的 mV 和这一轮的 μV 拼成虚假证据。
+            candidates = heads | {sign + nominal["number"] + gap + prefix + nominal["unit"]
+                                  for sign in _same_sign(nominal["sign"]) for gap in ("", " ") for prefix in prefixes}
+        for head in candidates:
             for pm in _operator_spacing("±"):
                 yield head + pm + reading
 
@@ -1263,11 +1307,14 @@ def _blank_suffix(after):
     return re.split(r"[,.，。;；、!?！？]", after, maxsplit=1)[0].strip()
 
 
+def _blank_prompt(before):
+    prompt = re.split(r"[，,、;；。]", before)[-1].strip().rstrip("：:?？ ")
+    return re.sub(r"\s+is$", "", prompt, flags=re.I) + "?"
+
+
 def _blank_fragment(before, reading):
     # 限当前空的直接量名。单位或指数可留在空外，不把相邻空的答案和提示拼进读数。
-    prompt = re.split(r"[，,、;；。]", before)[-1].strip().rstrip("：:?？ ")
-    prompt = re.sub(r"\s+is$", "", prompt, flags=re.I)
-    return scan_fragment(prompt + "?", reading)
+    return scan_fragment(_blank_prompt(before), reading)
 
 
 def scan_cloze_hint(front):
@@ -1338,12 +1385,15 @@ def short_meter_reading(answer):
     return bool(reading and reading["unit"])
 
 
-def revision_variants(value, variants):
+def revision_variants(value, variants, *, expected_unit=None):
     """只核对一侧的变化或同一前缀的重复误读，仍须完整匹配旧题答。"""
     if "±" not in value or value.startswith("±"):
-        yield from variants(value)
+        if variants is reading_variants:
+            yield from reading_variants(value, expected_unit=expected_unit)
+        else:
+            yield from variants(value)
         return
-    yield from _margin_variants(value, variants)
+    yield from _margin_variants(value, variants, expected_unit)
     if not (parts := _reading_with_tolerance(value)):
         return
     nominal, match = parts
@@ -1353,7 +1403,9 @@ def revision_variants(value, variants):
         suffixes = {value[len(nominal):], " ±" + match["number"] + ("" if unit.startswith("%") else " ") + unit}
     else:
         suffixes = [pm + match["number"] + gap + unit for pm in _operator_spacing("±") for gap in ("", " ")]
-    for old in variants(nominal):
+    readings = (reading_variants(nominal, expected_unit=expected_unit) if variants is reading_variants
+                else variants(nominal))
+    for old in readings:
         for suffix in suffixes:
             yield old + suffix
 

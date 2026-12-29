@@ -2284,6 +2284,73 @@ class MixedPDFTests(unittest.TestCase):
                 for i in range(3):
                     self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
 
+    def test_prefix_loss_needs_matching_quantity_number_and_full_prior_reading(self):
+        from core.package_index import recover_reference
+        from core.page_checks import symbol_checks
+
+        pairs = [
+            ("Current?", "10 mA", "10 A"), ("输出电压？", "−3.3 mV", "-3.3V"),
+            ("Capacitance?", "10 μF", "10 F"), ("功率是多少？", "3 kW", "3 W"),
+            ("Frequency?", "10 kHz", "10 Hz"), ("电阻R1？", "10 MΩ", "10 Ω"),
+            ("电流？", "2 A", "2 µA"), ("Voltage?", "1.2 mV ±0.1 mV", "1.2V±0.1V"),
+            ("电容？", "22 µF ±5%", "22 F ± 5 %"),
+            ("Model?", "10mA", "10A"), ("电流表型号？", "10 mA", "10 A"),
+            ("Current code?", "2 A", "2 mA"), ("电阻？", "2 mV", "2 V"),
+            ("Voltage formula?", "2 mV", "2 V"), ("Input current?", "10 mA", "11 A"),
+            ("Output current?", "−10 mA", "10 A"), ("Input power?", "3.0 kW", "3 W"),
+            ("电压？", "1.2 mV ±0.1 mV", "1.2V±0.2V"),
+            ("输入电压？", "1.2 mV ±0.1 μV", "1.2V±0.1V"),
+            ("Current speed?", "10 mA", "10 A"), ("Part current?", "20 mA", "20 A"),
+        ]
+        blanks = [
+            ("电流 {{c2::10 mA}}，电压 {{c5::3.3V}}", "电流 {{c2::10 A}}，电压 {{c5::3.3V}}"),
+            ("频率 {{c5::5 kHz}} 与 {{c5::5 kHz}}", "频率 {{c5::5 Hz}} 与 {{c5::5 Hz}}"),
+            ("系列 {{c1::AB}}，型号 {{c2::10mA}}", "系列 {{c1::AB}}，型号 {{c2::10A}}"),
+        ]
+        old, new = ("\n".join([f"Q: {row[0]} A: {row[v+1]}" for row in pairs] + [row[v] for row in blanks])
+                    for v in (0, 1))
+        self.assertFalse(symbol_checks(new))
+
+        def send(route, text, previous=None, **opts):
+            form = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "电路.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=text)]), **opts)
+            if previous:
+                form["previous_pdf"] = (io.BytesIO(previous.read_bytes()), previous.name)
+            res = self.client.post(route, data=form)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        with patch("core.anki_exporter.time", return_value=1757000000):
+            files = send("/upload", old, save_original="true")["files"]
+        pkg, proof = (self.root / "output" / files[key] for key in ("apkg", "original"))
+        ref = self.root / "重建.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        self.assertNotIn("scan_fragments", send("/check", new)["stats"])
+        for previous in (pkg, ref):
+            initial = send("/check", new, previous)["stats"]
+            self.assertEqual(initial["previous_matches"], 0)
+            self.assertEqual(initial["material_checks"], {str(i): "reading_change" for i in range(9)})
+            for verify in (False, True):
+                def revise(route, **opts):
+                    if verify:
+                        opts["previous_original"] = (io.BytesIO(proof.read_bytes()), proof.name)
+                    return send(route, new, previous, update_answers="true", update_cloze_answers="true", **opts)
+
+                expected = list(range(9)) + [len(pairs), len(pairs) + 1]
+                for route in ("/check", "/upload"):
+                    result = revise(route)
+                    stats = result["stats"]
+                    self.assertEqual(stats["previous_matches"], len(pairs) + len(blanks))
+                    self.assertEqual(stats["review_revisions"], len(expected))
+                    self.assertEqual(stats["reading_revisions"], len(expected))
+                    self.assertNotIn("10 mA", str(result))
+                    self.assertNotIn("10 A", str(result))
+                self.assertEqual([n["index"] for n in result["preview"] if n.get("review_revision")], expected)
+                if verify:
+                    self.assertIn("c2 第 1 处", result["preview"][len(pairs)]["reading_hint"])
+                selected = revise("/check", export_indices="[0,9,10,11,12]")["stats"]
+                self.assertEqual(selected["review_revisions"], 1)
+
     def test_cloze_fragment_does_not_hide_verified_sign_or_missing_tolerance(self):
         before = "电压 {{c3::3.3 V ±1%}}，电荷 {{c2::1.6 × 10⁻¹⁹ C}}，电流 {{c8::−10 mA}}"
         after = "电压 {{c3::3.3 V}}，电荷 {{c2::1.6 x C}}，电流 {{c8::10 mA}}"

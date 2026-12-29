@@ -13,8 +13,9 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
                     legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
                     single_reading_forms)
-from .page_checks import (SCAN_FRAGMENTS, reading_variants, revision_variants, scan_fragment, scan_reading_candidates,
-                          short_meter_prompt, short_meter_reading, tolerance_count, unit_variants)
+from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
+                          scan_reading_candidates, short_meter_prompt, short_meter_reading, tolerance_count,
+                          unit_variants)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -570,8 +571,9 @@ class NoteIndex:
             return guid and guid not in self.concept_guids
 
         def changed_reading(front):
+            unit = meter_unit(front) if self.by_question.get(fingerprint(front)) else None
             return any(known(front, value) for variants in (reading_variants, unit_variants)
-                       for value in revision_variants(card.back, variants))
+                       for value in revision_variants(card.back, variants, expected_unit=unit))
 
         # 只改回题首后，未选按题修订时仍有可能把另一种读数作为新笔记导入。
         meter = short_meter_prompt(card.front)
