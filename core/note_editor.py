@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
-from .cloze import (CLOZE_START, cloze_numbers, moved_cloze_answers, previous_blank_fronts,
+from .cloze import (CLOZE_START, cloze_layout, cloze_numbers, moved_cloze_answers, previous_blank_fronts,
                     reveal_cloze, review_cloze)
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
@@ -86,7 +86,7 @@ def restore_blank_bases(cards, alternatives, edits, bases):
     return originals
 
 
-def confirmed_cloze_bases(cards, revisions, previous, *versions):
+def confirmed_cloze_bases(cards, revisions, previous, *versions, corrections=()):
     """只接受同一旧标识完整匹配过的题答作为编号依据。"""
     bases = {}
     # 原稿换号后还改过答案时，整组摘要无法确认换号，仍可用完整修订稿核实。
@@ -94,6 +94,15 @@ def confirmed_cloze_bases(cards, revisions, previous, *versions):
         if cards[i].card_type != "cloze":
             continue
         guid = cards[i].anki_identity[1]
+        if i in corrections and (old := revisions[i]):
+            # 明确提供了与旧包完全一致的旧稿，且本次原题已确认换号。允许一次改回编号并订正答案。
+            # 不能用这一题的旧稿帮助另一种题干、提示或分组通过校验。
+            edit = versions[0].get(str(i)) if versions and isinstance(versions[0], dict) else None
+            front = edit.get("front") if isinstance(edit, dict) else None
+            if (isinstance(front, str) and previous.exact(old) == guid
+                    and cloze_layout(field_text(front).strip()) == cloze_layout(old.front)):
+                bases[i] = old.front
+                continue
         for version in versions:
             edit = version.get(str(i)) if isinstance(version, dict) else None
             if not isinstance(edit, dict) or set(edit) != {"front", "back"}:

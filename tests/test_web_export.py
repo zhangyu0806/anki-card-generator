@@ -1125,6 +1125,75 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["answers_revised"], 1)
                 self.assertNotIn("mV", str(result))
 
+    def test_supplementary_original_only_exposes_verified_answers_in_the_editor(self):
+        from core.package_index import recover_reference
+
+        cloze = "地名 " + "、".join("{{c%d::%s}}" % (i, v) for i, v in
+                                  enumerate(["甲地", "乙地", "丙地"] + [str(i) for i in range(4, 13)], 1))
+        old = cloze + " 答：旧注\n问：bank？答：银行\n问：站名？答：北站"
+        result = self.client.post("/upload", data=dict(text=old)).get_json()
+        package = self.root / "旧.apkg"
+        package.write_bytes(self.download(result, "apkg"))
+        prior = json.loads(recover_reference([package])[0])
+        del prior["cloze_pairs"]
+        data = json.dumps(prior).encode()
+        revised = cloze.replace("丙地", "新地") + " 答：新注\n问：bank？答：河岸\n问：站名？答：南站"
+        swapped = revised.replace("甲地", "乙地", 1).replace("c2::乙地", "c2::甲地")
+        proof = old.replace("北站", "过期") + "\n问：排除？答：保密"
+
+        def submit(url, text=revised, original=proof, **extra):
+            fields = dict(text=text, full_preview="1", update_cloze_answers="true", update_answers="true",
+                          previous_pdf=(io.BytesIO(data), "旧.ankiref"))
+            if original:
+                fields["previous_original"] = (io.BytesIO(original.encode()), "补充.txt")
+            return self.client.post(url, data={**fields, **extra})
+
+        for url in ("/check", "/upload"):
+            baseline = submit(url, swapped, None).get_json()
+            self.assertEqual(baseline["stats"]["unverified_clozes"], 1)
+            self.assertNotIn("verified_originals", baseline["stats"])
+            rejected = submit(url, swapped)
+            self.assertEqual(rejected.status_code, 400)
+            self.assertIn("换了编号", rejected.get_json()["error"])
+            self.assertNotIn("甲地", str(rejected.get_json()))
+            for options in (dict(export_indices="[1]"), dict(edits='{"0":null,"2":null}')):
+                selected = submit(url, swapped, **options).get_json()["stats"]
+                self.assertEqual(selected["verified_originals"], 1)
+                self.assertNotIn("review_required", selected)
+            checked = submit(url).get_json()
+            stats = checked["stats"]
+            self.assertEqual((stats["verified_originals"], stats["missing_originals"], stats["review_required"]),
+                             (2, 1, 1))
+            self.assertNotIn("unverified_clozes", stats)
+            for private in ("甲地", "旧注", "银行", "过期", "保密", "补充.txt"):
+                self.assertNotIn(private, str(checked))
+        self.assertEqual([v["verified_original"] for v in checked["preview"]], [True, True, False])
+        editor = submit("/editor", swapped)
+        self.assertTrue(editor.cache_control.no_store)
+        answers = editor.get_json()["previous_answers"]
+        self.assertIn("丙地", answers["0"]["back"])
+        self.assertIn("旧注", answers["0"]["back"])
+        self.assertTrue(answers["0"]["cloze_conflict"])
+        self.assertEqual(answers["1"]["back"], "银行")
+        self.assertEqual(answers["2"], dict(package=True, verified_original=False))
+        self.assertNotIn("过期", str(answers))
+        self.assertNotIn("保密", str(answers))
+        repair = dict(front=cloze.replace("丙地", "新地"), back="新注")
+        good = submit("/check", swapped, edits=json.dumps({"0": repair})).get_json()["stats"]
+        self.assertEqual(good["verified_originals"], 2)
+        for front in (repair["front"].replace("地名", "另题"), repair["front"].replace("甲地", "甲地::提示"),
+                      swapped.split(" 答：")[0].replace("新地", "别处")):
+            bad = submit("/check", swapped, edits=json.dumps({"0": dict(front=front, back="新注")}))
+            self.assertEqual(bad.status_code, 400)
+            self.assertIn("复习记录", bad.get_json()["error"])
+        self.assertEqual(submit("/check", original="问：站名？答：过期").status_code, 422)
+        for overrides in (dict(previous_pdf=(io.BytesIO(old.encode()), "旧.txt")),
+                          dict(update_cloze_answers="", update_answers=""),
+                          dict(previous_original=(io.BytesIO(old.encode()), "原稿.pdf")),
+                          dict(previous_original=[(io.BytesIO(old.encode()), "一.txt"),
+                                                  (io.BytesIO(old.encode()), "二.txt")])):
+            self.assertEqual(submit("/check", **overrides).status_code, 400)
+
     def test_cloze_layout_hint_keeps_answers_out_of_preview_and_ignores_excluded_notes(self):
         old = "甲 {{c2::New  York}} 乙 {{c3::Chicago}} 丙 {{c5::Paris}}"
         result = self.client.post("/upload", data=dict(text=old)).get_json()

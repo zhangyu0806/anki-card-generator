@@ -43,10 +43,18 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
         + follow + '对照文件含历史摘要，请勿分享。');
 }
 
+function originalSummary(stats) {
+    if (stats.verified_originals === undefined || !stats.answers_revised) return '';
+    return '其中 ' + stats.verified_originals + ' 条修订的旧题答与补充原稿完全一致。';
+}
+
 function revisionWarning(stats, checking = false) {
     if (!stats.review_required) return '';
+    const missing = stats.missing_originals ? stats.missing_originals
+        + ' 条修订的旧题答未能用补充原稿核实，仍按旧对照处理。请核对上次导入的版本。' : '';
     const blanks = stats.unverified_clozes ? stats.unverified_clozes
-        + ' 条填空修订无法核实全部编号。换号会让复习记录对应到其他答案，请对照旧原文逐空核对。' : '';
+        + ' 条填空修订无法核实全部编号。换号会让复习记录对应到其他答案，请对照旧原文逐空核对。'
+        + (stats.verified_originals === undefined ? '可在旧版对照里补充旧稿核对答案。' : '') : '';
     const source = stats.previous_reference_count ? '累计对照' : stats.previous_package ? '旧卡包' : '原材料';
     const pages = (stats.unlocated_revisions ? stats.unlocated_revisions
         + ' 条修订缺少旧题页码。同题可能另有含义，导入会沿用旧卡和复习记录，请核对原页和旧答案。' : '')
@@ -57,7 +65,7 @@ function revisionWarning(stats, checking = false) {
         + (stats.from_pdf_revisions ? stats.from_pdf_revisions
             + ' 条将用文本或表格修订旧 PDF 卡片。导入会沿用旧卡和复习记录，请对照原 PDF 核对词义。' : '');
     const action = checking ? '' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。';
-    if (!stats.review_revisions) return pages + blanks + action;
+    if (!stats.review_revisions) return pages + blanks + missing + action;
     const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions
         + ' 条与旧题只差正负号、指数符号或单位前缀。' : '';
     const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
@@ -67,7 +75,7 @@ function revisionWarning(stats, checking = false) {
     const temperatures = stats.temperature_revisions ? stats.temperature_revisions + ' 条需对照旧题核对温度单位和度数符号，并留意负号是否漏读。' : '';
     return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。'
         + readings + powers + temperatures + decimals + units + tolerances
-        + (checking ? '请先对照原页校对。' : '') + pages + blanks + action;
+        + (checking ? '请先对照原页校对。' : '') + pages + blanks + missing + action;
 }
 
 function keptBlankNumbers(stats) {
@@ -153,6 +161,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
         // 另存沿用已生成的笔记序号和对照。换过对照后须重新匹配，不能只换请求里的文件。
         const stale = !!data?.files.apkg && !current;
         if (stale && pending) clearSelection();
+        // 已导入的筛选包仍需要保存其累计对照。匹配失效期间不提供旧筛选包下载。
+        links.hidden = stale;
         saveSelection.disabled = stale;
         byId('selectionOutdated').hidden = !stale;
         return stale;
@@ -171,7 +181,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
             status.textContent += (result.stats.material_warning || '') + sourceConflictWarning(result.stats)
-                + metadataWarning(result.stats) + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
+                + metadataWarning(result.stats) + originalSummary(result.stats)
+                + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
@@ -243,6 +254,9 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             badge.textContent = {qa: '问答', concept: '概念', cloze: '填空'}[card.type];
             if (card.bidirectional) badge.textContent += ' · 双向';
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
+            if (card.verified_original !== undefined) {
+                badge.textContent += card.verified_original ? ' · 旧题答与原稿一致' : ' · 原稿未核实旧答';
+            }
             if (card.answer_status === 'separate') badge.textContent += ' · 保留旧卡，另存新答案';
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
             if (card.cloze_layout_hint) badge.textContent += ' · ' + card.cloze_layout_hint;
@@ -346,7 +360,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     }
 
     function matchesPrevious(card, mode) {
-        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision || card.old_pdf_page);
+        if (mode === 'review') return !!(card.review_revision || card.unverified_cloze || card.unlocated_revision
+            || card.old_pdf_page || card.verified_original === false);
         if (mode === 'metadata') return !!card.metadata_only;
         if (mode === 'conflicts') return !!data.stats.source_conflicts?.[card.index];
         if (mode === 'material') return !!data.stats.material_checks?.[card.index];

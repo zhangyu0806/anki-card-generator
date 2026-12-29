@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import export_cards
 from core.anki_exporter import metadata_only_changes, normalize_deck_name, source_conflicts, unversioned_matches
-from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
+from core.batch import (INPUT_SUFFIXES, TEXT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
 from core.cloze import (MEASUREMENT, PRINTED_UNITS, READING, SCIENTIFIC, UNIT, cloze_preview, cloze_warning,
@@ -119,6 +119,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
     if updates is not None:
         if index in updates.revised:
             note['answer_status'] = 'revised'
+            if updates.verified_originals:
+                note['verified_original'] = updates.revised[index] is not None
             if index in updates.unverified_clozes:
                 note['unverified_cloze'] = True
                 if hint := updates.cloze_layout_hints.get(index):
@@ -511,6 +513,12 @@ def upload(editing, checking=False, progress=None):
     update_cloze = request.form.get('update_cloze_answers', '').lower() in {'1', 'true', 'on'}
     if update_cloze and (not references or 'cloze' not in card_types):
         return jsonify(error='修订填空答案需要添加旧版材料并选择填空卡。'), 400
+    supplemental = request.files.getlist('previous_original')
+    if supplemental:
+        if not package or not (update_answers or update_cloze):
+            return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
+        if len(supplemental) != 1 or os.path.splitext(supplemental[0].filename)[1].lower() not in TEXT_SUFFIXES:
+            return jsonify(error='补充原稿请选择一份 TXT、CSV 或 TSV。'), 400
     # 关闭按题面修订时，编辑原稿或继续上次匹配的修改仍可能更新已评分的旧卡。
     manual_readings = references and page_texts and 'edits' in request.form
     updates = (AnswerUpdates(qa=update_answers, cloze=update_cloze)
@@ -562,6 +570,9 @@ def upload(editing, checking=False, progress=None):
                 if package and previous_index.unmarked:
                     return jsonify(error=f'旧卡包共 {len(previous_index.guids)} 条，未标记导出范围。'
                                    '请先核对完整包和历次增量，再恢复对照。', recover_history=True), 422
+                if supplemental:
+                    document, = save_materials(supplemental, folder, 'original-')
+                    updates.verify_original(previous_index, document, progress=progress)
                 if progress:
                     progress(stage='compare')
                 matched = reuse_package_ids(cards, previous_index, bidirectional, updates,
@@ -657,11 +668,16 @@ def upload(editing, checking=False, progress=None):
                     extra = editable_note(old)['back']
                     back = old.front + ('\n' + extra if extra else '')
                 answers[str(i)] = {'back': back, 'source': old.display_source}
+            if supplemental:
+                for answer in answers.values():
+                    answer.update(package=True, verified_original='back' in answer)
             data['previous_answers'] = answers
             if updates.ambiguous:
                 data['unmerged_answers'] = {str(i): unmerged_answer(updates, i) for i in updates.ambiguous}
             for i in updates.reassigned_clozes:
                 answers[str(i)]['cloze_conflict'] = True
+                if supplemental and (old := updates.revised[i]):
+                    answers[str(i)]['cloze_base'] = old.front
             for i in updates.unverified_clozes:
                 answers[str(i)]['unverified_cloze'] = True
             for i, hint in updates.cloze_layout_hints.items():
@@ -714,7 +730,8 @@ def upload(editing, checking=False, progress=None):
             bases = {}
             if updates and updates.cloze:
                 bases = confirmed_cloze_bases(originals, updates.revised, previous_index,
-                                              edits, matched_versions, restored_versions)
+                                              edits, matched_versions, restored_versions,
+                                              corrections=updates.reassigned_clozes if supplemental else ())
             cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if not separate.issubset(indices):
@@ -837,6 +854,12 @@ def upload(editing, checking=False, progress=None):
             if uncertain := updates.manual_source_revisions.keys() & indices:
                 stats['manual_source_revisions'] = len(uncertain)
                 review.update(uncertain)
+            if supplemental:
+                missing = {i for i in updates.revised.keys() & indices if updates.revised[i] is None}
+                stats['verified_originals'] = stats['answers_revised'] - len(missing)
+                if missing:
+                    stats['missing_originals'] = len(missing)
+                    review.update(missing)
             for key in ('review_revisions', 'unverified_clozes', 'unlocated_revisions'):
                 if selected := getattr(updates, key).intersection(indices):
                     stats[key] = len(selected)

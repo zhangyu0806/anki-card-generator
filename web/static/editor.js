@@ -491,6 +491,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             && !verified && !pending;
         byId('oldAnswerSource').textContent = verified
             ? '上次编辑已完整匹配旧卡。继续修改或还原本条都可能更新这张旧卡，沿用它的复习记录。请在应用后核对匹配结果。'
+            : old?.verified_original ? '补充原稿与旧对照的完整题答一致 · ' + old.source + '。请核对题意和来源。'
+            : old?.verified_original === false ? '补充原稿未能核实这条旧题答。请对照上次导入的版本，无法确认时取消「导出这条笔记」。'
             : old?.package ? '原始题面在旧版卡包中有匹配，索引不含旧答案。请在应用后核对匹配结果。'
             : old ? (note.type === 'cloze' ? '旧版编号填空 · ' : '原始题面对应的旧答案 · ') + old.source : '';
         if (unmerged && !pending) {
@@ -715,15 +717,23 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return old?.cloze_conflict || old?.package;
     }
 
+    function verifiedClozeBase(i) {
+        const old = (candidate?.previousAnswers ?? previousAnswers)?.[i];
+        if (old?.cloze_base && (candidate || !matchedEdits.has(i))) return old.cloze_base;
+    }
+
     function movedAppliedCloze(i, applying = false) {
         const prior = baseline()[i], note = draft[i];
-        if (note.type !== 'cloze' || !note.include || prior.front === note.front) return false;
+        if (note.type !== 'cloze' || !note.include) return false;
+        const verified = prior.front === originals()[i].front && verifiedClozeBase(i);
+        if (!verified && prior.front === note.front) return false;
         const groups = verifiedGroups(i);
         const selected = groups?.includes(note.blank_base) && note.blank_base !== prior.blank_base;
         if (groups && !note.blank_base && note.front === originals()[i].front) return false;
-        const before = selected || (prior.front === originals()[i].front && note.blank_base) ? note.blank_base : prior.front;
+        const before = selected || (prior.front === originals()[i].front && note.blank_base)
+            ? note.blank_base : verified || prior.front;
         if (!movedClozeAnswers(before, note.front)) return false;
-        if (canCheckClozeBase(i) && prior.front === originals()[i].front) {
+        if (!verified && canCheckClozeBase(i) && prior.front === originals()[i].front) {
             // 原稿本身换错号时，由服务端核对完整旧题。未经核对不能把改动当作正确的试看基准。
             if (applying) return false;
             showEditError({noteIndex: i, field: 'front', message:
@@ -765,7 +775,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         review.draft({
             type: originals()[index].type,
             original_front: !candidate && canCheckClozeBase(index) && matchedEdits.has(index)
-                ? matchedEdits.get(index).front : originalForReview().front,
+                ? matchedEdits.get(index).front : verifiedClozeBase(index) ?? originalForReview().front,
             edit: {front: front.value, back: back.value},
             bidirectional: activeSource().get('bidirectional') === 'true'
         }, showEditError);

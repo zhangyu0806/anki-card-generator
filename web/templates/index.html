@@ -96,7 +96,7 @@
         .paste-area textarea { margin-top: 12px; width: 100%; resize: vertical; line-height: 1.55; }
         .paste-area small { color: #475569; line-height: 1.6; }
         #previousTools .file-row { flex-wrap: wrap; }
-        #previousNames, #lastPackageInfo { overflow-wrap: anywhere; }
+        #previousNames, #lastPackageInfo, #originalName { overflow-wrap: anywhere; }
         #lastPackageChoice { max-width: 100%; }
         #filteredHistory { max-height: 220px; overflow-y: auto; margin: 8px 0; }
         #filteredHistory label, #historyRecovery label:not([hidden]) { display: flex; gap: 8px; align-items: center; padding: 8px; cursor: pointer; overflow-wrap: anywhere; }
@@ -398,7 +398,7 @@
             opacity: 0.8;
         }
         
-        .download-buttons {
+        .download-buttons:not([hidden]) {
             display: flex;
             flex-wrap: wrap;
             gap: 10px;
@@ -957,6 +957,15 @@
                     </label>
                     <small id="clozeUpdateHint">仅限两版中固定题干、空位、编号和提示都相同且各自唯一的填空。未选页不参与核对。导入时会更新答案和背面补充，可能覆盖手工修改，请先备份并检查匹配结果。</small>
                 </div>
+                <div id="originalTools" hidden>
+                    <div class="file-row">
+                        <input id="previousOriginal" type="file" accept=".txt,.csv,.tsv" hidden>
+                        <button type="button" class="editor-button" id="pickOriginal" aria-describedby="originalHint">补充旧稿核对答案</button>
+                        <button type="button" class="file-remove" id="clearOriginal" hidden>移除旧稿</button>
+                    </div>
+                    <small id="originalName" role="status"></small>
+                    <small id="originalHint">可选一份 TXT、CSV 或 TSV，最多 10 万字符。可只摘录待核对的完整旧题答。与旧包一致的旧答可在编辑器中查看，用于核对填空编号。旧稿不能证明原页码或题意。</small>
+                </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
                 <small>材料、题型或上限有变。可按原题匹配已应用的修改与排除项，先核对再生成。仅匹配题型、题面和原答案都一致的笔记。</small>
@@ -1068,7 +1077,7 @@
                         <button type="button" class="editor-button" id="saveSelection">另存筛选结果</button>
                         <button type="button" class="editor-button" id="batchEdit"></button>
                         <button type="button" class="editor-button" id="clearFilter">清除筛选</button>
-                        <small id="selectionOutdated" role="status" hidden>重导对照或答案修订选项已变更。现有结果仍沿用原对照，请先重新生成再另存筛选结果。</small>
+                        <small id="selectionOutdated" role="status" hidden>重导对照或答案修订选项已变更。已有累计对照仍对应上次筛选包，请先重新生成再另存筛选结果。</small>
                     </div>
                     <div id="selectionStatus" role="status"></div>
                     <div id="selectionDownloads" class="download-buttons"></div>
@@ -1446,6 +1455,20 @@
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
         const previousInput = document.getElementById('previousFiles');
+        const originalInput = document.getElementById('previousOriginal');
+        const clearOriginal = document.getElementById('clearOriginal');
+        let originalFile = null;
+        document.getElementById('pickOriginal').onclick = () => originalInput.click();
+        originalInput.onchange = () => {
+            if (originalInput.files.length) originalFile = originalInput.files[0];
+            originalInput.value = '';
+            updateAction();
+        };
+        clearOriginal.onclick = () => {
+            originalFile = null;
+            updateAction();
+            document.getElementById('pickOriginal').focus();
+        };
         const updateAnswers = document.getElementById('updateAnswers');
         updateAnswers.onchange = updateAction;
         const updateCloze = document.getElementById('updateClozeAnswers');
@@ -1609,6 +1632,7 @@
             const list = document.getElementById(previous ? 'previousNames' : 'fileList');
             const prefix = previous ? '旧版' : '';
             if (previous) {
+                originalFile = null;
                 references = files;
                 recovery.reset(packageSelected ? files : []);
                 const cumulative = packageSelected && /\.ankiref$/i.test(files[0].name);
@@ -1718,6 +1742,7 @@
                 previous_pages: previousInput.disabled ? '' : previousRanges.value(),
                 page_texts: pageTexts.value(selectedFiles),
                 previous_page_texts: pageTexts.value(previousFiles()),
+                ...(!originalInput.disabled && originalFile ? {previous_original: originalFile} : {}),
                 bidirectional: String(bidirectional.checked && !bidirectional.disabled),
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled),
@@ -1729,6 +1754,7 @@
         function sameComparison(options, previous) {
             return editor.matchesOptions({
                 previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
+                previous_original: options.previous_original ?? null,
                 update_cloze_answers: options.update_cloze_answers,
                 update_answers: options.update_answers, repair_ocr_prompts: options.repair_ocr_prompts
             }, previous);
@@ -1784,6 +1810,12 @@
             updateAction();
         }
         function updateAction() {
+            const allowOriginal = previousFiles().length === 1 && /\.(apkg|ankiref)$/i.test(previousFiles()[0].name)
+                && [updateAnswers, updateCloze].some(item => item.checked && !item.disabled);
+            document.getElementById('originalTools').hidden = !allowOriginal;
+            originalInput.disabled = !allowOriginal;
+            clearOriginal.hidden = !originalFile;
+            document.getElementById('originalName').textContent = originalFile ? '补充旧稿 · ' + originalFile.name : '';
             // 检查与导出前的编辑只对应点击时的材料和选项。
             if (pendingCheck && pendingCheck === pendingUpload) {
                 pendingCheck.abort();
@@ -2036,6 +2068,7 @@
                 let info = `匹配旧版 ${stats.previous_matches} 条，未匹配 ${stats.notes_generated - stats.previous_matches} 条。`;
                 if (stats.answers_revised !== undefined) {
                     info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answer_conflicts} 条。`;
+                    info += originalSummary(stats);
                     info += omittedPageWarning(stats);
                     if (stats.unverified_edits) info += `另有 ${stats.unverified_edits} 条分批改题无法核对，将单独保留。`;
                 }
@@ -2145,6 +2178,7 @@
             if (data.stats.answers_revised !== undefined) {
                 summary.textContent += '匹配项中修订答案 ' + data.stats.answers_revised
                     + ' 条，另有 ' + data.stats.answer_conflicts + ' 条同题多答未合并。';
+                summary.textContent += originalSummary(data.stats);
                 summary.textContent += omittedPageWarning(data.stats);
                 if (data.stats.unverified_edits) summary.textContent += data.stats.unverified_edits
                     + ' 条分批改题无法核对其他批次，已单独保留。请在原材料改好后重新分批，或确认需要保留两版。';
