@@ -2123,7 +2123,12 @@
                 if (stats.material_warning) note(stats.material_warning, true);
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
                 if (stats.metadata_only) note(metadataWarning(stats), true);
-                if (stats.review_required) note(revisionWarning(stats, true), true);
+                if (stats.review_required) {
+                    const hint = editor.hasEdits() ? '' : stats.missing_originals
+                        ? '可在导出前编辑时选「原稿未核实旧答」，逐条核对或排除。'
+                        : '可在导出前编辑时按疑点筛选，逐条核对或排除。';
+                    note(revisionWarning(stats, true) + hint, true);
+                }
                 if (stats.source_conflicts) note(sourceConflictWarning(stats), true);
             }
             if (stats.previous_issues?.length) note('旧版材料有提示，匹配和修订结果可能不完整。', true);

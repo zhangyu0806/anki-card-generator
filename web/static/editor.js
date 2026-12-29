@@ -677,15 +677,20 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const previous = candidate?.previousAnswers ?? previousAnswers;
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
-            if (previous[i]?.inferred) add('inferred', '需核对旧版来源', i);
-            if (!candidate && matchedEdits.has(i) && !previous[i]?.inferred) add('verified', '上次编辑已匹配旧卡', i);
-            else {
-                if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
-                if (previous[i]?.group) add('original-choices', '可对照的同题旧答', i);
-                if (previous[i]?.cloze_conflict) add('cloze-conflict', '原稿填空换号', i);
-                if (previous[i]?.unverified_cloze) add('cloze-uncertain', '原稿编号未核实', i);
-                if (previous[i]?.question_mark) add('question-mark', '补录问号不同', i);
-                if (previous[i]?.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
+            const prior = previous[i];
+            if (prior?.inferred) add('inferred', '需核对旧版来源', i);
+            if (!candidate && matchedEdits.has(i) && !prior?.inferred) add('verified', '上次编辑已匹配旧卡', i);
+            else if (prior) {
+                if (prior.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
+                if (prior.group) add('original-choices', '可对照的同题旧答', i);
+                if (prior.cloze_conflict) add('cloze-conflict', '原稿填空换号', i);
+                if (prior.unverified_cloze) add('cloze-uncertain', '原稿编号未核实', i);
+                if (prior.verified_original === false) add('missing-original', '原稿未核实旧答', i);
+                if (prior.unlocated_revision) add('missing-page', '原稿缺少旧题页码', i);
+                if (prior.old_pdf_page) add('old-page', '原稿涉及旧 PDF 页', i);
+                if (prior.review_revision) add('review-transcript', '原稿补录有疑点', i);
+                if (prior.question_mark) add('question-mark', '补录问号不同', i);
+                if (prior.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
             }
             if (note.answer_link) add('answer-links', '手选旧卡', i);
             if (note.separate || note.answer_link || note.front !== initial[i].front || note.back !== initial[i].back) {

@@ -1440,6 +1440,10 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(secret, loc("#result").inner_text())
         loc("#openEditor").click()
         loc("#oldAnswerSource").filter(has_text="c2 第 2 处").wait_for()
+        scopes = loc("#materialScope option").all_text_contents()
+        self.assertIn("原稿缺少旧题页码（1 条）", scopes)
+        self.assertIn("原稿补录有疑点（1 条）", scopes)
+        self.assertNotIn("原稿未核实旧答（1 条）", scopes)
         loc("#clozeDiff summary").click()
         loc("#clozeDiff select").last.select_option("1")
         self.assertEqual(loc("#clozeDiff dd").all_text_contents(), ["3.3 V ±10%", "3.3 V"])
@@ -1694,6 +1698,46 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(checked.value.json()["stats"]["verified_originals"], 1)
         loc("#editBeforeExport").click()
         loc("#oldAnswer").filter(has_text="Oslo").wait_for()
+
+    def test_partial_original_can_be_checked_and_excluded_before_export_without_leaking_old_answers(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = ["问：太阳？答：恒星", "问：季节？答：秋季", "问：花朵？答：月季", "问：色彩？答：黄色"]
+        package = app.test_client().post("/upload", data=dict(text="\n".join(old))).get_json()["files"]["apkg"]
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：太阳？答：日\n问：季节？答：春季\n" + old[2] + "\n问：色彩？答：绿色\n问：月份？答：四月")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateAnswers").check()
+        excerpt = old[0] + "\n问：色彩？答：过期原稿"
+        loc("#previousOriginal").set_input_files(dict(name="节选.txt", mimeType="text/plain", buffer=excerpt.encode()))
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="2 条修订的旧题答未能用补充原稿核实").wait_for()
+        self.assertIn("原稿未核实旧答", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#oldAnswer").filter(has_text="恒星").wait_for()
+        scope = loc("#materialScope")
+        self.assertIn("原稿未核实旧答（2 条）", scope.locator("option").all_text_contents())
+        scope.select_option(label="原稿未核实旧答（2 条）")
+        for i, answer in enumerate(("春季", "绿色")):
+            if i:
+                loc("#nextNote").click()
+            self.assertEqual(loc("#noteBack").input_value(), answer)
+            self.assertEqual(loc("#oldAnswer").text_content(), "")
+            self.assertNotIn("过期原稿", loc("#editor").inner_text())
+            self.assertIn("补充原稿未能核实", loc("#oldAnswerSource").inner_text())
+        self.assertTrue(loc("#nextNote").is_disabled())
+        loc("#excludeMatches").click()
+        with page.expect_response("**/upload") as result:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        stats = result.value.json()["stats"]
+        self.assertEqual((stats["notes_generated"], stats["answers_revised"], stats["verified_originals"]), (3, 1, 1))
+        self.assertNotIn("missing_originals", stats)
+        self.assertNotIn("review_required", stats)
+        for secret in ("恒星", "春季", "绿色", "过期原稿"):
+            self.assertNotIn(secret, loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
     def test_verified_original_allows_correction_and_cannot_follow_a_different_package(self):
         page, loc = self.page, self.page.locator
@@ -6638,6 +6682,8 @@ class BrowserTests(unittest.TestCase):
         loc("#checkResult").filter(has_text="1 条将用文本或表格修订旧 PDF 卡片").wait_for()
         loc("#editBeforeExport").click()
         loc("#oldAnswerSource").filter(has_text="修订旧 PDF 第 1 页").wait_for()
+        loc("#materialScope").select_option(label="原稿涉及旧 PDF 页（1 条）")
+        self.assertTrue(loc("#nextNote").is_disabled())
         self.assertNotIn("money", loc("#editor").inner_text())
         loc("#cancelEdit").click()
         loc("#generateBtn").click()
