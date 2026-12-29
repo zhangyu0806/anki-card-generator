@@ -75,7 +75,7 @@ function createPageTexts(onChange, options, firstPage) {
         const dictionary = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj);
         if (!Array.isArray(report?.warnings) || !report.warnings.every(s => typeof s === 'string' && s.trim())) return false;
         const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}, split_blanks: blanks = {},
-            measurement_gaps: measurements = {}} = report;
+            measurement_gaps: measurements = {}, fragment_ranges: fragments = {}} = report;
         const total = value.replace(/\r\n?/g, '\n').split(plainLineBreak).length;
         const line = n => Number.isSafeInteger(n) && n > 0 && n <= total;
         const lines = rows => Array.isArray(rows) && rows.length && rows.every(line);
@@ -84,6 +84,8 @@ function createPageTexts(onChange, options, firstPage) {
             || !Object.entries(gaps).every(([n, end]) => line(Number(n)) && line(end) && end > Number(n))
             || !dictionary(measurements) || !Object.entries(measurements).every(([n, end]) =>
                 line(Number(n)) && line(end) && end === Number(n) + 4)
+            || !dictionary(fragments) || !Object.entries(fragments).every(([n, end]) =>
+                line(Number(n)) && line(end) && end >= Number(n) && end <= Number(n) + 2)
             || !dictionary(blanks) || !Object.entries(blanks).every(([n, group]) => line(Number(n))
                 && line(group?.first) && [4, 6, 8].includes(Number(n) - group.first) && typeof group.fillable === 'boolean'
                 && (group.readings === undefined || (group.readings === true && !group.fillable)))
@@ -154,6 +156,17 @@ function createPageTexts(onChange, options, firstPage) {
             const mark = rows.has(Number(line.value)) && candidate;
             needsLocation = mark?.insert || mark?.gap ? mark : null;
             fixMark.hidden = !mark || !!needsLocation;
+            if (mark?.fragment) {
+                const range = mark.fragment === mark.end ? '本行' : '第 ' + mark.fragment + ' 至 ' + mark.end + ' 行';
+                if (mark.fragment !== mark.number) {
+                    for (const [reason, numbers] of Object.entries(report.symbols || {})) {
+                        if (numbers.includes(mark.fragment)) byId('pageCheckMessage').textContent += ' ' + reason;
+                    }
+                }
+                byId('pageCheckMessage').textContent += ' 点「定位原文」查看' + range
+                    + '，对照原图手动补录。' + (mark.dot ? 'A. 也可能是选项，请先核对答标。' : '请确认题答是否对应。');
+                return;
+            }
             if (mark?.units) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，核实空位和答案。';
                 fixMark.textContent = '确认是填空，补入 ' + mark.units + ' 处单位前的空格';
@@ -373,6 +386,22 @@ function createPageTexts(onChange, options, firstPage) {
         const blanks = splitBlanks(rows, n) || measurementGap(rows, n);
         if (blanks) return blanks;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const fragments = active.checks.get(page.valueAsNumber)?.fragment_ranges;
+        if (fragments) {
+            const first = fragments[n] ? n : [n - 1, n - 2].find(i => fragments[i] === n);
+            if (first) {
+                const end = fragments[first];
+                // 仍有明确冒号时可保留原有的去空行操作。疑似 A. 选项只定位，不代改。
+                if (first === n && end === n + 2) {
+                    const gap = questionGap(rows, n, offset);
+                    if (gap) return gap;
+                }
+                const start = rows.slice(0, first - 1).reduce((sum, row) => sum + row.length + 1, 0);
+                return {number: n, fragment: first, end, selectionStart: start, gap: true, locateOnly: true,
+                    dot: /(?:^|[?？])\s*A[.．]/.test(rows[end - 1]),
+                    selectionEnd: start + rows.slice(first - 1, end).join('\n').length};
+            }
+        }
         const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
         if (end) return scoreGap(rows, n, offset, end);
         const units = active.checks.get(page.valueAsNumber)?.unit_spaces?.[n];

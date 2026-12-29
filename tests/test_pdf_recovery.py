@@ -3395,6 +3395,33 @@ class MixedPDFTests(unittest.TestCase):
             self.assertEqual(data["stats"]["review_revisions"], expected)
             self.assertTrue(data["preview"][0]["review_revision"])
 
+    def test_check_page_text_locates_broken_readings_without_guessing_a_choice_or_changing_answers(self):
+        def check(text, **opts):
+            return self.client.post("/pdf/check-text", data=dict(text=text, **opts)).get_json()
+
+        samples = (("Q: Charge?", "1.6 x C", "乘号"), ("Q: Volume?", "28 rn3", "上标"),
+                   ("Q: ModeI?", "1 OA", "型号"), ("Q: Model?", "1 OA", "型号"))
+        for title, value, message in samples:
+            for gap in (" ", "\n", "\n\n"):
+                result = check("01\n\n" + title + gap + "A. " + value + "\n\n核对要点")
+                self.assertEqual(result["notes"], 0)
+                self.assertEqual(result["fragment_ranges"], {"3": 3 + gap.count("\n")})
+                self.assertTrue(any(message in k and 3 in rows for k, rows in result["symbols"].items()))
+                self.assertNotIn(value, str(result))
+        for row in ("Q: Charge?\n\nA: 1.6 x C", "问：体积？\n\n答：28 rn3"):
+            self.assertEqual(check(row)["fragment_ranges"], {"1": 3})
+        broken = "Q: Volume?\n\nA. 28 rn3"
+        for value in ("Q: Volume?\n\nA. 28 m³", "Q: Model?\n\nA. 10A", "Q: Model?\n\nA. 28 rn3",
+                      "Q: Model volume?\n\nA. 28 rn3", "Q: Charge?\n\nA. 1.6 × 10⁻¹⁹ C",
+                      "Q: Charge?\n\nA. 1.6 x C\n\nB. 1.8 x C", broken + "\n答案：A",
+                      broken + "\n\nb. 10 m³", broken + "\nB · 10 m³", broken + "\nB 10 m³",
+                      broken.replace("A.", "B."), broken.replace("A.", "A.\t"),
+                      broken.replace("\n\n", "\n\n\n"), broken.replace("\n\n", "\n02\n"),
+                      "Q: Test?\n\n" + broken, "Q: A?\nQ: B?\nA: 2\nA: 5\n\n" + broken):
+            self.assertNotIn("fragment_ranges", check(value), value)
+        result = self.client.post("/pdf/check-texts", data={"text": ["Q: Charge?", "A. 1.6 x C"]}).get_json()
+        self.assertTrue(all("fragment_ranges" not in row for row in result["checks"]))
+
     def test_separated_blank_fragments_only_offer_complete_same_page_repair(self):
         def report(text, **options):
             return self.client.post("/pdf/check-text", data=dict(options, text=text)).get_json()

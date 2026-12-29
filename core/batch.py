@@ -18,7 +18,8 @@ from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (SCAN_FRAGMENTS, cloze_meter_units, decimal_variants, meter_unit, ocr_language_warning,
+from .page_checks import (SCAN_FRAGMENTS, broken_answer_fragments, cloze_meter_units, decimal_variants,
+                          meter_unit, ocr_language_warning,
                           possible_columns, power_variants, reading_positions, reading_variants, revision_variants,
                           scan_cloze_hint, scan_fragment, symbol_checks, temperature_variants, tolerance_count,
                           unit_variants)
@@ -1176,6 +1177,10 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
         if repairs:
             report["blank_marks"] = repairs
     symbols = symbol_checks(text)
+    if not columns and "qa" in card_types:
+        for first, end, reason in broken_answer_fragments(text, report["issues"]):
+            report.setdefault("fragment_ranges", {})[first] = end
+            symbols.setdefault(reason, []).append(first)
     if symbols:
         report["symbols"] = symbols
     rows = set(report["issues"].get(UNIT_SPACE_ISSUE, ())) | set(symbols.get(UNIT_SPACE_HINT, ()))

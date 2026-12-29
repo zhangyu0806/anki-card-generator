@@ -3,7 +3,7 @@
 import re
 from unicodedata import normalize
 
-from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, temperature_prompt
+from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, option_line, temperature_prompt
 from .equations import equation_matches
 from .cloze import BLANK, CLOZE_START, cloze_contexts, cloze_layout
 from .qa import (ANSWER, BLANK_JOINER, INDEXED_QUESTION, UNIT_SPACE_HINT, blank_sides, indexed_pair, label_question,
@@ -1339,6 +1339,48 @@ def scan_fragment(question, answer):
         en, zh = ("area", "面积") if unit[1] == "2" else ("volume", "(?:体积|容积)")
         if re.fullmatch(rf"(?:(?:what is (?:the )?)?{en}|{zh}约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
             return "unclear_unit"
+
+
+def broken_answer_fragments(text, issues):
+    """只给本页已报错的短问句补充定位，绝不据疑似选项或空行决定答案。"""
+    if not issues or "\f" in text:
+        return
+    rows = text.splitlines()
+    for n in sorted({number for group in issues.values() for number in group}):
+        if not 1 <= n <= len(rows) or len(rows[n - 1]) > 160:
+            continue
+        line = rows[n - 1].strip()
+        label = QUESTION.match(line)
+        if not label or not (prompt := re.match(r"[^:：?？]{1,64}[?？]", line[label.end():])):
+            continue
+        question = prompt[0]
+        end = n
+        tail = line[label.end() + prompt.end():].strip()
+        if not tail and n < len(rows):
+            end = n + (1 if rows[n].strip() else 2)
+            if end > len(rows) or len(rows[end - 1]) > 80:
+                continue
+            tail = rows[end - 1].strip()
+        if (any("\t" in row for row in rows[n - 1:end])
+                or not (key := re.fullmatch(r"(?:A|答案?) *(?:[:：] *|[.．] +)(.+)", tail))):
+            continue
+        value = key[1]
+        if kind := scan_fragment(question, value):
+            clue = SCAN_FRAGMENTS[kind]
+        elif (next(scan_model_prompts(question), None) and next(scan_model_codes(value), None)
+              and (re.search(r"[Mm]ode[I1]", question) or re.search(r"\d [IOl]|[IOl] \d", value))):
+            clue = "型号题中的字母 I、l、O 与数字 1、0"
+        else:
+            continue
+        previous = next((rows[i].strip() for i in range(n - 2, -1, -1) if rows[i].strip()), "")
+        following = next((rows[i].strip() for i in range(end, len(rows)) if rows[i].strip()), "")
+        if QUESTION.match(previous) and previous.endswith(("?", "？")):
+            continue
+        # 后续选项也可能损坏，如「b.」「B ·」或仅留下空格。
+        if (option_line(following) or ANSWER.match(following)
+                or re.match(r"[A-H](?:[\s.·、:)]|$)", normalize("NFKC", following[:4]), re.I)):
+            continue
+        yield n, end, "请对照原页核对" + clue + "。"
 
 
 def _blank_suffix(after):

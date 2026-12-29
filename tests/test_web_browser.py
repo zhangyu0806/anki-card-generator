@@ -3619,6 +3619,54 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_locate_scan_fragments_with_a_damaged_marker_before_retyping_the_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc("#fileInput").set_input_files(dict(name="记录.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#showPageImage").click()
+        loc("#pageImage").wait_for()
+        first = "Q: Charge? A. 1.6 x C"
+        second = "Q: Volume?\nA. 28 rn3"
+        third = "Q: ModeI?\u2028\nA. 1 OA"
+        raw = "原页 📖\n" + first + "\n\n" + second + "\n\n" + third + "\n\n核对要点"
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        field.fill(raw)
+        loc("#checkPageText").click()
+        msg = loc("#pageCheckMessage")
+        loc("#pageCheckSummary").filter(has_text="3 行需核对字符").wait_for()
+        for n, part, hint in ((2, first, "乘号"), (4, second, "上标"), (7, third, "型号")):
+            loc("#pageCheckLine").select_option(str(n))
+            self.assertIn(hint, msg.inner_text())
+            self.assertIn("选项", msg.inner_text())
+            self.assertNotIn(part.split("A. ")[1], msg.inner_text())
+            loc("#gotoPageLine").click()
+            self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), part)
+            self.assertTrue(fix.is_hidden())
+            self.assertEqual(field.input_value(), raw)
+        page.keyboard.insert_text("Q: Model? A: 10A")
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace(third, "Q: Model? A: 10A"))
+        # 明确冒号后仍允许确认去掉空行，原来的读数警告要继续显示。
+        field.fill("Q: Charge?\n\nA: 1.6 x C")
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="0 条笔记").wait_for()
+        loc("#pageCheckLine").select_option("3")
+        self.assertIn("乘号", msg.inner_text())
+        loc("#gotoPageLine").click()
+        self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), field.input_value())
+        loc("#pageCheckLine").select_option("1")
+        loc("#gotoPageLine").click()
+        fix.click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertIn("指数", msg.inner_text())
+        self.assertEqual(field.input_value(), "Q: Charge?\nA: 1.6 x C")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_locate_split_measurements_without_changing_damaged_units(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
