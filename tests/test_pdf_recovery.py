@@ -4365,6 +4365,20 @@ class MixedPDFTests(unittest.TestCase):
                 "问：比例？答：1,250 %\n问：编号？答：X123 0\n问：首日？答：大年初一 12 点\n一 3 章")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": text}).get_json())
 
+    def test_damaged_vocabulary_prompts_point_to_the_source_without_rewriting_or_echoing_it(self):
+        text = ("问：（ 0 《 or ？\n答：颜色\n问： CO 《 our ？答：色彩\nQ: cl》ck? A: 时钟\n"
+                "问：book (n.)？答：书本\n问：《Oliver Twist》？答：书名\n问：Ca(OH)2？答：物质\n"
+                "问：title？答：《test\n问：x < y？答：小于\n问：编号《AB？答：一")
+        r = self.client.post("/pdf/check-text", data={"text": text}).get_json()
+        self.assertEqual((r["notes"], r["issues"]), (9, {}))
+        self.assertEqual(list(r["symbols"].values()), [[1, 3, 4]])
+        data = self.upload([SCAN], page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        self.assertEqual(data["stats"]["notes_generated"], 9)
+        self.assertIn("书名号", data["issue_report"])
+        self.assertIn("（ 0 《 or ？", data["preview"][0]["front"])
+        for private in ("0 《 or", "CO 《 our", "cl》ck", "时钟"):
+            self.assertNotIn(private, str(r) + data["issue_report"])
+
     def test_check_digits_inside_english_words_without_rewriting_them_or_reporting_codes(self):
         text = ("Q: Capital 0fFin1and? A: Helsinki\nQ: Capital of Finland?\nA: He1sinki\n"
                 "Q1: Country? A1: Fin１and Q2: City? A2: L0ndon")

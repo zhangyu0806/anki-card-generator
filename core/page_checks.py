@@ -717,6 +717,16 @@ def _word_with_digit(row, context):
     return any(sum(c.islower() for c in m[0]) >= 4 for m in _DIGIT_IN_WORD.finditer(row))
 
 
+def _broken_word_prompt(row, marker):
+    # 中文识别有时把 color 读成「（ 0 《 or」。只定位短英文题面内不成对的书名号。
+    if "《" not in row and "》" not in row:
+        return False
+    prompt = row[:marker.start()] if marker else row
+    word = "".join(QUESTION.sub("", prompt).split())
+    return (word.count("《") != word.count("》") and re.fullmatch(r"[A-Za-z01()《》]{3,32}\?", word)
+            and sum(c.isalpha() for c in word) >= 2)
+
+
 def ocr_language_warning(text, language):
     """中文引擎可能读出像英文的错词，即使问答数量正确。只在识别后提醒核对。"""
     if not language or language.split("-")[0].lower() != "zh":
@@ -1178,6 +1188,8 @@ def symbol_checks(text):
             checks.setdefault(issue, []).append(number)
         if (marker or "?" in row) and _word_with_digit(row, context):
             checks.setdefault("英文单词中间出现 0 或 1，请对照原页核对字母和空格。", []).append(number)
+        if _broken_word_prompt(row, marker):
+            checks.setdefault("英文题面中有不成对的书名号，请对照原页核对字母、数字和括号。", []).append(number)
         if _component_issue(row[:marker.start()] if marker else row):
             checks.setdefault("请对照原页核对元件编号，留意数字 1、0，字母 I、l、O 和多余空格。", []).append(number)
         if _mixed_identifier(row, previous, marker):

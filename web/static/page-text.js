@@ -251,8 +251,8 @@ function createPageTexts(onChange, options, firstPage) {
             before: mark[2], after: (mark[3] || 'A') + ':', label: '答标', missing: true};
     }
 
-    // 中文答标后只剩空格。只修正确认过的分隔符，不猜测数字前的点号或选择题答案。
-    function spacedAnswerMark(rows, n, offset) {
+    // 中文答标后只剩空格，或短中文词义前出现顿号。只修正确认过的分隔符，不猜测数字或选项。
+    function chineseAnswerMark(rows, n, offset) {
         const question = rows[n - 1];
         const prompt = /^\s*问题?\s*[:：]\s*/;
         const end = question.search(/[?？]/) + 1;
@@ -260,13 +260,14 @@ function createPageTexts(onChange, options, firstPage) {
             || !question.slice(0, end - 1).replace(prompt, '').trim()) return;
         const tail = question.slice(end), inline = !!tail.trim();
         const answer = inline ? tail : rows[n] || '';
-        const mark = /^(\s*)((?:参考|正确|标准)?答案|答)[ \t\u3000]+([A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{1,32})\s*$/.exec(answer);
-        if (!mark || /^[A-H]+$/i.test(mark[3].normalize('NFKC'))) return;
+        const comma = /^(\s*)((?:(?:参考|正确|标准)?答案|答)\s*、)\s*(\S+)\s*$/.exec(answer);
+        const mark = comma || /^(\s*)((?:参考|正确|标准)?答案|答)[ \t\u3000]+([A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{1,32})\s*$/.exec(answer);
+        if (!mark || (comma ? !shortChineseAnswer(mark[3]) : /^[A-H]+$/i.test(mark[3].normalize('NFKC')))) return;
         if (n > 1 && /[?？]\s*$/.test(rows[n - 2])) return;
         const after = rows.slice(n + (inline ? 0 : 1)).find(row => row.trim());
         if (after && !prompt.test(after) && !damagedPrompt.test(after)) return;
         return {number: inline ? n : n + 1, start: offset + (inline ? end : question.length + 1) + mark[1].length,
-            before: mark[2], after: mark[2] + '：', label: '答标', missing: true};
+            before: mark[2], after: mark[2].replace(/\s*、$/, '') + '：', label: '答标', missing: true};
     }
 
     // 按行识别用空行隔开可能的分栏。仅在定位后允许手动去掉单个空行，不越过分页或猜测配对顺序。
@@ -358,7 +359,7 @@ function createPageTexts(onChange, options, firstPage) {
             return;
         }
         const marked = numberMark(question, following, n, offset) || englishAnswerMark(rows, n, offset)
-            || spacedAnswerMark(rows, n, offset) || questionGap(rows, n, offset);
+            || chineseAnswerMark(rows, n, offset) || questionGap(rows, n, offset);
         if (marked) return marked;
         const english = /^(\s*)(Q(?: ?[.．·]|['’]\.)) [A-Za-z]{2}/.exec(question);
         if (english && !/[_＿]{3}/.test(question) && question.match(/[?？]/g)?.length === 1) {

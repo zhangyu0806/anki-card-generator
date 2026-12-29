@@ -3073,6 +3073,65 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(undo.is_hidden())
         self.assertEqual(field.input_value(), "")
 
+    def test_confirm_ocr_vocabulary_separator_locate_broken_letters_and_restore_page_backup(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        pdf = dict(name="外语.pdf", mimeType="application/pdf", buffer=synthetic_pdf([SCAN]))
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        summary, line = loc("#pageCheckSummary"), loc("#pageCheckLine")
+        for wrong in ("答、5 cm", "答、A. 北京 B. 上海", "答、参考解析", "答、城市\nA. 北京"):
+            field.fill("问：city? " + wrong)
+            with page.expect_response("**/pdf/check-text"):
+                loc("#checkPageText").click()
+            summary.filter(has_text="待核对").wait_for()
+            self.assertTrue(fix.is_hidden())
+
+        raw = "问： class? 答、班级\n问：city?\n答 、 城市\n问：（ 0 《 or ？\n答：颜色"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertIn("答、", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("答、", "答："))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="2 行待核对").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertIn("第 3 行", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="3 条笔记 · 3 张 Anki 卡片 · 1 行需核对字符").wait_for()
+        expected = raw.replace("答、", "答：").replace("答 、", "答：")
+        self.assertEqual(field.input_value(), expected)
+        self.assertEqual(line.input_value(), "4")
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("书名号", loc("#pageCheckMessage").inner_text())
+        self.assertNotIn("颜色", loc("#pageCheckResult").inner_text())
+        loc("#gotoPageLine").click()
+        self.assertEqual(field.evaluate("e=>e.value.slice(e.selectionStart,e.selectionEnd)"), "问：（ 0 《 or ？")
+        with page.expect_download() as download:
+            loc("#exportPageText").click()
+        draft = self.root / "词汇.json"
+        download.value.save_as(draft)
+        page.reload()
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="已读取 1 页").wait_for()
+        self.assertEqual(field.input_value(), expected)
+        field.fill(expected.replace("（ 0 《 or ？", "color？"))
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#result.show").wait_for()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["class?", "city?", "color？"])
+        self.assertNotIn("班级", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_fix_inline_ocr_answer_only_at_the_selected_question(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
