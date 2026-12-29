@@ -836,6 +836,31 @@ class ClozeBoundaryTests(unittest.TestCase):
         [note], _ = generate_batch([], types, text=code)
         self.assertIn("常量 ___mA 的值为 {{c1::10}}", note.front)
 
+    def test_split_unit_and_reading_fragments_only_locate_numeric_answers(self):
+        from core.batch import check_page_text
+
+        types = ["qa", "cloze"]
+        first = "电流\n\nmA 与\n\nmA0\n\n答： 10 、 20"
+        second = "电压为\n\nV, 功率为\n\nWO\n\n答： 3 ， 3 、 8"
+        third = "电荷量为\n\nCO\n\n答： 1 ． 7 × 10 一"
+        for part in (first, first.replace("电流\n\n", "电流 "), second, second.replace("V,", "v,"),
+                     third, third.replace("CO", "C。"), "体积为\n\ncm³\n\n答案：−1.5"):
+            report = check_page_text("01\n\n" + part + "\n\n02", types)
+            self.assertEqual(report["notes"], 0)
+            self.assertEqual(report["split_blanks"], {part.count("\n") + 3: {
+                "first": 3, "fillable": False, "readings": True}})
+            self.assertNotIn("measurement_gaps", report)
+            self.assertNotIn(part.splitlines()[-1], str(report))
+        for part in (first.replace("mA0", "B. 10"), first.replace("mA 与", "mA 与\n\n02"),
+                     first.replace("mA 与", "电压 V 与"), second.replace("WO", "mA"),
+                     third.replace("电荷量为", "化学式"), third.replace("电荷量为", "型号电量"),
+                     third.replace("CO", "CO2"), third.replace("CO", "C\tO"),
+                     third.replace("CO", "C\n\nA. 7"), third.replace("CO", "\tCO"),
+                     third.replace("\n\n", "\n"), third.replace("答： 1", "答：型号 1"),
+                     third + "  答：2", "Q: A?\nQ: B?\nA: 2\nA: 5\n\n" + third):
+            self.assertNotIn("split_blanks", check_page_text(part, types), part)
+        self.assertNotIn("split_blanks", check_page_text(first, ["qa"]))
+
     def test_split_measurement_repair_rejects_options_and_uncertain_values(self):
         from core.batch import check_page_text
 

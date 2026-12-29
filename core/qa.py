@@ -887,6 +887,44 @@ def join_blank_fragments(parts):
     return candidate
 
 
+def _reading_start(lines, end):
+    """定位被空行拆开的量名、单位和数字答案。这里只找范围，不推断空数、数值或单位。"""
+    block = lines[end - 5:end]
+    if any(len(row) > 128 or "\t" in row for row in block):
+        return
+    head, gap, last, second, key = (row.strip() for row in block)
+    mark = _PLAIN_ANSWER.match(key)
+    if (gap or second or not mark or not re.fullmatch(
+            r"[+−—-]? *\d[\d .．,，、；;×xX±+−—一⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹-]*[。.]?", key[mark.end():])):
+        return
+
+    def matches(name, unit):
+        # v 也可能是电压单位。仅供定位，不能据此改大小写或去掉疑似误读的句号。
+        unit = normalize("NFKC", unit).replace("μ", "u")
+        if unit == "v":
+            unit = "V"
+        return (re.fullmatch(r"[^\W\d_]+(?: +[^\W\d_]+)*", name)
+                and _BLANK_UNIT.fullmatch(unit) and unit_blank_spaces(name + " ___" + unit))
+
+    unit = re.sub(r"[。．.O０0]$", "", last)
+    if matches(head, unit):
+        return end - 4
+    # 「电流 / mA 与 / mA0」或「电压为 / V, 功率为 / WO」。两侧须分别对应量名。
+    pair = re.fullmatch(r"(?:(.+?) +)?([A-Za-zµμ²³23]+) *[、,，和与及或至] *(.*)", head)
+    if not pair:
+        return
+    name, left, other = pair.groups()
+    start = end - 4
+    if not name:
+        prefix = lines[end - 7:end - 5] if end >= 7 else []
+        if not prefix or prefix[1].strip() or any("\t" in row or len(row) > 128 for row in prefix):
+            return
+        start = end - 6
+        name = prefix[0].strip()
+    if matches(name, left) and matches(other or name, unit):
+        return start
+
+
 def split_blank_rows(text, issues):
     """返回待人工对照的行范围。没有完整答标或答案数不符时只定位，不能替用户补空。"""
     ends = [*issues.get(_ORPHAN_ANSWER, ()), *issues.get(_BROKEN_READINGS, ())]
@@ -897,6 +935,9 @@ def split_blank_rows(text, issues):
     ranges = {}
     for end in ends:
         if not 5 <= end <= len(lines):
+            continue
+        if start := _reading_start(lines, end):
+            ranges[end] = {"first": start, "fillable": False, "readings": True}
             continue
         for distance in (2, 4, 6, 8):
             first = end - distance

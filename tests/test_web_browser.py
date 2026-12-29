@@ -3616,6 +3616,54 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_locate_split_measurements_without_changing_damaged_units(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        first = "电流\n\nmA 与\n\nmA0\n\n答： 10 、 20"
+        second = "电荷量为\n \nCO\u2028\n答： 1 ． 7 × 10 一"
+        raw = "读数 📖\n\n01\n\n" + first + "\n\n02\n\n" + second + "\n\n03\n\nQ: Length\n\ncm.\n\nA. 12"
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        field.fill(raw)
+        # 越界或自相矛盾的范围不能交给确认按钮，也不能标成检查完成。
+        for damaged in ("measurement_gaps", "split_blanks"):
+            def incomplete(route):
+                data = route.fetch().json()
+                if damaged == "measurement_gaps":
+                    data[damaged]["23"] = 28
+                else:
+                    data[damaged]["11"]["fillable"] = True
+                fulfill_page_json(route, data)
+
+            page.route("**/pdf/check-text", incomplete, times=1)
+            with page.expect_response("**/pdf/check-text"):
+                loc("#checkPageText").click()
+            loc("#pageTextStatus").filter(has_text="本页检查失败").wait_for()
+            self.assertTrue(fix.is_hidden())
+            self.assertEqual(field.input_value(), raw)
+        loc("#checkPageText").click()
+        msg, locate = loc("#pageCheckMessage"), loc("#gotoPageLine")
+        msg.filter(has_text="第 5 至 11 行").wait_for()
+        # 先打开下一道题的确认按钮，切回含可疑读数的题时必须收起。
+        loc("#pageCheckLine").select_option("23")
+        locate.click()
+        self.assertTrue(fix.is_visible())
+        for n, part in (("11", first), ("19", second)):
+            loc("#pageCheckLine").select_option(n)
+            self.assertIn("单位末尾", msg.inner_text())
+            self.assertNotIn(part.splitlines()[-1], msg.inner_text())
+            self.assertTrue(fix.is_hidden())
+            locate.click()
+            self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), part)
+            self.assertTrue(fix.is_hidden())
+            self.assertEqual(field.input_value(), raw)
+        self.assertIn("上标", msg.inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_separate_measurement_key_and_blank_after_locating_the_whole_question(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

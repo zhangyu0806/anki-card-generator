@@ -74,15 +74,19 @@ function createPageTexts(onChange, options, firstPage) {
         // 先核对整组再记入进度。缺少统计或行号越界时不能把漏题标为已通过。
         const dictionary = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj);
         if (!Array.isArray(report?.warnings) || !report.warnings.every(s => typeof s === 'string' && s.trim())) return false;
-        const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}, split_blanks: blanks = {}} = report;
+        const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}, split_blanks: blanks = {},
+            measurement_gaps: measurements = {}} = report;
         const total = value.replace(/\r\n?/g, '\n').split(plainLineBreak).length;
         const line = n => Number.isSafeInteger(n) && n > 0 && n <= total;
         const lines = rows => Array.isArray(rows) && rows.length && rows.every(line);
         const valid = group => dictionary(group) && Object.entries(group).every(([label, rows]) => label.trim() && lines(rows));
         if (!valid(issues) || !valid(symbols) || !dictionary(gaps)
             || !Object.entries(gaps).every(([n, end]) => line(Number(n)) && line(end) && end > Number(n))
+            || !dictionary(measurements) || !Object.entries(measurements).every(([n, end]) =>
+                line(Number(n)) && line(end) && end === Number(n) + 4)
             || !dictionary(blanks) || !Object.entries(blanks).every(([n, group]) => line(Number(n))
-                && line(group?.first) && [4, 6, 8].includes(Number(n) - group.first) && typeof group.fillable === 'boolean')
+                && line(group?.first) && [4, 6, 8].includes(Number(n) - group.first) && typeof group.fillable === 'boolean'
+                && (group.readings === undefined || (group.readings === true && !group.fillable)))
             || ![report.choice_marks, report.blank_marks, report.word_marks].every(rows => rows === undefined || lines(rows))
             || report.word_marks?.some(n => n >= total)) return false;
         // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
@@ -165,6 +169,11 @@ function createPageTexts(onChange, options, firstPage) {
             }
             if (mark?.blankStart) {
                 const range = '第 ' + mark.blankStart + ' 至 ' + mark.blankEnd + ' 行';
+                if (mark.readings) {
+                    byId('pageCheckMessage').textContent += ' ' + range + ' 可能是拆开的读数题。'
+                        + '点「定位原文」查看整段，对照原图手动核对横线、单位末尾的 O 或 0、小数点和指数。';
+                    return;
+                }
                 byId('pageCheckMessage').textContent = [...report.warnings, ...reasons,
                     range + ' 可能是拆开的填空题。点「定位原文」对照原图，' + (mark.locateOnly
                         ? '请手动核对空位、答标和答案个数。' : '核对空位、读数和分栏。')].join(' ');
@@ -325,14 +334,16 @@ function createPageTexts(onChange, options, firstPage) {
             const block = rows.slice(first - 1, end);
             if (block.length !== end - first + 1 || block.some((row, i) => i % 2 && row.trim())) return;
             const parts = block.filter((_, i) => !(i % 2)).map(s => s.trim());
-            if (parts.some(s => !s) || !parts.slice(1, -1).every(s => /^(?:and|or|to|[、,，和与及或至])$/i.test(s))) return;
+            if (parts.some(s => !s)) return;
             const start = rows.slice(0, first - 1).reduce((sum, row) => sum + row.length + 1, 0);
             const selectionEnd = start + block.join('\n').length;
+            const selection = {number: n, selectionStart: start, selectionEnd, gap: true, blankStart: first, blankEnd: end};
+            if (group.readings) return {...selection, locateOnly: true, readings: true};
+            if (!parts.slice(1, -1).every(s => /^(?:and|or|to|[、,，和与及或至])$/i.test(s))) return;
             const before = text.value.slice(start, selectionEnd);
             // 只在逐行核对后由用户确认。修改和撤销均使用输入框内的原始片段。
             const after = parts.reduce((s, part) => s + (/^[.。?？,，、]/.test(part) ? ' ___' : ' ___ ') + part);
-            return {number: n, start, selectionStart: start, selectionEnd, before, after, gap: true,
-                label: '填空', blankStart: first, blankEnd: end, count: parts.length - 1, locateOnly: !group.fillable};
+            return {...selection, start, before, after, label: '填空', count: parts.length - 1, locateOnly: !group.fillable};
         }
     }
 
