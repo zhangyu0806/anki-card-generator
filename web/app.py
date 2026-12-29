@@ -462,6 +462,14 @@ def upload(editing, checking=False, progress=None):
         selection = set(requested)
     uploads = request.files.getlist('file')
     references = request.files.getlist('previous_pdf')
+    # 不能把拼错或重复的增量选项当作整包授权。编辑器仍按原材料编号。
+    modes = request.form.getlist('changes_only')
+    mode = modes[0].strip().lower() if modes else ''
+    if len(modes) > 1 or mode not in {'', 'false', '0', 'off', 'true', '1', 'on'}:
+        return jsonify(error='请用 true 或 false 指定是否只导出变动内容。'), 400
+    changes_only = mode in {'true', '1', 'on'}
+    if changes_only and (editing or not references):
+        return jsonify(error='只导出变动内容需要旧版对照。请在检查或导出时启用，编辑时使用完整原稿。'), 400
     separate = set()
     if 'separate_answers' in request.form:
         if not references:
@@ -606,15 +614,16 @@ def upload(editing, checking=False, progress=None):
                                             cloze_changes=cloze_changes, choice_changes=choice_changes,
                                             prompt_changes=prompt_changes if repair_prompts else None, progress=progress)
             alternatives = {}
+            initial_limit = 0 if changes_only else card_limit
             if (not references or package) and need_groups:
                 # 上限外的显式题也要保留其编号归属，不能把它的旧草稿转给前面的下划线题。
-                alternatives = dict(blank_alternatives(cards, matched or set(), card_limit, automatic))
+                alternatives = dict(blank_alternatives(cards, matched or set(), initial_limit, automatic))
             elif need_groups and any(c.blank_conflict for c in cards):
                 # 旧原稿只允许选择明确写出的、整条匹配的分组。不开放其他推算结果。
-                for i, fronts in blank_alternatives(cards, matched or set(), card_limit):
+                for i, fronts in blank_alternatives(cards, matched or set(), initial_limit):
                     if cards[i].blank_conflict:
                         alternatives[i] = [f for f in fronts if previous_index.known_blank(f, cards[i].back)]
-            limit_batch(cards, stats, card_limit, bidirectional, matched=matched, updates=updates)
+            limit_batch(cards, stats, initial_limit, bidirectional, matched=matched, updates=updates)
     except BatchReadError as error:
         if error.paste_table_line:
             return jsonify(error=str(error), paste_issue_lines=[error.paste_table_line], paste_is_table=True), 422
@@ -870,6 +879,27 @@ def upload(editing, checking=False, progress=None):
             cards = [card for i, card in zip(indices, cards) if i in selection]
             indices = [i for i in indices if i in selection]
 
+    if changes_only:
+        # 同预览中的「未匹配或已改动」取交集，始终保留材料原序号供换号校验和逐题核对。
+        keep = []
+        unchanged = 0
+        for i, card in zip(indices, cards):
+            row = stats['files'][card.source_index]
+            if i in matched and i not in changed:
+                unchanged += 1
+                row['unchanged_notes'] = row.get('unchanged_notes', 0) + 1
+            elif card_limit and len(keep) >= card_limit:
+                row['limited_notes'] += 1
+            else:
+                keep.append((i, card))
+                continue
+            row['notes_generated'] -= 1
+        if not keep and not checking:
+            return jsonify(error='没有新增或已改动的笔记，未生成文件。请保留上次的累计对照。'), 422
+        stats['unchanged_notes'] = unchanged
+        indices = [i for i, _ in keep]
+        cards = [card for _, card in keep]
+
     if updates and (conflict := updates.cloze_conflict(indices)):
         i, message = conflict
         return edit_error(NoteEditError(message, i))
@@ -1004,7 +1034,7 @@ def upload(editing, checking=False, progress=None):
         return response
     anki_stats = {}
     subdecks = output_format in {'apkg', 'all'} and request.form.get('subdecks', '').lower() in {'1', 'true', 'on'}
-    scope = export_scope(stats, selection=selection is not None)
+    scope = export_scope(stats, changes_only=changes_only, selection=selection is not None)
     if progress:
         progress(stage='export')
     try:

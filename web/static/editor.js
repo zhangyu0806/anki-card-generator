@@ -117,7 +117,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function matchesSelection(types, limit) {
-        return source && source.get('card_types') === types && source.get('card_limit') === limit;
+        return source && source.get('card_types') === types && editorLimit(source) === limit;
     }
 
     function matchesOptions(options, previous) {
@@ -273,10 +273,23 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return data;
     }
 
+    // 增量按整批原序号编辑，最后才限制实际变动的条数。导出请求仍保留增量和限量。
+    function editorLimit(body) {
+        return body.get('changes_only') === 'true' ? '' : body.get('card_limit');
+    }
+
+    function forEditing(body) {
+        if (body.get('changes_only') !== 'true') return body;
+        const request = copySource(body);
+        request.delete('changes_only');
+        request.delete('card_limit');
+        return request;
+    }
+
     function matchesBatch(body) {
         return matchesMaterials(body.getAll('file'), body.get('text') || '', body.get('pages') || '',
                                 body.get('paste_format'), body.get('page_texts') || '[]', body.get('paste_table'))
-            && matchesSelection(body.get('card_types'), body.get('card_limit'));
+            && matchesSelection(body.get('card_types'), editorLimit(body));
     }
 
     function prepare(body) {
@@ -598,6 +611,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('editorCount').textContent = count
             ? `导出 ${count} 条笔记${estimate}，排除 ${draft.length - count} 条。`
             : '请至少保留一条笔记。';
+        if (count && activeSource().get('changes_only') === 'true') {
+            const limit = Number(activeSource().get('card_limit'));
+            byId('editorCount').textContent = `整批已勾选 ${count} 条，排除 ${draft.length - count} 条。仅导出新增或有改动的笔记`
+                + (limit ? `，最多 ${limit} 条。` : '。');
+        }
         byId('includeAll').hidden = count === draft.length;
         undoSelection.hidden = !previousSelection.size;
         undoSelection.textContent = '撤销批量勾选（' + previousSelection.size + ' 条）';
@@ -881,7 +899,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                     cancelRead();
                     trigger.focus({preventScroll: true});
                 };
-                const data = await send('/editor', source, controller.signal);
+                const data = await send('/editor', forEditing(source), controller.signal);
                 if (controller.signal.aborted || !readyToEdit()) return;
                 previousAnswers = priorStatus(data);
                 scans = scanReview(data);
@@ -1536,6 +1554,6 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         showResult(data, true, replacing);
         byId('downloadButtons').scrollIntoView({block: 'center'});
     };
-    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows,
+    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows, forEditing,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasAnswerLinks, hasPendingEdits, rememberMatches};
 }

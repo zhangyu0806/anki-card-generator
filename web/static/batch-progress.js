@@ -82,7 +82,14 @@ function completeBatch(path, data, body) {
     }
     if (path !== '/check' && path !== '/upload') return true;
     const count = data.stats?.notes_generated, rows = data.stats?.files;
-    if (!Number.isSafeInteger(count) || count < 1 || !Array.isArray(rows)
+    const delta = body.get('changes_only') === 'true';
+    // 增量预检允许零变动。旧服务若忽略增量选项，不得把整包当成可下载的增量。
+    if (delta && (!body.has('previous_pdf') || !Number.isSafeInteger(data.stats?.unchanged_notes)
+        || data.stats.unchanged_notes < 0 || !Number.isSafeInteger(data.stats.previous_matches)
+        || data.stats.previous_matches < 0 || data.stats.previous_matches > count
+        || data.stats.previous_matches !== data.stats.matched_changes)) return false;
+    const empty = delta && path === '/check' && count === 0 && data.stats.unchanged_notes > 0 && data.stats.cards_generated === 0;
+    if (!Number.isSafeInteger(count) || (!empty && count < 1) || !Array.isArray(rows) || !rows.length
         || !rows.every(row => Number.isSafeInteger(row?.notes_generated) && row.notes_generated >= 0)
         || rows.reduce((total, row) => total + row.notes_generated, 0) !== count) return false;
     const format = body.get('format') || 'apkg';
@@ -104,7 +111,7 @@ function completeBatch(path, data, body) {
 
     // 旧版原材料不能证明导入范围，允许该类部分包明确返回空对照。
     const {package_scope: scope, reference, preview} = data;
-    if (!Array.isArray(scope)) return false;
+    if (!Array.isArray(scope) || (delta && (!scope.includes('changes') || !reference))) return false;
     if (reference === null) {
         if (data.stats.reference_count || (anki && scope.length
             && (!body.has('previous_pdf') || data.stats.previous_package))) return false;
@@ -116,6 +123,7 @@ function completeBatch(path, data, body) {
     const seen = new Set();
     let cards = 0;
     for (const row of preview) {
+        if (delta && row?.previous_match !== false && !(row?.previous_match === true && row.previous_changed === true)) return false;
         if (!Number.isSafeInteger(row?.index) || row.index < 0 || seen.has(row.index)
             || typeof row.front !== 'string' || !Number.isSafeInteger(row.card_count) || row.card_count < 1) return false;
         seen.add(row.index);

@@ -956,6 +956,13 @@
                     <div class="range-groups" hidden></div>
                     <small id="previousPageHint">若首次制卡只选了部分页，请填当时的范围。留空选全部。未选页不参与答案修订判断。</small>
                 </div>
+                <div id="changesTools" hidden>
+                    <label class="editor-row">
+                        <input type="checkbox" id="changesOnly" aria-describedby="changesHint">
+                        只导出新增或已改动的笔记
+                    </label>
+                    <small id="changesHint">先核对整批再限量，未改动的笔记不会打包。编辑时可查看全部原题。导入后请保存累计对照，下一次不要使用增量包作对照。</small>
+                </div>
                 <div id="answerUpdateTools" hidden>
                     <label class="editor-row">
                         <input type="checkbox" id="updateAnswers" aria-describedby="answerUpdateHint">
@@ -1044,8 +1051,11 @@
                     <summary id="batchSummary"></summary>
                     <div id="batchDetails"></div>
                 </details>
-                <div class="download-buttons" id="downloadButtons"></div>
-                <div id="batchReference" class="reference-info"></div>
+                <p id="deltaOutdated" role="status" hidden>上次下载可能含未变动的题。请先生成增量包。取消「只导出新增或已改动的笔记」可取回原下载。</p>
+                <div id="batchDownloads">
+                    <div class="download-buttons" id="downloadButtons"></div>
+                    <div id="batchReference" class="reference-info"></div>
+                </div>
                 <div id="appliedDraft" class="reference-info" hidden>
                     <button type="button" class="editor-button" id="backupApplied">备份已应用的编辑草稿</button>
                     <small>含答案和排除项，仅供本人恢复。下次先检查材料，再读取草稿。</small>
@@ -1523,6 +1533,8 @@
         const updateAnswers = document.getElementById('updateAnswers');
         updateAnswers.onchange = updateAction;
         const updateCloze = document.getElementById('updateClozeAnswers');
+        const changesOnly = document.getElementById('changesOnly');
+        changesOnly.onchange = updateAction;
         updateCloze.onchange = updateAction;
         const repairPrompts = document.getElementById('repairOcrPrompts');
         repairPrompts.onchange = updateAction;
@@ -1566,6 +1578,7 @@
             }
         });
         let lastTitle = '';
+        let lastDelta = false;
         const comparisonNotice = document.getElementById('comparisonNotice');
         const editor = createNoteEditor(showResult, readyToEdit, showError);
         window.addEventListener('beforeunload', event => {
@@ -1704,6 +1717,7 @@
                     updateAnswers.checked = false;
                     updateCloze.checked = false;
                 }
+                if (!packageSelected) changesOnly.checked = false;
                 repairPrompts.checked = false;
                 previousRanges.setFiles(files);
                 error.classList.remove('show');
@@ -1803,6 +1817,7 @@
                 subdecks: String(subdecks.checked && !subdecks.disabled),
                 update_answers: String(updateAnswers.checked && !updateAnswers.disabled),
                 update_cloze_answers: String(updateCloze.checked && !updateCloze.disabled),
+                changes_only: String(changesOnly.checked && !changesOnly.disabled),
                 repair_ocr_prompts: String(repairPrompts.checked && !repairPrompts.disabled)
             };
         }
@@ -1811,6 +1826,7 @@
             return editor.matchesOptions({
                 previous_pages: options.previous_pages, previous_page_texts: options.previous_page_texts,
                 previous_original: options.previous_original,
+                changes_only: options.changes_only,
                 update_cloze_answers: options.update_cloze_answers,
                 update_answers: options.update_answers, repair_ocr_prompts: options.repair_ocr_prompts
             }, previous);
@@ -1846,6 +1862,8 @@
             previousInput.disabled = !hasAnki;
             document.getElementById('previousTools').hidden = !hasAnki;
             updateAnswers.disabled = !previousFiles().length || !cardTypes().includes('qa');
+            changesOnly.disabled = previousFiles().length !== 1 || !/\.(apkg|ankiref)$/i.test(previousFiles()[0].name);
+            document.getElementById('changesTools').hidden = changesOnly.disabled;
             document.getElementById('answerUpdateTools').hidden = updateAnswers.disabled;
             updateCloze.disabled = !previousFiles().length || !cardTypes().includes('cloze');
             document.getElementById('clozeUpdateTools').hidden = updateCloze.disabled;
@@ -1888,7 +1906,11 @@
             checkBtn.disabled = !!pendingUpload || (!selectedFiles.length && !pastedText());
             lastPackage.refresh();
             const changed = !!lastTitle && !sameMaterials();
-            const sameSelection = editor.matchesSelection(cardTypes().join(','), cardLimit.value);
+            const delta = changesOnly.checked && !changesOnly.disabled;
+            const blockFull = delta && !lastDelta;
+            document.getElementById('batchDownloads').hidden = blockFull;
+            document.getElementById('deltaOutdated').hidden = !blockFull;
+            const sameSelection = editor.matchesSelection(cardTypes().join(','), delta ? '' : cardLimit.value);
             document.getElementById('matchChanges').hidden = !editor.hasEdits() || (!changed && sameSelection)
                 || (!selectedFiles.length && !pastedText());
             document.getElementById('materialChange').hidden = !changed;
@@ -1910,7 +1932,7 @@
                 result.querySelector('.result-title').textContent = title;
             } else comparisonNotice.hidden = true;
             if (!editor.hasEdits()) {
-                generateBtn.textContent = '🚀 生成学习卡片';
+                generateBtn.textContent = delta ? '只生成新增和改动' : '🚀 生成学习卡片';
             } else if (changed) {
                 generateBtn.textContent = '按新材料生成（重置编辑）';
             } else {
@@ -2004,7 +2026,7 @@
             try {
                 const data = await requestCardData(checking ? '/check' : editing ? '/editor' : '/upload', {
                     method: 'POST',
-                    body: formData,
+                    body: editing ? editor.forEditing(formData) : formData,
                     signal: controller.signal
                 }, message => {
                     if (pendingUpload === controller) progress.querySelector('.progress-text').textContent = message;
@@ -2137,6 +2159,8 @@
                 ? '' : '可在导出前编辑时选「原稿读数可能残缺」逐条核对。'), true);
             if (stats.previous_matches !== undefined) {
                 let info = `匹配旧版 ${stats.previous_matches} 条，未匹配 ${stats.notes_generated - stats.previous_matches} 条。`;
+                if (stats.unchanged_notes !== undefined) info += `已跳过 ${stats.unchanged_notes} 条未改动笔记。`
+                    + (stats.notes_generated ? '增量导入后请保存累计对照。' : '本次无需导入，请保留上次对照。');
                 if (stats.answers_revised !== undefined) {
                     info += `其中修订答案 ${stats.answers_revised} 条，同题多答未合并 ${stats.answer_conflicts} 条。`;
                     info += originalSummary(stats);
@@ -2215,6 +2239,7 @@
             progress.classList.remove('show');
             if (replacing) pasteArea.open = false;
             lastTitle = edited && lastTitle ? '✅ 下载内容已更新' : '✅ 生成成功！';
+            lastDelta = data.package_scope.includes('changes');
             document.getElementById('backupAppliedStatus').textContent = '';
             
             // 更新统计
@@ -2239,6 +2264,8 @@
             summary.hidden = matched === undefined;
             summary.textContent = summary.hidden ? '' : '与旧版匹配 ' + matched + ' 条，另有 '
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
+            if (data.stats.unchanged_notes !== undefined) summary.textContent += '仅导出变动，已跳过 '
+                + data.stats.unchanged_notes + ' 条未改动笔记。';
             if (data.stats.previous_reference_count) summary.textContent += '累计对照共 ' + data.stats.previous_reference_count + ' 条。';
             else if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
             if (data.stats.unversioned_matches) summary.textContent += versionWarning(data.stats);
@@ -2308,9 +2335,10 @@
                 if (row.replaced_pages) text += ' · 补录第 ' + row.replaced_pages.join('、') + ' 页';
                 if (row.duplicate_notes) text += ` · 重复 ${row.duplicate_notes} 条`;
                 if (row.limited_notes) text += ` · 超出上限 ${row.limited_notes} 条`;
+                if (row.unchanged_notes) text += ` · 未改动 ${row.unchanged_notes} 条`;
                 if (row.excluded_notes) text += ` · 已排除 ${row.excluded_notes} 条`;
                 if (row.other_batch) text = (i + 1) + '. ' + row.name + ' · 不在本批';
-                else if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes)) {
+                else if (!(row.notes_generated + row.duplicate_notes + row.limited_notes + row.excluded_notes + (row.unchanged_notes || 0))) {
                     text += ' · 请查看上方提示';
                 }
                 if (row.subdeck) text += ' · 子牌组 ' + row.subdeck;

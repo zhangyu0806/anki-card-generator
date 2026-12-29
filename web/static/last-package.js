@@ -88,13 +88,13 @@ function createLastPackage(attach, enabled) {
                 info.textContent += '同批筛选包的对照各自独立。导入多份请选「逐份勾选」。';
             }
             use.textContent = !latest ? '先选择已导入的卡包' : latest !== batch
-                ? '已导入筛选包，接续累计对照' : '已导入整批，接续' + (latest.reference ? '累计对照' : '卡包');
+                ? '已导入筛选包，接续累计对照' : '已导入' + batch.kind + '，接续' + (latest.reference ? '累计对照' : '卡包');
             return;
         }
         info.textContent = latest.description + '若只导入筛选包，请改选筛选结果对应的 .ankiref。';
         const name = latest.reference ? '累计对照' : '卡包';
         label.textContent = selected.length ? selectedLabel + ' · 可切换到本次' + name : '重导对照 · 可使用本页上次' + name;
-        use.textContent = selected.length ? '已导入整批，改用本次' + name
+        use.textContent = selected.length ? '已导入' + batch.kind + '，改用本次' + name
             : latest.reference ? '用本页上次累计对照' : '用本页上次卡包对照';
     }
 
@@ -105,6 +105,7 @@ function createLastPackage(attach, enabled) {
             ? {url: data.reference.url, name: data.reference.filename, reference: true}
             : {url: data.download_urls.apkg, name: '本页 ' + time.replaceAll(':', '-') + ' · ' + notes + ' 条.apkg'};
         latest.mode = mode;
+        latest.kind = kind;
         latest.filename = data.files.apkg;
         latest.packageUrl = data.download_urls.apkg;
         latest.checksums = data.download_sha256;
@@ -123,7 +124,7 @@ function createLastPackage(attach, enabled) {
         saved.length = 0;
         list.replaceChildren();
         batch = data.package_scope?.length && !data.reference ? null
-            : describe(data, bidirectional ? '双向' : '单向', '整批');
+            : describe(data, bidirectional ? '双向' : '单向', data.package_scope?.includes('changes') ? '增量包' : '整批');
         // 只允许接续生成本次整批时用过的同一个文件，不能用文件名判断。
         if (batch) {
             if (data.stats.previous_package) batch.previous = previous[0];

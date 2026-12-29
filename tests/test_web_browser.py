@@ -10366,6 +10366,102 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual([n["back"] for n in json.loads(event.value.path().read_bytes())], ["已改"])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_changes_only_keeps_the_full_editor_and_continues_one_change_at_a_time(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "Q: Private? A: PRIVATE_ONLY\nQ: Planet? A: old\nQ: River? A: water"
+        initial = app.test_client().post("/upload", data=dict(text=old, bidirectional="true")).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old.replace("A: old", "A: new") + "\nQ: Apple? A: fruit")
+        loc("#bidirectional").check()
+        loc("#cardLimit").fill("1")
+        loc("#previousLabel").click()
+        self.assertTrue(loc("#changesOnly").is_hidden())
+        loc("#previousFiles").set_input_files(self.root / "output" / initial["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        self.assertIn("只生成", loc("#generateBtn").inner_text())
+        for n in range(3):
+            self.assertTrue(loc("#changesOnly").is_checked())
+            with page.expect_response("**/check") as check:
+                loc("#checkBtn").click()
+            stats = check.value.json()["stats"]
+            self.assertEqual(stats["unchanged_notes"], 2 + n)
+            self.assertEqual(stats["notes_generated"], int(n < 2))
+            loc("#checkResult").filter(has_text="已跳过").wait_for()
+            if n == 2:
+                self.assertIn("无需导入", loc("#checkResult").inner_text())
+                break
+            if not n:
+                loc("#editBeforeExport").click()
+                loc("#noteTotal").filter(has_text="4").wait_for()
+                self.assertIn("最多 1 条", loc("#editorCount").inner_text())
+                loc("#nextNote").click()
+                self.assertEqual(loc("#noteBack").input_value(), "new")
+                loc("#noteBack").fill("corrected")
+            with page.expect_response("**/upload") as exported:
+                loc("#generateBtn" if n else "#saveNotes").click()
+            result = exported.value.json()
+            self.assertEqual(result["package_scope"], ["changes"] if n else ["changes", "limited"])
+            self.assertEqual(result["reference"]["count"], 3 + n)
+            self.assertEqual([row["index"] for row in result["preview"]], [3 if n else 1])
+            loc("#batchReference").filter(has_text="增量").wait_for()
+            self.assertIn("已导入增量包", loc("#useLastPackage").inner_text())
+            self.assertNotIn("PRIVATE_ONLY", loc("#result").inner_text())
+            with page.expect_response("**/download/*.ankiref"):
+                loc("#useLastPackage").click()
+            loc("#lastPackageArea").wait_for(state="hidden")
+            loc("#previousNames").filter(has_text=".ankiref").wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_changes_only_rejects_an_unmarked_or_unfiltered_response_and_keeps_the_last_result(self):
+        page, loc = self.page, self.page.locator
+        old = "Q: Private? A: hidden"
+        first = app.test_client().post("/upload", data=dict(text=old)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(old + "\nQ: Planet? A: new")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / first["files"]["apkg"])
+        loc("#generateBtn").click()
+        link = loc("#downloadButtons a[download$='.apkg']")
+        full = link.get_attribute("href")
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="预计导出 1 条").wait_for()
+        self.assertTrue(link.is_hidden())
+        self.assertTrue(loc("#deltaOutdated").is_visible())
+        loc("#changesOnly").uncheck()
+        self.assertTrue(link.is_visible())
+        self.assertEqual(link.get_attribute("href"), full)
+        loc("#changesOnly").check()
+        loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="增量").wait_for()
+        previous = link.get_attribute("href")
+        self.assertNotEqual(previous, full)
+        loc("#openEditor").click()
+        loc("#noteTotal").filter(has_text="2").wait_for()
+        self.assertIn("仅导出新增", loc("#editorCount").inner_text())
+        page.keyboard.press("Escape")
+        upload = app.view_functions["upload"]
+
+        def damaged(**kwargs):
+            response = upload(**kwargs)
+            data = response.get_json()
+            change(data)
+            response.set_data(json.dumps(data))
+            return response
+
+        for change in (lambda d: d.pop("package_scope"), lambda d: d["package_scope"].clear(),
+                       lambda d: d["stats"].pop("unchanged_notes"), lambda d: d["preview"][0].update(previous_match=True)):
+            with patch.dict(app.view_functions, upload=damaged), page.expect_response("**/upload"):
+                loc("#generateBtn").click()
+            loc("#error").filter(has_text="未收到完整结果").wait_for()
+            self.assertEqual(link.get_attribute("href"), previous)
+        loc("#changesOnly").uncheck()
+        loc("#comparisonNotice").wait_for()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="预计导出 2 条").wait_for()
+
     def test_incomplete_download_sets_references_and_counts_keep_the_previous_batch_until_retry(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

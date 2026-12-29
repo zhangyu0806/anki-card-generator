@@ -2223,6 +2223,88 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(stats["previous_matches"], 2)
         self.assertEqual(stats["answers_ambiguous"], 0)
 
+    def test_changes_only_filters_before_the_limit_and_keeps_the_private_reference_separate(self):
+        from core.package_index import INDEX_FILE, fingerprint
+
+        before = "问：留在本机？答：私人草稿\n问：行星？答：旧值\n电流 {{c2::10}} mA 与 {{c5::20}} mA"
+        initial = self.client.post("/upload", data=dict(text=before, bidirectional="true")).get_json()
+        first = self.download(initial, "apkg")
+        current = before.replace("旧值", "新值").replace("::20", "::21") + "\n问：新增？答：新题"
+
+        def send(route, prior=first, name="第一次.apkg", **options):
+            data = dict(text=current, previous_pdf=(io.BytesIO(prior), name), changes_only="true",
+                        format="all", full_preview="1", save_original="true", bidirectional="true",
+                        update_answers="true", update_cloze_answers="true")
+            data.update(options)
+            return self.client.post(route, data=data)
+
+        for route in ("/check", "/upload"):
+            res = send(route, card_limit="2")
+            self.assertEqual(res.status_code, 200, res.get_json())
+            data = res.get_json()
+            stats = data["stats"]
+            self.assertEqual((stats["notes_generated"], stats["cards_generated"], stats["unchanged_notes"]), (2, 4, 1))
+            self.assertEqual((stats["previous_matches"], stats["answers_revised"], stats["original_notes"]), (2, 2, 2))
+            self.assertEqual(stats["files"][0]["limited_notes"], 1)
+            self.assertEqual(stats["files"][0]["unchanged_notes"], 1)
+            self.assertEqual(stats["files"][0]["excluded_notes"], 0)
+            self.assertNotIn("私人草稿", str(data))
+        self.assertEqual([row["index"] for row in data["preview"]], [1, 2])
+        self.assertEqual(data["package_scope"], ["changes", "limited"])
+        self.assertEqual(data["reference"]["count"], 3)
+        small = self.download(data, "apkg")
+        with ZipFile(io.BytesIO(small)) as archive:
+            index = json.loads(archive.read(INDEX_FILE))
+            self.assertEqual(index["scope"], data["package_scope"])
+            self.assertEqual(len(index["notes"]), 2)
+            self.assertNotIn(fingerprint("留在本机？"), str(index))
+            contents = [archive.read(name) for name in archive.namelist()]
+        contents.extend(self.download(data, kind) for kind in data["files"] if kind != "apkg")
+        for content in contents:
+            for private in ("私人草稿", "留在本机", "新增？", "新题"):
+                self.assertNotIn(private.encode(), content)
+        self.assertEqual(send("/check", small).status_code, 422)
+        with self.client.get(data["reference"]["url"]) as ref:
+            cumulative = ref.get_data()
+        later = send("/upload", cumulative, "第二次.ankiref").get_json()
+        self.assertEqual(later["package_scope"], ["changes"])
+        self.assertEqual([row["index"] for row in later["preview"]], [3])
+        self.assertEqual(later["reference"]["count"], 4)
+        with self.client.get(later["reference"]["url"]) as ref:
+            complete = ref.get_data()
+        files = set((self.root / "output").iterdir())
+        empty = send("/check", complete, "第三次.ankiref").get_json()["stats"]
+        self.assertEqual((empty["notes_generated"], empty["cards_generated"], empty["unchanged_notes"]), (0, 0, 4))
+        stopped = send("/upload", complete, "第三次.ankiref")
+        self.assertEqual(stopped.status_code, 422)
+        self.assertIn("未生成文件", stopped.get_json()["error"])
+        self.assertEqual(set((self.root / "output").iterdir()), files)
+
+    def test_changes_only_uses_final_edits_and_never_broadens_a_selection(self):
+        text = "Q: Shared? A: old\nQ: Private? A: unchanged\nQ: Edit? A: first"
+        first = self.download(self.client.post("/upload", data=dict(text=text)).get_json(), "apkg")
+
+        def send(route, **extra):
+            data = dict(text=text + "\nQ: Extra? A: new", previous_pdf=(io.BytesIO(first), "first.apkg"),
+                        full_preview="1", changes_only="on", update_answers="true")
+            data.update(extra)
+            return self.client.post(route, data=data)
+
+        for route in ("/check", "/upload"):
+            for bad in ("maybe", ["true", "false"]):
+                self.assertEqual(send(route, changes_only=bad).status_code, 400)
+            self.assertEqual(self.client.post(route, data=dict(text=text, changes_only="1")).status_code, 400)
+            res = send(route, export_indices="[0,1,2]", card_limit=1,
+                       edits=json.dumps({"2": {"front": "Edit?", "back": "corrected"}, "3": None}))
+            self.assertEqual(res.status_code, 200, res.get_json())
+            stats = res.get_json()["stats"]
+            self.assertEqual((stats["unchanged_notes"], stats["matched_changes"], stats["notes_generated"]), (2, 1, 1))
+        self.assertEqual(res.get_json()["package_scope"], ["changes", "selection"])
+        self.assertEqual([row["index"] for row in res.get_json()["preview"]], [2])
+        self.assertEqual(send("/editor").status_code, 400)
+        self.assertEqual(send("/upload", export_indices="[0,1]").status_code, 422)
+        self.assertEqual(send("/check", changes_only="false", card_limit=1).get_json()["stats"]["previous_matches"], 1)
+
     def test_selection_reference_continues_only_importable_edits_without_disclosing_other_notes(self):
         from core.package_index import INDEX_FILE, fingerprint
 

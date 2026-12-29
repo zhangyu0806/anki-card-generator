@@ -44,7 +44,7 @@ function renderReference(container, {reference, package_scope: scope, stats}) {
     link.href = reference.url;
     link.download = reference.filename;
     link.textContent = '保存累计对照（' + reference.count + ' 条 · .ankiref）';
-    const labels = {selection: '筛选', limited: '限量', pages: '选页', rows: '表格分批', lines: '问答分批'};
+    const labels = {changes: '增量', selection: '筛选', limited: '限量', pages: '选页', rows: '表格分批', lines: '问答分批'};
     const label = (scope || []).map(key => labels[key]).filter(Boolean).join('、');
     let note = scope?.includes('subset') ? '本包未覆盖全部旧笔记。' : label ? '这是' + label + '卡包。' : '';
     if (label && !stats.previous_package) note += '未提供旧版对照，累计对照仅含本批已导出的笔记。';
