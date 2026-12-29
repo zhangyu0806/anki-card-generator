@@ -419,7 +419,18 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     const answerLink = byId('answerLink');
+    const answerComparison = byId('answerComparison');
+    const answerList = answerComparison.querySelector('dl');
+
+    function resetAnswerComparison() {
+        answerComparison.ontoggle = null;
+        answerComparison.open = false;
+        answerComparison.hidden = true;
+        answerList.replaceChildren();
+    }
+
     function showAnswerLink(prior) {
+        resetAnswerComparison();
         const note = draft[index], choices = prior?.group?.choices ?? [];
         const selected = choices.find(v => v.key === note.answer_link);
         byId('answerLinkBlock').hidden = !choices.length && !note.answer_link;
@@ -427,10 +438,27 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         byId('linkedAnswer').textContent = selected?.back ?? '';
         if (byId('answerLinkBlock').hidden) return;
         answerLink.add(new Option('不指定旧卡，按正常规则处理', ''));
-        for (const item of choices) {
-            const page = item.page ? '旧第 ' + item.page + ' 页' : '缺少旧页码';
+        // 手机可能只显示选项开头。相近长答案先按本次列表序号对照，实际选择仍用旧卡和完整题答的核对值。
+        const compare = choices.some(item => item.back.length > 8 || /\s{2}|[^\S ]/.test(item.back));
+        const labels = choices.map((item, i) => (compare ? '旧答 ' + (i + 1) + ' · ' : '')
+            + (item.page ? '旧第 ' + item.page + ' 页' : '缺少旧页码'));
+        choices.forEach((item, i) => {
             const text = Array.from(item.back.replace(/\s+/g, ' '));
-            answerLink.add(new Option(page + ' · ' + text.slice(0, 50).join('') + (text.length > 50 ? '…' : ''), item.key));
+            answerLink.add(new Option(labels[i] + ' · ' + text.slice(0, 50).join('') + (text.length > 50 ? '…' : ''), item.key));
+        });
+        if (compare) {
+            answerComparison.hidden = false;
+            answerComparison.ontoggle = () => {
+                answerList.replaceChildren();
+                if (!answerComparison.open) return;
+                choices.forEach((item, i) => {
+                    const title = document.createElement('dt');
+                    title.textContent = labels[i];
+                    const value = document.createElement('dd');
+                    value.textContent = item.back;
+                    answerList.append(title, value);
+                });
+            };
         }
         if (note.answer_link && !selected) {
             const stale = new Option('上次选择的旧答未核实', note.answer_link);
@@ -1336,6 +1364,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         clozeDiff.reset();
         byId('oldAnswerSource').replaceChildren();
         byId('linkedAnswer').replaceChildren();
+        resetAnswerComparison();
         answerLink.replaceChildren();
     };
     const saving = byId('savingNotes');

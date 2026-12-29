@@ -6889,6 +6889,53 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").first.click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_long_old_answers_can_be_compared_without_linking_and_fit_the_mobile_editor(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        prefix = "同一观察点的地貌术语" * 8
+        answers = [prefix + suffix for suffix in ("河岸", "沙洲", "护岸")]
+        old = "\n".join("问：bank？答：" + text for text in answers)
+        files = app.test_client().post("/upload", data=dict(text=old, save_original="true")).get_json()["files"]
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：浅滩\n问：bank？答：河堤\n问：新题？答：新答")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / files["apkg"])
+        loc("#updateAnswers").check()
+        loc("#previousOriginal").set_input_files(self.root / "output" / files["original"])
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        choices = loc("#answerLink")
+        choices.wait_for()
+        self.assertTrue(loc("#editorBody").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        options = choices.locator("option").all_text_contents()[1:]
+        self.assertEqual(len(set(options)), 3)
+        self.assertTrue(all("缺少旧页码" in label and f"旧答 {i}" in label for i, label in enumerate(options, 1)))
+        details = loc("#answerComparison")
+        self.assertNotIn("沙洲", details.text_content())
+        details.locator("summary").click()
+        details.locator("dd").last.filter(has_text="护岸").wait_for()
+        self.assertEqual(details.locator("dd").all_text_contents(), answers)
+        self.assertEqual(choices.input_value(), "")
+        self.assertEqual(loc("#noteBack").input_value(), "浅滩")
+        self.assertTrue(loc("#editorBody").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        choices.select_option(index=2)
+        self.assertEqual(loc("#linkedAnswer").inner_text(), answers[1])
+        self.assertEqual(loc("#noteBack").input_value(), "浅滩")
+        loc("#nextNote").click()
+        self.assertEqual(choices.input_value(), "")
+        self.assertFalse(details.evaluate("e => e.open"))
+        self.assertEqual(details.locator("dd").count(), 0)
+        details.locator("summary").click()
+        details.locator("dd").first.wait_for()
+        loc("#nextNote").click()
+        self.assertTrue(details.is_hidden())
+        self.assertNotIn(prefix, loc("#editor").text_content())
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(applied.value.json()["stats"]["answer_links"], 1)
+        self.assertNotIn(prefix, loc("#result").text_content())
+
     def test_manual_answer_links_follow_the_original_after_reload_and_check_the_current_package(self):
         from core.package_index import PackageIndex
 
@@ -10341,6 +10388,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(loc("#noteFront").input_value(), front)
             self.assertIn(f"{count} 张", loc("#editorCount").inner_text())
         self.assertTrue(loc("#editor").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        self.assertTrue(loc("#editorBody").evaluate("el => el.scrollWidth <= el.clientWidth"))
         loc("#noteBack").fill("核对后修改")
         self.assertTrue(select.is_disabled())
         loc("#separateAnswer").check()

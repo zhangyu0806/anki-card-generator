@@ -616,6 +616,13 @@
         #clozeDiff dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
         #clozeDiff dt { color: #475569; font-size: .85rem; }
         #clozeDiff dd { margin: 2px 0 0; white-space: pre-wrap; }
+        #answerLink, #blankChoice { width: 100%; text-overflow: ellipsis; }
+        #answerComparison { margin: 6px 0; }
+        #answerComparison summary { color: #4338ca; cursor: pointer; padding: 8px 0; }
+        #answerComparison dl { padding: 0 10px; background: #f1f5ff; border-radius: 8px; }
+        #answerComparison dt { font-size: .9rem; color: #475569; padding-top: 8px; }
+        #answerComparison dd { white-space: pre-wrap; line-height: 1.5; padding: 4px 0 8px; }
+        #answerComparison dd + dt { border-top: 1px solid #c7d2fe; }
         #oldAnswer, #linkedAnswer, #originalNote .original-text {
             white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto;
         }
@@ -1331,6 +1338,10 @@
                     </div>
                     <div id="answerLinkBlock" hidden>
                         <label class="option-label" for="answerLink">同题旧答 · 选择要修订的旧卡</label>
+                        <details id="answerComparison" hidden>
+                            <summary>先对照完整旧答</summary>
+                            <dl></dl>
+                        </details>
                         <select class="option-input" id="answerLink" aria-describedby="answerLinkHint"></select>
                         <small id="answerLinkHint" role="status"></small>
                         <div id="linkedAnswer" tabindex="0" aria-label="选中的完整旧答"></div>
