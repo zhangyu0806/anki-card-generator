@@ -417,6 +417,7 @@ _MISSING_EXPONENT = re.compile(
 _FIELD_QUANTITY = re.compile(
     r"(?:(?:问题?|Q(?:uestion)?)\s*[:·]\s*)?(?:(?:电场强度|场强)约?[是为]?(?:多少|多大)?|"
     r"(?:what\s+is\s+(?:the\s+)?)?(?:electric\s+field(?:\s+strength)?|field\s+strength))\s*\?", re.I)
+_FACTOR_WARNING = "读数中可能漏了数字或指数，请对照原页核对乘号和形似数字的字母。"
 _EXPONENT_HINT = "指数符号后是否漏了上标数字"
 _EXPONENT_WARNING = "请对照原页核对" + _EXPONENT_HINT + "。"
 
@@ -454,12 +455,36 @@ def _isolated_reading(row, previous):
         return _LOOKALIKE_DIGIT
 
 
+def _short_unit_fragment(prompt, value):
+    # 英文识别同一电荷题时，上标和单位可能一起消失，只剩「1.7 X」或「1.7 x IO」。
+    # 没有单位时要求系数与乘号分开，避免把 1.7X 等倍率当作漏读。
+    if part := re.fullmatch(r"[+−-]?\d[ \t]*[.,][ \t]*\d+(?P<gap>[ \t]*)[×xX]"
+                            r"(?:[ \t]*IO)?[ \t]*(?P<unit>C)?", value):
+        if (part["gap"] or part["unit"]) and re.fullmatch(
+                r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
+            return "missing_factor" if part["unit"] else "truncated_factor"
+    # 低清的 m 也会在长度单位中拆成 rn。pm、μm、mm 本身都是正常写法。
+    if re.fullmatch(r"[+−-]?\d+(?:[ \t]*[.,][ \t]*\d+)?[ \t]*(?:(?:[pkcdmμun]|r[ \t]*n)[ \t]*)?r[ \t]*n", value):
+        if re.fullmatch(r"(?:(?:what is (?:the )?)?(?:small )?(?:length|distance|width|depth|height|wavelength)"
+                        r"(?: reading)?|(?:长度|距离|宽度|深度|高度|波长)约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
+            return "unclear_length"
+
+
 def _incomplete_reading(question, answer):
     if len(answer) > 48 or len(question) > 80:
         return
     if _missing_exponent(question, answer):
         return _EXPONENT_WARNING
     value = "".join(answer.split()).rstrip("。.")
+    if any(c in value for c in "×xXr"):
+        prompt = re.sub(r"^(?:问题?|Q(?:uestion)?)\s*[:·]\s*", "", question.strip(), flags=re.I)
+        kind = _short_unit_fragment(prompt, answer.strip().rstrip("。."))
+        if kind == "missing_factor":
+            return _FACTOR_WARNING
+        if kind == "unclear_length" and value.endswith(("prn", "urn")):
+            return _MICRO_HINT
+        if kind:
+            return f"请对照原页核对{SCAN_FRAGMENTS[kind]}。"
     # 低清扫描的 0.5 mA、0.42 mm 可能读成「住 5 mA」「住 42 mm」。只核对有单位的短答。
     if (value.startswith("住") and value[1:2].isdigit() and _MEASUREMENT.fullmatch(value[1:])
             and _SHORT_MEASUREMENT.fullmatch("".join(question.split()))):
@@ -476,7 +501,7 @@ def _incomplete_reading(question, answer):
     if not fragment:
         return "读数可能不完整，请对照原页核对 ± 后的数值和百分号。"
     if fragment["partial"]:
-        return "读数中可能漏了数字或指数，请对照原页核对乘号和形似数字的字母。"
+        return _FACTOR_WARNING
     return "读数只识别到单位或符号。若题目要求具体数值，请核对是否漏读。"
 
 
@@ -1359,6 +1384,8 @@ def scan_model_codes(value):
 
 SCAN_FRAGMENTS = {
     "missing_factor": "乘号与单位之间是否漏了数字或指数",
+    "truncated_factor": "乘号后是否漏了数字、指数或单位",
+    "unclear_length": "长度单位中形似的字母",
     "missing_exponent": _EXPONENT_HINT,
     "unclear_unit": "单位字母和上标",
     "unclear_power": "数字 10、上标和指数的正负号",
@@ -1374,11 +1401,8 @@ def scan_fragment(question, answer, *, include_symbols=False):
     value = normalize("NFKC", answer).strip().rstrip("。.")
     if _missing_exponent(prompt, value):
         return "missing_exponent"
-    # 限定直接问电荷的短题。不把公式中的变量 C、普通倍率或电池型号当成缺失指数。
-    if (re.fullmatch(r"[+−-]?\d[ \t]*[.,][ \t]*\d+\s*[×x]\s*C", value)
-            and re.fullmatch(r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?",
-                             prompt, re.I)):
-        return "missing_factor"
+    if fragment := _short_unit_fragment(prompt, value):
+        return fragment
     # 小写 rn 常见于低清的面积、体积单位。只在量名和尾数相符时核对，保留原单位。
     # 只容许小数点、单位字形和上标旁的间隔，不把两组整数并成一个值。
     if unit := re.fullmatch(r"[+−-]?\d+(?:[ \t]*[.,][ \t]*\d+)?\s*(?:[kcdmμun][ \t]*)?"
@@ -1399,11 +1423,37 @@ def scan_fragment(question, answer, *, include_symbols=False):
         return "unclear_degree"
 
 
+def _detached_exponents(rows):
+    """英文识别可能把上标放在乘号一行的前面或后面。只框出原文，绝不拼接数值。"""
+    def kind(row):
+        if len(row) > 32 or "\t" in row:
+            return
+        value = normalize("NFKC", row).strip()
+        if re.fullmatch(r"[+−-][1-9][0-9]?", value):
+            return "sign"
+        if re.fullmatch(r"[+−-]?[1-9][.,][0-9]{1,4} +[×xX] +IO", value):
+            return "factor"
+
+    parts = [kind(row) for row in rows]
+    for i in range(len(rows) - 1):
+        if not parts[i] or not parts[i + 1] or parts[i] == parts[i + 1]:
+            continue
+        # 有第三个相邻的候选行时不选边。跳过型号、编号及表达式语境。
+        if (i and parts[i - 1]) or (i + 2 < len(rows) and parts[i + 2]):
+            continue
+        before = rows[i - 1] if i else ""
+        if _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before) or _EXPRESSION.search(before):
+            continue
+        yield i + 1, i + 2, "这两行可能是拆开的读数，请核对原图中的乘号、上标位置和正负号。"
+
+
 def broken_answer_fragments(text, issues):
-    """只给本页已报错的短问句补充定位，绝不据疑似选项或空行决定答案。"""
-    if not issues or "\f" in text:
+    """定位本页的残缺读数和已报错的短问句，绝不据疑似选项或空行决定答案。"""
+    if "\f" in text:
         return
     rows = text.splitlines()
+    if "I" in text or "Ｉ" in text:
+        yield from _detached_exponents(rows)
     for n in sorted({number for group in issues.values() for number in group}):
         if not 1 <= n <= len(rows) or len(rows[n - 1]) > 160:
             continue

@@ -110,6 +110,8 @@ function transcriptDifference(kind) {
         case 'reading_change': return '读数符号不同';
         case 'power_change': return '旧答带指数，请核对上标和指数正负号';
         case 'missing_factor': return '请核对乘号与单位之间是否漏了数字或指数';
+        case 'truncated_factor': return '请核对乘号后是否漏了数字、指数或单位';
+        case 'unclear_length': return '请核对长度单位中形似的字母';
         case 'missing_exponent': return '请核对指数符号后是否漏了上标数字';
         case 'unclear_unit': return '请核对单位字母和上标';
         case 'unclear_power': return '请核对数字 10、上标和指数的正负号';

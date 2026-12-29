@@ -3676,6 +3676,33 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(field.input_value(), source)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_locate_detached_exponent_without_filling_an_unreadable_charge(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        field = loc("#pageTextValue")
+        raw = "测量 📖\n03\n-19\n1.7 x IO\n\n04\nQ: Length ___ cm.\nA: 12"
+        field.fill(raw)
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        loc("#pageCheckMessage").filter(has_text="第 3 至 4 行").wait_for()
+        loc("#gotoPageLine").click()
+        self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"), "-19\n1.7 x IO")
+        self.assertTrue(loc("#fixAnswerMark").is_hidden())
+        self.assertEqual(field.input_value(), raw)
+        loc("#showPageImage").click()
+        loc("#pageImage").wait_for()
+        loc("#gotoPageLine").click()
+        page.keyboard.insert_text("电荷量为 ___ C。答：1.7 × 10⁻¹⁹")
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="2 条笔记").wait_for()
+        self.assertNotIn("需核对字符", loc("#pageCheckSummary").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_locate_scan_fragments_with_a_damaged_marker_before_retyping_the_answer(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

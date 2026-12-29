@@ -2511,6 +2511,65 @@ class MixedPDFTests(unittest.TestCase):
             "3": "reading_change", "4": "reading_change"})
         self.assertNotIn("上标和指数", data["stats"]["material_warning"])
 
+    def test_scanned_detached_exponent_requires_two_adjacent_damaged_lines(self):
+        def check(text):
+            return self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
+
+        for fragment in ("-19\n1.7 x IO", "−１９\n１．７ Ｘ ＩＯ", "1.7 × IO\n+12"):
+            result = check("03\n" + fragment + "\n\n04\nQ: Length ___ cm.\nA: 12")
+            self.assertEqual((result["notes"], result["cards"]), (1, 1))
+            self.assertFalse(result["issues"])
+            self.assertEqual(result["fragment_ranges"], {"2": 3})
+            self.assertEqual([ns for hint, ns in result["symbols"].items() if "两行" in hint], [[2]])
+            self.assertNotIn("1.7", str(result))
+        for text in ("-19\n1.7 x 10", "-19\n1.7 X", "19\n1.7 x IO", "-19\n1.7xIO", "-19\n1.7 x IO + B",
+                     "-19\n\n1.7 x IO", "-19\t1.7 x IO", "型号\n-19\n1.7 x IO", "Model\n1.7 x IO\n-19",
+                     "A. -19\n1.7 x IO", "-19\nQ: Charge? A: 1.7 x IO", "-19\n1.7 x IO\n+12"):
+            self.assertNotIn("fragment_ranges", check(text), text)
+        batch = self.client.post("/pdf/check-texts", data=dict(text=["-19", "1.7 x IO"])).get_json()
+        self.assertTrue(all("fragment_ranges" not in row for row in batch["checks"]))
+
+    def test_truncated_charge_and_split_length_units_need_a_direct_prompt(self):
+        # 英文识别同一电荷读数，不同尺寸分别只剩「1.7 X」「1.7 x IO」。
+        raw = ("Q: Charge? A: 1.7 X\nQ: Electric charge? A: 1.7 x IO\n问：电荷量是多少？答：1 . 7 X C\n"
+               "问：电荷约为多少？答：1.7 × IO C\nQ: Length reading? A: 13 prn\n问：长度是多少？答：12 crn\n"
+               "Q: Wavelength? A: 480 nrn\n问：宽度是多少？答：9 rnrn\n"
+               "电荷为 {{c2::1.7 X}} C，距离为 {{c2::28}} rn。\n长度为 {{c3::12 crn}}，电荷量为 {{c7::1.7 x IO}} C。")
+        controls = ("Q: Small length? A: 0.5 pm\nQ: Model? A: 13 prn\nQ: Length code? A: 28 rn\n"
+                    "问：型号长度？答：12 crn\nQ: Length of time? A: 3 pm\nQ: Width? A: 17 mm\n"
+                    "Q: Charge? A: 1.7X\nQ: Charge? A: 1.7 x 10\nQ: Battery? A: 1.7 X C\n"
+                    "Q: Charge formula? A: 1.7 X\n问：电荷？答：1.7 x IO + C\nQ: Volume? A: 28 rn\n"
+                    "Q: Length? A: 13 RN\nQ: Distance? A: 13 µm\nQ: Wavelength? A: 480 nm\n"
+                    "型号 {{c3::12 crn}}。电荷单位 {{c1::C}}。")
+
+        def send(path, text, **opts):
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            result = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "练习.pdf"),
+                                      full_preview="1", page_texts=pages, **opts))
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        symbols = self.client.post("/pdf/check-text", data=dict(text=raw)).get_json()["symbols"]
+        self.assertEqual({n for rows in symbols.values() for n in rows}, set(range(1, 11)))
+        editor = send("/editor", raw)
+        fragments = editor["scan_fragments"]
+        self.assertEqual([fragments[str(i)] for i in range(8)],
+                         ["truncated_factor"] * 2 + ["missing_factor"] * 2 + ["unclear_length"] * 4)
+        self.assertIn("c2 第 1 处（乘号", fragments["8"]["reading_hint"])
+        self.assertIn("c2 第 2 处（长度单位", fragments["8"]["reading_hint"])
+        self.assertIn("c7", fragments["9"]["reading_hint"])
+        self.assertEqual([note["back"] for note in editor["notes"][:2]], ["1.7 X", "1.7 x IO"])
+        self.assertNotIn("scan_fragments", send("/editor", controls))
+        self.assertNotIn("scan_fragments", self.client.post("/editor", data=dict(text=raw)).get_json())
+        for path in ("/check", "/upload"):
+            data = send(path, raw)
+            self.assertEqual(data["stats"]["scan_fragments"], fragments)
+            self.assertNotIn("1.7 X", str(data))
+            self.assertNotIn("12 crn", str(data))
+            edits = {"0": dict(front="Charge?", back="1.7 × 10⁻¹⁹ C"), "4": None}
+            after = send(path, raw, edits=json.dumps(edits))["stats"]["scan_fragments"]
+            self.assertEqual(after, {k: v for k, v in fragments.items() if k not in ("0", "4")})
+
     def test_new_scan_fragments_keep_low_resolution_power_and_degree_issues_until_corrected(self):
         low = ("Q: Mass? A: 1 x IOA-3 kg\nQ: Small reading? A: IOA—4\nQ: Rise? A: -1.5 oc\n"
                "Q: Range? A: -5 to +10 oc\n质量 {{c2::1 × IOA-3}} kg，温差 {{c2::−1.5}} oc。")

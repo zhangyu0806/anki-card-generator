@@ -164,7 +164,8 @@ function createPageTexts(onChange, options, firstPage) {
             const reasons = messages.get(Number(line.value)) || [];
             byId('pageCheckMessage').textContent = [...report.warnings, ...reasons].join(' ');
             const candidate = answerMark();
-            const rows = candidate?.prompt || (candidate?.units && !issues.has(candidate.number)) ? symbols : issues;
+            const symbolOnly = (candidate?.units || candidate?.fragment) && !issues.has(candidate.number);
+            const rows = candidate?.prompt || symbolOnly ? symbols : issues;
             const mark = rows.has(Number(line.value)) && candidate;
             needsLocation = mark?.insert || mark?.gap ? mark : null;
             fixMark.hidden = !mark || !!needsLocation;
