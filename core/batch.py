@@ -415,6 +415,7 @@ class AnswerUpdates:
         if not self.verified_originals:
             raise BatchReadError("补充原稿没有与旧对照完全一致的题答。请核对启用的题型、上次导入的答案、"
                                  "填空编号和补充说明，或移除补充原稿。")
+        index.review_unit_layouts(self.verified_originals.values())
 
     def prepare(self, cards, indices):
         # 同题的概念卡也可能完整匹配旧问答，不能让另一条问答同时占用该标识。
@@ -1562,6 +1563,7 @@ def load_previous_index(previous_documents, card_types, bidirectional=False, *, 
     index.raw_pdfs = {i: name if counts[name] == 1 else None for i, name in names.items()}
     for card in previous:
         index.add(*index_entry(card, identities[card.note_key][1]), original=card)
+    index.review_unit_layouts(previous)
     index.protect_concepts(fingerprint(card.front) for card in previous if card.card_type == "concept")
     return index
 

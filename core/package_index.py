@@ -10,7 +10,7 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_hint,
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_hint, cloze_unit_layout,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
                     previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
@@ -508,6 +508,7 @@ class NoteIndex:
         self.tolerance_counts = {}  # 仅供补录后校对，不用于分配旧卡标识。
         self.cloze_count = 0
         self.originals = {}
+        self._unit_layouts = {}  # 仅本次核对的旧题面。不会写入索引或用于匹配标识。
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
     def add(self, guid, kind, sides, prompt, original=None):
@@ -540,6 +541,19 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
+    def review_unit_layouts(self, notes):
+        """旧原文和补充稿均须匹配整条旧题答。每组最多保留两种排版，足以确认有无歧义。"""
+        self._unit_layouts.clear()
+        for note in notes:
+            if note.card_type != "cloze" or len(note.front) + len(note.back) > 1024:
+                continue
+            layout = cloze_unit_layout(note.front)
+            if layout and self.exact(note):
+                extra = "" if note.back == reveal_cloze(note.front) else note.back
+                examples = self._unit_layouts.setdefault((layout, extra), [])
+                if len(examples) < 2 and note.front not in examples:
+                    examples.append(note.front)
+
     def _matching_cloze_spacings(self, card):
         """只提示完整匹配的空外间距或按句提取时省略的句号，不据此沿用标识。"""
         if len(card.front) + len(card.back) > 1024 or card.front.count("{{c") > 16:
@@ -553,6 +567,12 @@ class NoteIndex:
         period = card.cloze_sentence and not card.front.endswith("。")
         if period and known(card.front + "。"):
             yield "cloze_period", card.front + "。"
+        if self._unit_layouts and (layout := cloze_unit_layout(card.front)):
+            extra = "" if repeat else card.back
+            for suffix in (("", "。") if period else ("",)):
+                for front in self._unit_layouts.get((layout + suffix, extra), ()):
+                    if front != card.front + suffix and known(front):
+                        yield ("unit_spacing_period" if suffix else "unit_spacing"), front
         for front in cloze_unit_spacing_variants(card.front):
             if known(front):
                 yield "unit_spacing", front

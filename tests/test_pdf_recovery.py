@@ -2211,6 +2211,71 @@ class MixedPDFTests(unittest.TestCase):
                 for hidden in ("5.74", "spacing_hints", "c2 第 2 处", "斜线仅右侧"):
                     self.assertNotIn(hidden, str(data))
 
+    def test_confirm_mixed_unit_spacing_only_with_complete_previous_notes(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        def line(title, pattern):
+            units = ["mA", " mA", "V /m", " V/ m", " V / m", "V/m"]
+            return title + "、".join("{{c" + str(i + 1) + "::" + str((i + 1) * 12) + "}}" + units[int(d)]
+                                    for i, d in enumerate(pattern))
+
+        old = "\n".join((line("电流", "10101"), line("场强", "23453245"), line("多版", "10011"),
+                         line("多版", "11010"), line("返排", "10101"), "Q: Model? A: 10A"))
+        new = "\n".join((line("电流", "00111"), line("场强", "43524532"), line("多版", "01001"),
+                         line("返排", "01010"), "Q: Model? A: 10A"))
+        output = self.root / "output"
+        files = self.upload([SCAN], page_texts=json.dumps(
+            [dict(file=1, page=1, text=old)]), save_original="true").get_json()["files"]
+        package, proof = (output / files[key] for key in ("apkg", "original"))
+        raw, ref = self.root / "原题.txt", self.root / "累计.ankiref"
+        raw.write_text(old, encoding="utf8")
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for prior in (raw, package, ref):
+            def send(path, text=new, verify=True, **options):
+                data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), full_preview="1",
+                            previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), update_cloze_answers="true",
+                            page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+                if verify and prior != raw:
+                    data["previous_original"] = (io.BytesIO(proof.read_bytes()), proof.name)
+                result = self.client.post(path, data=data)
+                self.assertEqual(result.status_code, 200, result.get_json())
+                return result.get_json()
+
+            expected = {"0": "unit_spacing", "1": "unit_spacing", "2": "multiple_spacing", "3": "unit_spacing"}
+            editor = send("/editor")
+            self.assertEqual(editor["transcript_checks"], expected)
+            self.assertIn("c1 第 1 处，单位前留一格", editor["spacing_hints"]["0"])
+            self.assertIn("c4 第 1 处，单位前不留空格", editor["spacing_hints"]["0"])
+            self.assertIn("斜线", editor["spacing_hints"]["1"])
+            self.assertNotIn("2", editor["spacing_hints"])
+            # 文本中的整题可核对排版，但不能证明原 PDF 的页码。
+            reported = {**expected, "4": "page"} if prior == raw else expected
+            for path in ("/check", "/upload"):
+                result = send(path)
+                self.assertEqual(result["stats"]["material_checks"], reported)
+                self.assertEqual(result["stats"]["previous_matches"], 1)
+                self.assertNotIn("::12", str(result))
+                self.assertNotIn("spacing_hints", result)
+            if prior != raw:
+                self.assertEqual(len(PackageIndex(output / result["files"]["apkg"]).guids
+                                     & PackageIndex(package).guids), 1)
+                self.assertEqual(send("/check", verify=False)["stats"]["material_checks"]["3"], "unit_spacing")
+                # 另一份能通过文件核对的旧稿仍可能夹有未导入的排版，不能把这一条当成证据。
+                unverified = (line("电流", "11010") + "\n" + line("场强", "23453245")).encode()
+                trial = send("/editor", verify=False, previous_original=(io.BytesIO(unverified), "部分旧稿.txt"))
+                self.assertNotIn("0", trial.get("spacing_hints", {}))
+                self.assertEqual(trial["spacing_hints"]["1"], editor["spacing_hints"]["1"])
+            for bad in ("::13}} mA", "::12::值}} mA", "::12}} MA", "::12}} μA"):
+                different = new.splitlines()[0].replace("::12}}mA", bad, 1)
+                self.assertNotIn("material_checks", send("/check", different)["stats"], bad)
+            edited = {"0": dict(front=old.splitlines()[0], back=""), "1": None, "2": None, "3": None}
+            kept = send("/upload", edits=json.dumps(edited))["stats"]
+            self.assertEqual(kept["previous_matches"], 2)
+            if prior == raw:
+                self.assertEqual(kept["material_checks"], {"0": "page", "4": "page"})
+            else:
+                self.assertNotIn("material_checks", kept)
+
     def test_unit_spacing_check_retains_evidence_of_a_split_period_after_manual_edits(self):
         def scan(text, path=None, **extra):
             if path:

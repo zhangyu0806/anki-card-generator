@@ -916,10 +916,9 @@ def prior_unit_blanks(text, back):
                 yield "cloze", (front, reveal_cloze(front) if repeat else back)
 
 
-def cloze_unit_spacing_variants(text):
-    """只试算数字空外紧接的完整单位。单独核对每处，再试统一排版，不组合各空的候选。"""
+def _numeric_unit_spans(text):
     if len(text) > 1024 or text.count("{{c") > 16:
-        return
+        return []
     spans = []
     for blank in _CLOZE.finditer(text):
         suffix = _OUTSIDE_UNIT.match(text, blank.end())
@@ -929,10 +928,34 @@ def cloze_unit_spacing_variants(text):
         parts = len(value) <= 64 and _reading_parts(_repeat_text(value))
         if parts and not parts[1]:
             spans.append(suffix)
+    return spans
+
+
+def cloze_unit_layout(text):
+    """用核实过的整份题答比较混排，只忽略空外单位前和斜线两侧的一格。"""
+    offset, pieces = 0, []
+    for m in _numeric_unit_spans(text):
+        pieces.extend((text[offset:m.start()], re.sub(r" ?/ ?", "/", m["unit"])))
+        offset = m.end()
+    if pieces:
+        return "".join(pieces) + text[offset:]
+
+
+def cloze_unit_spacing_variants(text):
+    """只试算数字空外紧接的完整单位。单独核对每处，再试统一排版，不组合各空的候选。"""
+    spans = _numeric_unit_spans(text)
     if not spans:
         return
     # 保留符号、前缀与大小写，只试单位前及斜线两侧的空格。16 空至多 16 × 7 + 8 种。
     slashes = ("/", " /", "/ ", " / ") if any("/" in m["unit"] for m in spans) else ("/",)
+    if len(slashes) == 1 and len({m[0].startswith(" ") for m in spans}) > 1:
+        # 交替留空的题可能恰好整组反过来。只多核对一个完整题面。
+        offset, pieces = 0, []
+        for m in spans:
+            gap = "" if m[0].startswith(" ") else " "
+            pieces.extend((text[offset:m.start()], gap + m["unit"]))
+            offset = m.end()
+        yield "".join(pieces) + text[offset:]
     seen = set()
     for gap in ("", " "):
         for slash in slashes:

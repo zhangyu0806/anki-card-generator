@@ -770,6 +770,22 @@ class ClozeBoundaryTests(unittest.TestCase):
                       "题号 {{c1::10}} A1", "电压 {{c1::10}} V / mm²", "电阻 {{c1::10}} Ω"):
             self.assertFalse(variants(value), value)
 
+    def test_mixed_unit_key_preserves_values_origins_hints_and_unsupported_units(self):
+        from core.cloze import cloze_unit_layout, cloze_unit_spacing_variants
+
+        old = "甲 {{c2::1::值}} V/m，乙 {{c2::2}}V / m，丙 {{c6::3}} V/ m，丁 {{c9::4}}mA"
+        new = "甲 {{c2::1::值}}V /m，乙 {{c2::2}} V /m，丙 {{c6::3}} V/m，丁 {{c9::4}} mA"
+        layout = cloze_unit_layout(old)
+        self.assertIsNotNone(layout)
+        self.assertEqual(cloze_unit_layout(new), layout)
+        for part, changed in (("c2", "c3"), ("值", "数量"), ("::2", "::3"), ("甲 ", "甲"), (" V/", " kV/"),
+                              ("V/m", "V/mm"), ("mA", "MA"), ("丙", "乙"), ("V/m", "V/mm²")):
+            self.assertNotEqual(cloze_unit_layout(old.replace(part, changed, 1)), layout, (part, changed))
+        for invalid in ("题 {{c1::1A}} V", "型号 {{c1::2}} ABC", "长" * 1024 + old, old * 5):
+            self.assertIsNone(cloze_unit_layout(invalid))
+        mixed = "甲 {{c2::1}} V，乙 {{c3::2}}V，丙 {{c5::3}} V"
+        self.assertIn("甲 {{c2::1}}V，乙 {{c3::2}} V，丙 {{c5::3}}V", list(cloze_unit_spacing_variants(mixed)))
+
     def test_external_unit_spacing_variants_do_not_enumerate_combinations_or_shorten_units(self):
         from core.cloze import cloze_unit_spacing_variants
 
