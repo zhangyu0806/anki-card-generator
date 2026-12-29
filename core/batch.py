@@ -557,8 +557,9 @@ class AnswerUpdates:
                 self.review_revisions.add(i)
 
 
-def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None, *, manual_changes=False):
-    """仅检查实际要导出的笔记。Anki 忽略修改时间相同或更早的更新。"""
+def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=None, *, manual_changes=False,
+                             checking=False):
+    """预检也要拒绝未来时间。只有写入时才需等到下一秒，以免 Anki 忽略同秒更新。"""
     if not cards:
         return
     cutoff = previous_mod or 0
@@ -575,7 +576,7 @@ def wait_for_newer_timestamp(cards, previous=None, updates=None, previous_mod=No
     now = time()
     if cutoff > int(now):
         raise BatchReadError("上次导出时间晚于本机当前时间，Anki 会忽略修订。请核对设备时间，等本机时间超过上次导出时间后再试。")
-    if cutoff == int(now):
+    if not checking and cutoff == int(now):
         sleep(cutoff + 1 - now)
 
 

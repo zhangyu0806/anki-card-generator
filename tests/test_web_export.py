@@ -3332,6 +3332,31 @@ class WebExportTests(unittest.TestCase):
                 answers = [row.split("\x1f")[1] for row in db.db.list("select flds from notes")]
                 self.assertCountEqual(answers, [expected, "Milan"])
 
+    def test_preflight_rejects_future_revisions_without_waiting_on_the_current_second(self):
+        with patch("core.anki_exporter.time", return_value=1750000001):
+            base = self.client.post("/upload", data={"text": "城市 {{c2::台北}}"}).get_json()
+        package = self.download(base, "apkg")
+
+        def submit(path):
+            return self.client.post(path, data=dict(text="城市 {{c2::新北}}", update_cloze_answers="true",
+                                                    previous_pdf=(io.BytesIO(package), "旧.apkg")))
+
+        with patch("core.batch.sleep") as pause:
+            with patch("core.batch.time", return_value=1750000000.25):
+                future = submit("/check")
+                self.assertEqual(future.status_code, 422)
+                self.assertIn("上次导出时间晚于本机", future.get_json()["error"])
+            with patch("core.batch.time", return_value=1750000001.25):
+                result = submit("/check").get_json()
+                self.assertEqual(result["stats"]["answers_revised"], 1)
+                self.assertNotIn("files", result)
+                self.assertEqual([p.name for p in (self.root / "output").iterdir()], [base["files"]["apkg"]])
+                pause.assert_not_called()
+                with patch("core.anki_exporter.time", return_value=1750000002):
+                    written = submit("/upload").get_json()
+                pause.assert_called_once_with(0.75)
+                self.assertGreater(written["modified"], base["modified"])
+
     def test_future_timestamp_refuses_stale_revisions_without_sleeping_or_writing(self):
         old = "问：合成成绩？答：80"
         edit = {"0": {"front": "合成成绩？", "back": "95"}}

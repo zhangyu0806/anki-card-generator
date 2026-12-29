@@ -860,7 +860,8 @@ def upload(editing, checking=False, progress=None):
             # 仅保护本次实际导出的手改。筛选掉改动、只另存新题或仅检查时无需额外等待。
             manual_changes = not checking and 'edits' in request.form and any(
                 i in changed and (edits.get(str(i)) or i in prior_edits) for i in indices)
-            wait_for_newer_timestamp(cards, previous_index, updates, previous_mod, manual_changes=manual_changes)
+            wait_for_newer_timestamp(cards, previous_index, updates, previous_mod, manual_changes=manual_changes,
+                                     checking=checking)
         except BatchReadError as error:
             return jsonify(error=str(error)), 422
     if kept := sum(card.kept_blank_numbers for card in cards):

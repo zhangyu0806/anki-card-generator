@@ -1015,6 +1015,32 @@ class CliBatchTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("不能单独作为完整对照", log)
 
+    def test_answer_check_validates_the_clock_without_waiting_for_export(self):
+        path = self.root / "修订.txt"
+        path.write_text("问：地名？答：台北", encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1750000001):
+            self.export_notes("old", path)
+        package, = self.output.glob("*.apkg")
+        self.output = self.root / "after"
+        path.write_text("问：地名？答：新北", encoding="utf8")
+        args = (path, "--previous-file", package, "--update-answers", "--changes-only")
+        with patch("core.batch.sleep") as pause:
+            with patch("core.batch.time", return_value=1750000000.25):
+                status, log = self.run_cli(*args, "--check")
+                self.assertNotEqual(status, 0, log)
+                self.assertIn("上次导出时间晚于本机", log)
+            with patch("core.batch.time", return_value=1750000001.25):
+                status, log = self.run_cli(*args, "--check")
+                self.assertEqual(status, 0, log)
+                self.assertIn("修订答案 1 条", log)
+                self.assertFalse(self.output.exists())
+                pause.assert_not_called()
+                with patch("core.anki_exporter.time", return_value=1750000002):
+                    status, log = self.run_cli(*args)
+                self.assertEqual(status, 0, log)
+                pause.assert_called_once_with(0.75)
+        self.assertEqual(PackageIndex(next(self.output.glob("*.apkg"))).modified, 1750000002)
+
     def test_future_package_time_only_blocks_exports_that_reuse_its_notes(self):
         path = self.root / "样本.txt"
         path.write_text("问：修改？答：原答", encoding="utf-8")

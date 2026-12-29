@@ -446,7 +446,7 @@ def main():
                     if rows:
                         print(f"   {label} {len(rows)} 条，本次收录序号 " + "、".join(rows[:10])
                               + ("…" if len(rows) > 10 else ""))
-        wait_for_newer_timestamp(cards, previous_index, updates)
+        wait_for_newer_timestamp(cards, previous_index, updates, checking=args.check)
     except BatchReadError as error:
         print(f"❌ {error}")
         if error.page_retry:
