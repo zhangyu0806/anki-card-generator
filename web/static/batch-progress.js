@@ -88,7 +88,14 @@ function completeBatch(path, data, body) {
         || data.stats.unchanged_notes < 0 || !Number.isSafeInteger(data.stats.previous_matches)
         || data.stats.previous_matches < 0 || data.stats.previous_matches > count
         || data.stats.previous_matches !== data.stats.matched_changes)) return false;
-    const empty = delta && path === '/check' && count === 0 && data.stats.unchanged_notes > 0 && data.stats.cards_generated === 0;
+    const empty = delta && count === 0 && data.stats.unchanged_notes > 0 && data.stats.cards_generated === 0;
+    // 只有整批编辑器明确允许，且跳过的笔记数与本地勾选数相同，才接受零条的校对结果。
+    if (path === '/upload' && (empty || data.no_changes !== undefined)) {
+        if (!empty || data.no_changes !== true || !body.has('edits') || body.get('full_preview') !== '1'
+            || body.has('export_indices') || body.get('finish_unchanged') !== String(data.stats.unchanged_notes)
+            || !data.files || Object.keys(data.files).length || !data.download_urls || Object.keys(data.download_urls).length
+            || data.reference !== null || !Array.isArray(data.package_scope) || data.package_scope.length) return false;
+    }
     if (!Number.isSafeInteger(count) || (!empty && count < 1) || !Array.isArray(rows) || !rows.length
         || !rows.every(row => Number.isSafeInteger(row?.notes_generated) && row.notes_generated >= 0)
         || rows.reduce((total, row) => total + row.notes_generated, 0) !== count) return false;
@@ -101,17 +108,17 @@ function completeBatch(path, data, body) {
     if (path === '/check') return true;
 
     const expected = format === 'all' ? ['apkg', 'flashcards', 'quizlet'] : [format];
-    if (saveOriginal) {
+    if (saveOriginal && !empty) {
         if ((originals === 0) !== (data.stats.no_original_notes === true)) return false;
         if (originals) expected.push('original');
     }
     const named = value => typeof value === 'string' && value.trim().length > 0;
-    if (Object.keys(data.files || {}).length !== expected.length
-        || !expected.every(key => named(data.files[key]) && named(data.download_urls?.[key]))) return false;
+    if (!empty && (Object.keys(data.files || {}).length !== expected.length
+        || !expected.every(key => named(data.files[key]) && named(data.download_urls?.[key])))) return false;
 
     // 旧版原材料不能证明导入范围，允许该类部分包明确返回空对照。
     const {package_scope: scope, reference, preview} = data;
-    if (!Array.isArray(scope) || (delta && (!scope.includes('changes') || !reference))) return false;
+    if (!Array.isArray(scope) || (delta && !empty && (!scope.includes('changes') || !reference))) return false;
     if (reference === null) {
         if (data.stats.reference_count || (anki && scope.length
             && (!body.has('previous_pdf') || data.stats.previous_package))) return false;

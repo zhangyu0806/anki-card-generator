@@ -2280,6 +2280,41 @@ class WebExportTests(unittest.TestCase):
         self.assertIn("未生成文件", stopped.get_json()["error"])
         self.assertEqual(set((self.root / "output").iterdir()), files)
 
+    def test_finishing_checked_edits_without_changes_requires_an_exact_count_and_writes_no_files(self):
+        old = "Q: Charge? A: 1.7 × 10⁻¹⁹ C\nQ: Model? A: 10A"
+        pkg = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+        edits = json.dumps({"0": dict(front="Charge?", back="1.7 × 10⁻¹⁹ C"), "2": None})
+
+        def send(**options):
+            data = dict(text="Q: Charge? A: 1.7 x C\nQ: Model? A: 10A\nQ: Private? A: hidden",
+                        previous_pdf=(io.BytesIO(pkg), "旧.apkg"), changes_only="true", edits=edits,
+                        full_preview="1", finish_unchanged="2", format="all", save_original="true")
+            return self.client.post("/upload", data={**data, **options})
+
+        before = set((self.root / "output").iterdir())
+        for options in (dict(finish_unchanged=""), dict(finish_unchanged="1"), dict(finish_unchanged=["2", "1"]),
+                        dict(full_preview="0"), dict(export_indices="[0,1]")):
+            self.assertEqual(send(**options).status_code, 422)
+        result = send()
+        self.assertEqual(result.status_code, 200, result.get_json())
+        data = result.get_json()
+        self.assertTrue(data["no_changes"])
+        self.assertTrue(result.cache_control.no_store)
+        self.assertEqual(data["stats"]["unchanged_edits"], [0])
+        self.assertEqual(data["stats"]["unchanged_notes"], 2)
+        self.assertEqual(data["stats"]["files"][0]["excluded_notes"], 1)
+        for field in ("notes_generated", "cards_generated", "original_notes"):
+            self.assertEqual(data["stats"][field], 0)
+        for field in ("files", "download_urls", "preview", "reference", "package_scope"):
+            self.assertFalse(data[field])
+        for hidden in ("1.7", "10A", "hidden"):
+            self.assertNotIn(hidden, str(data))
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        actual = send(edits=json.dumps({"2": None})).get_json()
+        self.assertNotIn("no_changes", actual)
+        self.assertEqual(actual["stats"]["notes_generated"], 1)
+        self.assertIn("apkg", actual["files"])
+
     def test_changes_only_reports_verified_manual_positions_without_exporting_skipped_answers(self):
         old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色\n位置 {{c2::北方}}"
         current = "问：apple？答：苹果\n问：bank？答：堤岸\n问：color？答：颜色\n位置 {{c2::新值}}\n问：私题？答：机密"

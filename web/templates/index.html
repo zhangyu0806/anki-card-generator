@@ -2238,8 +2238,9 @@
             pasteIssues.clear();
             progress.classList.remove('show');
             if (replacing) pasteArea.open = false;
-            lastTitle = edited && lastTitle ? '✅ 下载内容已更新' : '✅ 生成成功！';
-            lastDelta = data.package_scope.includes('changes');
+            lastTitle = data.no_changes ? '校对完成，本次无需导入'
+                : edited && lastTitle ? '✅ 下载内容已更新' : '✅ 生成成功！';
+            lastDelta = !!data.no_changes || data.package_scope.includes('changes');
             document.getElementById('backupAppliedStatus').textContent = '';
             
             // 更新统计
@@ -2266,6 +2267,8 @@
                 + (data.stats.notes_generated - matched) + ' 条按当前材料生成标识。';
             if (data.stats.unchanged_notes !== undefined) summary.textContent += '仅导出变动，已跳过 '
                 + data.stats.unchanged_notes + ' 条未改动笔记。';
+            if (data.no_changes) summary.textContent = '勾选的 ' + data.stats.unchanged_notes +
+                ' 条笔记与旧版一致。未生成文件，请保留上次对照。';
             if (data.stats.previous_reference_count) summary.textContent += '累计对照共 ' + data.stats.previous_reference_count + ' 条。';
             else if (data.stats.previous_package) summary.textContent += '已按上次卡包实际导出的笔记核对。';
             if (data.stats.unversioned_matches) summary.textContent += versionWarning(data.stats);
@@ -2310,6 +2313,7 @@
             issues.replaceChildren();
             const originals = editor.materials();
             editor.rememberMatches(data);
+            if (data.no_changes && editor.hasEdits()) summary.textContent += '校对内容只留在本页，关闭前请备份编辑草稿。';
             lastPackage.remember(data, originals);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
@@ -2349,7 +2353,8 @@
             renderDownloads(document.getElementById('downloadButtons'), data);
             renderReference(document.getElementById('batchReference'), data);
 
-            preview.update(data, edited && !replacing);
+            document.getElementById('preview').hidden = !!data.no_changes;
+            preview.update(data, edited && !replacing && !data.no_changes);
             
             result.classList.add('show');
             updateAction();

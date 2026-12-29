@@ -117,13 +117,13 @@ function createLastPackage(attach, enabled) {
     }
 
     function remember(data, {bidirectional, previous, files}) {
-        if (!data.files.apkg) return;
+        if (!data.files.apkg && !data.no_changes) return;
         stop();
         choice.hidden = true;
         choice.replaceChildren();
         saved.length = 0;
         list.replaceChildren();
-        batch = data.package_scope?.length && !data.reference ? null
+        batch = data.no_changes || (data.package_scope?.length && !data.reference) ? null
             : describe(data, bidirectional ? '双向' : '单向', data.package_scope?.includes('changes') ? '增量包' : '整批');
         // 只允许接续生成本次整批时用过的同一个文件，不能用文件名判断。
         if (batch) {

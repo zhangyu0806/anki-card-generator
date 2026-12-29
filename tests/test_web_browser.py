@@ -10737,6 +10737,116 @@ class BrowserTests(unittest.TestCase):
             loc("#previousNames").filter(has_text=".ankiref").wait_for()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_finish_unchanged_editor_keeps_corrections_for_backup_and_removes_stale_downloads(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色"
+        first = app.test_client().post("/upload", data=dict(text=old, bidirectional="true")).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：堤岸\n问：color？答：颜色\n问：私题？答：私人")
+        loc("#bidirectional").check()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / first["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#generateBtn").click()
+        link = loc("#downloadButtons a[download$='.apkg']")
+        link.wait_for()
+        previous = link.get_attribute("href")
+        before = set((self.root / "output").iterdir())
+        loc("#openEditor").click()
+        loc("#noteBack").fill("河岸")
+        loc("#nextNote").click()
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as res:
+            loc("#saveNotes").click()
+        self.assertEqual(res.value.status, 200)
+        loc("#editor").wait_for(state="hidden")
+        loc(".result-title").filter(has_text="无需导入").wait_for()
+        self.assertIn("2 条", loc("#previousSummary").inner_text())
+        self.assertIn("上次对照", loc("#previousSummary").inner_text())
+        self.assertEqual(loc("#statNotes").inner_text(), "0")
+        self.assertEqual(loc("#result a[download]").count(), 0)
+        self.assertFalse(loc("#preview").is_visible())
+        self.assertFalse(loc("#lastPackageArea").is_visible())
+        self.assertNotIn("私人", loc("#result").inner_text())
+        self.assertFalse(self.can_leave())
+        with page.expect_download() as event:
+            loc("#backupApplied").click()
+        entries = json.loads(event.value.path().read_bytes())["entries"]
+        self.assertEqual([(row["index"], row["include"]) for row in entries], [(0, True), (2, False)])
+        self.assertTrue(self.can_leave())
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="无需导入").wait_for()
+        self.assertIn("已计入应用过的编辑", loc("#checkResult").inner_text())
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        loc("#openEditor").click()
+        loc("#materialScope").select_option(label="上次编辑已匹配旧卡（1 条）")
+        self.assertEqual(loc("#noteBack").input_value(), "河岸")
+        loc("#noteBack").fill("河堤")
+        with page.expect_response("**/upload") as res:
+            loc("#saveNotes").click()
+        self.assertTrue(res.value.json()["preview"][0]["matched_edit"])
+        link.wait_for()
+        self.assertNotEqual(link.get_attribute("href"), previous)
+        self.assertTrue(loc("#preview").is_visible())
+        self.assertEqual(loc("#statNotes").inner_text(), "1")
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_finish_corrected_delta_before_first_export_validates_empty_result_and_keeps_no_original_file(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：体积？答：28 m³"
+        first = app.test_client().post("/upload", data=dict(text=old)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：体积？答：28 rn3")
+        loc("#outputFormat").select_option("all")
+        loc("#saveOriginal").check()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / first["files"]["apkg"])
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("28 m³")
+        before = set((self.root / "output").iterdir())
+        upload = app.view_functions["upload"]
+
+        def damaged(**kwargs):
+            res = upload(**kwargs)
+            data = res.get_json()
+            change(data)
+            res.set_data(json.dumps(data))
+            return res
+
+        for change in (lambda d: d.pop("no_changes"), lambda d: d["stats"].update(unchanged_notes=2),
+                       lambda d: d["files"].update(apkg="stale.apkg"), lambda d: d.update(reference={"count": 1})):
+            with patch.dict(app.view_functions, upload=damaged), page.expect_response("**/upload"):
+                loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="未收到完整结果").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), "28 m³")
+            self.assertTrue(loc("#result").is_hidden())
+        loc("#saveNotes").click()
+        loc(".result-title").filter(has_text="无需导入").wait_for()
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        self.assertEqual(loc("#result a[download]").count(), 0)
+        self.assertTrue(loc("#checkResult").is_hidden())
+        with page.expect_download() as item:
+            loc("#backupApplied").click()
+        self.assertEqual(json.loads(item.value.path().read_bytes())["entries"][0]["back"], "28 m³")
+        with page.expect_response("**/upload") as again:
+            loc("#generateBtn").click()
+        self.assertTrue(again.value.json()["no_changes"])
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        self.assertTrue(self.can_leave())
+        loc("#changesOnly").uncheck()
+        loc("#generateBtn").click()
+        loc("#downloadButtons a[download$='.apkg']").wait_for()
+        self.assertEqual(loc("#downloadButtons a").count(), 4)
+        self.assertEqual(loc("#statNotes").inner_text(), "1")
+        self.assertTrue(loc("#preview").is_visible())
+
     def test_changes_only_keeps_exact_manual_answer_through_skipping_limiting_and_reediting(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

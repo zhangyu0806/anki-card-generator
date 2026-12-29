@@ -82,6 +82,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     // 部分恢复时能准确定位但暂未采用的决定。只记录决定，不复制题答。
     const pendingDecisions = new Map();
     let edited = false;
+    let needsBackup = false;
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
     let candidate = null;
@@ -113,6 +114,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         manualReviews.clear();
         sessionVersions.clear();
         edited = false;
+        needsBackup = false;
         front.value = back.value = '';
         index = 0;
         dialog.close();
@@ -218,6 +220,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         matchedEdits = next;
         edited = saved.some(note => note.separate || note.answer_link) || Object.keys(changes(saved)).length > 0;
+        if (!edited || !data.no_changes) needsBackup = false;
     }
 
     function appendBases(body, field, versions, items) {
@@ -241,6 +244,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (items) {
             const edits = changes(items);
             body.set('edits', JSON.stringify(edits));
+            if (body.get('changes_only') === 'true' && body.get('full_preview') === '1') {
+                body.set('finish_unchanged', String(items.filter(note => note.include).length));
+            }
             const independent = [];
             const bases = {};
             const links = {};
@@ -278,6 +284,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (!body.has('session_versions')) body.delete('previous_mod');
         body.delete('all_issues');
         body.delete('full_preview');
+        body.delete('finish_unchanged');
         body.set('export_indices', JSON.stringify(indices));
         const data = await send('/upload', body, signal);
         // 随后的整批修订也要比用户刚下载的筛选包更新。
@@ -321,6 +328,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         body.delete('session_versions');
         body.delete('edits');
+        body.delete('finish_unchanged');
         body.delete('separate_answers');
         body.delete('answer_links');
         body.delete('matched_edits');
@@ -1148,6 +1156,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         const message = document.createElement('small');
         draftFiles.download(file, result, () => {
+            needsBackup = false;
             message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。';
             result.append(message);
         });
@@ -1180,6 +1189,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         draftFiles.download(file, parts, () => {
             for (const entry of file.entries) draftCopies.set(entry.index, entry);
+            if (!candidate && draft.every((note, i) => sameNote(note, saved[i]))) needsBackup = false;
             status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
             if (indices.length) status.textContent += '另保留 ' + indices.length + ' 条待核对提醒，未自动套用旧决定。';
         });
@@ -1396,6 +1406,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function hasPendingEdits() {
+        if (needsBackup) return true;
         if (!dialog.open || !draft) return false;
         const before = baseline();
         return draft.some((note, i) => !sameNote(note, before[i])
@@ -1673,10 +1684,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (!matchedEdits.has(i) && restoredEdits.has(i)) matchedEdits.set(i, restoredEdits.get(i));
         }
         modified = data.modified ?? modified;
+        // 零变动没有可供恢复的下载文件。继续检查或重新生成时，保留已经备份过的状态。
+        if (data.no_changes && draft.some((note, i) => !sameNote(note, notes[i])
+            && (!draftCopies.has(i) || !sameNote(note, draftCopies.get(i))))) needsBackup = true;
         saved = draft;
         dialog.close();
         showResult(data, true, replacing);
-        byId('downloadButtons').scrollIntoView({block: 'center'});
+        byId(data.no_changes ? 'previousSummary' : 'downloadButtons').scrollIntoView({block: 'center'});
     };
     return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows, forEditing,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasAnswerLinks, hasPendingEdits, rememberMatches};

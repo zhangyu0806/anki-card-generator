@@ -879,6 +879,7 @@ def upload(editing, checking=False, progress=None):
             cards = [card for i, card in zip(indices, cards) if i in selection]
             indices = [i for i in indices if i in selection]
 
+    no_changes = False
     if changes_only:
         # 同预览中的「未匹配或已改动」取交集，始终保留材料原序号供换号校验和逐题核对。
         keep = []
@@ -905,7 +906,10 @@ def upload(editing, checking=False, progress=None):
                 continue
             row['notes_generated'] -= 1
         if not keep and not checking:
-            return jsonify(error='没有新增或已改动的笔记，未生成文件。请保留上次的累计对照。'), 422
+            # 校对恰好把最后一处差异改回旧答。仅在整批编辑器明确请求且勾选数吻合时保留本页编辑。
+            if not (remember and unchanged and request.form.getlist('finish_unchanged') == [str(unchanged)]):
+                return jsonify(error='没有新增或已改动的笔记，未生成文件。请保留上次的累计对照。'), 422
+            no_changes = True
         stats['unchanged_notes'] = unchanged
         indices = [i for i, _ in keep]
         cards = [card for _, card in keep]
@@ -1027,7 +1031,7 @@ def upload(editing, checking=False, progress=None):
         row['notes_generated'] = counts[index]
     if save_original:
         stats['original_notes'] = original_note_count(cards)
-    if checking:
+    if checking or no_changes:
         # 先执行与实际导出相同的校验、去重、旧版对照和编辑流程。此处不生成卡包或预览。
         if save_original:
             try:
@@ -1039,7 +1043,10 @@ def upload(editing, checking=False, progress=None):
             stats['cards_generated'] = sum(card.review_count(bidirectional) for card in cards)
             stats['cloze_warnings'] = [i + 1 for i, card in zip(indices, cards)
                                        if card.card_type == 'cloze' and cloze_warning(card.front)]
-        response = jsonify(success=True, stats=stats, issue_report=report)
+        result = dict(success=True, stats=stats, issue_report=report)
+        if no_changes:
+            result.update(no_changes=True, files={}, download_urls={}, preview=[], reference=None, package_scope=[])
+        response = jsonify(result)
         response.cache_control.no_store = True
         return response
     anki_stats = {}
