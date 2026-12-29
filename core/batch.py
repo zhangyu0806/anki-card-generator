@@ -556,6 +556,9 @@ class AnswerUpdates:
         if i not in self.transcribed_notes:
             return
         old_count = index.previous_tolerances(guid)
+        # 早期包没有容差计数。只看实际沿用的旧卡及其完整命中的旧稿，手选同题旧答也适用。
+        if not old_count and (original := self.verified_originals.get(guid)):
+            old_count = tolerance_count(original)
         if old_count and tolerance_count(card, include_partial=True) < old_count:
             self.revision_groups["tolerance"].add(i)
             self.review_revisions.add(i)

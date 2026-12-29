@@ -1647,6 +1647,49 @@ class MixedPDFTests(unittest.TestCase):
             without = run(current.replace("3.3 V ±0.1 V", "3.3 V"), prev)
             self.assertEqual([r["index"] for r in without["preview"] if r.get("tolerance_revision")], [1, 2])
 
+    def test_verified_original_recovers_legacy_tolerances_for_selected_and_automatic_revisions(self):
+        from core.package_index import recover_reference
+
+        before = ["问：电阻？答：4.7 kΩ ±5%", "问：电阻？答：3.3 kΩ",
+                  "问：电容？答：10 μF ±10%", "电路 {{c2::3.3 V ±0.1 V}} 与 {{c5::12 V ±5%}}"]
+        after = ["问：电阻？答：3.2 kΩ", "问：电阻？答：4.7 kΩ",
+                 "问：电容？答：10 μF", "电路 {{c2::3.3 V ±0.1 V}} 与 {{c5::12 V}}"]
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            saved = self.client.post("/upload", data={"text": "\n".join(before)}).get_json()
+        package = self.root / "output" / saved["files"]["apkg"]
+        ref = json.loads(recover_reference([package])[0])
+        self.assertEqual(sorted(ref.pop("tolerance_counts").values()), [1, 1, 2])
+
+        def run(path, original=before, **kwargs):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN] * 4)), "读数.pdf"),
+                        page_texts=json.dumps([dict(file=1, page=i, text=t) for i, t in enumerate(after, 1)]),
+                        previous_pdf=(io.BytesIO(json.dumps(ref).encode()), "旧.ankiref"),
+                        update_answers="true", update_cloze_answers="true", full_preview="1")
+            if original:
+                data["previous_original"] = (io.BytesIO("\n".join(reversed(original)).encode()), "旧稿.txt")
+            res = self.client.post(path, data={**data, **kwargs})
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        self.assertNotIn("tolerance_revisions", run("/check", None)["stats"])
+        editor = run("/editor")
+        choices = {item["back"]: item["key"] for item in editor["original_groups"][0]["choices"]}
+        links = dict(edits="{}", answer_links=json.dumps({"0": choices["3.3 kΩ"], "1": choices["4.7 kΩ ±5%"]}))
+        for path in ("/check", "/upload"):
+            result = run(path, **links)
+            stats = result["stats"]
+            self.assertEqual((stats["previous_matches"], stats["answer_links"], stats["tolerance_revisions"]),
+                             (4, 2, 3))
+            self.assertNotIn("±10%", str(result))
+            # 相同题面但未经完整核实的旧答不作证据。筛选后只计实际导出的修订。
+            partial = run(path, before[:2] + [before[2].replace("10%", "2%"), before[3]], **links)
+            self.assertEqual(partial["stats"]["tolerance_revisions"], 2)
+            if path == "/upload":
+                self.assertEqual([n["index"] for n in result["preview"] if n.get("tolerance_revision")], [1, 2, 3])
+                self.assertEqual([n["index"] for n in partial["preview"] if n.get("tolerance_revision")], [1, 3])
+                selected = run(path, export_indices="[0,1]", **links)
+                self.assertEqual(selected["stats"]["tolerance_revisions"], 1)
+
     def test_tolerance_digits_and_prefixes_require_the_complete_old_nominal_reading(self):
         from core.package_index import recover_reference
         from core.page_checks import decimal_variants, reading_variants, revision_variants, unit_variants
