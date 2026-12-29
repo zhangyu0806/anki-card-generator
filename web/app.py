@@ -649,9 +649,18 @@ def upload(editing, checking=False, progress=None):
             notes[i].update(front=cards[i].front, restored_period=True)
         data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
         if previous_index:
-            marks = [i for i, card in enumerate(cards) if i not in matched and previous_index.other_question_mark(card)]
+            marks, checks = [], {}
+            for i, card in enumerate(cards):
+                if i in matched or not (issue := previous_index.transcript_conflict(card)):
+                    continue
+                if issue == 'question_mark':
+                    marks.append(i)
+                else:
+                    checks[i] = issue
             if marks:
                 data['question_mark_checks'] = marks
+            if checks:
+                data['transcript_checks'] = checks
         if matched:
             # 核对旧稿与实际入库是两件事。推算风险仅供编辑器显示，不改变草稿和匹配依据。
             if not package:

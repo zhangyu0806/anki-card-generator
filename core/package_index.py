@@ -554,7 +554,10 @@ class NoteIndex:
         return any(fingerprint(stem + gap + mark) in self.by_question
                    for gap in ("", " ", "　") for mark in ("?", "？") if gap + mark != front[len(stem):])
 
-    def _transcript_conflict(self, card):
+    def transcript_conflict(self, card):
+        """仅供未匹配的补录原稿和最终成品核对，不能据此决定沿用哪张旧卡。"""
+        if not card.has_transcript or card.blank_conflict or card.prior_blank_front:
+            return
         if self._other_reading_form(card):
             return "reading_format"
         if card.card_type != "qa":
@@ -612,13 +615,11 @@ class NoteIndex:
             if not card.anki_identity:
                 continue
             guid = card.anki_identity[1]
-            if (card.has_transcript and guid not in self.guids and i not in separate
-                    and not card.blank_conflict and not card.prior_blank_front):
-                if issue := self._transcript_conflict(card):
-                    transcripts[issue] += 1
-                    if affected is not None:
-                        affected[i] = issue
-                    continue
+            if guid not in self.guids and i not in separate and (issue := self.transcript_conflict(card)):
+                transcripts[issue] += 1
+                if affected is not None:
+                    affected[i] = issue
+                continue
             if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
                 if affected is not None:

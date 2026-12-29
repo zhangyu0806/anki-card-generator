@@ -46,6 +46,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             result[i] = {...result[i], source_conflict: risk};
         }
         for (const i of data.question_mark_checks ?? []) result[i] = {...result[i], question_mark: true};
+        for (const [i, kind] of Object.entries(data.transcript_checks ?? {})) {
+            result[i] = {...result[i], transcript_check: kind};
+        }
         for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
         for (const [i, kind] of Object.entries(data.inferred_matches ?? {})) {
             result[i] = {...result[i], inferred: kind};
@@ -652,6 +655,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             byId('oldAnswerSource').textContent += '补录题面与旧题仅末尾问号写法或间距不同。原样导入会新增笔记。'
                 + '请对照原页和旧稿。若同题有多种旧答，请先修正逐页补录再重新检查。';
         }
+        if (prior?.transcript_check) {
+            byId('oldAnswerSource').textContent += '补录原稿与旧题对照 · ' + transcriptDifference(prior.transcript_check)
+                + '。原样导入会新增笔记。请查看原页和旧稿，核对后修改或排除本条。';
+        }
         if (prior?.source_conflict) {
             const risk = prior.source_conflict === 'overwrite' ? '可能覆盖旧答案' : '可能重复新增';
             byId('oldAnswerSource').textContent += '原稿需核对旧改动，直接导出' + risk
@@ -722,6 +729,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 if (prior.old_pdf_page) add('old-page', '原稿涉及旧 PDF 页', i);
                 if (prior.review_revision) add('review-transcript', '原稿补录有疑点', i);
                 if (prior.question_mark) add('question-mark', '补录问号不同', i);
+                if (prior.transcript_check) add('transcript-check', '补录题首或读数不同', i);
                 if (prior.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
             }
             if (note.answer_link) add('answer-links', '手选旧卡', i);

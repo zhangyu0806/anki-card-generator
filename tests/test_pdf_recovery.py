@@ -2109,6 +2109,45 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(revised["previous_matches"], len(pairs))
         self.assertNotIn("material_checks", revised)
 
+    def test_editor_exposes_unmatched_scan_risks_without_prior_text_or_stale_revisions(self):
+        from core.package_index import recover_reference
+
+        before = ["Q: Supply voltage? A: 15 mV", "Q: Capacitance? A: 0.1 μF ±0.05 μF",
+                  "问：电阻是多少？答：4.7 kΩ ±5%", "Q: Pulse width? A: 1.2 μs",
+                  "问：电容是多少？答：47 μF", "问：bank？答：河岸", "Q: Duration? A: 100 μs"]
+        after = ["Q: supply voltage? A: 15 mV", "Q: capacitance? A: 0.1 pF ±0.05 pF",
+                 "问：电阻是多少？答：4.7 kΩ", "Q: Pulse width? A: 1.2 ps",
+                 "问：电容是多少？答：47μF", "问：bank? 答：河岸", "Q: Duration? A: 101 ps"]
+
+        def pages(lines):
+            return dict(file=(io.BytesIO(synthetic_pdf([SCAN] * len(lines))), "仪表.pdf"),
+                        page_texts=json.dumps([dict(file=1, page=n, text=s) for n, s in enumerate(lines, 1)]))
+
+        pkg = self.root / "output" / self.client.post("/upload", data=pages(before)).get_json()["files"]["apkg"]
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        expected = {"0": "initial", "1": "initial_reading", "2": "tolerance_form",
+                    "3": "reading_change", "4": "reading_format"}
+        for previous in (pkg, ref):
+            def run(route, data, **more):
+                r = self.client.post(route, data=dict(**data, **more,
+                                    previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name)))
+                self.assertEqual(r.status_code, 200, r.get_json())
+                return r.get_json()
+
+            for revise in ("false", "true"):
+                editor = run("/editor", pages(after), update_answers=revise)
+                risks = expected if revise == "false" else {k: expected[k] for k in ("0", "1")}
+                self.assertEqual(editor["transcript_checks"], risks)
+                self.assertEqual(editor["question_mark_checks"], [5])
+                for answer in ("0.1 μF", "±5%", "1.2 μs", "47 μF"):
+                    self.assertNotIn(answer, str(editor))
+                actual = run("/check", pages(after), update_answers=revise)["stats"]
+                self.assertEqual(actual["material_checks"], {**risks, "5": "question_mark"})
+            plain = run("/editor", dict(text="\n".join(after)))
+            self.assertNotIn("transcript_checks", plain)
+            self.assertNotIn("transcript_checks", run("/editor", pages(before)))
+
     def test_transcribed_question_marks_only_flag_differences_at_the_end_of_an_unmatched_prompt(self):
         from core.package_index import PackageIndex, recover_reference
 

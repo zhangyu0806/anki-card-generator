@@ -90,6 +90,17 @@ function keptBlankNumbers(stats) {
         + ' 条下划线填空沿用旧编号以保留复习记录，请逐张核对遮盖范围。' : '';
 }
 
+function transcriptDifference(kind) {
+    switch (kind) {
+        case 'initial': return '首字母大小写不同';
+        case 'initial_reading': return '首字母和读数符号不同';
+        case 'tolerance_form': return '旧答带容差，请核对';
+        case 'reading_change': return '读数符号不同';
+        case 'reading_format': return '读数写法不同';
+        default: return '';
+    }
+}
+
 function unmergedReason(card) {
     if (card.unverified_edit) return '分批改题未合并';
     if (card.other_pdf) return 'PDF 文件名不同或重名，未合并';
@@ -286,11 +297,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (material === 'blank' || material === 'both') badge.textContent += ' · 核对旧填空分组';
             if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
             if (material === 'question_mark') badge.textContent += ' · 末尾问号写法或间距不同，将新增';
-            if (material === 'initial') badge.textContent += ' · 首字母大小写不同，将新增';
-            if (material === 'initial_reading') badge.textContent += ' · 首字母和读数符号不同，将新增';
-            if (material === 'tolerance_form') badge.textContent += ' · 旧答带容差，请核对，原样将新增';
-            if (material === 'reading_change') badge.textContent += ' · 读数符号不同，将新增';
-            if (material === 'reading_format') badge.textContent += ' · 读数写法不同，将新增';
+            const difference = transcriptDifference(material);
+            if (difference) badge.textContent += ' · ' + difference + (material === 'tolerance_form' ? '，原样将新增' : '，将新增');
             if (card.manual_edit) badge.textContent += ' · 手动修改';
             if (card.answer_status === 'ambiguous') badge.textContent += ' · ' + unmergedReason(card);
             if (data.files.apkg) badge.textContent += ` · ${card.card_count} 张卡`;

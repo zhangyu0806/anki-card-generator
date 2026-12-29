@@ -7404,6 +7404,48 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_find_duplicate_scan_risks_before_export_and_keep_applied_corrections(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "Q: Supply voltage? A: 15 mV\n问：电阻是多少？答：4.7 kΩ ±5%\n问：电容是多少？答：47 μF"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="练习.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: supply voltage? A: 15 mV\n问：新题？答：保留\n"
+                                   "问：电阻是多少？答：4.7 kΩ\n问：电容是多少？答：47μF")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="首字母大小写").wait_for()
+        self.assertIn("补录题首或读数不同", loc("#checkResult").inner_text())
+        self.assertNotIn("±5%", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="补录题首或读数不同（3 条）")
+        hint = loc("#oldAnswerSource")
+        self.assertIn("首字母大小写", hint.inner_text())
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#noteFront").fill("Supply voltage?")
+        loc("#nextNote").click()
+        self.assertIn("容差", hint.inner_text())
+        self.assertNotIn("±5%", loc("#editor").inner_text())
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertIn("读数写法", hint.inner_text())
+        self.assertTrue(loc("#nextNote").is_disabled())
+        loc("#noteBack").fill("47 μF")
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        stats = applied.value.json()["stats"]
+        self.assertEqual((stats["notes_generated"], stats["previous_matches"]), (3, 2))
+        self.assertNotIn("material_checks", stats)
+        self.assertNotIn("47 μF", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_different_transcribed_question_mark_warns_without_matching_or_revealing_answers(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
