@@ -139,6 +139,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['manual_source_revision'] = True
         if index in updates.review_revisions:
             note['review_revision'] = True
+            if position := updates.tolerance_positions.get(index):
+                note['tolerance_position'] = position
             if index not in updates.revised:
                 review_transcript_location(note, updates, index, card)
             for kind, group in updates.revision_groups.items():
@@ -702,6 +704,8 @@ def upload(editing, checking=False, progress=None):
                 answer['review_revision'] = True
                 if i in updates.revision_groups['tolerance']:
                     answer['tolerance_revision'] = True
+                    if position := updates.tolerance_positions.get(i):
+                        answer['tolerance_position'] = position
                 review_transcript_location(answer, updates, i, cards[i])
             for i, page in updates.from_pdf_revisions.items():
                 answers[str(i)]['old_pdf_page'] = page
@@ -891,6 +895,8 @@ def upload(editing, checking=False, progress=None):
                     review.update(selected)
             if review:
                 stats['review_required'] = len(review)
+            if positions := updates.tolerance_positions.keys() & indices:
+                stats['tolerance_positions'] = len(positions)
             for kind, group in updates.revision_groups.items():
                 if selected := group.intersection(indices):
                     stats[f'{kind}_revisions'] = len(selected)

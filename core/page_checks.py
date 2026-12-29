@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 from .choices import CHOICE_SCORE, ELECTRICAL_CF, QUESTION, choice_block, temperature_prompt
 from .equations import equation_matches
-from .cloze import BLANK, CLOZE_START, cloze_contexts
+from .cloze import BLANK, CLOZE_START, cloze_contexts, cloze_layout
 from .qa import ANSWER, BLANK_JOINER, INDEXED_QUESTION, blank_sides, indexed_pair, numbered_rows, split_qa, symbol_rows
 
 
@@ -1041,6 +1041,26 @@ def _reading_with_tolerance(value):
     return reading.rstrip(" "), match
 
 
+def _complete_tolerance(value):
+    parts = _reading_with_tolerance(value)
+    return bool(parts and (reading := _REVISION_READING.fullmatch(parts[0])) and reading["unit"])
+
+
+def missing_cloze_tolerance(original, card):
+    """指出第一个原有容差消失的空位。只有旧稿和新题能逐空对齐时才比较。"""
+    if not original or original.card_type != "cloze" or card.card_type != "cloze" or "±" not in original.front:
+        return
+    layout = cloze_layout(original.front)
+    if not layout or layout != cloze_layout(card.front):
+        return
+    occurrences = {}
+    for (number, _), (_, old, _), (_, current, _) in zip(
+            layout[1::2], cloze_contexts(original.front), cloze_contexts(card.front)):
+        occurrences[number] = occurrences.get(number, 0) + 1
+        if "±" not in current and _complete_tolerance(old):
+            return f"c{number} 第 {occurrences[number]} 处"
+
+
 def tolerance_count(card, *, include_partial=False):
     """只数问答的背面或每处填空的答案。不统计题干、提示、背面解析或整句重复。"""
     cloze = card.card_type == "cloze"
@@ -1050,12 +1070,7 @@ def tolerance_count(card, *, include_partial=False):
     if include_partial:
         # 新稿只要仍有 ± 就不据此断言整段漏读，残缺的百分号等另作检查。
         return sum("±" in value for value in answers)
-    count = 0
-    for value in answers:
-        parts = _reading_with_tolerance(value)
-        if parts and (reading := _REVISION_READING.fullmatch(parts[0])) and reading["unit"]:
-            count += 1
-    return count
+    return sum(_complete_tolerance(value) for value in answers)
 
 
 def _margin_variants(value, variants):

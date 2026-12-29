@@ -17,8 +17,9 @@ from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_number
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
-                          revision_variants, symbol_checks, temperature_variants, tolerance_count, unit_variants)
+from .page_checks import (decimal_variants, missing_cloze_tolerance, ocr_language_warning, possible_columns,
+                          power_variants, reading_variants, revision_variants, symbol_checks, temperature_variants,
+                          tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -358,6 +359,7 @@ class AnswerUpdates:
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.revision_groups["tolerance"] = set()
+        self.tolerance_positions = {}  # 能核实完整旧稿时，记录首个缺少容差的原空位。
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
@@ -420,6 +422,7 @@ class AnswerUpdates:
         counts = Counter(self.pdf_names.values())
         self.pdf_by_name = {name: i for i, name in self.pdf_names.items() if counts[name] == 1}
         self.review_revisions.clear()
+        self.tolerance_positions.clear()
         for group in self.revision_groups.values():
             group.clear()
 
@@ -557,9 +560,14 @@ class AnswerUpdates:
             return
         old_count = index.previous_tolerances(guid)
         # 早期包没有容差计数。只看实际沿用的旧卡及其完整命中的旧稿，手选同题旧答也适用。
-        if not old_count and (original := self.verified_originals.get(guid)):
+        original = index.originals.get(guid) or self.verified_originals.get(guid)
+        if not old_count and original:
             old_count = tolerance_count(original)
-        if old_count and tolerance_count(card, include_partial=True) < old_count:
+        # 只看总数会漏掉一个空丢了 ±、另一个空却多出 ± 的情况，包括同号的两处空。
+        position = missing_cloze_tolerance(original, card) if old_count else None
+        if position or (old_count and tolerance_count(card, include_partial=True) < old_count):
+            if position:
+                self.tolerance_positions[i] = position
             self.revision_groups["tolerance"].add(i)
             self.review_revisions.add(i)
             return
@@ -1141,6 +1149,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.unlocated_revisions.intersection_update(range(limit))
         updates.from_pdf_revisions = {i: n for i, n in updates.from_pdf_revisions.items() if i < limit}
         updates.review_revisions.intersection_update(range(limit))
+        updates.tolerance_positions = {i: v for i, v in updates.tolerance_positions.items() if i < limit}
         for group in updates.revision_groups.values():
             group.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}

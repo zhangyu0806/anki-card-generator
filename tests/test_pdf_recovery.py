@@ -1690,6 +1690,67 @@ class MixedPDFTests(unittest.TestCase):
                 selected = run(path, export_indices="[0,1]", **links)
                 self.assertEqual(selected["stats"]["tolerance_revisions"], 1)
 
+    def test_transcribed_tolerance_is_checked_per_occurrence_with_a_verified_original(self):
+        from core.package_index import recover_reference
+
+        def line(tag, a, b, number=7):
+            return tag + " 甲 {{c2::" + a + "::甲}}；乙 {{c" + str(number) + "::" + b + "::乙}}"
+
+        old = [line("R1", "3.3 V ±0.1 V", "12 V"), line("R2", "12 V", "3.3 V ±10%", 2),
+               line("R3", "4.7 kΩ ±5%", "1.8 kΩ"), line("R4", "10 μF ±5%", "47 μF"),
+               line("R5", "12 V", "4 V ±10%"), line("R6", "4 V ±1%", "10 V ±10%")]
+        new = [line("R1", "3.3 V", "12 V ±0.1 V"), line("R2", "12 V ±10%", "3.3 V", 2),
+               line("R3", "4.7 kΩ", "1.8 kΩ ±5%"), line("R4", "10 μF", "47 μF"),
+               line("R5", "12 V ±10%", "4 V ±10%"), line("R6", "4 V ±1%", "11 V ±10%")]
+        raw = self.root / "上次.txt"
+        raw.write_text("\n".join(old), encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            r = self.client.post("/upload", data=dict(text="\n".join(old)))
+        package = self.root / "output" / r.get_json()["files"]["apkg"]
+        ref = self.root / "上次.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+
+        def call(route, prev, proof=None, lines=new, **options):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN] * len(lines))), "读数.pdf"),
+                        page_texts=json.dumps([dict(file=1, page=i, text=t) for i, t in enumerate(lines, 1)]),
+                        previous_pdf=(io.BytesIO(prev.read_bytes()), prev.name),
+                        update_cloze_answers="true", full_preview="1", **options)
+            if proof:
+                data["previous_original"] = (io.BytesIO("\n".join(proof).encode()), "核实.txt")
+            result = self.client.post(route, data=data)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        expected = {0: "c2 第 1 处", 1: "c2 第 2 处", 2: "c2 第 1 处", 3: "c2 第 1 处"}
+        for prev, proof in ((raw, None), (package, old), (ref, old[::-1])):
+            for route in ("/check", "/upload"):
+                result = call(route, prev, proof, changes_only="true")
+                stats = result["stats"]
+                self.assertEqual((stats["previous_matches"], stats["tolerance_revisions"],
+                                  stats["tolerance_positions"]), (6, 4, 4))
+                for value in ("3.3 V", "12 V", "±10%", "4.7 kΩ"):
+                    self.assertNotIn(value, str(result))
+                if route == "/upload":
+                    self.assertEqual({n["index"]: n["tolerance_position"] for n in result["preview"]
+                                      if n.get("tolerance_revision")}, expected)
+            editor = call("/editor", prev, proof)
+            self.assertEqual(editor["previous_answers"]["1"]["tolerance_position"], "c2 第 2 处")
+
+        only_count = call("/upload", package)
+        self.assertEqual(only_count["stats"]["tolerance_revisions"], 1)
+        self.assertNotIn("tolerance_positions", only_count["stats"])
+        some = call("/upload", ref, old[1:3], export_indices="[0,1,4]")
+        self.assertEqual([n["index"] for n in some["preview"] if n.get("tolerance_position")], [1])
+        # 修正后重新计算，不能把原稿里的警告带入本次筛选。
+        fixed = call("/check", ref, old, export_indices="[0,5]",
+                     edits=json.dumps({"0": dict(front=old[0], back="")}))
+        self.assertNotIn("tolerance_revisions", fixed["stats"])
+        self.assertNotIn("tolerance_positions", fixed["stats"])
+        # 若原材料已完整匹配，手改后也按实际沿用的旧卡核对。
+        edited = call("/upload", package, old, lines=old, export_indices="[1]",
+                      edits=json.dumps({"1": dict(front=new[1], back="")}))
+        self.assertEqual(edited["preview"][0]["tolerance_position"], expected[1])
+
     def test_tolerance_digits_and_prefixes_require_the_complete_old_nominal_reading(self):
         from core.package_index import recover_reference
         from core.page_checks import decimal_variants, reading_variants, revision_variants, unit_variants

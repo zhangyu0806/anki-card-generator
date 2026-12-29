@@ -71,7 +71,8 @@ function revisionWarning(stats, checking = false) {
     const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
     const decimals = stats.decimal_revisions ? stats.decimal_revisions + ' 条需对照旧题核对小数点位置。' : '';
     const units = stats.unit_revisions ? stats.unit_revisions + ' 条需对照旧题核对读数和单位。' : '';
-    const tolerances = stats.tolerance_revisions ? stats.tolerance_revisions + ' 条比旧读数少了 ±，请核对容差和单位。' : '';
+    const tolerances = stats.tolerance_revisions ? stats.tolerance_revisions + (stats.tolerance_positions
+        ? ' 条修订可能漏读了 ±，请核对容差位置和单位。' : ' 条比旧读数少了 ±，请核对容差和单位。') : '';
     const temperatures = stats.temperature_revisions ? stats.temperature_revisions + ' 条需对照旧题核对温度单位和度数符号，并留意负号是否漏读。' : '';
     return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。'
         + readings + powers + temperatures + decimals + units + tolerances
@@ -269,6 +270,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位、度数符号和负号';
             else if (card.decimal_revision) badge.textContent += ' · 核对小数点位置';
             else if (card.unit_revision) badge.textContent += ' · 核对读数和单位';
+            else if (card.tolerance_position) badge.textContent += ' · 核对容差和单位，从 ' + card.tolerance_position + ' 开始';
             else if (card.tolerance_revision) badge.textContent += ' · 核对容差和单位';
             else if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';

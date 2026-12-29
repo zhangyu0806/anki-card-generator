@@ -1413,6 +1413,42 @@ class BrowserTests(unittest.TestCase):
     def test_missing_tolerance_is_visible_in_preflight_preview_and_filtered_export(self):
         self._check_reading_comparison("10 μF ±5%", "10 pF", "1 条比旧读数少了 ±，请核对容差和单位", "核对容差和单位")
 
+    def test_shifted_tolerance_names_the_repeated_occurrence_only_after_comparing_the_old_note(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "电路甲 {{c2::12 V::读数}}，乙 {{c2::3.3 V ±10%::读数}}"
+        new = "电路甲 {{c2::12 V ±10%::读数}}，乙 {{c2::3.3 V::读数}}"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="复核.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill(new)
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateClozeAnswers").check()
+        loc("#previousOriginal").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer=old.encode()))
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="核对容差位置和单位").wait_for()
+        loc("#generateBtn").click()
+        loc("#previousSummary").filter(has_text="核对容差位置和单位").wait_for()
+        loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
+        self.assertIn("c2 第 2 处", loc(".preview-card-type").inner_text())
+        for secret in ("3.3 V", "12 V", "±10%"):
+            self.assertNotIn(secret, loc("#result").inner_text())
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="c2 第 2 处").wait_for()
+        loc("#clozeDiff summary").click()
+        loc("#clozeDiff select").last.select_option("1")
+        self.assertEqual(loc("#clozeDiff dd").all_text_contents(), ["3.3 V ±10%", "3.3 V"])
+        loc("#noteFront").fill(old)
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("核对容差位置", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_capacitance_change_with_tolerance_requires_review_without_disclosing_the_reading(self):
         self._check_reading_comparison("47 μF ±5%", "47 pF ±5%", "1 条与旧题只差正负号、指数符号或单位前缀",
                                        "核对正负号、指数或单位")

@@ -170,7 +170,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (!note.previous_changed) delete saved[i].answer_link;
             if (note.review_revision || note.old_pdf_page || note.unlocated_revision) {
                 manualReviews.set(i, {reading: note.review_revision, transcript: note.transcript,
-                    tolerance: note.tolerance_revision,
+                    tolerance: note.tolerance_revision, tolerance_position: note.tolerance_position,
                     oldPage: note.old_pdf_page, unlocated: note.unlocated_revision,
                     uncertainSource: note.manual_source_revision});
             }
@@ -507,6 +507,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         save.disabled = checking || !count;
     }
 
+    function toleranceHint(row) {
+        return row.tolerance_position ? '请从 ' + row.tolerance_position + ' 开始核对，留意 ± 后的容差和单位是否漏读或移位。'
+            : '请核对是否漏读了 ± 后的容差和单位。';
+    }
+
     function display(position) {
         clearError();
         comparison.open = false;
@@ -537,7 +542,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
         if (checkReading) byId('noteInfo').textContent += ' · 上次应用的读数有疑点，请对照原页和旧答案。';
-        if (applied?.tolerance) byId('noteInfo').textContent += '请核对是否漏读了 ± 后的容差和单位。';
+        if (applied?.tolerance) byId('noteInfo').textContent += toleranceHint(applied);
         if (applied?.oldPage) byId('noteInfo').textContent += ' · 上次应用的编辑会修订旧 PDF 第 '
             + applied.oldPage + ' 页的卡片。请核对题意，若含义不同可另存为新笔记。';
         if (applied?.uncertainSource) byId('noteInfo').textContent += '无法确认来自同一份 PDF，请核对文件名。';
@@ -580,7 +585,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (old?.review_revision) {
             byId('oldAnswerSource').textContent += (old.transcript ? '同题的补录页' : '这条补录的原稿')
                 + '有字符疑点。请点「查看原页」对照读数，再核对应用结果。';
-            if (old.tolerance_revision) byId('oldAnswerSource').textContent += '请核对是否漏读了 ± 后的容差和单位。';
+            if (old.tolerance_revision) byId('oldAnswerSource').textContent += toleranceHint(old);
         }
         if (old?.unlocated_revision) {
             byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，可以另存为新笔记。';
