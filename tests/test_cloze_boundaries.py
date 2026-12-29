@@ -836,6 +836,29 @@ class ClozeBoundaryTests(unittest.TestCase):
         [note], _ = generate_batch([], types, text=code)
         self.assertIn("常量 ___mA 的值为 {{c1::10}}", note.front)
 
+    def test_split_measurement_repair_rejects_options_and_uncertain_values(self):
+        from core.batch import check_page_text
+
+        types = ["qa", "cloze"]
+        raw = "Q: Length\n\ncm.\n\nA. 12"
+        for value in (raw, raw.replace("A.", "A．"), raw.replace("A.", "A:"),
+                      "问：电流为\n\nmA。\n\n答：−12.5"):
+            text = "04\n\n" + value + "\n\n05\n\nQ: Model?\n\nA. 1 OA"
+            report = check_page_text(text, types)
+            self.assertEqual(report["notes"], 0)
+            self.assertEqual(report["measurement_gaps"], {3: 7})
+            self.assertNotIn("12", str(report))
+            self.assertNotIn("1 OA", str(report))
+        for value in (raw + "\n\nB. 15", raw + "\nC: 12", raw + "\n\n答案：12", raw + "\n\n05\nB. 10",
+                      raw.replace("Length", "Length model"), raw.replace("Length", "Which?"),
+                      raw.replace("cm.", "mA."), raw.replace("cm.", "cmO"), raw.replace("cm.", "A. cm"),
+                      raw.replace("12", "1O"), raw.replace("12", "12; 15"), raw.replace("12", "12 cm"),
+                      raw.replace("A.", "B."), raw.replace("A.", "a."), raw.replace("A.", ""),
+                      raw.replace("\n\n", "\n"), raw.replace("Length", "Length ___"),
+                      raw.replace("cm.", "\tcm."), "Q: A?\nQ: B?\nA: 2\nA: 5\n\n" + raw):
+            self.assertNotIn("measurement_gaps", check_page_text(value, types), value)
+        self.assertNotIn("measurement_gaps", check_page_text(raw, ["qa"]))
+
     def test_offer_single_dot_repair_only_for_one_checkable_blank_and_one_answer(self):
         from core.batch import check_page_text
 

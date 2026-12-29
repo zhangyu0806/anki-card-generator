@@ -779,6 +779,34 @@ def measurement_blank_pair(left, right, value):
         return False
 
 
+def split_measurement_rows(text, issues):
+    """定位量名、单位和答案分开的五行，先由用户核实原图上的横线和答标。"""
+    ranges = {}
+    if not (unpaired := issues.get(_UNPAIRED_QUESTION)):
+        return ranges
+    lines = text.splitlines()
+    for n in unpaired:
+        block = lines[n - 1:n + 4]
+        if len(block) != 5 or any("\t" in row for row in block):
+            continue
+        prompt, gap, unit, second, key = (row.strip() for row in block)
+        if gap or second or len(prompt) > 128 or len(key) > 64:
+            continue
+        # A. 也可能是选项。只接受行尾或紧接下一道明确问题（可有独立题号）。
+        rest = (lines[i].strip() for i in range(n + 4, len(lines)) if lines[i].strip())
+        following = next(rest, "")
+        if re.fullmatch(r"[0-9０-９]{1,4}", following):
+            following = next(rest, "")
+            if not following:
+                continue
+        if following and not QUESTION.match(following):
+            continue
+        candidate = re.sub(r"^A[.．](?= )", "A:", key)
+        if measurement_blank_pair(prompt, unit, candidate):
+            ranges[n] = n + 4
+    return ranges
+
+
 def repairable_unit_spaces(row, following):
     """只给逐空试算成功、答案都是完整数字的一行返回需加的空格数。"""
     if (len(row) > 1024 or "\t" in row or len(ANSWER.findall(row)) != 1 or INDEXED_QUESTION.search(row)

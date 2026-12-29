@@ -3616,6 +3616,47 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_separate_measurement_key_and_blank_after_locating_the_whole_question(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        part = "Q: Length\n  \ncm.\u2028\nA. 12"
+        raw = "记录 📖\n04\n\n" + part + "\n\n05\n\nQ: Voltage\n\nmV\n\nA: −12.5"
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        summary, locate = loc("#pageCheckSummary"), loc("#gotoPageLine")
+        field.fill(raw)
+        loc("#checkPageText").click()
+        loc("#pageCheckMessage").filter(has_text="第 4 至 8 行").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertEqual(field.input_value(), raw)
+        self.assertIn("选项", loc("#pageCheckMessage").inner_text())
+        locate.click()
+        self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), part)
+        self.assertIn("答标", fix.inner_text())
+        self.assertNotIn("12", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        changed = raw.replace(part, "Q: Length ___ cm.\nA: 12")
+        self.assertEqual(field.input_value(), changed)
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        loc("#pageCheckLine").select_option("12")
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        self.assertIn("补回横线", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("Voltage\n\nmV\n\n", "Voltage ___ mV\n"))
+        locate.click()
+        field.fill(raw + "\nB. 15")
+        self.assertTrue(fix.is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_separated_scanned_blanks_select_full_range_before_fill_and_undo(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

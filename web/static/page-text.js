@@ -155,6 +155,14 @@ function createPageTexts(onChange, options, firstPage) {
                 fixMark.textContent = '确认是填空，补入 ' + mark.units + ' 处单位前的空格';
                 return;
             }
+            if (mark?.measurement) {
+                const first = mark.measurement;
+                byId('pageCheckMessage').textContent += ' 第 ' + first + ' 至 ' + (first + 4)
+                    + ' 行可能是同一题。点「定位原文」对照原图上的横线、单位和数字。'
+                    + (mark.dot ? 'A. 也可能是选项，请先确认它是答标。' : '');
+                fixMark.textContent = mark.dot ? '确认有横线且 A. 是答标，补回横线并改为 A:' : '确认是同一道题，补回横线';
+                return;
+            }
             if (mark?.blankStart) {
                 const range = '第 ' + mark.blankStart + ' 至 ' + mark.blankEnd + ' 行';
                 byId('pageCheckMessage').textContent = [...report.warnings, ...reasons,
@@ -328,13 +336,30 @@ function createPageTexts(onChange, options, firstPage) {
         }
     }
 
+    function measurementGap(rows, n) {
+        const gaps = active.checks.get(page.valueAsNumber)?.measurement_gaps;
+        if (!gaps) return;
+        const first = gaps[n] ? n : n - 4;
+        if (first < 1 || gaps[first] !== first + 4) return;
+        const block = rows.slice(first - 1, first + 4);
+        if (block.length !== 5 || block[1].trim() || block[3].trim()) return;
+        const start = rows.slice(0, first - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        const selectionEnd = start + block.join('\n').length;
+        const before = text.value.slice(start, selectionEnd);
+        // 先框出整题。除空位和明示确认的答标外，保留原始数值、单位及相邻题号。
+        const answer = block[4].replace(/^(\s*A)[.．](?= )/, '$1:');
+        const after = block[0].trimEnd() + ' ___ ' + block[2].trim() + '\n' + answer;
+        return {number: n, start, selectionStart: start, selectionEnd, before, after, gap: true,
+            label: '填空', measurement: first, dot: answer !== block[4]};
+    }
+
     function answerMark() {
         const n = Number(line.value);
         if (!n || line.hidden) return;
         const rows = text.value.split(plainLineBreak);
         const question = rows[n - 1] || '', following = rows[n] || '';
         if (question.includes('{{')) return;
-        const blanks = splitBlanks(rows, n);
+        const blanks = splitBlanks(rows, n) || measurementGap(rows, n);
         if (blanks) return blanks;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
         const end = active.checks.get(page.valueAsNumber)?.score_gaps?.[n];
@@ -435,7 +460,7 @@ function createPageTexts(onChange, options, firstPage) {
         const mark = answerMark();
         if (!mark || mark.locateOnly || result.hidden || fixMark.hidden) return;
         // 同一行的问标和答标都可能读错。修正问标后先完成这一行，撤销仍按默认顺序检查。
-        const changed = mark.blankStart || mark.number;
+        const changed = mark.blankStart || mark.measurement || mark.number;
         changeMark(mark.start, mark.before, mark.after, mark.prompt || mark.gap ? changed : undefined);
         offerUndo('撤销第 ' + (mark.word ? mark.number + 1 : changed) + ' 行' + mark.label + '修正',
             () => changeMark(mark.start, mark.after, mark.before));
