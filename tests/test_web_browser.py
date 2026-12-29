@@ -8013,6 +8013,48 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("material_checks", stats)
         self.assertNotIn("5.74", loc("#result").inner_text())
 
+    def test_review_two_readings_and_correct_the_comma_or_exclude_without_showing_answers(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "电流 {{c1::10}}mA 与 {{c2::20}}mA\n电压为 {{c1::3.3}}V，功率为 {{c2::8}}W"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="读数.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("电流 ___ mA 与 ___ mA。\n答：10、20\n电压为 ___ V, 功率为 ___ W。\n答：3.3、8")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="逗号").wait_for()
+        self.assertNotIn("3.3", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="补录题首或读数不同（2 条）")
+        source = loc("#oldAnswerSource")
+        self.assertIn("句末不带", source.inner_text())
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertIn("c1 第 1 处", source.inner_text())
+        self.assertIn("全角逗号", source.inner_text())
+        self.assertIn("逗号后不留空格", source.inner_text())
+        self.assertNotIn("3.3", source.inner_text())
+        self.assertTrue(loc("#spacingReview").is_hidden())
+        self.assertEqual(loc("#noteFront").input_value(), "电压为 {{c1::3.3}} V, 功率为 {{c2::8}} W。")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        loc("#noteFront").fill(old.splitlines()[1])
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        data = applied.value.json()
+        self.assertEqual(data["stats"]["previous_matches"], 1)
+        self.assertEqual(data["stats"]["cards_generated"], 2)
+        self.assertNotIn("material_checks", data["stats"])
+        self.assertEqual([note["index"] for note in data["preview"]], [1])
+        self.assertNotIn("3.3", str(data["preview"]))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_ambiguous_unit_spacing_keeps_both_review_candidates_private(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

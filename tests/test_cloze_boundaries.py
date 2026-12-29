@@ -786,6 +786,21 @@ class ClozeBoundaryTests(unittest.TestCase):
         mixed = "甲 {{c2::1}} V，乙 {{c3::2}}V，丙 {{c5::3}} V"
         self.assertIn("甲 {{c2::1}}V，乙 {{c3::2}} V，丙 {{c5::3}}V", list(cloze_unit_spacing_variants(mixed)))
 
+    def test_reading_comma_variants_are_bounded_and_only_touch_the_two_outer_units(self):
+        from core.cloze import cloze_pair_layout_variants
+
+        pair = "电压 {{c2::3.3::提示, a}} V, 电流 {{c2::−12}} mA。"
+        variants = dict(cloze_pair_layout_variants(pair))
+        self.assertLessEqual(len(variants), 32)
+        self.assertNotIn(pair, variants)
+        self.assertEqual(variants[pair[:-1]], "cloze_period")
+        self.assertEqual(variants[pair[:-1].replace(" V, ", "V，")], "reading_comma")
+        self.assertTrue(all("{{c2::3.3::提示, a}}" in v and "{{c2::−12}}" in v for v in variants))
+        for text in (pair + "{{c3::8}} W", pair * 12, "字" * 1024 + pair,
+                     pair.replace(" V,", " PC,"), pair.replace("−12", "负数"), pair.replace("3.3", "3.3 V"),
+                     pair.replace("mA。", "mA0。"), pair.replace("mA。", "mA，后文")):
+            self.assertFalse(list(cloze_pair_layout_variants(text)), text)
+
     def test_external_unit_spacing_variants_do_not_enumerate_combinations_or_shorten_units(self):
         from core.cloze import cloze_unit_spacing_variants
 

@@ -118,7 +118,8 @@ function transcriptDifference(kind) {
         case 'unit_spacing': return '填空后的单位间距不同';
         case 'unit_spacing_period': return '单位间距和句末的中文句号不同';
         case 'cloze_period': return '句末的中文句号不同';
-        case 'multiple_spacing': return '单位间距或句号有多种旧写法';
+        case 'reading_comma': return '两处读数间的逗号写法或间距不同';
+        case 'multiple_spacing': return '单位间距、逗号或句号有多种旧写法';
         case 'merged_readings': return '旧卡多个读数在同一空，评分不会拆分';
         case 'blank_qa': return '旧卡为普通问答，复习记录留在原卡';
         case 'model_code': return '型号题的形似字符需核对';

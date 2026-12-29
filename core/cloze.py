@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections import Counter
-from itertools import groupby
+from itertools import groupby, product
 import re
 from unicodedata import normalize
 
@@ -977,6 +977,42 @@ def cloze_unit_spacing_variants(text):
                 yield "".join(pieces) + text[offset:]
 
 
+_BETWEEN_READINGS = re.compile(r"[,，] ?(?=[^\W\d_]|\{\{c)")
+
+
+def cloze_pair_layout_variants(text):
+    """只试算两处完整数字空的单位间距、单位后的逗号和旧题省略的句号。最多 32 种。"""
+    if len(text) > 1024 or text.count("{{c") != 2:
+        return
+    spans = _numeric_unit_spans(text)
+    if len(spans) != 2:
+        return
+    left, right = spans
+    end = text[right.end():]
+    if end not in ("", "。"):
+        return
+    mark = _BETWEEN_READINGS.match(text, left.end())
+    if not mark and not end:
+        return
+    separator = mark[0] if mark else ""
+    middle = text[left.end() + len(separator):right.start()]
+    # 不改答案、提示、编号或单位内部写法。没看到句号时不替用户补上。
+    commas = (",", ", ", "，", "， ") if mark else ("",)
+    for comma, period in product(commas, ("。", "") if end else ("",)):
+        if comma == separator and period == end:
+            continue
+        for first, second in product(("", " "), repeat=2):
+            prefix = first + left["unit"]
+            suffix = second + right["unit"]
+            if comma != separator:
+                kind = "reading_comma"
+            elif prefix != left[0] or suffix != right[0]:
+                kind = "unit_spacing_period"
+            else:
+                kind = "cloze_period"
+            yield text[:left.start()] + prefix + comma + middle + suffix + period, kind
+
+
 def cloze_spacing_details(text, prior, *, verified):
     """只说明空位和间距。核实过整份旧稿时，另给编辑器可撤销的空格操作，不返回题答。"""
     positions, changes, units = Counter(), [], []
@@ -984,9 +1020,16 @@ def cloze_spacing_details(text, prior, *, verified):
         positions[now[1]] += 1
         current = _OUTSIDE_UNIT.match(text, now.end())
         previous = _OUTSIDE_UNIT.match(prior, old.end())
-        if not current or not previous or current[0] == previous[0]:
+        if not current or not previous:
             continue
         parts = [f"c{now[1]} 第 {positions[now[1]]} 处"]
+        comma = _BETWEEN_READINGS.match(text, current.end())
+        before = _BETWEEN_READINGS.match(prior, previous.end())
+        if comma and before and comma[0] != before[0]:
+            parts.append("单位后用" + ("全角逗号" if before[0][0] == "，" else "半角逗号"))
+            parts.append("逗号后留一格" if before[0].endswith(" ") else "逗号后不留空格")
+        elif current[0] == previous[0]:
+            continue
         if current[0].startswith(" ") != previous[0].startswith(" "):
             parts.append("单位前留一格" if previous[0].startswith(" ") else "单位前不留空格")
         if "/" in previous["unit"] and previous["unit"] != current["unit"]:
@@ -1004,6 +1047,8 @@ def cloze_spacing_details(text, prior, *, verified):
     period = prior.endswith("。") and not text.endswith("。")
     if period:
         summary.append("句末保留「。」")
+    elif text.endswith("。") and not prior.endswith("。"):
+        summary.append("句末不带「。」")
     result = {"spacing": "。".join(summary)}
     review = {}
     if len(changes) > 3:

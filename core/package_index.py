@@ -10,7 +10,8 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_details, cloze_unit_layout,
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_pair_layout_variants,
+                    cloze_spacing_details, cloze_unit_layout,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
                     previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
@@ -579,7 +580,7 @@ class NoteIndex:
         self._all_clozes_reviewed = len(reviewed) == self.cloze_count
 
     def _matching_cloze_spacings(self, card):
-        """只提示完整匹配的空外间距或按句提取时省略的句号，不据此沿用标识。"""
+        """只提示完整匹配的空外间距和标点差异，不据此沿用标识。"""
         if len(card.front) + len(card.back) > 1024 or card.front.count("{{c") > 16:
             return
         repeat = reveal_cloze(card.front) == card.back
@@ -609,6 +610,11 @@ class NoteIndex:
                 yield guid, "unit_spacing", front, False
             if period and (guid := known(front + "。")):
                 yield guid, "unit_spacing_period", front + "。", False
+        for front, kind in cloze_pair_layout_variants(card.front):
+            if guid := known(front):
+                yield guid, kind, front, False
+            if period and kind == "reading_comma" and (guid := known(front + "。")):
+                yield guid, kind, front + "。", False
         # 先列能核实原排版的候选。只有摘要时不推测位置，也不能漏掉另一个旧版本。
         yield from indexed
 
@@ -783,13 +789,16 @@ class NoteIndex:
         if spaced := transcripts["unit_spacing"]:
             warnings.append(f"{spaced} 条补录填空与旧题的单位间距不同。原样导入会新增笔记。"
                             "请核对空位与单位之间、斜线两侧的空格。同一题可改回旧写法或排除。")
+        if count := transcripts["reading_comma"]:
+            warnings.append(f"{count} 条补录填空与旧题的两个读数之间逗号写法或间距不同。原样导入会新增笔记。"
+                            "请查看原页和旧稿，核对全角或半角逗号、单位间距和末尾句号，再修改或排除。")
         for reason, part in (("unit_spacing_period", "单位间距和句末的中文句号"), ("cloze_period", "句末的中文句号")):
             if count := transcripts[reason]:
                 warnings.append(f"{count} 条补录填空与旧题的{part}不同。原样导入会新增笔记。"
                                 "请对照旧稿，核实分句前的句号，再修改或排除。")
         if count := transcripts["multiple_spacing"]:
             warnings.append(f"{count} 条补录填空有多种旧写法，可能对应不同旧卡。原样导入会新增笔记。"
-                            "请核对间距、句号与各卡的来源，无法确认时排除本条。")
+                            "请核对间距、逗号、句号与各卡的来源，无法确认时排除本条。")
         if count := transcripts["merged_readings"]:
             warnings.append(f"{count} 条补录填空的多个读数在旧卡中挤进了同一空。导入会新增笔记，"
                             "旧卡的评分不会拆给新空。请查看原页和旧卡，不想新增可排除本条。")

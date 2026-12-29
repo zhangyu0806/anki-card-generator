@@ -2064,6 +2064,64 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(fixed["stats"]["previous_matches"], 1)
         self.assertNotIn("material_warning", fixed["stats"])
 
+    def test_reading_pair_commas_require_both_complete_old_answers_and_never_merge(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        left = "电压为 {{c1::3.3}} V，功率为 {{c2::8}} W"
+        incoming = left.replace("V，", "V, ")
+        old = [left, "电流 {{c1::10}}mA 与 {{c2::20}}mA",
+               "电容 {{c2::15::甲}} μF, 电容 {{c2::26::乙}}μF"]
+        new = [incoming, "电流 ___ mA 与 ___ mA。答：10、20",
+               "电容 {{c2::15::甲}}μF，电容 {{c2::26::乙}} μF"]
+        for idx, changed in enumerate((incoming.replace("3.3", "3.4"), incoming.replace("8", "−8"),
+                                       incoming.replace(" V", " mV"), incoming.replace(" W", " w"),
+                                       incoming.replace("c1", "c3"), incoming.replace("c2::8", "c2::8::值"),
+                                       incoming.replace("3.3", "3，3"), incoming.replace("功率", "能量"),
+                                       incoming + " 答：改注", incoming.replace("V, ", "V；"))):
+            old.append(f"组{idx} " + left)
+            new.append(f"组{idx} " + changed)
+        old.extend(["重复 " + left, "重复 " + left.replace("，", "， "), "保持 " + left])
+        new.extend(["重复 " + incoming, "保持 " + left])
+        previous, text = "\n".join(old), "\n".join(new)
+        first = self.client.post("/upload", data=dict(text=previous)).get_json()
+        path = self.root / "output" / first["files"]["apkg"]
+        ref = self.root / "标点.ankiref"
+        ref.write_bytes(recover_reference([path], compact=True)[0])
+        original_ids = PackageIndex(path).guids
+        for prior in (path, ref):
+            for proof in (False, True):
+                def fields():
+                    data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "练习.pdf"), full_preview="1",
+                                previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                                page_texts=json.dumps([dict(file=1, page=1, text=text)]))
+                    if proof:
+                        data["update_cloze_answers"] = "true"
+                        data["previous_original"] = (io.BytesIO(previous.encode()), "旧.txt")
+                    return data
+
+                expected = {"0": "reading_comma", "1": "unit_spacing_period", "2": "reading_comma",
+                            str(len(new) - 2): "multiple_spacing"}
+                for url in ("/check", "/upload"):
+                    response = self.client.post(url, data=fields())
+                    result = response.get_json()
+                    self.assertEqual(response.status_code, 200, result.get("error"))
+                    self.assertEqual(result["stats"]["material_checks"], expected)
+                    self.assertEqual(result["stats"]["previous_matches"], 1)
+                    warning = result["stats"]["material_warning"]
+                    self.assertIn("逗号", warning)
+                    self.assertNotIn("3.3", warning)
+                generated = self.root / "output" / result["files"]["apkg"]
+                self.assertEqual(len(original_ids & PackageIndex(generated).guids), 1)
+                check = self.client.post("/editor", data=fields()).get_json()
+                self.assertEqual(check["transcript_checks"], expected)
+                self.assertIn("全角逗号", check["spacing_hints"]["0"])
+                self.assertIn("句末不带", check["spacing_hints"]["1"])
+                self.assertIn("半角逗号", check["spacing_hints"]["2"])
+                self.assertNotIn(str(len(new) - 2), check["spacing_hints"])
+                self.assertNotIn("spacing_reviews", check)
+        plain = self.client.post("/upload", data=dict(text=text, previous_pdf=(io.BytesIO(path.read_bytes()), path.name)))
+        self.assertNotIn("material_checks", plain.get_json()["stats"])
+
     def test_transcribed_units_next_to_blanks_require_complete_old_sides(self):
         from core.package_index import PackageIndex, recover_reference
 
