@@ -91,6 +91,9 @@ function completeBatch(path, data, body) {
     if (path === '/check') return true;
 
     const expected = format === 'all' ? ['apkg', 'flashcards', 'quizlet'] : [format];
+    if (anki && body.get('save_original') === 'true' && data.stats.no_original_notes !== true) {
+        expected.push('original');
+    }
     const named = value => typeof value === 'string' && value.trim().length > 0;
     if (Object.keys(data.files || {}).length !== expected.length
         || !expected.every(key => named(data.files[key]) && named(data.download_urls?.[key]))) return false;

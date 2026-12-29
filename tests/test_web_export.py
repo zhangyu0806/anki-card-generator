@@ -1185,6 +1185,69 @@ class WebExportTests(unittest.TestCase):
         part = send("/upload", links=links, export_indices="[1]").get_json()
         self.assertEqual((part["stats"]["answer_links"], part["stats"]["cards_generated"]), (1, 2))
 
+    def test_private_original_follows_final_selection_and_requires_an_exact_old_match(self):
+        text = "问：银行？答：已纠正前的答案\n题 {{c2::3.3 V::电压}}、{{c2::12 V}} 和 {{c7::24 V}}\n问：隐藏？答：摘录保密"
+        save = dict(text=text, save_original="true", format="all", export_indices="[0,1]",
+                    edits=json.dumps({"0": dict(front="银行？", back="机构")}))
+        self.assertEqual(self.client.post("/check", data=save).status_code, 200)
+        self.assertFalse(list((self.root / "output").glob("*")))
+        result = self.client.post("/upload", data=save).get_json()
+        self.assertEqual(set(result["files"]), {"apkg", "original", "flashcards", "quizlet"})
+        path = result["files"]["original"]
+        token, _, name = path.partition("-")
+        self.assertRegex(token, "^[a-f0-9]{32}$")
+        self.assertTrue(name.endswith("_original.json"))
+        self.assertNotIn(token, result["reference"]["url"])
+        self.assertNotIn(token, result["download_urls"]["apkg"])
+        with self.client.get(result["download_urls"]["original"]) as response:
+            self.assertTrue(response.cache_control.no_store)
+            self.assertNotIn(token, response.headers["Content-Disposition"])
+            raw = response.get_data()
+        saved = json.loads(raw)
+        self.assertEqual(len(saved["notes"]), 2)
+        self.assertEqual(saved["notes"][0], dict(front="银行？", back="机构", type="qa"))
+        self.assertEqual(saved["notes"][1]["front"], text.splitlines()[1])
+        for term in ("已纠正前的答案", "摘录保密", "隐藏"):
+            self.assertNotIn(term, raw.decode())
+        with self.client.get(result["reference"]["url"]) as ref:
+            prior = ref.get_data()
+        revised = "问：银行？答：机构新解\n" + text.splitlines()[1].replace("24 V", "28 V")
+
+        def submit(proof):
+            return self.client.post("/editor", data=dict(
+                text=revised, update_answers="true", update_cloze_answers="true",
+                previous_pdf=(io.BytesIO(prior), "旧.ankiref"), previous_original=(io.BytesIO(proof), "核对.JSON")))
+
+        answers = submit(raw).get_json()["previous_answers"]
+        self.assertEqual(answers["0"]["back"], "机构")
+        self.assertIn("24 V", answers["1"]["back"])
+        other = submit(raw.decode().replace("机构", "旧稿不对应").encode()).get_json()
+        self.assertNotIn("旧稿不对应", str(other))
+        self.assertFalse(other["previous_answers"]["0"]["verified_original"])
+        self.assertIn("24 V", other["previous_answers"]["1"]["back"])
+        wrong = submit(self.download(result, "flashcards"))
+        self.assertEqual(wrong.status_code, 422)
+        self.assertIn("无法读取核对稿", wrong.get_json()["error"])
+        self.assertFalse(any(self.uploads.glob("*")))
+
+    def test_original_is_opt_in_skips_concepts_and_fails_before_publishing_at_the_limit(self):
+        text = "问：材料？答：隐私"
+        for url in ("/check", "/upload"):
+            self.assertEqual(self.client.post(url, data=dict(
+                text=text, format="quizlet", save_original="true")).status_code, 400)
+            with patch("core.original_notes.MAX_BYTES", 10):
+                response = self.client.post(url, data=dict(text=text, save_original="true"))
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("核对稿", response.get_json()["error"])
+        self.assertFalse(list((self.root / "output").glob("*")))
+        plain = self.client.post("/upload", data=dict(text=text)).get_json()
+        self.assertEqual(set(plain["files"]), {"apkg"})
+        concept = self.client.post("/upload", data=dict(
+            text="光合作用是植物制造有机物的过程。", card_types="concept", save_original="true")).get_json()
+        self.assertEqual(set(concept["files"]), {"apkg"})
+        self.assertTrue(concept["stats"]["no_original_notes"])
+        self.assertFalse(list((self.root / "output").glob("*original.json")))
+
     def test_supplementary_original_only_exposes_verified_answers_in_the_editor(self):
         from core.package_index import recover_reference
 

@@ -1305,7 +1305,12 @@ python anki_gen.py deck.tsv --previous-file 历史.ankiref --update-answers --ch
 
 如果仍有上次导入的题答，可同时用旧包和一份补充原稿复核。尤其适合早期 9 空、12 空等长题。
 
-**下次还要修订时，另存本次核对稿。** 用 `--save-original` 与 APKG 一起生成独立的 `*_original.json`。
+**下次还要修订时，另存本次核对稿。** 网页选择 Anki 或全部格式后，可勾选「另存本次核对稿」。
+勾选期间，生成卡包、应用编辑和另存筛选结果都会在本机制卡服务的输出目录写入明文核对稿，即使没有点击下载。
+请在下载区单独保存「核对稿」，同时保管本次完整 APKG 或累计对照。下次修订时选择那份对照，
+勾选对应的修订选项，再用「补充旧稿核对答案」打开核对稿。取消勾选不会删除已经生成的文件。
+
+命令行用 `--save-original` 与 APKG 一起生成独立的 `*_original.json`。
 它保留本次实际导出的问答和填空题答，包括原生编号、提示和补充说明。Quizlet CSV 和通用 Flashcards JSON
 会将填空转成普通题答，无法替代核对稿。请单独保管含明文答案的核对稿，不要与卡包一起分享。
 
@@ -1702,7 +1707,8 @@ Anki 按秒比较笔记修改时间。网页手改后只要实际更新旧卡，
 | `--format` | 输出格式 (apkg,quizlet,flashcards,all) | apkg |
 | `--update-answers` | 配合旧版对照，仅修订新旧版中题面相同且各有唯一答案的问答卡 | 关闭 |
 | `--update-cloze-answers` | 配合旧版对照，按相同固定题干、编号、空位和提示修订唯一的填空笔记，含背面补充 | 关闭 |
-| `--previous-original FILE` | 修订旧 APKG 或累计 .ankiref 时，用一份 TXT、CSV 或 TSV 核对完整旧题答和填空编号 | 无 |
+| `--save-original` | 与 APKG 分开另存本批问答、填空的明文核对稿 JSON | 关闭 |
+| `--previous-original FILE` | 修订旧 APKG 或累计 .ankiref 时，用一份核对稿 JSON、TXT、CSV 或 TSV 核对完整旧题答和填空编号 | 无 |
 | `--changes-only` | 配合旧版对照，跳过未变笔记，导出未匹配项、明确的答案修订、填空题面补充的更正和预填选项的隐藏，再应用数量上限 | 关闭 |
 | `--previous-pages` | 指定首次生成时的旧版 PDF 页码范围，配合 `--previous-file` | 旧版全部页 |
 | `--all-issues` | 在终端列出每份材料的完整问题位置与提示 | 关闭 |

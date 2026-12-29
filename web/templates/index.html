@@ -864,7 +864,7 @@
                     <input type="text" class="option-input" id="deckName" placeholder="例如 语言::法语" value="学习卡片">
                 </div>
                 
-                <div class="option-group">
+                <div class="option-group review-option">
                     <label class="option-label" for="outputFormat">输出格式</label>
                     <select class="option-input" id="outputFormat">
                         <option value="apkg">Anki格式 (.apkg)</option>
@@ -872,6 +872,11 @@
                         <option value="flashcards">Flashcards JSON</option>
                         <option value="all">全部格式</option>
                     </select>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="saveOriginal" autocomplete="off" aria-describedby="saveOriginalHint">
+                        另存本次核对稿
+                    </label>
+                    <small id="saveOriginalHint">勾选期间，每次导出都在本机另存问答与填空的明文答案。请单独保管，下次可用它补充旧稿。</small>
                 </div>
                 
                 <div class="option-group">
@@ -965,12 +970,12 @@
                 </div>
                 <div id="originalTools" hidden>
                     <div class="file-row">
-                        <input id="previousOriginal" type="file" accept=".txt,.csv,.tsv" hidden>
+                        <input id="previousOriginal" type="file" accept=".txt,.csv,.tsv,.json" hidden>
                         <button type="button" class="editor-button" id="pickOriginal" aria-describedby="originalHint">补充旧稿核对答案</button>
                         <button type="button" class="file-remove" id="clearOriginal" hidden>移除旧稿</button>
                     </div>
                     <small id="originalName" role="status"></small>
-                    <small id="originalHint">可选一份 TXT、CSV 或 TSV，最多 10 万字符。可只摘录待核对的完整旧题答。与旧包一致的旧答可在编辑器中查看，用于核对填空编号。旧稿不能证明原页码或题意。</small>
+                    <small id="originalHint">可选上次另存的核对稿 JSON（最多 8 MB），或一份 TXT、CSV、TSV（最多 10 万字符）。可只摘录待核对的完整旧题答。与旧包一致的旧答可在编辑器中查看，用于核对填空编号。旧稿不能证明原页码或题意。</small>
                 </div>
             </details>
             <div class="paste-area" id="matchChanges" hidden>
@@ -1477,6 +1482,7 @@
         const subdecks = document.getElementById('subdecks');
         const deckName = document.getElementById('deckName');
         const outputFormat = document.getElementById('outputFormat');
+        const saveOriginal = document.getElementById('saveOriginal');
         const previousInput = document.getElementById('previousFiles');
         const originalInput = document.getElementById('previousOriginal');
         const clearOriginal = document.getElementById('clearOriginal');
@@ -1551,6 +1557,10 @@
             selectedPages(), pasteFormat.value, pageTexts.value(selectedFiles), tableBatches.currentPaste());
 
         function materialsChanged(typing = false) {
+            if (!selectedFiles.length && !sourceText.value.trim() && saveOriginal.checked) {
+                saveOriginal.checked = false;
+                saveOriginal.closest('label').classList.remove('checked');
+            }
             clearPageBatches();
             if (!typing) pasteIssues.clear();
             stoppedBatch = null;
@@ -1760,6 +1770,7 @@
                 deck_name: deckName.value.trim() || '学习卡片',
                 card_types: cardTypes().join(','),
                 format: outputFormat.value,
+                save_original: String(saveOriginal.checked && !saveOriginal.disabled),
                 card_limit: cardLimit.value,
                 pages: selectedPages(),
                 previous_pages: previousInput.disabled ? '' : previousRanges.value(),
@@ -1820,6 +1831,8 @@
                 || !/\.(apkg|ankiref)$/i.test(previousFiles()[0].name);
             document.getElementById('promptRepairTools').hidden = repairPrompts.disabled;
             const canReverse = cardTypes().some(type => type !== 'cloze');
+            saveOriginal.disabled = !hasAnki || !cardTypes().some(type => type === 'qa' || type === 'cloze');
+            if (saveOriginal.disabled) saveOriginal.checked = false;
             bidirectional.disabled = !hasAnki || !canReverse;
             bidirectional.checked = !bidirectional.disabled && reversePreference;
             document.getElementById('directionHint').textContent = !hasAnki

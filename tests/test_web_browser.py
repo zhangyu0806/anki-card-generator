@@ -1569,6 +1569,66 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("56/7=8", remaining[0])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_private_original_download_uses_current_consent_and_can_be_reused_after_reloading(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        page.locator("#pasteSummary").click()
+        text = "行程 A {{c2::Paris}} 到 {{c7::Oslo}}\n行程 B {{c2::Vienna}} 到 {{c7::Berlin}}"
+        loc("#sourceText").fill(text)
+        opt = loc("#saveOriginal")
+        self.assertFalse(opt.is_checked())
+        opt.check()
+        loc("#outputFormat").select_option("quizlet")
+        self.assertTrue(opt.is_disabled())
+        self.assertFalse(opt.is_checked())
+        loc("#outputFormat").select_option("all")
+        opt.check()
+
+        def download(selector, caption):
+            with page.expect_download() as saved:
+                loc(selector + " a").filter(has_text=caption).click()
+            destination = self.root / saved.value.suggested_filename
+            saved.value.save_as(destination)
+            return destination
+
+        loc("#generateBtn").click()
+        original = download("#downloadButtons", "核对稿")
+        package = download("#downloadButtons", "Anki")
+        self.assertTrue(original.name.endswith("_original.json"))
+        self.assertNotRegex(original.name, r"^[a-f0-9]{32}-")
+        self.assertEqual([row["front"] for row in json.loads(original.read_bytes())["notes"]], text.splitlines())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#questionSearch").fill("行程 A")
+        loc("#saveSelection").click()
+        subset = download("#selectionDownloads", "核对稿")
+        self.assertEqual([row["front"] for row in json.loads(subset.read_bytes())["notes"]], text.splitlines()[:1])
+        opt.uncheck()
+        loc("#openEditor").click()
+        loc("#noteFront").fill(text.splitlines()[0].replace("Oslo", "Lisbon"))
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("original", applied.value.json()["files"])
+        self.assertEqual(loc("#downloadButtons a").filter(has_text="核对稿").count(), 0)
+        self.assertEqual(len(list((self.root / "output").glob("*_original.json"))), 2)
+
+        page.reload()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(text.replace("Oslo", "Lisbon"))
+        opt.check()
+        loc("#sourceText").fill("")
+        self.assertFalse(opt.is_checked())
+        loc("#sourceText").fill(text.replace("Oslo", "Lisbon"))
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(package)
+        loc("#updateClozeAnswers").check()
+        loc("#previousOriginal").set_input_files(original)
+        with page.expect_response("**/check") as checked:
+            loc("#checkBtn").click()
+        self.assertEqual(checked.value.json()["stats"]["verified_originals"], 1)
+        loc("#editBeforeExport").click()
+        loc("#oldAnswer").filter(has_text="Oslo").wait_for()
+
     def test_verified_original_allows_correction_and_cannot_follow_a_different_package(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 560})

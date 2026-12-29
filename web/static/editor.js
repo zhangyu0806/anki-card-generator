@@ -233,6 +233,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     function copySource(material) {
         const body = new FormData();
         for (const [key, value] of material) body.append(key, value);
+        // 另存会写出明文答案。应用编辑、另存筛选时都重新读取当前选项。
+        const saveOriginal = byId('saveOriginal');
+        body.set('save_original', String(saveOriginal.checked && !saveOriginal.disabled
+            && ['apkg', 'all'].includes(body.get('format'))));
         return body;
     }
 

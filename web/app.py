@@ -36,6 +36,7 @@ from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_
                               restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
+from core.original_notes import original_bytes
 from core.package_index import fingerprint, recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
@@ -484,6 +485,9 @@ def upload(editing, checking=False, progress=None):
     if not set(card_types) <= {'qa', 'cloze', 'concept'}:
         return jsonify(error='请至少选择一种有效的卡片类型。'), 400
     output_format = request.form.get('format', 'apkg')
+    save_original = request.form.get('save_original', '').lower() in {'1', 'true', 'on'}
+    if save_original and output_format not in {'apkg', 'all'}:
+        return jsonify(error='另存核对稿需要同时导出 Anki 卡包。'), 400
     if output_format not in {'apkg', 'quizlet', 'flashcards', 'all'}:
         return jsonify(error='请选择有效的输出格式。'), 400
     if output_format in {'apkg', 'all'}:
@@ -524,8 +528,9 @@ def upload(editing, checking=False, progress=None):
     if supplemental:
         if not package or not (update_answers or update_cloze):
             return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
-        if len(supplemental) != 1 or os.path.splitext(supplemental[0].filename)[1].lower() not in TEXT_SUFFIXES:
-            return jsonify(error='补充原稿请选择一份 TXT、CSV 或 TSV。'), 400
+        if (len(supplemental) != 1
+                or os.path.splitext(supplemental[0].filename)[1].lower() not in (TEXT_SUFFIXES | {'.json'})):
+            return jsonify(error='补充原稿请选择一份 TXT、CSV、TSV 或本工具的核对稿 JSON。'), 400
     # 关闭按题面修订时，编辑原稿或继续上次匹配的修改仍可能更新已评分的旧卡。
     manual_readings = references and page_texts and 'edits' in request.form
     updates = (AnswerUpdates(qa=update_answers, cloze=update_cloze)
@@ -926,6 +931,11 @@ def upload(editing, checking=False, progress=None):
         row['notes_generated'] = counts[index]
     if checking:
         # 先执行与实际导出相同的校验、去重、旧版对照和编辑流程。此处不生成卡包或预览。
+        if save_original:
+            try:
+                original_bytes(cards)
+            except ValueError as error:
+                return jsonify(error=str(error)), 422
         stats['notes_generated'] = len(cards)
         if output_format in {'apkg', 'all'}:
             stats['cards_generated'] = sum(card.review_count(bidirectional) for card in cards)
@@ -950,6 +960,7 @@ def upload(editing, checking=False, progress=None):
             anki_stats=anki_stats,
             source_names=[row['name'] for row in stats['files']] if subdecks else None,
             package_scope=scope, previous_index=previous_index, private_reference=True,
+            save_original=save_original,
             edited_keys={fingerprint(c.note_key) for i, c in zip(indices, cards)
                          if c.note_key != originals[i].note_key} if table_parts else (),
             checkpoint=progress,
@@ -974,6 +985,8 @@ def upload(editing, checking=False, progress=None):
     for index, name in anki_stats.get('subdecks', {}).items():
         stats['files'][index]['subdeck'] = name
     files = {kind: os.path.basename(path) for kind, path in output_paths.items()}
+    if save_original and 'original' not in files:
+        stats['no_original_notes'] = True
     full = request.form.get('full_preview') == '1'
     preview_cards = cards if full else cards[:5]
     return jsonify(
@@ -999,7 +1012,7 @@ def upload(editing, checking=False, progress=None):
 @app.route('/download/<filename>')
 def download(filename):
     """下载当前输出目录中的文件。"""
-    private = filename.endswith('.ankiref')
+    private = filename.endswith(('.ankiref', '_original.json'))
     response = send_from_directory(
         os.path.abspath(app.config['OUTPUT_FOLDER']), filename, as_attachment=True,
         download_name=filename.partition('-')[2] if private else filename)
