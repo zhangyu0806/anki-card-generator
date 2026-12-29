@@ -5,6 +5,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     const open = byId('openEditor');
     const stopReading = byId('stopReading');
     const front = byId('noteFront');
+    const clozeDiff = createClozeDiff(front, byId('clozeDiff'));
     const noteImage = createNoteImage(dialog);
     let checking = false;
     const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, canCorrect, onChecking(active) {
@@ -483,6 +484,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             cards += size;
         }
         front.disabled = back.disabled = !include.checked;
+        clozeDiff.refresh();
         separate.disabled = !include.checked;
         answerLink.disabled = !include.checked;
         refreshBlankChoice();
@@ -605,6 +607,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         byId('noteBackLabel').textContent = note.type === 'cloze' ? '补充说明（选填）' : old ? '本次导出的答案' : '答案';
         front.value = note.front;
+        clozeDiff.reset(note.type === 'cloze' ? old?.back : null, old?.cloze_conflict);
         clozeTools.show(originalForReview());
         back.value = note.back;
         include.checked = note.include;
@@ -646,6 +649,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             else {
                 if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
                 if (previous[i]?.group) add('original-choices', '可对照的同题旧答', i);
+                if (previous[i]?.cloze_conflict) add('cloze-conflict', '原稿填空换号', i);
+                if (previous[i]?.unverified_cloze) add('cloze-uncertain', '原稿编号未核实', i);
                 if (previous[i]?.source_conflict) add('source-conflict', '原稿需核对旧改动', i);
             }
             if (note.answer_link) add('answer-links', '手选旧卡', i);
@@ -870,6 +875,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const original = originalForReview()[key];
         const wasChanged = draft[index][key] !== original;
         draft[index][key] = value;
+        if (key === 'front') clozeDiff.refresh();
         refreshBlankChoice();
         // 只有进入或退出改动状态时才重画原文，保留长答案的阅读位置。
         if (wasChanged !== (value !== original)) refreshComparison();
@@ -1284,6 +1290,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         originalSides.replaceChildren();
         byId('oldAnswerBlock').hidden = true;
         byId('oldAnswer').replaceChildren();
+        clozeDiff.reset();
         byId('oldAnswerSource').replaceChildren();
         byId('linkedAnswer').replaceChildren();
         answerLink.replaceChildren();

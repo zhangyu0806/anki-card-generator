@@ -46,6 +46,95 @@ function clozeMarkers() {
     return /\{\{c([1-9]\d{0,2})::((?:(?!\{\{|\}\})[\s\S])+?)\}\}/g;
 }
 
+// 只比较编辑器已展示的旧稿原文，不推断评分归属，也不改动题面。
+function createClozeDiff(field, panel) {
+    const summary = panel.querySelector('summary');
+    const [group, occurrence] = panel.querySelectorAll('select');
+    const [before, after] = panel.querySelectorAll('dd');
+    const locate = panel.querySelector('button');
+    let old, current;
+
+    function collect(text) {
+        const groups = new Map();
+        for (const match of text.matchAll(clozeMarkers())) {
+            const number = match[1];
+            if (!groups.has(number)) groups.set(number, []);
+            const answer = match[2].split('::', 1)[0];
+            groups.get(number).push({answer, start: match.index + ('{{c' + number + '::').length});
+        }
+        return groups;
+    }
+    function reset(text, open = false) {
+        old = text ? collect(text) : null;
+        current = null;
+        panel.hidden = true;
+        panel.open = open;
+        group.replaceChildren();
+        occurrence.replaceChildren();
+        before.textContent = after.textContent = summary.textContent = '';
+    }
+    function display() {
+        const i = occurrence.selectedIndex;
+        const item = current.get(group.value)?.[i];
+        before.textContent = old.get(group.value)?.[i]?.answer ?? '（无此空）';
+        after.textContent = item?.answer ?? '（无此空）';
+        locate.disabled = field.disabled || !item;
+    }
+    // 输入时通常只有答案文字变化，不为每个按键重建长列表。
+    function updateOptions(select, rows) {
+        const options = select.options;
+        if (options.length === rows.length && rows.every(([label, value], i) =>
+            options[i].value === value && options[i].label === label)) return;
+        select.replaceChildren(...rows.map(([label, value]) => new Option(label, value)));
+    }
+    function showGroup(keep = -1) {
+        const a = old.get(group.value) ?? [], b = current.get(group.value) ?? [];
+        const count = Math.max(a.length, b.length);
+        occurrence.hidden = count === 1;
+        const options = [];
+        let first = -1;
+        for (let i = 0; i < count; i++) {
+            const changed = a[i]?.answer !== b[i]?.answer;
+            if (changed && first < 0) first = i;
+            options.push(['第 ' + (i + 1) + ' 处' + (changed ? ' · 有变化' : ''), String(i)]);
+        }
+        updateOptions(occurrence, options);
+        occurrence.selectedIndex = keep >= 0 && keep < count ? keep : Math.max(0, first);
+        display();
+    }
+    function refresh() {
+        if (!old?.size) return;
+        current = collect(field.value);
+        const numbers = new Set([...old.keys(), ...current.keys()]);
+        const first = old.keys().next().value;
+        panel.hidden = numbers.size === 1 && old.get(first).length === 1 && current.get(first)?.length === 1;
+        if (panel.hidden) return;
+        const selected = group.value;
+        const changed = [], same = [];
+        for (const n of [...numbers].sort((a, b) => a - b)) {
+            const a = old.get(n) ?? [], b = current.get(n) ?? [];
+            const diff = a.length !== b.length || a.some((item, i) => item.answer !== b[i].answer);
+            const count = Math.max(a.length, b.length);
+            const label = 'c' + n + (count > 1 ? ' · ' + count + ' 处' : '') + (diff ? ' · 有变化' : ' · 相同');
+            (diff ? changed : same).push([label, n]);
+        }
+        summary.textContent = '逐空核对 · ' + changed.length + ' / ' + numbers.size + ' 组有变化';
+        updateOptions(group, changed.concat(same));
+        if (numbers.has(selected) && group.value !== selected) group.value = selected;
+        showGroup(group.value === selected ? occurrence.selectedIndex : -1);
+    }
+    group.onchange = () => showGroup();
+    occurrence.onchange = display;
+    locate.onclick = () => {
+        const item = current?.get(group.value)?.[occurrence.selectedIndex];
+        if (!item || field.disabled) return;
+        field.focus();
+        field.setSelectionRange(item.start, item.start + item.answer.length);
+        field.scrollIntoView({block: 'center'});
+    };
+    return {refresh, reset};
+}
+
 // 选词和编号核对共用读数规则，只有选词时会忽略多字母单词的大小写。
 const clozeAnswerKey = (() => {
     const field = document.getElementById('sourceText');

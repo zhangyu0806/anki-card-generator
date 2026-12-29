@@ -610,6 +610,12 @@
             #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
         }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
+        #clozeDiff { margin: 8px 0; padding: 6px 10px; background: white; border-radius: 8px; }
+        #clozeDiff summary { color: #4338ca; cursor: pointer; padding: 5px 0; }
+        #clozeDiff select { width: 100%; margin-top: 6px; padding: 8px; }
+        #clozeDiff dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
+        #clozeDiff dt { color: #475569; font-size: .85rem; }
+        #clozeDiff dd { margin: 2px 0 0; white-space: pre-wrap; }
         #oldAnswer, #linkedAnswer, #originalNote .original-text {
             white-space: pre-wrap; line-height: 1.5; max-height: 18vh; overflow: auto;
         }
@@ -1305,6 +1311,17 @@
                     <small id="clozeHint" hidden>在 {{ '{{c1::答案::提示}}' }} 中直接修改答案或提示。保留原编号，提示可以省略。</small>
                     <div id="oldAnswerBlock" hidden>
                         <small id="oldAnswerSource"></small>
+                        <details id="clozeDiff" hidden>
+                            <summary></summary>
+                            <select class="option-input" aria-label="按编号核对填空答案"></select>
+                            <select class="option-input" aria-label="这个编号的第几处" hidden></select>
+                            <dl aria-live="polite">
+                                <div><dt>旧答</dt><dd dir="auto"></dd></div>
+                                <div><dt>本次</dt><dd dir="auto"></dd></div>
+                            </dl>
+                            <button type="button" class="editor-button">在题面选中本次答案</button>
+                            <small>按编号和出现顺序比较答案原文。提示、题意和评分归属请另行核对。</small>
+                        </details>
                         <div id="oldAnswer" tabindex="0" aria-labelledby="oldAnswerSource"></div>
                     </div>
                     <div id="answerLinkBlock" hidden>
