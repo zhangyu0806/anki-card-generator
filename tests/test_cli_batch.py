@@ -606,6 +606,79 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotIn("无法核实", log)
         self.assertFalse(self.output.exists())
 
+    def test_explicit_original_recovers_exact_native_answers_and_excludes_unexported_material(self):
+        from core.package_index import PackageIndex
+
+        old = self.root / "旧版.txt"
+        question = "路线 {{c2::Paris::甲}} 与 {{c7::Seoul::乙}} 答：已核对"
+        old.write_text(question + "\n问：词义？答：旧答案\n问：保留？答：仅旧包", encoding="utf8")
+        self.assertEqual(self.run_cli(old, "--save-original", "--check")[0], 0)
+        self.assertFalse(self.output.exists())
+        status, log = self.run_cli(old, "--save-original", "--bidirectional")
+        self.assertEqual(status, 0, log)
+        self.assertIn("明文答案", log)
+        pkg, = self.output.glob("*.apkg")
+        original, = self.output.glob("*_original.json")
+        data = json.loads(original.read_text(encoding="utf8"))
+        self.assertEqual(data["notes"][0], {"type": "cloze", "front": question.split(" 答：")[0], "back": "已核对"})
+        self.assertTrue(all(set(row) == {"type", "front", "back"} for row in data["notes"]))
+        self.assertNotIn(old.name, str(data))
+        self.assertFalse(any(g in str(data) for g in PackageIndex(pkg).guids))
+
+        current = self.root / "修订.txt"
+        current.write_text(question.replace("Seoul", "Oslo") + "\n问：词义？答：新答案\n问：保留？答：仅旧包\n"
+                           "问：超限？答：不应带出", encoding="utf8")
+        self.output = self.root / "next"
+        args = [current, "--previous-file", pkg, "--previous-original", original, "--update-answers",
+                "--update-cloze-answers", "--bidirectional", "--changes-only", "--limit", "2", "--save-original"]
+        status, log = self.run_cli(*args)
+        self.assertEqual(status, 0, log)
+        self.assertIn("2 条旧题答与补充原稿完全一致", log)
+        revised, = self.output.glob("*_original.json")
+        raw = revised.read_text("utf8")
+        self.assertEqual(len(json.loads(raw)["notes"]), 2)
+        self.assertIn("{{c7::Oslo::乙}}", raw)
+        self.assertIn("新答案", raw)
+        for secret in ("Seoul", "旧答案", "仅旧包", "不应带出", "超限"):
+            self.assertNotIn(secret, raw)
+        previous, = self.output.glob("*.ankiref")
+        self.output = self.root / "later"
+        current.write_text(question.replace("Seoul", "Rome"), encoding="utf8")
+        status, log = self.run_cli(current, "--previous-file", previous, "--previous-original", revised,
+                                   "--update-cloze-answers", "--bidirectional")
+        self.assertEqual(status, 0, log)
+        self.assertIn("1 条旧题答与补充原稿完全一致", log)
+        self.assertFalse(list(self.output.glob("*.json")))
+
+    def test_original_requires_consent_a_valid_definition_and_an_exact_package_match(self):
+        source = self.root / "题目.txt"
+        source.write_text("问：一？答：第一条\n问：二？答：第二条", encoding="utf8")
+        self.assertEqual(self.run_cli(source, "--format", "all")[0], 0)
+        package, = self.output.glob("*.apkg")
+        self.assertFalse(list(self.output.glob("*_original.json")))
+        normal, = self.output.glob("*_flashcards.json")
+        self.output = self.root / "no-files"
+        status, log = self.run_cli(source, "--format", "flashcards", "--save-original")
+        self.assertNotEqual(status, 0)
+        self.assertIn("Anki 卡包", log)
+        bad = self.root / "旧稿.json"
+        for raw in (normal.read_bytes(), b"!", b'\xff', b'{"notes":[]}', b'{"format":"other"}',
+                    b'{"format":"anki-card-generator/original-v1","notes":[null]}',
+                    b'{"format":"anki-card-generator/original-v1","notes":[{"type":"qa","front":"hello","back":"\\ud800"}]}',
+                    b'{"format":"anki-card-generator/original-v1","notes":[{"type":"qa","front":"one","back":"secret"}]}'):
+            bad.write_bytes(raw)
+            status, log = self.run_cli(source, "--previous-file", package, "--previous-original", bad,
+                                       "--update-answers")
+            self.assertNotEqual(status, 0)
+            self.assertNotIn("secret", log)
+            self.assertNotIn("Traceback", log)
+        with patch("core.original_notes.MAX_BYTES", 32):
+            for flags in (["--check"], []):
+                status, log = self.run_cli(source, "--save-original", *flags)
+                self.assertNotEqual(status, 0)
+                self.assertIn("核对稿超过", log)
+        self.assertFalse(list(self.output.glob("*")))
+
     def test_old_original_supplements_only_exact_old_notes_and_never_supplies_new_ids(self):
         from core.package_index import recover_reference
 

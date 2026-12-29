@@ -14,6 +14,7 @@ from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
                     moved_cloze_answers, outside_cloze, previous_blank_fronts,
                     reordered_cloze_fronts, reveal_cloze)
+from .original_notes import read_original
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
@@ -378,12 +379,16 @@ class AnswerUpdates:
         """补充原稿可只含部分题。只有完整命中旧包的题答能作为人工对照和换号依据。"""
         if not isinstance(index, PackageIndex) or not (self.qa or self.cloze):
             raise BatchReadError("补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。")
-        if Path(document[1]).suffix.lower() not in TEXT_SUFFIXES:
-            raise BatchReadError("补充原稿请选择一份 TXT、CSV 或 TSV。")
+        suffix = Path(document[1]).suffix.lower()
+        if suffix not in TEXT_SUFFIXES and suffix != ".json":
+            raise BatchReadError("补充原稿请选择一份 TXT、CSV、TSV 或本工具的核对稿 JSON。")
         kinds = [kind for kind, enabled in (("qa", self.qa), ("cloze", self.cloze)) if enabled]
         try:
-            notes, _ = generate_batch([document], kinds, max_text_chars=100_000, progress=progress)
-        except BatchReadError as exc:
+            if suffix == ".json":
+                notes = read_original(*document, kinds)
+            else:
+                notes, _ = generate_batch([document], kinds, max_text_chars=100_000, progress=progress)
+        except ValueError as exc:
             raise BatchReadError(f"补充原稿读取失败。{exc}") from exc
         self.verified_originals = {guid: note for note in notes if (guid := index.exact(note))}
         if not self.verified_originals:

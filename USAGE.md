@@ -1305,11 +1305,24 @@ python anki_gen.py deck.tsv --previous-file 历史.ankiref --update-answers --ch
 
 如果仍有上次导入的题答，可同时用旧包和一份补充原稿复核。尤其适合早期 9 空、12 空等长题。
 
+**下次还要修订时，另存本次核对稿。** 用 `--save-original` 与 APKG 一起生成独立的 `*_original.json`。
+它保留本次实际导出的问答和填空题答，包括原生编号、提示和补充说明。Quizlet CSV 和通用 Flashcards JSON
+会将填空转成普通题答，无法替代核对稿。请单独保管含明文答案的核对稿，不要与卡包一起分享。
+
+```bash
+python anki_gen.py 旧版.txt --save-original
+python anki_gen.py 修订.txt --previous-file 上次.apkg --previous-original 上次_original.json --update-answers --update-cloze-answers --check
+```
+
+使用上次实际导入的完整 APKG 或累计对照文件，将命令中的文件名换成保存的路径。每次只选一份补充旧稿。
+每份核对稿只记录本批问答和填空，不含概念卡、原页或旧卡标识，也不会补回筛选、排除、限量或增量时没导出的题。
+如需核对另一批旧卡，请选对应的核对稿。核对稿上限 8 MB，超过请分批或取消另存。只检查时不会写文件。
+
 ```bash
 python anki_gen.py 新版.txt --previous-file 上次.ankiref --previous-original 旧稿.txt --update-cloze-answers --changes-only --check
 ```
 
-原稿可以只摘录需要核对的题。支持 TXT、CSV、TSV，最多 10 万字符。请保留旧编号、提示和背面补充。
+使用 TXT、CSV、TSV 原稿时可以只摘录需要核对的题，最多 10 万字符。请保留旧编号、提示和背面补充。
 程序先按完整 APKG 或累计对照确定旧卡。只有完整题答与旧对照一致时，才会用旧稿逐空核对。
 例如旧题中 c1 是 Paris、c2 是 Berlin，互换这两项并改写 c3 仍会被拦住。单独订正 c3 可以通过。
 问答修订可配合 `--update-answers` 核对旧题答。没有任何题答吻合时会停止，部分吻合会列出

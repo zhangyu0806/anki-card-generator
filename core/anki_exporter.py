@@ -24,6 +24,7 @@ import genanki
 
 from .card_generator import AnkiCard, unique_cards
 from .cloze import cloze_numbers, cloze_reading_front, previous_blank_fronts, reveal_cloze
+from .original_notes import original_bytes
 from .output_files import publish_files
 from .package_index import (PackageIndex, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
                             cloze_subsets, fingerprint, index_entry, pdf_name_key, write_index, write_reference)
@@ -537,6 +538,7 @@ def export_cards(
     previous_index=None,
     edited_keys=(),
     private_reference=False,
+    save_original=False,
     checkpoint=None,
     before_publish=None,
 ) -> Dict[str, str]:
@@ -556,6 +558,7 @@ def export_cards(
         previous_index: 旧文件的索引。原始材料无法证明哪些笔记曾导出
         edited_keys: 分批手改后实际导出的题答摘要
         private_reference: 为网页的对照文件分配独立下载地址
+        save_original: 用户明确选择另存本批问答和填空全文，便于以后核对
         checkpoint: 分批写入时检查取消请求，取消时抛出异常并丢弃暂存文件
         before_publish: 从暂存区移出文件前最后一次检查取消请求
     
@@ -563,6 +566,8 @@ def export_cards(
         导出文件路径字典
     """
     output = Path(output_dir)
+    if save_original and output_format not in ("apkg", "all"):
+        raise ValueError("另存核对稿需要同时导出 Anki 卡包。")
     output.mkdir(parents=True, exist_ok=True)
     cards = unique_cards(cards)
 
@@ -577,6 +582,11 @@ def export_cards(
         staged = {}
         if output_format in ("apkg", "all"):
             staged["apkg"] = Path(folder) / f"{stem}.apkg"
+            if save_original and (raw := original_bytes(_checked(cards, checkpoint))):
+                # 核对稿含明文答案，不放入 APKG 或累计对照，也不能从它们的下载地址推算。
+                token = f"{uuid4().hex}-" if private_reference else ""
+                staged["original"] = Path(folder) / f"{token}{stem}_original.json"
+                staged["original"].write_bytes(raw)
             exporter = AnkiExporter(deck_name, bidirectional=bidirectional, source_names=source_names,
                                     checkpoint=checkpoint)
             exporter.add_cards(cards)

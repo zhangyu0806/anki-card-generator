@@ -19,6 +19,8 @@ Options:
     --bidirectional      为 Anki 问答卡和概念卡同时生成反向卡
     --subdecks           在一个 Anki 包内按文件创建子牌组
     --previous-file FILE 对照本工具的完整 APKG、累计 .ankiref 或首次导入的材料
+    --previous-original FILE 与旧包或累计对照一起核实上次的原文或核对稿
+    --save-original      另存本批问答和填空的明文核对稿，仅供自己留存
     --confirm-legacy-full 确认旧工具生成的无范围标记 APKG 是已导入的完整包
     --previous-pages N   原先导入旧版 PDF 时的页码范围，默认对照全部页
     --update-answers     修订新旧版中均唯一的同题问答
@@ -45,6 +47,7 @@ from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_ba
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 from core.console import prepare_console
+from core.original_notes import original_bytes
 from core.package_index import PackageIndex
 from core.page_draft import pdf_digest, read_draft, same_pdf_file
 
@@ -148,11 +151,15 @@ def parse_args():
     )
     parser.add_argument(
         "--previous-original", type=Path, metavar="FILE",
-        help="修订旧 APKG 或累计 .ankiref 时补充一份旧稿 TXT、CSV 或 TSV，按完整题答核对旧版填空编号"
+        help="修订旧 APKG 或累计 .ankiref 时补充一份旧稿 TXT、CSV、TSV 或本工具的核对稿 JSON"
     )
+    parser.add_argument("--save-original", action="store_true",
+                        help="另存本次实际导出的问答与填空，核对稿 JSON 含明文答案，请勿分享")
     parser.add_argument("--confirm-legacy-full", action="store_true",
                         help="确认无范围标记的旧 APKG 是完整包。旧增量包请先用 recover_reference.py 恢复对照")
     args = parser.parse_args()
+    if args.save_original and args.format not in ("apkg", "all"):
+        parser.error("--save-original 需要同时导出 Anki 卡包")
     if args.limit < 0:
         parser.error("--limit 不能为负数")
     if args.confirm_legacy_full and (len(args.previous_file) != 1 or args.previous_file[0].suffix.lower() != ".apkg"):
@@ -409,7 +416,7 @@ def main():
                     numbers = "、".join(map(str, unchecked[:10])) + ("…" if len(unchecked) > 10 else "")
                     print(f"   ⚠️ {len(unchecked)} 条填空修订无法核实全部编号，本次收录序号 {numbers}。"
                           "换号会让复习记录对应到其他答案。请先对照旧原文逐空核对，无法确认时请勿导入。")
-                    print("      可用 --previous-original 指定上次导入的旧题答 TXT、CSV 或 TSV 重新检查。")
+                    print("      可用 --previous-original 指定上次导入的旧题答 TXT、CSV、TSV 或核对稿 JSON 重新检查。")
                     for n in unchecked[:10]:
                         if hint := updates.cloze_layout_hints.get(positions[n - 1]):
                             print(f"      第 {n} 条中，{hint}")
@@ -524,6 +531,12 @@ def main():
             if not args.all_issues and len(warnings) > 5:
                 print("      仅列出前 5 条，使用 --all-issues 查看全部。")
     if args.check:
+        if args.save_original:
+            try:
+                original_bytes(cards)
+            except ValueError as exc:
+                print(f"❌ {exc}")
+                return 1
         total = f"预计导出 {len(cards)} 条笔记"
         if args.format in ("apkg", "all"):
             total += f"，Anki 卡片 {sum(card.review_count(args.bidirectional) for card in cards)} 张"
@@ -548,6 +561,7 @@ def main():
             anki_stats=anki_stats,
             source_names=[item["name"] for item in stats["files"]] if args.subdecks else None,
             package_scope=scope, previous_index=previous_index,
+            save_original=args.save_original,
         )
     except (ValueError, OSError) as error:
         print(f"❌ 无法导出卡片，{error}")
@@ -568,6 +582,11 @@ def main():
     print("="*60)
     print(f"\n💡 提示:")
     print(f"   - 将.apkg文件导入到Anki桌面版或AnkiMobile")
+    if "original" in output_paths:
+        print("   - 核对稿 _original.json 仅含本次导出的问答和填空，内有明文答案，请单独保管。"
+              "导入后可和完整 APKG 或累计对照一起通过 --previous-original 核对。")
+    elif args.save_original:
+        print("   - 本次没有导出问答或填空，未生成核对稿。")
     if "reference" in output_paths:
         if "pages" in scope:
             print("   - 此为选页卡包。" + ("未提供旧版对照，累计对照仅含本批已导出的笔记。" if previous_index is None else ""))
