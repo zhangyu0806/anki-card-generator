@@ -140,6 +140,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['manual_source_revision'] = True
         if index in updates.review_revisions:
             note['review_revision'] = True
+            if hint := updates.reading_hints.get(index):
+                note['reading_hint'] = hint
             if position := updates.tolerance_positions.get(index):
                 note['tolerance_position'] = position
             if index not in updates.revised:
@@ -707,6 +709,8 @@ def upload(editing, checking=False, progress=None):
             for i in updates.review_revisions:
                 answer = answers[str(i)]
                 answer['review_revision'] = True
+                if hint := updates.reading_hints.get(i):
+                    answer['reading_hint'] = hint
                 if i in updates.revision_groups['tolerance']:
                     answer['tolerance_revision'] = True
                     if position := updates.tolerance_positions.get(i):
@@ -902,6 +906,8 @@ def upload(editing, checking=False, progress=None):
                 stats['review_required'] = len(review)
             if positions := updates.tolerance_positions.keys() & indices:
                 stats['tolerance_positions'] = len(positions)
+            if located := updates.reading_hints.keys() & indices:
+                stats['reading_positions'] = len(located)
             for kind, group in updates.revision_groups.items():
                 if selected := group.intersection(indices):
                     stats[f'{kind}_revisions'] = len(selected)

@@ -1690,6 +1690,75 @@ class MixedPDFTests(unittest.TestCase):
                 selected = run(path, export_indices="[0,1]", **links)
                 self.assertEqual(selected["stats"]["tolerance_revisions"], 1)
 
+    def test_verified_readings_are_checked_when_another_blank_or_explanation_is_revised(self):
+        from core.package_index import recover_reference
+
+        before = ["电路甲 {{c2::正常}}，乙 {{c2::-3.3 V}}，丙 {{c7::2.5 mA}}",
+                  "场强 {{c5::5.0 × 10⁻³ V/m}} 答：旧注",
+                  "温度 {{c2::18 °C}}，电容 {{c5::10 μF}}",
+                  "读数 {{c2::24 mV}}，电压 {{c5::4 V ±1%}}",
+                  "检测 {{c2::12 mV}}，甲 {{c3::10 V}}，乙 {{c8::5.0 × 10⁻³ V/m}}"]
+        after = ["电路甲 {{c2::良好}}，乙 {{c2::3.3 V}}，丙 {{c7::25 mA}}",
+                 "场强 {{c5::5.0 x 1003 V/m}} 答：新注",
+                 "温度 {{c2::18 C}}，电容 {{c5::10 pF}}",
+                 "读数 {{c2::24}}，电压 {{c5::4 V}}",
+                 "检测 {{c2::12mV}}，甲 {{c3::11 V}}，乙 {{c8::6.0 x 1003 V/m}}"]
+        old = self.root / "旧.txt"
+        old.write_text("\n".join(before), encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1759900000):
+            data = self.client.post("/upload", data=dict(text="\n".join(before), save_original="true")).get_json()
+        pkg, saved = (self.root / "output" / data["files"][kind] for kind in ("apkg", "original"))
+        ref = self.root / "重建.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+
+        def check(path, previous, proof=None, **options):
+            form = dict(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                        file=(io.BytesIO(synthetic_pdf([SCAN] * len(after))), "读数.pdf"),
+                        page_texts=json.dumps([dict(file=1, page=n, text=row) for n, row in enumerate(after, 1)]),
+                        update_cloze_answers="true", full_preview="1", **options)
+            if proof:
+                form["previous_original"] = (io.BytesIO(proof.read_bytes()), proof.name)
+            response = self.client.post(path, data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        expected = {0: "c2 第 2 处（正负号、指数或单位前缀）、c7 第 1 处（小数点）",
+                    1: "c5 第 1 处（上标和指数）", 2: "c2 第 1 处（温度符号）、c5 第 1 处（正负号、指数或单位前缀）",
+                    3: "c2 第 1 处（读数和单位）"}
+        for previous, proof in ((old, None), (pkg, saved), (ref, old)):
+            for path in ("/check", "/upload"):
+                result = check(path, previous, proof, changes_only="true")
+                stats = result["stats"]
+                self.assertEqual((stats["reading_positions"], stats["review_revisions"]), (4, 4))
+                self.assertEqual([stats[k + "_revisions"] for k in
+                                  ("reading", "power", "decimal", "unit", "temperature", "tolerance")], [2, 1, 1, 1, 1, 1])
+                for hidden in ("3.3 V", "10 μF", "10 pF", "2.5 mA", "旧注"):
+                    self.assertNotIn(hidden, str(result))
+            self.assertEqual({n["index"]: n["reading_hint"] for n in result["preview"] if "reading_hint" in n}, expected)
+            self.assertEqual(result["preview"][3]["tolerance_position"], "c5 第 1 处")
+        self.assertNotIn("reading_positions", check("/check", ref)["stats"])
+        editor = check("/editor", pkg, saved)["previous_answers"]
+        self.assertEqual(editor["0"]["reading_hint"], expected[0])
+        selected = check("/upload", pkg, saved, export_indices="[1,4]")["stats"]
+        self.assertEqual(selected["reading_positions"], 1)
+        self.assertNotIn("reading_revisions", selected)
+        fixed = dict(front=after[0].replace("3.3 V", "-3.3 V").replace("25 mA", "2.5 mA"), back="已核实")
+        edited = check("/check", pkg, saved, export_indices="[0]", edits=json.dumps({"0": fixed}))
+        self.assertNotIn("reading_positions", edited["stats"])
+
+        pdf, page = self.root / "练习.pdf", self.root / "补录.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        page.write_text("\n".join(after), encoding="utf8")
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(page), "--previous-file", str(ref),
+                "--previous-original", str(saved), "--update-cloze-answers", "--check", "--limit", "2"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("第 1 条 " + expected[0], log.getvalue())
+        self.assertIn("第 2 条 " + expected[1], log.getvalue())
+        self.assertNotIn(expected[2], log.getvalue())
+        self.assertNotIn("2.5 mA", log.getvalue())
+
     def test_transcribed_tolerance_is_checked_per_occurrence_with_a_verified_original(self):
         from core.package_index import recover_reference
 

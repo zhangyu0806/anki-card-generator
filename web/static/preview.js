@@ -68,8 +68,8 @@ function revisionWarning(stats, checking = false) {
             + ' 条将用文本或表格修订旧 PDF 卡片。导入会沿用旧卡和复习记录，请对照原 PDF 核对词义。' : '');
     const action = checking ? '' : '请在题面预览中筛选「待核对的修订」，逐条核对或排除。';
     if (!stats.review_revisions) return pages + blanks + missing + action;
-    const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions
-        + ' 条与旧题只差正负号、指数符号或单位前缀。' : '';
+    const readings = stats.reading_revisions ? '其中 ' + stats.reading_revisions + (stats.reading_positions
+        ? ' 条需核对读数的正负号、指数符号或单位前缀。' : ' 条与旧题只差正负号、指数符号或单位前缀。') : '';
     const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
     const decimals = stats.decimal_revisions ? stats.decimal_revisions + ' 条需对照旧题核对小数点位置。' : '';
     const units = stats.unit_revisions ? stats.unit_revisions + ' 条需对照旧题核对读数和单位。' : '';
@@ -267,14 +267,15 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.old_pdf_page) badge.textContent += ' · 修订旧 PDF 第 ' + card.old_pdf_page + ' 页';
             if (card.manual_source_revision) badge.textContent += ' · 请核对文件名';
-            if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
+            if (card.reading_hint) badge.textContent += ' · 核对 ' + card.reading_hint;
+            else if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
             else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位、度数符号和负号';
             else if (card.decimal_revision) badge.textContent += ' · 核对小数点位置';
             else if (card.unit_revision) badge.textContent += ' · 核对读数和单位';
-            else if (card.tolerance_position) badge.textContent += ' · 核对容差和单位，从 ' + card.tolerance_position + ' 开始';
+            else if (card.review_revision && !card.tolerance_revision) badge.textContent += ' · 需核对字符';
+            if (card.tolerance_position) badge.textContent += ' · 核对容差和单位，从 ' + card.tolerance_position + ' 开始';
             else if (card.tolerance_revision) badge.textContent += ' · 核对容差和单位';
-            else if (card.review_revision) badge.textContent += ' · 需核对字符';
             if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';
             const material = data.stats.material_checks?.[card.index];
             if (material === 'page' || material === 'both') badge.textContent += ' · 核对原 PDF 页码';

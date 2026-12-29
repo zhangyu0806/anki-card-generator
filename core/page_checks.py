@@ -1071,19 +1071,28 @@ def _complete_tolerance(value):
     return bool(parts and (reading := _REVISION_READING.fullmatch(parts[0])) and reading["unit"])
 
 
-def missing_cloze_tolerance(original, card):
-    """指出第一个原有容差消失的空位。只有旧稿和新题能逐空对齐时才比较。"""
-    if not original or original.card_type != "cloze" or card.card_type != "cloze" or "±" not in original.front:
+def cloze_reading_positions(original, card, checks):
+    """完整旧稿能逐空对齐时，按读数疑点类别返回首个位置。无法对齐时仍由调用方核对整题。"""
+    if not original or original.card_type != "cloze" or card.card_type != "cloze":
         return
     layout = cloze_layout(original.front)
     if not layout or layout != cloze_layout(card.front):
         return
-    occurrences = {}
+    occurrences, positions = {}, {}
     for (number, _), (_, old, _), (_, current, _) in zip(
             layout[1::2], cloze_contexts(original.front), cloze_contexts(card.front)):
         occurrences[number] = occurrences.get(number, 0) + 1
+        if old == current:
+            continue
+        position = f"c{number} 第 {occurrences[number]} 处"
         if "±" not in current and _complete_tolerance(old):
-            return f"c{number} 第 {occurrences[number]} 处"
+            positions.setdefault("tolerance", position)
+        # 另一空、提示外的补充说明可以同时修订。旧空的完整答案须命中，不拼接多空候选。
+        for kind, variants in checks.items():
+            if kind not in positions and old in revision_variants(current, variants):
+                positions[kind] = position
+                break
+    return positions
 
 
 def tolerance_count(card, *, include_partial=False):

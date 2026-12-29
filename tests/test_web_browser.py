@@ -1449,6 +1449,40 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("核对容差位置", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_verified_reading_hint_locates_the_repeated_blank_and_clears_after_correction(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "通道甲 {{c2::正常}}，乙 {{c2::12.5 mV}}，丙 {{c7::4 V ±1%}}"
+        new = "通道甲 {{c2::良好}}，乙 {{c2::125 mV}}，丙 {{c7::4 V}}"
+        files = app.test_client().post("/upload", data=dict(text=old, save_original="true")).get_json()["files"]
+        loc("#fileInput").set_input_files(dict(name="仪表.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill(new)
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / files["apkg"])
+        loc("#updateClozeAnswers").check()
+        loc("#previousOriginal").set_input_files(self.root / "output" / files["original"])
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="核对小数点位置").wait_for()
+        loc("#generateBtn").click()
+        clue = "c2 第 2 处（小数点）"
+        loc(".preview-card-type").filter(has_text=clue).wait_for()
+        self.assertIn("c7 第 1 处", loc(".preview-card-type").inner_text())
+        for hidden in ("12.5 mV", "125 mV", "良好", "正常"):
+            self.assertNotIn(hidden, loc("#result").inner_text())
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text=clue).wait_for()
+        loc("#noteFront").fill(old.replace("正常", "良好"))
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("小数点", loc("#result").inner_text())
+        self.assertNotIn("核对容差", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_capacitance_change_with_tolerance_requires_review_without_disclosing_the_reading(self):
         self._check_reading_comparison("47 μF ±5%", "47 pF ±5%", "1 条与旧题只差正负号、指数符号或单位前缀",
                                        "核对正负号、指数或单位")

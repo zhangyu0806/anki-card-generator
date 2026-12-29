@@ -18,7 +18,7 @@ from .original_notes import read_original
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (decimal_variants, missing_cloze_tolerance, ocr_language_warning, possible_columns,
+from .page_checks import (cloze_reading_positions, decimal_variants, ocr_language_warning, possible_columns,
                           power_variants, reading_variants, revision_variants, symbol_checks, temperature_variants,
                           tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -316,6 +316,10 @@ _READING_CHECKS = {
     "decimal": decimal_variants,
     "unit": unit_variants,
 }
+_READING_LABELS = {
+    "reading": "正负号、指数或单位前缀", "power": "上标和指数", "temperature": "温度符号",
+    "decimal": "小数点", "unit": "读数和单位",
+}
 
 
 def _revised_reading(card, index, guid, variants):
@@ -361,6 +365,7 @@ class AnswerUpdates:
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.revision_groups["tolerance"] = set()
         self.tolerance_positions = {}  # 能核实完整旧稿时，记录首个缺少容差的原空位。
+        self.reading_hints = {}  # 只写编号、出现次序及需核对的符号，不携带答案。
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
         self.shared_prompts = set()  # 其他批次也有相同题答。旧版分批信息缺少这项时保守核对。
@@ -428,6 +433,7 @@ class AnswerUpdates:
         self.pdf_by_name = {name: i for i, name in self.pdf_names.items() if counts[name] == 1}
         self.review_revisions.clear()
         self.tolerance_positions.clear()
+        self.reading_hints.clear()
         for group in self.revision_groups.values():
             group.clear()
 
@@ -568,19 +574,27 @@ class AnswerUpdates:
         original = index.originals.get(guid) or self.verified_originals.get(guid)
         if not old_count and original:
             old_count = tolerance_count(original)
-        # 只看总数会漏掉一个空丢了 ±、另一个空却多出 ± 的情况，包括同号的两处空。
-        position = missing_cloze_tolerance(original, card) if old_count else None
-        if position or (old_count and tolerance_count(card, include_partial=True) < old_count):
-            if position:
+        positions = cloze_reading_positions(original, card, _READING_CHECKS)
+        if positions:
+            for kind in positions:
+                self.revision_groups[kind].add(i)
+            if position := positions.pop("tolerance", None):
                 self.tolerance_positions[i] = position
+            if positions:
+                self.reading_hints[i] = "、".join(
+                    f"{place}（{_READING_LABELS[kind]}）" for kind, place in positions.items())
+            self.review_revisions.add(i)
+            return
+        if old_count and tolerance_count(card, include_partial=True) < old_count:
             self.revision_groups["tolerance"].add(i)
             self.review_revisions.add(i)
             return
-        for kind, variants in _READING_CHECKS.items():
-            if _revised_reading(card, index, guid, variants):
-                self.revision_groups[kind].add(i)
-                self.review_revisions.add(i)
-                return
+        if positions is None:
+            for kind, variants in _READING_CHECKS.items():
+                if _revised_reading(card, index, guid, variants):
+                    self.revision_groups[kind].add(i)
+                    self.review_revisions.add(i)
+                    return
         if not manual:
             # 手工修改也可能只动了题面或备注。没有旧读数依据时不把原有字符疑点说成改答。
             text = f"{card.front}\n答：{card.back}"
@@ -1155,6 +1169,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.from_pdf_revisions = {i: n for i, n in updates.from_pdf_revisions.items() if i < limit}
         updates.review_revisions.intersection_update(range(limit))
         updates.tolerance_positions = {i: v for i, v in updates.tolerance_positions.items() if i < limit}
+        updates.reading_hints = {i: v for i, v in updates.reading_hints.items() if i < limit}
         for group in updates.revision_groups.values():
             group.intersection_update(range(limit))
         updates.unverified_pages = {i: n for i, n in updates.unverified_pages.items() if i < limit}

@@ -458,11 +458,17 @@ def main():
                                   if i in updates.tolerance_positions]
                     if missing_at:
                         messages["tolerance"] = "{} 条修订可能漏读了 ±，请核对容差位置和单位。"
+                    readings = [f"第 {n} 条 {updates.reading_hints[i]}" for n, i in enumerate(positions, 1)
+                                if i in updates.reading_hints]
+                    if readings:
+                        messages["reading"] = "其中 {} 条需核对读数的正负号、指数符号或单位前缀。"
                     for kind, group in updates.revision_groups.items():
                         if selected := group.intersection(positions):
                             print("   " + messages[kind].format(len(selected)))
                     if missing_at:
                         print("   首个需核对的空位见" + "、".join(missing_at[:10]) + ("…" if len(missing_at) > 10 else "。"))
+                    if readings:
+                        print("   各类读数疑点的首个空位见" + "、".join(readings[:10]) + ("…" if len(readings) > 10 else "。"))
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"
