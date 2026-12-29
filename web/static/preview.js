@@ -96,6 +96,7 @@ function transcriptDifference(kind) {
         case 'initial_reading': return '首字母和读数符号不同';
         case 'tolerance_form': return '旧答带容差，请核对';
         case 'reading_change': return '读数符号不同';
+        case 'power_change': return '旧答带指数，请核对上标和指数正负号';
         case 'reading_format': return '读数写法不同';
         default: return '';
     }

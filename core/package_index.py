@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
                     legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
                     single_reading_forms)
-from .page_checks import (reading_variants, revision_variants, short_meter_prompt, short_meter_reading,
+from .page_checks import (reading_variants, revision_variants, scan_reading_candidates, short_meter_prompt, short_meter_reading,
                           tolerance_count, unit_variants)
 
 
@@ -576,12 +576,16 @@ class NoteIndex:
         # 只改回题首后，未选按题修订时仍有可能把另一种读数作为新笔记导入。
         meter = short_meter_prompt(card.front)
         reading = meter and short_meter_reading(card.back)
-        if meter and len(card.back) <= 64:
+        if len(card.back) <= 64:
             question = fingerprint(card.front)
             prior = self.by_question.get(question)
-            if (prior and prior not in self.concept_guids and self.previous_tolerances(prior)
-                    and not tolerance_count(card) and re.match(r"[+−–—-]?\s*\d", card.back)):
-                return "tolerance_form"
+            if prior and prior not in self.concept_guids:
+                if (meter and self.previous_tolerances(prior) and not tolerance_count(card)
+                        and re.match(r"[+−–—-]?\s*\d", card.back)):
+                    return "tolerance_form"
+                for issue, old in scan_reading_candidates(card.front, card.back, meter=meter):
+                    if self.find_note("qa", (card.front, old)) == prior:
+                        return issue
             if reading and question in self.by_question and changed_reading(card.front):
                 return "reading_change"
         if (" " in card.front or reading) and re.fullmatch(r"[A-Za-z][a-z]{2,}(?: [^\r\n]+)?[?？]", card.front):
@@ -657,7 +661,10 @@ class NoteIndex:
                             "请对照原页核对 ± 两侧的读数和单位。")
         if changed := transcripts["reading_change"]:
             warnings.append(f"{changed} 条补录问答与旧题同题面，读数符号不同。原样导入会新增笔记。"
-                            "请核对原页中的正负号和单位前缀，确认是否需要保留两种读数。")
+                            "请核对原页中的正负号、度数符号和单位前缀，确认是否需要保留两种读数。")
+        if powers := transcripts["power_change"]:
+            warnings.append(f"{powers} 条补录问答的同题旧答带指数。原样导入会新增笔记。"
+                            "请对照原页核对 10 的上标和指数正负号。")
         if readings := transcripts["reading_format"]:
             warnings.append(f"{readings} 条补录笔记与旧题同题面，读数写法不同。原样导入会新增笔记。"
                             "请核对负号、单位和间距，若是同一读数，请改回旧写法或排除本条。")

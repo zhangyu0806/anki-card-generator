@@ -1228,6 +1228,43 @@ def short_meter_prompt(question):
                             question, re.I))
 
 
+def scan_reading_candidates(question, answer, *, meter):
+    """仅为补录后的潜在重复生成旧读数，调用者还须匹配同一题的唯一旧答。"""
+    if len(question) > 80 or len(answer) > 64:
+        return
+    # 只认明确的阿拉伯编号，不根据相邻题推断 I、l 等字符代表哪个数字。
+    numbered = re.fullmatch(r"(?:(?:meter|probe|reading|sample) |(?:仪表|读数|测点|探头|样本) ?)[0-9]{1,4}[?？]",
+                            question, re.I)
+    # 样本编号不一定表示测量题。仅仪表类短题允许对照带单位的旧答查找漏掉的单位。
+    if numbered and (not question.lower().startswith(("sample ", "样本")) or short_meter_reading(answer)):
+        for variants in (unit_variants, temperature_variants):
+            for old in revision_variants(answer, variants):
+                if short_meter_reading(old):
+                    yield "reading_change", old
+        # 合法前缀或正负方向的变化本身不足以提示重复。负号字形同时改变时，仅核对同为负数的读数。
+        if answer.startswith(("-", "−")):
+            other = "−" if answer[0] == "-" else "-"
+            for old in revision_variants(answer, reading_variants):
+                if old.startswith(other) and short_meter_reading(old):
+                    yield "reading_change", old
+    if meter or re.fullmatch(r"(?:rise|range|温差|温升|温度范围)[?？]", question, re.I):
+        temperature = _TEMPERATURE_READING.fullmatch(answer)
+        if temperature and temperature["mark"] and temperature["unit"]:
+            for old in temperature_variants(answer):
+                yield "reading_change", old
+    # m3 与 m³ 只提示可能重复，不据此把体积数值当成 10 的指数变化。
+    if (re.fullmatch(r"(?:area|volume|acceleration|面积|体积|加速度)[?？]", question, re.I)
+            and re.fullmatch(r"[+−-]?\d+(?:\.\d+)?\s*(?:[kcdm]?m[23²³]|m/s[2²])[。.]*", answer)):
+        end = len(answer.rstrip("。."))
+        other = {"2": "²", "3": "³", "²": "2", "³": "3"}[answer[end - 1]]
+        yield "reading_format", answer[:end - 1] + other + answer[end:]
+    if (meter or numbered or re.fullmatch(
+            r"(?:ratio|area|volume|charge|(?:small )?reading|electric field|比值|面积|体积|电荷量?|读数|场强)[?？]",
+            question, re.I)):
+        for old in revision_variants(answer, power_variants):
+            yield "power_change", old
+
+
 def short_meter_reading(answer):
     """只对带单位的短答核对正负号和前缀，不依据读数推断旧卡身份。"""
     if len(answer) > 64:

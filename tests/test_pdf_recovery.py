@@ -2082,6 +2082,68 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("reading_revisions", fixed["stats"])
             self.assertLess(PackageIndex(output / fixed["files"]["apkg"]).guids, prior)
 
+    def test_numbered_scans_and_exponents_need_the_complete_old_reading_before_warning_of_a_duplicate(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [
+            ("Meter 1?", "4.7 kΩ", "4.7 kQ"), ("Meter 7?", "2.2 µF", "2.2"),
+            ("Meter 16?", "20.5°C", "20.50C"), ("Sample 11?", "−150 μm", "-150 pm"),
+            ("Sample 14?", "−75 μm", "-75 prn"), ("仪表 9？", "1.0 MΩ", "1.0 MQ"),
+            ("Ratio?", "10⁻³", "1003"), ("Frequency?", "3 × 10⁻³ Hz", "3 x 1023 Hz"),
+            ("Small reading?", "10^−4", "IOA-4"), ("面积？", "10² cm²", "102 cm2"),
+            ("Sample 15?", "−500 μm", "-501 pm"), ("Meter 2?", "4.7 kΩ", "4.7"),
+            ("Sample 12?", "12 µF", "12"), ("Code 12?", "12 μF", "12 pF"),
+            ("Meter 3 (number only)?", "2.5 V", "2.5"), ("编号？", "10⁻³", "1003"),
+            ("Mass?", "2 × 10⁻³ kg", "3 x 1023 kg"), ("仪表 II？", "4.7 kΩ", "4.7 kQ"),
+            ("Probe 9?", "40 mA", "40 mV"), ("Sample 31?", "1.1 μA", "1.1 pA"),
+        ]
+        old = "\n".join(f"问：{q}答：{a}" for q, a, _ in pairs) + "\nQ: Sample 31? A: 3.2 μA"
+        new = "\n".join(f"问：{q}答：{a}" for q, _, a in pairs).replace("Meter 2?", "Meter 21?")
+        output = self.root / "output"
+        package = output / self.client.post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        expected = {str(i): "reading_change" if i < 6 else "power_change" for i in range(10)}
+        for previous in (package, ref):
+            def scan(route, **more):
+                form = dict(previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                            file=(io.BytesIO(synthetic_pdf([SCAN])), "读数.pdf"),
+                            page_texts=json.dumps([dict(file=1, page=1, text=new)]), **more)
+                response = self.client.post(route, data=form)
+                self.assertEqual(response.status_code, 200, response.get_json())
+                return response.get_json()
+
+            self.assertEqual(scan("/editor")["transcript_checks"], expected)
+            for path in ("/check", "/upload"):
+                result = scan(path)
+                self.assertEqual(result["stats"]["material_checks"], expected)
+                self.assertEqual(result["stats"]["previous_matches"], 0)
+                self.assertIn("上标和指数", result["stats"]["material_warning"])
+                for hidden in ("4.7 kΩ", "2.2 µF", "1003", "150 pm"):
+                    self.assertNotIn(hidden, str(result))
+            self.assertTrue(PackageIndex(previous).guids.isdisjoint(PackageIndex(output / result["files"]["apkg"]).guids))
+            self.assertNotIn("material_checks", scan("/check", update_answers="true")["stats"])
+            self.assertNotIn("material_checks", scan("/check", export_indices="[10,11,12,13,14,15,16,17,18,19]")["stats"])
+
+    def test_duplicate_reading_checks_keep_unit_superscripts_separate_from_powers_of_ten(self):
+        pairs = [
+            ("Acceleration?", "9.81 m/s²", "9.81 m/s2"), ("Volume?", "28 m³", "28 m3"),
+            ("面积？", "12 cm2", "12 cm²"), ("Rise?", "−1.5 °C", "-1.5 oc"),
+            ("Range?", "−5 to +10 °C", "—5 to +10 oc"), ("体积？", "20 m³", "20 m2"),
+            ("Area?", "23 m²", "32 m2"), ("加速度？", "9.81 m/s²", "9.81 m/s"),
+            ("仪表 1？", "47 μF", "47 pF"), ("Sample 2?", "−5.6 mA", "5.6 mA"),
+            ("Sample 3?", "−5.6 mA", "−5.6 MA"), ("温差？", "22 °C", "22"),
+        ]
+        old, new = ("\n".join(f"问：{p[0]}答：{p[i]}" for p in pairs) for i in (1, 2))
+        files = self.client.post("/upload", data=dict(text=old)).get_json()["files"]
+        pkg = self.root / "output" / files["apkg"]
+        data = self.upload([SCAN], previous_pdf=(io.BytesIO(pkg.read_bytes()), pkg.name),
+                           page_texts=json.dumps([dict(file=1, page=1, text=new)])).get_json()
+        self.assertEqual(data["stats"]["material_checks"], {
+            "0": "reading_format", "1": "reading_format", "2": "reading_format",
+            "3": "reading_change", "4": "reading_change"})
+        self.assertNotIn("上标和指数", data["stats"]["material_warning"])
+
     def test_transcribed_short_readings_warn_before_adding_a_note_only_with_a_complete_old_reading(self):
         pairs = [
             ("电感是多少？", "12 μH", "12 pH"), ("Duration?", "100 μs", "100 ps"),
