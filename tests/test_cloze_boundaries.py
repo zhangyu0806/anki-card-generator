@@ -869,6 +869,36 @@ class ClozeBoundaryTests(unittest.TestCase):
         [note], _ = generate_batch([], types, text=code)
         self.assertIn("常量 ___mA 的值为 {{c1::10}}", note.front)
 
+    def test_split_reading_pair_requires_two_complete_numbers_and_intact_units(self):
+        from core.batch import check_page_text, generate_batch
+
+        types = ["qa", "cloze"]
+        first = "电流\n\nmA 与\n\nmA。\n\n答： 10 、 20"
+        second = "电压为\n\nV, 功率为\n\nW。\n\n答： 3.3、8"
+        third = "电流\n\nμA 与\n\nmA\n\n答案：−12.5；+12"
+        for part in (first, second, third):
+            text = "01\n\n" + part + "\n\n02"
+            report = check_page_text(text, types)
+            self.assertEqual(report["split_blanks"], {9: {"first": 3, "fillable": True, "readings": True}})
+            self.assertNotIn(part.splitlines()[-1], str(report))
+            self.assertEqual((report["notes"], report["cards"]), (0, 0))
+            self.assertFalse(generate_batch([], types, text=text)[0])
+            self.assertNotIn("split_blanks", check_page_text(text, ["qa"]))
+        for part in (first.replace("mA。", "mA0"), first.replace("mA。", "mAO"),
+                     first.replace("mA。", "mV。"), second.replace("W。", "WO"),
+                     second.replace("V,", "v,"), second.replace("W。", "w。"),
+                     first.replace("mA 与", "mA 与\n\n02"), first.replace("电流", "型号电流"),
+                     first.replace("答：", "A."), first.replace("mA 与", "mA\t与"),
+                     first.replace("电流\n\n", "电流 "), first + "\nB. 30", "Q: Other?\n\n" + first,
+                     first + "\n\n答：其他", first.replace("mA 与", "mA 与\n注：x")):
+            self.assertFalse(any(group["fillable"] for group in
+                                 check_page_text(part, types).get("split_blanks", {}).values()), part)
+        for key in ("3 ， 3 、 8", "3，3", "3,3", "3 ． 3、8", "3.3、8、9", "3.3", "3.3、",
+                    "3 3、8", "1.6 × 10 一、8", "3.3±0.1、8", "1.7 x C、8", "３.３、８"):
+            part = second.replace("3.3、8", key)
+            self.assertFalse(any(group["fillable"] for group in
+                                 check_page_text(part, types).get("split_blanks", {}).values()), key)
+
     def test_split_unit_and_reading_fragments_only_locate_numeric_answers(self):
         from core.batch import check_page_text
 

@@ -70,13 +70,24 @@ function createPageTexts(onChange, options, firstPage) {
         return {response, data: await readBatchJSON(response, key)};
     }
 
+    function intactReadingPair(block) {
+        // 损坏的检查结果不能把只供定位的 mA0、WO 或残缺小数变成补线操作。
+        if (block.length !== 7 || block.some((row, i) => row.includes('\t') || (i % 2 ? row.trim() : !row.trim()))) return false;
+        const [, , middle, , last, , key] = block;
+        const unit = /^(?:[pnumkµμ]?C|[pnumkMµμ]?[AVW]|[pnumµμ]?F|[pnumkµμ]?H|[kmMG]?Hz|[mcduknµμ]?m[²³23]?)$/;
+        const pair = middle.trim().split(/[、,，和与及或至]/);
+        return pair.length === 2 && unit.test(pair[0].trim()) && unit.test(last.trim().replace(/[。．.]$/, ''))
+            && /[:：]\s*[+−-]?[0-9]+(?:\.[0-9]+)? *[、;；] *[+−-]?[0-9]+(?:\.[0-9]+)?$/.test(key.trim());
+    }
+
     function validCheck(report, value) {
         // 先核对整组再记入进度。缺少统计或行号越界时不能把漏题标为已通过。
         const dictionary = obj => !!obj && typeof obj === 'object' && !Array.isArray(obj);
         if (!Array.isArray(report?.warnings) || !report.warnings.every(s => typeof s === 'string' && s.trim())) return false;
         const {notes, cards, issues, symbols = {}, score_gaps: gaps = {}, split_blanks: blanks = {},
             measurement_gaps: measurements = {}, fragment_ranges: fragments = {}} = report;
-        const total = value.replace(/\r\n?/g, '\n').split(plainLineBreak).length;
+        const rows = value.replace(/\r\n?/g, '\n').split(plainLineBreak);
+        const total = rows.length;
         const line = n => Number.isSafeInteger(n) && n > 0 && n <= total;
         const lines = rows => Array.isArray(rows) && rows.length && rows.every(line);
         const valid = group => dictionary(group) && Object.entries(group).every(([label, rows]) => label.trim() && lines(rows));
@@ -88,7 +99,8 @@ function createPageTexts(onChange, options, firstPage) {
                 line(Number(n)) && line(end) && end >= Number(n) && end <= Number(n) + 2)
             || !dictionary(blanks) || !Object.entries(blanks).every(([n, group]) => line(Number(n))
                 && line(group?.first) && [4, 6, 8].includes(Number(n) - group.first) && typeof group.fillable === 'boolean'
-                && (group.readings === undefined || (group.readings === true && !group.fillable)))
+                && (group.readings === undefined || (group.readings === true
+                    && (!group.fillable || intactReadingPair(rows.slice(group.first - 1, Number(n)))))))
             || ![report.choice_marks, report.blank_marks, report.word_marks].every(rows => rows === undefined || lines(rows))
             || report.word_marks?.some(n => n >= total)) return false;
         // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
@@ -183,6 +195,12 @@ function createPageTexts(onChange, options, firstPage) {
             if (mark?.blankStart) {
                 const range = '第 ' + mark.blankStart + ' 至 ' + mark.blankEnd + ' 行';
                 if (mark.readings) {
+                    if (!mark.locateOnly) {
+                        byId('pageCheckMessage').textContent += ' ' + range + ' 可能是同一道读数题。'
+                            + '点「定位原文」，对照原图确认两处横线、单位和答案顺序。';
+                        fixMark.textContent = '确认同一道题有两处横线，补入下划线';
+                        return;
+                    }
                     byId('pageCheckMessage').textContent += ' ' + range + ' 可能是拆开的读数题。'
                         + '点「定位原文」查看整段，对照原图手动核对横线、单位末尾的 O 或 0、小数点和指数。';
                     return;
@@ -369,7 +387,13 @@ function createPageTexts(onChange, options, firstPage) {
             const start = rows.slice(0, first - 1).reduce((sum, row) => sum + row.length + 1, 0);
             const selectionEnd = start + block.join('\n').length;
             const selection = {number: n, selectionStart: start, selectionEnd, gap: true, blankStart: first, blankEnd: end};
-            if (group.readings) return {...selection, locateOnly: true, readings: true};
+            if (group.readings) {
+                if (!group.fillable || !intactReadingPair(block)) return {...selection, locateOnly: true, readings: true};
+                // 仅在两段单位前补入空位，整行答标与数字原样保留。
+                const after = block[0].trimEnd() + ' ___ ' + parts[1] + ' ___ ' + parts[2] + '\n' + block[6];
+                return {...selection, start, before: text.value.slice(start, selectionEnd), after,
+                    label: '填空', readings: true};
+            }
             if (!parts.slice(1, -1).every(s => /^(?:and|or|to|[、,，和与及或至])$/i.test(s))) return;
             const before = text.value.slice(start, selectionEnd);
             // 只在逐行核对后由用户确认。修改和撤销均使用输入框内的原始片段。

@@ -925,6 +925,34 @@ def _reading_start(lines, end):
         return start
 
 
+def _can_restore_reading_pair(lines, start, end):
+    """仅供用户在原图确认两处横线后补空。定位时容忍的单位错字不能进入修复。"""
+    if end - start != 6:
+        return False
+    name, middle, last, key = (row.strip() for row in lines[start - 1:end:2])
+    pair = re.split(r"[、,，和与及或至]", middle)
+    if len(pair) != 2:
+        return False
+    left = pair[0].rstrip()
+    right = re.sub(r"[。．.]$", "", last)
+    if not all(_BLANK_UNIT.fullmatch(unit.replace("µ", "u").replace("μ", "u")) for unit in (left, right)):
+        return False
+    # 两个数字之间的逗号也可能是小数点，缺失的指数或容差同样需要人工核对。
+    number = r"[+−-]?[0-9]+(?:\.[0-9]+)?"
+    mark = _PLAIN_ANSWER.match(key)
+    if not mark or not re.fullmatch(number + r" *[、;；] *" + number, key[mark.end():]):
+        return False
+    for positions in (range(start - 2, -1, -1), range(end, len(lines))):
+        neighbor = next((lines[i].strip() for i in positions if lines[i].strip()), "")
+        if neighbor and not re.fullmatch(r"[0-9０-９]{1,4}", neighbor):
+            return False
+    try:
+        result = blank_sides(f"{name} ___ {middle} ___ {last}\n{key}")
+        return bool(result and cloze_numbers(result[0]) == {1, 2})
+    except ValueError:
+        return False
+
+
 def split_blank_rows(text, issues):
     """返回待人工对照的行范围。没有完整答标或答案数不符时只定位，不能替用户补空。"""
     ends = [*issues.get(_ORPHAN_ANSWER, ()), *issues.get(_BROKEN_READINGS, ())]
@@ -937,7 +965,7 @@ def split_blank_rows(text, issues):
         if not 5 <= end <= len(lines):
             continue
         if start := _reading_start(lines, end):
-            ranges[end] = {"first": start, "fillable": False, "readings": True}
+            ranges[end] = {"first": start, "fillable": _can_restore_reading_pair(lines, start, end), "readings": True}
             continue
         for distance in (2, 4, 6, 8):
             first = end - distance

@@ -3772,6 +3772,55 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("上标", msg.inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_confirm_two_split_readings_only_after_correcting_units_and_decimal_by_hand(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#fileInput").set_input_files(dict(name="双读数.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        raw = "读数 📖\n\n01\n\n电压为\n \nV, 功率为\u2028\nWO\n\n答： 3 ， 3 、 8\n\n02"
+        field, fix = loc("#pageTextValue"), loc("#fixAnswerMark")
+        locate, summary = loc("#gotoPageLine"), loc("#pageCheckSummary")
+        for damaged in (raw, raw.replace("WO", "W。"), raw.replace("3 ， 3", "3.3")):
+            field.fill(damaged)
+            loc("#checkPageText").click()
+            loc("#pageCheckMessage").filter(has_text="第 5 至 11 行").wait_for()
+            locate.click()
+            self.assertTrue(fix.is_hidden())
+            self.assertEqual(field.input_value(), damaged)
+        clean = raw.replace("WO", "W。").replace("3 ， 3", "3.3")
+        field.fill(clean)
+        loc("#checkPageText").click()
+        loc("#pageCheckMessage").filter(has_text="两处横线").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertNotIn("3.3", loc("#pageCheckMessage").inner_text())
+        locate.click()
+        self.assertIn("两处横线", fix.inner_text())
+        self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"),
+                         clean[clean.index("电压为"):clean.index("\n\n02")])
+        changed = "读数 📖\n\n01\n\n电压为 ___ V, 功率为 ___ W。\n答： 3.3 、 8\n\n02"
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), changed)
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertEqual(field.input_value(), clean)
+        locate.click()
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        loc("#applyPageText").click()
+        with page.expect_response("**/upload") as exported:
+            loc("#generateBtn").click()
+        data = exported.value.json()
+        self.assertEqual((data["stats"]["notes_generated"], data["stats"]["cards_generated"]), (1, 2))
+        self.assertNotIn("3.3", data["preview"][0]["front"])
+        loc("#openEditor").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), "电压为 {{c1::3.3}} V, 功率为 {{c2::8}} W。")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_confirm_separate_measurement_key_and_blank_after_locating_the_whole_question(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
