@@ -584,6 +584,17 @@ class NoteIndex:
             if reading and changed_reading(other):
                 return "initial_reading"
 
+    def inferred_match(self, card):
+        """原材料能重现题答，仍可能缺少上次实际导入的页码或下划线填空分组。"""
+        guid = card.anki_identity[1]
+        page = card.partial_page and guid in self._text_guids
+        old = self.originals.get(guid)
+        blank = old and old.automatic_blanks and next(previous_blank_fronts(old.front), None)
+        if page:
+            return "both" if blank else "page"
+        if blank:
+            return "blank"
+
     def material_warning(self, cards, *, affected=None, separate=()):
         """只提示成品中可能因来源、分组或补录差异而重复的笔记。"""
         if not self.guids:
@@ -606,16 +617,13 @@ class NoteIndex:
                 if affected is not None:
                     affected[i] = "conflict"
                 continue
-            page = card.partial_page and guid in self._text_guids
-            # 原稿按当前规则重新制卡。即使与本次完全相同，也可能与当时实际导入的分组不同。
-            old = self.originals.get(guid)
-            blank = old and old.automatic_blanks and next(previous_blank_fronts(old.front), None)
-            if page:
-                pages += 1
-            if blank:
-                blanks += 1
-            if affected is not None and (page or blank):
-                affected[i] = "both" if page and blank else "page" if page else "blank"
+            if reason := self.inferred_match(card):
+                if reason in ("page", "both"):
+                    pages += 1
+                if reason in ("blank", "both"):
+                    blanks += 1
+                if affected is not None:
+                    affected[i] = reason
         warnings = []
         if pages:
             warnings.append(f"{pages} 条 PDF 笔记的标识按旧文本或表格推算。若最初用 PDF 制卡，"

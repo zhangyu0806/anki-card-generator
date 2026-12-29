@@ -7142,6 +7142,67 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(loc("#separateAnswer").is_checked())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_inferred_pdf_and_blank_matches_can_be_excluded_or_rechecked_with_the_real_package(self):
+        import io
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        text = "问：词义？答：银行\n仪表 ___ 和 ___ 答案：12 mV ±5%、12mV±5%"
+        pdf = synthetic_pdf([SCAN])
+        result = app.test_client().post("/upload", data=dict(
+            file=(io.BytesIO(pdf), "测试.pdf"),
+            page_texts=json.dumps([dict(file=1, page=1, text=text)]))).get_json()
+        loc("#fileInput").set_input_files(dict(name="测试.pdf", mimeType="application/pdf", buffer=pdf))
+        loc(".page-text-open").click()
+        loc("#pageTextValue").fill(text.replace("银行", "河岸") + "\n问：新题？答：月份")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="摘录.txt", mimeType="text/plain", buffer=text.encode()))
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        info, scope = loc("#noteInfo"), loc("#materialScope")
+        info.filter(has_text="缺少原页码").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        scope.select_option(label="需核对旧版来源（2 条）")
+        loc("#nextNote").click()
+        self.assertIn("原页码", info.inner_text())
+        self.assertIn("无法确认上次的填空分组", info.inner_text())
+        self.assertNotIn("原稿已匹配旧卡", info.inner_text())
+        self.assertNotIn("mV", info.inner_text())
+        loc("#excludeMatches").click()
+        self.assertFalse(loc("#includeNote").is_checked())
+        with page.expect_response("**/upload") as selected:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(selected.value.json()["stats"]["notes_generated"], 1)
+        self.assertNotIn("material_checks", selected.value.json()["stats"])
+        self.assertNotIn("银行", loc("#result").inner_text())
+        loc("#openEditor").click()
+        info.filter(has_text="缺少原页码").wait_for()
+        self.assertFalse(loc("#includeNote").is_checked())
+        loc("#cancelEdit").click()
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / result["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="已计入应用过的编辑和排除项").wait_for()
+        with page.expect_response("**/upload") as regenerated:
+            loc("#generateBtn").click()
+        self.assertEqual(regenerated.value.json()["stats"]["notes_generated"], 1)
+        loc("#openEditor").click()
+        scope.select_option(label="已排除（2 条）")
+        loc("#oldAnswerSource").filter(has_text="旧版卡包").wait_for()
+        self.assertFalse(loc("#includeNote").is_checked())
+        self.assertNotIn("需核对旧版来源", scope.inner_text())
+        self.assertNotIn("缺少原页码", info.inner_text())
+        loc("#nextNote").click()
+        self.assertIn("原稿已匹配旧卡", info.inner_text())
+        self.assertNotIn("无法确认上次的填空分组", info.inner_text())
+        self.assertFalse(loc("#includeNote").is_checked())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_inferred_blank_groups_without_revealing_answers_or_warning_for_the_unaffected_row(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

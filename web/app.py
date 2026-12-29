@@ -652,6 +652,11 @@ def upload(editing, checking=False, progress=None):
             if marks:
                 data['question_mark_checks'] = marks
         if matched:
+            # 核对旧稿与实际入库是两件事。推算风险仅供编辑器显示，不改变草稿和匹配依据。
+            if not package:
+                inferred = {i: reason for i in matched if (reason := previous_index.inferred_match(cards[i]))}
+                if inferred:
+                    data['inferred_matches'] = inferred
             # 只回传序号，不把旧标识或旧答写进编辑草稿。按题面推断的修订已有单独的对照提示。
             original_matches = matched.difference(updates.revised) if updates else matched
             if original_matches:

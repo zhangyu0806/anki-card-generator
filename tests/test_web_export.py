@@ -2896,6 +2896,42 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data["notes"][0]["front"], expected)
             self.assertEqual(data.get("original_matches", []), [0] if text == raw else [])
 
+    def test_editor_distinguishes_raw_matches_missing_pdf_locations_or_historical_groups(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        before = ["问：词义？答：金融机构", "仪表 ___ 和 ___ 答案：12 mV ±5%、12mV±5%", "问：站点？答：山岸"]
+        after = ["问：词义？答：河岸", *before[1:], "问：新题？答：月光"]
+        pdf = synthetic_pdf([SCAN] * len(before))
+
+        def form(lines):
+            return dict(file=(io.BytesIO(pdf), "原页.pdf"), text=lines[3] if len(lines) > 3 else "",
+                        page_texts=json.dumps([dict(file=1, page=i, text=t) for i, t in enumerate(lines[:3], 1)]))
+
+        old = self.client.post("/upload", data=form(before)).get_json()
+        package = self.download(old, "apkg")
+        raw = "\n".join(before).encode()
+
+        def send(path, prior=raw, name="摘录.txt", **options):
+            response = self.client.post(path, data=dict(**form(after), previous_pdf=(io.BytesIO(prior), name),
+                                                        update_answers="true", **options))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        editor = send("/editor")
+        expected = {"0": "page", "1": "both", "2": "page"}
+        self.assertEqual(editor["inferred_matches"], expected)
+        self.assertEqual(editor["original_matches"], [1, 2])
+        self.assertEqual(editor["previous_answers"]["0"]["back"], "金融机构")
+        self.assertEqual(send("/check")["stats"]["material_checks"], expected)
+        self.assertEqual(send("/editor", card_limit="1")["inferred_matches"], {"0": "page"})
+        checked = send("/editor", package, "首次.apkg")
+        self.assertNotIn("inferred_matches", checked)
+        self.assertEqual(editor["batch_key"], checked["batch_key"])
+        self.assertEqual(editor["notes"], checked["notes"])
+        self.assertNotIn("material_checks", send("/check", package, "首次.apkg")["stats"])
+        text = self.client.post("/editor", data=dict(text=raw.decode(), previous_pdf=(io.BytesIO(raw), "旧.txt")))
+        self.assertEqual(text.get_json()["inferred_matches"], {"1": "blank"})
+
     def test_raw_material_cannot_prove_historic_blank_groups_for_the_selected_notes(self):
         from core.package_index import recover_reference
 

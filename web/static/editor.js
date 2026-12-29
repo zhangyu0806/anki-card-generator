@@ -47,6 +47,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         for (const i of data.question_mark_checks ?? []) result[i] = {...result[i], question_mark: true};
         for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
+        for (const [i, kind] of Object.entries(data.inferred_matches ?? {})) {
+            result[i] = {...result[i], inferred: kind};
+        }
         for (const [i, front] of Object.entries(data.blank_origins ?? {})) {
             if (result[i]?.original_match) result[i].blank_origin = front;
         }
@@ -559,16 +562,28 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const selectedGroup = verifiedGroups(index)?.includes(note.blank_base);
         const prior = verified ? null : originalStatus;
         const originalMatch = prior?.original_match;
+        const inferred = originalStatus?.inferred;
         if (originalStatus?.blank_choices?.length === 0) {
             byId('noteInfo').textContent += ' · 旧填空分组无法完整核对或已由同批其他题沿用。直接导出会新增，不想新增时请排除本条。';
         }
-        if (originalMatch) byId('noteInfo').textContent += ' · 原稿已匹配旧卡，手工修改可能更新旧卡并沿用复习记录。';
+        if (inferred) {
+            const page = inferred === 'page' || inferred === 'both';
+            const blank = inferred === 'blank' || inferred === 'both';
+            byId('noteInfo').textContent += ' · 请核对旧版来源。'
+                + (page ? '旧文本或表格缺少原页码。若最初用 PDF 制卡，重导可能重复新增。' : '')
+                + (blank ? '无法确认上次的填空分组，旧编号不同可能重复新增。' : '')
+                + '可改用上次导入的完整 APKG 或累计对照，无法确认时排除本条。';
+        } else if (originalMatch) {
+            byId('noteInfo').textContent += ' · 原稿已匹配旧卡，手工修改可能更新旧卡并沿用复习记录。';
+        }
         const pending = !verified && !originalMatch && !note.answer_link && restoredEdits.has(index) && hasPackage(activeSource());
         const unmerged = prior?.answer_status === 'ambiguous';
         const old = prior?.package || prior?.back !== undefined ? prior : null;
         byId('oldAnswerBlock').hidden = (!prior || !!originalMatch || (!!prior?.blank_choices && !prior.source_conflict))
             && !verified && !pending;
-        byId('oldAnswerSource').textContent = verified
+        byId('oldAnswerSource').textContent = verified && inferred
+            ? '上次编辑与旧材料相符，仍须核对实际导入的卡包。'
+            : verified
             ? '上次编辑已完整匹配旧卡。继续修改或还原本条都可能更新这张旧卡，沿用它的复习记录。请在应用后核对匹配结果。'
             : old?.verified_original ? '补充原稿与旧对照的完整题答一致 · ' + old.source + '。请核对题意和来源。'
             : old?.verified_original === false ? '补充原稿未能核实这条旧题答。请对照上次导入的版本，无法确认时取消「导出这条笔记」。'
@@ -662,7 +677,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const previous = candidate?.previousAnswers ?? previousAnswers;
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
-            if (!candidate && matchedEdits.has(i)) add('verified', '上次编辑已匹配旧卡', i);
+            if (previous[i]?.inferred) add('inferred', '需核对旧版来源', i);
+            if (!candidate && matchedEdits.has(i) && !previous[i]?.inferred) add('verified', '上次编辑已匹配旧卡', i);
             else {
                 if (previous[i]?.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);
                 if (previous[i]?.group) add('original-choices', '可对照的同题旧答', i);
