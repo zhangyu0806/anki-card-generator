@@ -12,6 +12,11 @@ MAX_BYTES = 8 * 1024 * 1024
 _KINDS = ("qa", "cloze")
 
 
+def original_note_count(cards):
+    """核对稿按本批问答和填空笔记计数，不含概念卡和历史批次。"""
+    return sum(card.card_type in _KINDS for card in cards)
+
+
 def original_bytes(cards):
     """只接收最终导出范围，排除材料来源、标签和编辑前的题答。"""
     rows = [dict(type=c.card_type, front=c.front, back=c.back) for c in cards if c.card_type in _KINDS]

@@ -606,6 +606,21 @@ class CliBatchTests(unittest.TestCase):
         self.assertNotIn("无法核实", log)
         self.assertFalse(self.output.exists())
 
+    def test_quickstart_original_counts_only_the_exported_questions_and_clozes(self):
+        args = (DEMO, "--save-original", "--limit", "6", "--bidirectional", "--format", "all")
+        status, summary = self.run_cli(*args, "--check")
+        self.assertEqual(status, 0, summary)
+        self.assertIn("核对稿预计含本批 4 条问答和填空", summary)
+        self.assertFalse(self.output.exists())
+        status, log = self.run_cli(*args)
+        self.assertEqual(status, 0, log)
+        self.assertIn("含本批 4 条问答和填空，不含概念卡", log)
+        original, = self.output.glob("*_original.json")
+        ref, = self.output.glob("*.ankiref")
+        from core.package_index import PackageIndex
+        self.assertEqual(len(PackageIndex(ref).guids), 6)
+        self.assertEqual(len(json.loads(original.read_bytes())["notes"]), 4)
+
     def test_explicit_original_recovers_exact_native_answers_and_excludes_unexported_material(self):
         from core.package_index import PackageIndex
 

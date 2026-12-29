@@ -88,11 +88,15 @@ function completeBatch(path, data, body) {
     const format = body.get('format') || 'apkg';
     const anki = format === 'apkg' || format === 'all';
     if (anki && (!Number.isSafeInteger(data.stats.cards_generated) || data.stats.cards_generated < count)) return false;
+    const saveOriginal = anki && body.get('save_original') === 'true';
+    const originals = data.stats.original_notes;
+    if (saveOriginal && (!Number.isSafeInteger(originals) || originals < 0 || originals > count)) return false;
     if (path === '/check') return true;
 
     const expected = format === 'all' ? ['apkg', 'flashcards', 'quizlet'] : [format];
-    if (anki && body.get('save_original') === 'true' && data.stats.no_original_notes !== true) {
-        expected.push('original');
+    if (saveOriginal) {
+        if ((originals === 0) !== (data.stats.no_original_notes === true)) return false;
+        if (originals) expected.push('original');
     }
     const named = value => typeof value === 'string' && value.trim().length > 0;
     if (Object.keys(data.files || {}).length !== expected.length
@@ -118,6 +122,10 @@ function completeBatch(path, data, body) {
         cards += row.card_count;
     }
     // 另存筛选包只返回前几条预览，JSON、CSV 则按笔记而非复习卡计数。
+    if (saveOriginal) {
+        const visible = preview.filter(row => row.type === 'qa' || row.type === 'cloze').length;
+        if (originals < visible || originals > visible + count - preview.length) return false;
+    }
     return !anki || preview.length !== count || cards === data.stats.cards_generated;
 }
 

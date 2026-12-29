@@ -876,7 +876,7 @@
                         <input type="checkbox" id="saveOriginal" autocomplete="off" aria-describedby="saveOriginalHint">
                         另存本次核对稿
                     </label>
-                    <small id="saveOriginalHint">勾选期间，每次导出都在本机另存问答与填空的明文答案。请单独保管，下次可用它补充旧稿。</small>
+                    <small id="saveOriginalHint">勾选期间，每次导出都在本机另存本批问答与填空的明文答案，不含概念卡。请单独保管，下次可用它补充旧稿。</small>
                 </div>
                 
                 <div class="option-group">
@@ -2100,6 +2100,10 @@
                 p.textContent = message;
                 if (!warning) p.className = 'check-counts';
                 checkResult.append(p);
+            }
+            if (stats.original_notes !== undefined) {
+                note(stats.original_notes ? `核对稿预计含本批 ${stats.original_notes} 条问答和填空，不含概念卡。`
+                    : '本次没有问答或填空，不会生成核对稿。');
             }
             if (editor.hasEdits()) note(reuse ? '已计入应用过的编辑和排除项。'
                 : '材料、题型或上限已变，本次检查未套用上次编辑。', !reuse);

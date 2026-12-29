@@ -1,7 +1,7 @@
 function renderDownloads(container, data, prefix = '下载 ') {
     container.replaceChildren();
     const formats = {apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV',
-        original: '核对稿（含明文答案 · JSON）'};
+        original: '核对稿 JSON（' + data.stats.original_notes + ' 条，含明文答案）'};
     for (const [format, filename] of Object.entries(data.files)) {
         const link = document.createElement('a');
         link.className = 'download-btn';
@@ -21,6 +21,10 @@ function renderDownloads(container, data, prefix = '下载 ') {
         container.append(link);
     }
     if (data.stats.no_original_notes) container.append('本次没有导出问答或填空，未生成核对稿。');
+    if (data.files.original && data.stats.original_notes < data.stats.notes_generated) {
+        container.append('核对稿只含本批问答和填空，未写入 ' + (data.stats.notes_generated - data.stats.original_notes)
+            + ' 条概念卡。');
+    }
 }
 
 function renderReference(container, {reference, package_scope: scope, stats}) {

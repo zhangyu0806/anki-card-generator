@@ -47,7 +47,7 @@ from core.batch import (AnswerUpdates, BatchReadError, export_scope, generate_ba
                         load_previous_index, reuse_package_ids, wait_for_newer_timestamp)
 from core.cloze import cloze_warning
 from core.console import prepare_console
-from core.original_notes import original_bytes
+from core.original_notes import original_bytes, original_note_count
 from core.package_index import PackageIndex
 from core.page_draft import pdf_digest, read_draft, same_pdf_file
 
@@ -547,6 +547,10 @@ def main():
         if args.format in ("apkg", "all"):
             total += f"，Anki 卡片 {sum(card.review_count(args.bidirectional) for card in cards)} 张"
         print(f"   {total}。本次仅检查，未写入文件。")
+        if args.save_original:
+            count = original_note_count(cards)
+            print(f"   核对稿预计含本批 {count} 条问答和填空，不含概念卡。" if count else
+                  "   本次没有问答或填空，不会生成核对稿。")
         return 0
 
     print("\n   📋 题面预览（最多 3 条）")
@@ -589,7 +593,8 @@ def main():
     print(f"\n💡 提示:")
     print(f"   - 将.apkg文件导入到Anki桌面版或AnkiMobile")
     if "original" in output_paths:
-        print("   - 核对稿 _original.json 仅含本次导出的问答和填空，内有明文答案，请单独保管。"
+        print(f"   - 核对稿 _original.json 含本批 {original_note_count(cards)} 条问答和填空，不含概念卡。"
+              "内有明文答案，请单独保管。"
               "导入后可和完整 APKG 或累计对照一起通过 --previous-original 核对。")
     elif args.save_original:
         print("   - 本次没有导出问答或填空，未生成核对稿。")

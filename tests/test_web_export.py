@@ -1242,10 +1242,12 @@ class WebExportTests(unittest.TestCase):
         self.assertFalse(list((self.root / "output").glob("*")))
         plain = self.client.post("/upload", data=dict(text=text)).get_json()
         self.assertEqual(set(plain["files"]), {"apkg"})
+        self.assertNotIn("original_notes", plain["stats"])
         concept = self.client.post("/upload", data=dict(
             text="光合作用是植物制造有机物的过程。", card_types="concept", save_original="true")).get_json()
         self.assertEqual(set(concept["files"]), {"apkg"})
         self.assertTrue(concept["stats"]["no_original_notes"])
+        self.assertEqual(concept["stats"]["original_notes"], 0)
         self.assertFalse(list((self.root / "output").glob("*original.json")))
 
     def test_supplementary_original_only_exposes_verified_answers_in_the_editor(self):

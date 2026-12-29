@@ -36,7 +36,7 @@ from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_
                               restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
-from core.original_notes import original_bytes
+from core.original_notes import original_bytes, original_note_count
 from core.package_index import fingerprint, recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
@@ -940,6 +940,8 @@ def upload(editing, checking=False, progress=None):
     for index, row in enumerate(stats['files']):
         row['excluded_notes'] = row['notes_generated'] - counts[index]
         row['notes_generated'] = counts[index]
+    if save_original:
+        stats['original_notes'] = original_note_count(cards)
     if checking:
         # 先执行与实际导出相同的校验、去重、旧版对照和编辑流程。此处不生成卡包或预览。
         if save_original:

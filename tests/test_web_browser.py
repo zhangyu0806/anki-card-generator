@@ -1603,6 +1603,37 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("56/7=8", remaining[0])
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_quickstart_distinguishes_snapshot_reference_and_review_card_counts(self):
+        from test_web_export import DEMO
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#fileInput").set_input_files(DEMO)
+        loc("#cardLimit").fill("6")
+        loc("#outputFormat").select_option("all")
+        loc("#bidirectional").check()
+        loc("#saveOriginal").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="核对稿预计含本批 4 条").wait_for()
+        self.assertIn("Anki 卡片 10 张", loc("#checkResult").inner_text())
+        with page.expect_response("**/upload") as generated:
+            loc("#generateBtn").click()
+        loc("#batchReference").filter(has_text="保存累计对照（6 条").wait_for()
+        self.assertIn("核对稿 JSON（4 条", loc("#downloadButtons").inner_text())
+        self.assertIn("未写入 2 条概念卡", loc("#downloadButtons").inner_text())
+        valid = page.evaluate("""data => {
+            const body = new FormData();
+            body.set('format', 'all');
+            body.set('save_original', 'true');
+            body.set('full_preview', '1');
+            return [4, 3, 5, 0, null].map(count => {
+                data.stats.original_notes = count;
+                return completeBatch('/upload', data, body);
+            });
+        }""", generated.value.json())
+        self.assertEqual(valid, [True, False, False, False, False])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_private_original_download_uses_current_consent_and_can_be_reused_after_reloading(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})
@@ -1635,6 +1666,7 @@ class BrowserTests(unittest.TestCase):
         loc("#questionSearch").fill("行程 A")
         loc("#saveSelection").click()
         subset = download("#selectionDownloads", "核对稿")
+        self.assertIn("核对稿 JSON（1 条", loc("#selectionDownloads").inner_text())
         self.assertEqual([row["front"] for row in json.loads(subset.read_bytes())["notes"]], text.splitlines()[:1])
         opt.uncheck()
         loc("#openEditor").click()
