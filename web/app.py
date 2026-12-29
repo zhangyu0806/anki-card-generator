@@ -121,6 +121,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
             note['answer_status'] = 'revised'
             if index in updates.unverified_clozes:
                 note['unverified_cloze'] = True
+                if hint := updates.cloze_layout_hints.get(index):
+                    note['cloze_layout_hint'] = hint
         elif index in updates.ambiguous:
             note.update(unmerged_answer(updates, index))
         if index in updates.unlocated_revisions:
@@ -662,6 +664,8 @@ def upload(editing, checking=False, progress=None):
                 answers[str(i)]['cloze_conflict'] = True
             for i in updates.unverified_clozes:
                 answers[str(i)]['unverified_cloze'] = True
+            for i, hint in updates.cloze_layout_hints.items():
+                answers[str(i)]['cloze_layout_hint'] = hint
             for i in updates.unlocated_revisions:
                 answers[str(i)]['unlocated_revision'] = True
             for i in updates.review_revisions:

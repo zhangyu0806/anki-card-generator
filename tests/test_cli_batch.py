@@ -537,6 +537,35 @@ class CliBatchTests(unittest.TestCase):
             self.assertEqual(len(notes), 1)
             self.assertIn("保留", next(iter(notes)))
 
+    def test_cloze_layout_conflicts_show_only_the_affected_numbers_in_the_selected_notes(self):
+        from core.package_index import recover_reference
+
+        def line(a, b):
+            return "甲 {{c2::%s}} 乙 {{c3::%s}} 丙 {{c5::新竹}}" % (a, b)
+
+        old, new = self.root / "旧.txt", self.root / "新.txt"
+        keep = "问：保留？答：是\n"
+        old.write_text(keep + line("台\u200b北", "新北"), encoding="utf8")
+        self.export_notes("base", old)
+        package, = self.output.glob("*.apkg")
+        ref = self.root / "恢复.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        self.output = self.root / "checked"
+        for a, b, blocked in (("台\u200b北", "台北", True), ("台北", "台\u200b北", False)):
+            new.write_text(keep + "问：新增？答：另题\n" + line(a, b), encoding="utf8")
+            for previous in (package, ref):
+                args = (new, "--previous-file", previous, "--update-cloze-answers", "--changes-only")
+                status, log = self.run_cli(*args, "--check")
+                self.assertEqual(status != 0, blocked, log)
+                self.assertIn("不可见字符", log)
+                self.assertIn("c2 与 c3" if blocked else "c3 与 c2", log)
+                self.assertIn("旧对照冲突" if blocked else "第 2 条中，c3 与 c2", log)
+                self.assertNotIn("台北", log)
+                self.assertNotIn("新竹", log)
+                status, log = self.run_cli(*args, "--check", "--limit", 1)
+                self.assertEqual(status, 0, log)
+                self.assertNotIn("不可见字符", log)
+
     def test_long_cloze_corrections_check_bounded_pairs_and_warn_for_unverified_history(self):
         from core.package_index import recover_reference
 

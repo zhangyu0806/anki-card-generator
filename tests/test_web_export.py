@@ -1125,6 +1125,39 @@ class WebExportTests(unittest.TestCase):
                 self.assertEqual(result["stats"]["answers_revised"], 1)
                 self.assertNotIn("mV", str(result))
 
+    def test_cloze_layout_hint_keeps_answers_out_of_preview_and_ignores_excluded_notes(self):
+        old = "甲 {{c2::New  York}} 乙 {{c3::Chicago}} 丙 {{c5::Paris}}"
+        result = self.client.post("/upload", data=dict(text=old)).get_json()
+        package = self.download(result, "apkg")
+
+        def submit(first, second, route="/upload", **options):
+            text = "问：保留？答：是\n甲 {{c2::%s}} 乙 {{c3::%s}} 丙 {{c5::Paris}}" % (first, second)
+            return self.client.post(route, data=dict(text=text, full_preview="1", update_cloze_answers="true",
+                                                     previous_pdf=(io.BytesIO(package), "旧.apkg"), **options))
+
+        for raw in ("New  York", "New\xa0York"):
+            uncertain = submit("New York", raw).get_json()
+            self.assertEqual(uncertain["stats"]["unverified_clozes"], 1)
+            first, second = uncertain["preview"]
+            self.assertNotIn("cloze_layout_hint", first)
+            self.assertIn("c3 有连续或特殊空白", second["cloze_layout_hint"])
+            self.assertNotIn("York", str(uncertain))
+            self.assertNotIn("Paris", str(uncertain))
+            for route in ("/upload", "/check"):
+                blocked = submit(raw, "New York", route)
+                self.assertEqual(blocked.status_code, 400)
+                self.assertIn("c2 与 c3", blocked.get_json()["error"])
+                self.assertNotIn("York", str(blocked.get_json()))
+            for a, b in ((raw, "New York"), ("New York", raw)):
+                filtered = submit(a, b, export_indices="[0]").get_json()
+                self.assertEqual(filtered["stats"]["notes_generated"], 1)
+                self.assertNotIn("cloze_layout_hint", str(filtered))
+                self.assertNotIn("York", str(filtered))
+        actual_swap = submit("Chicago", "New York")
+        self.assertEqual(actual_swap.status_code, 400)
+        self.assertNotIn("只差排版", actual_swap.get_json()["error"])
+        self.assertIn("换了编号", actual_swap.get_json()["error"])
+
     def test_mixed_inductance_and_voltage_keep_scores_with_old_and_new_reading_rules(self):
         from core.cloze import cloze_reading_front
         from core.package_index import recover_reference

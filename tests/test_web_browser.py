@@ -6214,6 +6214,31 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("保留", loc(".preview-card-front").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_cloze_layout_conflict_points_to_hidden_spacing_without_revealing_answers(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "甲 {{c2::台\u200b北}} 乙 {{c3::新北}} 丙 {{c5::新竹}}"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：保留？答：是\n" + old.replace("新北", "台北"))
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateClozeAnswers").check()
+        loc("#checkBtn").click()
+        loc("#error.show").filter(has_text="c2 有不可见字符").wait_for()
+        self.assertIn("c2 与 c3", loc("#error").inner_text())
+        self.assertNotIn("台北", loc("#error").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#editorError").filter(has_text="旧对照冲突").wait_for()
+        self.assertEqual(loc("#noteIndex").input_value(), "2")
+        self.assertIn("不可见字符", loc("#oldAnswerSource").inner_text())
+        loc("#includeNote").uncheck()
+        loc("#saveNotes").click()
+        loc("#result.show").wait_for()
+        self.assertEqual(loc(".preview-card-front").count(), 1)
+        self.assertNotIn("不可见字符", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_cloze_revision_is_independent_rechecked_after_edits_and_only_revealed_on_request(self):
         page = self.page
         page.locator("#pasteSummary").click()

@@ -389,6 +389,9 @@ def main():
                     numbers = "、".join(map(str, unchecked[:10])) + ("…" if len(unchecked) > 10 else "")
                     print(f"   ⚠️ {len(unchecked)} 条填空修订无法核实全部编号，本次收录序号 {numbers}。"
                           "换号会让复习记录对应到其他答案。请先对照旧原文逐空核对，无法确认时请勿导入。")
+                    for n in unchecked[:10]:
+                        if hint := updates.cloze_layout_hints.get(positions[n - 1]):
+                            print(f"      第 {n} 条中，{hint}")
                 unknown = [n for n, i in enumerate(positions, 1) if i in updates.unknown_pdfs]
                 if unknown:
                     numbers = "、".join(map(str, unknown[:10])) + ("…" if len(unknown) > 10 else "")

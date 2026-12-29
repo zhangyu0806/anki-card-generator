@@ -245,6 +245,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.answer_status === 'revised') badge.textContent += ' · 修订答案';
             if (card.answer_status === 'separate') badge.textContent += ' · 保留旧卡，另存新答案';
             if (card.unverified_cloze) badge.textContent += ' · 需核对旧编号';
+            if (card.cloze_layout_hint) badge.textContent += ' · ' + card.cloze_layout_hint;
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.old_pdf_page) badge.textContent += ' · 修订旧 PDF 第 ' + card.old_pdf_page + ' 页';
             if (card.manual_source_revision) badge.textContent += ' · 请核对文件名';

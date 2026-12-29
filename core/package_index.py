@@ -96,9 +96,9 @@ def assignment_fronts(front, readings, guid, checks, subset_count):
         yield comparable(old)
 
 
-def unverified_layouts(front, guid, checks):
+def unverified_layout_hint(front, guid, checks):
     """新稿并列两种写法，旧摘要可能只记录了折叠后的写法，不能证明两种写法的编号归属。"""
-    return any(_assignment_key(items, guid) not in checks for items in layout_aliases(front))
+    return next((hint for items, hint in layout_aliases(front) if _assignment_key(items, guid) not in checks), "")
 
 
 def incompatible_repeats(front, guid, checks, subset_count, *, literal=False):
@@ -672,6 +672,12 @@ class NoteIndex:
 
 class PackageIndex(NoteIndex):
     """完整题目和可选的唯一问答匹配分开处理。拒绝重复标识和重复记录。"""
+
+    def cloze_checks(self, guid):
+        prior = self.cloze_assignments.get(guid)
+        if not prior:
+            return {}
+        return {prior[0]: prior[1], **self.cloze_subsets.get(guid, {}), **self.cloze_pairs.get(guid, {})}
 
     def __init__(self, path, *, reference=None):
         self.is_reference = Path(path).suffix.lower() == ".ankiref" if reference is None else reference

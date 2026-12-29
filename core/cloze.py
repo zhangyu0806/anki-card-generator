@@ -143,7 +143,18 @@ def layout_aliases(front):
     for raw, labels in groups.items():
         key = _layout_key(raw)
         if raw != key and key in groups:
-            yield sorted(((raw, labels), (key, groups[key])))
+            # 只指出本题中需要对照的编号，不把答案或提示带入预览和错误信息。
+            first = min(labels - groups[key] or labels, key=int)
+            second = min(groups[key] - {first} or groups[key], key=int)
+            if _LAYOUT_CHAR.search(raw):
+                difference = "有不可见字符"
+            elif " ".join(raw.split()) != raw:
+                difference = "有连续或特殊空白"
+            else:
+                difference = "使用了不同的字符组合"
+            where = f"c{first} 与 c{second}" if first != second else f"c{first} 内"
+            hint = f"{where} 有两处答案只差排版。c{first} {difference}，旧对照可能未区分这两种写法。"
+            yield sorted(((raw, labels), (key, groups[key]))), hint
 
 
 def _comparison_groups(answers, other=()):

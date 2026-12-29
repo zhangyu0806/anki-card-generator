@@ -16,7 +16,7 @@ from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_number
                     reordered_cloze_fronts, reveal_cloze)
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
-                            index_entry, pdf_name_key, unverified_layouts)
+                            index_entry, pdf_name_key, unverified_layout_hint)
 from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants, reading_variants,
                           revision_variants, symbol_checks, temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -258,7 +258,7 @@ def _reassigned_cloze(card, index, guid):
         checked = set()
         readings = cloze_reading_front(card.front)
         subsets = index.cloze_subsets.get(guid, {})
-        checks = {prior[0]: prior[1], **subsets, **index.cloze_pairs.get(guid, {})}
+        checks = index.cloze_checks(guid)
         for front, literal in assignment_fronts(card.front, readings, guid, checks, len(subsets)):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or tuple(current) in checked:
@@ -294,7 +294,7 @@ def _reassigned_cloze(card, index, guid):
                 if result:
                     return True
                 status = False
-        if status is False and unverified_layouts(card.front, guid, checks):
+        if status is False and unverified_layout_hint(card.front, guid, checks):
             status = None
         # 重复答案可能同时改变了占用的编号数，仍可按旧版方式核对整句。
     if len(card.front) + len(card.back) > 1024:
@@ -349,6 +349,7 @@ class AnswerUpdates:
         self.ambiguous = set()
         self.reassigned_clozes = set()
         self.unverified_clozes = set()
+        self.cloze_layout_hints = {}
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
         self.from_pdf_revisions = {}  # 用文字、表格或另一页修订旧 PDF，需逐条确认旧页。
         self.manual_source_revisions = {}  # 手改沿用已匹配的旧卡，但不能确认来自同一本 PDF。
@@ -390,6 +391,7 @@ class AnswerUpdates:
         self.ambiguous.clear()
         self.reassigned_clozes.clear()
         self.unverified_clozes.clear()
+        self.cloze_layout_hints.clear()
         self.unlocated_revisions.clear()
         self.from_pdf_revisions.clear()
         self.manual_source_revisions.clear()
@@ -414,6 +416,9 @@ class AnswerUpdates:
         # 最终入选后再拦截，保留在编辑器中核对、排除及单独导出其他题的机会。
         if conflicts := self.reassigned_clozes.intersection(indices):
             i = min(conflicts)
+            if hint := self.cloze_layout_hints.get(i):
+                return i, (f"第 {i + 1} 条笔记的填空编号与旧对照冲突，复习记录可能对应到其他答案。{hint}"
+                           "请对照上次导入的原文逐空确认是否换了编号，或先排除这条笔记。")
             return i, (f"第 {i + 1} 条笔记的填空答案与旧版相比换了编号，复习记录可能对应到其他答案。"
                        "请核对原编号或先排除这条笔记。网页中可将题面和补充说明完整改回旧版并应用。")
 
@@ -505,6 +510,9 @@ class AnswerUpdates:
                 self.reassigned_clozes.add(i)
             elif reassigned is None:
                 self.unverified_clozes.add(i)
+            if reassigned is not False and isinstance(index, PackageIndex):
+                if hint := unverified_layout_hint(card.front, guid, index.cloze_checks(guid)):
+                    self.cloze_layout_hints[i] = hint
         self.review_transcription(i, card, index, guid)
         return guid
 
@@ -1108,6 +1116,7 @@ def limit_batch(cards, stats, limit, bidirectional=False, *, matched=None, updat
         updates.ambiguous.intersection_update(range(limit))
         updates.reassigned_clozes.intersection_update(range(limit))
         updates.unverified_clozes.intersection_update(range(limit))
+        updates.cloze_layout_hints = {i: v for i, v in updates.cloze_layout_hints.items() if i < limit}
         updates.unlocated_revisions.intersection_update(range(limit))
         updates.from_pdf_revisions = {i: n for i, n in updates.from_pdf_revisions.items() if i < limit}
         updates.review_revisions.intersection_update(range(limit))

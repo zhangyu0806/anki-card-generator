@@ -503,6 +503,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 + '。原样导出会单独保留，复习记录留在旧卡。' + action
                 + '不想新增时，取消「导出这条笔记」。修改后请核对应用结果。';
         }
+        if (old?.cloze_layout_hint) byId('oldAnswerSource').textContent += old.cloze_layout_hint;
         if (old?.unverified_cloze) {
             byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
         }
