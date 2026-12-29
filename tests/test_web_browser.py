@@ -3619,6 +3619,63 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(field.input_value().endswith("问：颜色？答红色"))
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_ocr_question_and_short_answer_above_verified_footer_can_be_located_from_either_line(self):
+        import hashlib
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 520})
+        pdf = synthetic_pdf([SCAN])
+        loc("#fileInput").set_input_files(dict(name="记录.pdf", mimeType="application/pdf", buffer=pdf))
+        loc("#fileList .page-text-open").click()
+        pair = "Q: Model?\n\nA: IOA"
+        raw = "Q: Length ___ cm.\nA: 12\n\n05\n\n" + pair + "\n1/1"
+        draft = dict(format="anki-card-generator/pdf-text-v1", pdf_sha256=hashlib.sha256(pdf).hexdigest(),
+                     pages=[dict(page=1, text=raw)])
+        loc("#pageTextFile").set_input_files(dict(name="识别.json", mimeType="application/json",
+                                                  buffer=json.dumps(draft).encode()))
+        loc("#pageTextStatus").filter(has_text="已读取 1 页").wait_for()
+        field, fix, line = loc("#pageTextValue"), loc("#fixAnswerMark"), loc("#pageCheckLine")
+        summary = loc("#pageCheckSummary")
+        loc("#checkPageText").click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        for number in ("6", "8"):
+            line.select_option(number)
+            self.assertTrue(fix.is_hidden())
+            self.assertIn("页码", loc("#pageCheckMessage").inner_text())
+            loc("#gotoPageLine").click()
+            self.assertEqual(field.evaluate("el=>el.value.slice(el.selectionStart,el.selectionEnd)"), pair)
+            self.assertIn("确认第 6、8 行", fix.inner_text())
+            self.assertEqual(field.input_value(), raw)
+        fix.click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw.replace("?\n\nA:", "?\nA:"))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(field.input_value(), raw)
+        for footer in ("１ ／ １", "Page 1 of 1", "第 1 页 共 1 页"):
+            value = "问：体积？\n \n答：28 rn3\n" + footer
+            field.fill(value)
+            loc("#checkPageText").click()
+            summary.filter(has_text="0 条笔记").wait_for()
+            line.select_option("3")
+            self.assertIn("上标", loc("#pageCheckMessage").inner_text())
+            loc("#gotoPageLine").click()
+            fix.click()
+            summary.filter(has_text="1 条笔记").wait_for()
+            self.assertEqual(field.input_value(), value.replace("\n \n", "\n"))
+        for other in ("1/2", "2/1", "1/1\nB. 其他", "1/1 + 1", "第 1 页 共 2 页", "备注", "B. 选项"):
+            source = pair + "\n" + other
+            field.fill(source)
+            loc("#checkPageText").click()
+            summary.filter(has_text="0 条笔记").wait_for()
+            for number in ("1", "3"):
+                line.select_option(number)
+                loc("#gotoPageLine").click()
+                self.assertTrue(fix.is_hidden(), other)
+            self.assertEqual(field.input_value(), source)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_locate_scan_fragments_with_a_damaged_marker_before_retyping_the_answer(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

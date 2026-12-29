@@ -199,6 +199,12 @@ function createPageTexts(onChange, options, firstPage) {
                 return;
             }
             if (mark?.gap) {
+                if (mark.selectedLine) {
+                    for (const [reason, numbers] of Object.entries(report.symbols || {})) {
+                        if (numbers.includes(mark.number)) byId('pageCheckMessage').textContent += ' ' + reason;
+                    }
+                }
+                if (mark.footer) byId('pageCheckMessage').textContent += ' 请确认末行是页码，去掉空行会保留末行。';
                 byId('pageCheckMessage').textContent += ' 点「定位原文」对照原图，确认两行属于同一题，谨防串栏。';
                 fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 2) + ' 行是同一题，去掉空行';
                 return;
@@ -305,10 +311,20 @@ function createPageTexts(onChange, options, firstPage) {
             before: mark[2], after: mark[2].replace(/\s*、$/, '') + '：', label: '答标', missing: true};
     }
 
+    // 只接受本页已核实的页号和 PDF 总页数，不把分数、后续选项和附注当成页脚。
+    function pageFooter(row) {
+        if (!active.total || row.length > 48 || row.includes('\t')) return false;
+        const label = row.trim().replace(/[０-９／　]/g, ch => ch.normalize('NFKC'));
+        const match = /^(\d{1,9}) *\/ *(\d{1,9})$/.exec(label)
+            || /^Page +(\d{1,9}) +of +(\d{1,9})$/i.exec(label)
+            || /^第 *(\d{1,9}) *页 *共 *(\d{1,9}) *页$/.exec(label);
+        return !!match && Number(match[1]) === page.valueAsNumber && Number(match[2]) === active.total;
+    }
+
     // 按行识别用空行隔开可能的分栏。仅在定位后允许手动去掉单个空行，不越过分页或猜测配对顺序。
     function questionGap(rows, n, offset) {
         const question = rows[n - 1], answer = rows[n + 1];
-        if (!answer || rows[n].trim() || /[_＿]{3}|\t/.test(question)) return;
+        if (!answer || rows[n].trim() || /[_＿]{3}|\t|\{\{/.test(question)) return;
         const prompt = /^\s*(问题?|Q(?:uestion)?)\s*[:：]([^:：?？]+)[?？]\s*$/i.exec(question);
         if (!prompt || !prompt[2].trim()) return;
         const pattern = prompt[1].startsWith('问')
@@ -318,14 +334,16 @@ function createPageTexts(onChange, options, firstPage) {
         if (!value?.trim() || value.length > 64 || /[?？:：\t]|\{\{|[_＿]{3}/.test(value)
             || /^(?:[A-H][A-H、,， ]*$|[a-h][a-h、,， ]*$|[A-Ha-h][.．、)）])/.test(value.normalize('NFKC'))) return;
         const before = rows.slice(0, n - 1).reverse().find(row => row.trim());
-        const after = rows.slice(n + 2).find(row => row.trim());
+        const following = rows.slice(n + 2);
+        const after = following.find(row => row.trim());
         if (before && /[?？]\s*$/.test(before)) return;
-        if (after && !/^\s*(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(after)) return;
+        const footer = after && pageFooter(after) && following.filter(row => row.trim()).length === 1;
+        if (after && !footer && !/^\s*(?:问题?|Q(?:uestion)?)\s*[:：]/i.test(after)) return;
         const end = offset + question.length;
         const gap = text.value.slice(end, end + rows[n].length + 2);
         if (!/^[\n\u2028][ \t　]*[\n\u2028]$/.test(gap)) return;
         return {number: n, start: end + 1, before: gap.slice(1), after: '', label: '空行',
-            gap: true, selectionEnd: end + gap.length + answer.length};
+            gap: true, footer, selectionStart: offset, selectionEnd: end + gap.length + answer.length};
     }
 
     function scoreGap(rows, n, offset, end) {
@@ -386,6 +404,11 @@ function createPageTexts(onChange, options, firstPage) {
         const blanks = splitBlanks(rows, n) || measurementGap(rows, n);
         if (blanks) return blanks;
         const offset = rows.slice(0, n - 1).reduce((sum, row) => sum + row.length + 1, 0);
+        // 从孤立答行定位时仍按对应问句核查前后文，撤销也回到同一处。
+        if (n >= 3 && !rows[n - 2].trim() && /^\s*(?:答案?|A(?:nswer)?)\s*[:：]/i.test(question)) {
+            const gap = questionGap(rows, n - 2, offset - rows[n - 3].length - rows[n - 2].length - 2);
+            if (gap) return {...gap, selectedLine: n};
+        }
         const fragments = active.checks.get(page.valueAsNumber)?.fragment_ranges;
         if (fragments) {
             const first = fragments[n] ? n : [n - 1, n - 2].find(i => fragments[i] === n);
@@ -512,7 +535,7 @@ function createPageTexts(onChange, options, firstPage) {
         if (i < 0 || i >= rows.length) return;
         const start = rows.slice(0, i).reduce((n, row) => n + row.length + 1, 0);
         text.focus();
-        const target = needsLocation?.number === i + 1 ? needsLocation : null;
+        const target = (needsLocation?.selectedLine ?? needsLocation?.number) === i + 1 ? needsLocation : null;
         const first = target?.selectionStart ?? start;
         text.setSelectionRange(first, target?.selectionEnd ?? start + rows[i].length);
         scrollToPasteLine(text, first);
