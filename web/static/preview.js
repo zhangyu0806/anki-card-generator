@@ -1,6 +1,6 @@
 function scanWarning(stats) {
     const count = Object.keys(stats.scan_fragments ?? {}).length;
-    return count ? count + ' 条新增笔记的补录读数可能残缺，请查看原页核对乘号后的读数或单位上标。' : '';
+    return count ? count + ' 条新增笔记的补录读数可能残缺，请查看原页核对乘号后的读数、指数和单位符号。' : '';
 }
 
 function renderDownloads(container, data, prefix = '下载 ') {
@@ -111,6 +111,8 @@ function transcriptDifference(kind) {
         case 'power_change': return '旧答带指数，请核对上标和指数正负号';
         case 'missing_factor': return '请核对乘号与单位之间是否漏了数字或指数';
         case 'unclear_unit': return '请核对单位字母和上标';
+        case 'unclear_power': return '请核对数字 10、上标和指数的正负号';
+        case 'unclear_degree': return '请核对温度读数中的度数符号';
         case 'reading_format': return '读数写法不同';
         case 'unit_spacing': return '填空后的单位间距不同';
         case 'unit_spacing_period': return '单位间距和句末的中文句号不同';

@@ -1320,10 +1320,12 @@ def scan_model_codes(value):
 SCAN_FRAGMENTS = {
     "missing_factor": "乘号与单位之间是否漏了数字或指数",
     "unclear_unit": "单位字母和上标",
+    "unclear_power": "数字 10、上标和指数的正负号",
+    "unclear_degree": "温度读数中的度数符号",
 }
 
 
-def scan_fragment(question, answer):
+def scan_fragment(question, answer, *, include_symbols=False):
     """只定位本次读数的残缺处。不能从残片推算旧值，也不能用它判定两次是同一题。"""
     if len(question) > 80 or len(answer) > 48:
         return
@@ -1339,6 +1341,17 @@ def scan_fragment(question, answer):
         en, zh = ("area", "面积") if unit[1] == "2" else ("volume", "(?:体积|容积)")
         if re.fullmatch(rf"(?:(?:what is (?:the )?)?{en}|{zh}约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
             return "unclear_unit"
+    if not include_symbols:
+        return
+    # 新增笔记没有旧答可对照。只把单页已能定位的明显错符号带入筛选，不猜 1003 或 pm 的原意。
+    if (_SHORT_MEASUREMENT.fullmatch("".join(prompt.split()))
+            or re.fullmatch(r"(?:(?:small )?reading|读数|量级|指数|科学[记计]数法)\s*\?", prompt, re.I)):
+        if _damaged_power(prompt, value):
+            return "unclear_power"
+    if (re.fullmatch(r"(?:(?:what is (?:the )?)?(?:temperature(?: (?:rise|range))?|rise|range)|"
+                     r"(?:温度(?:范围)?|气温|室温|温差|温升|体温|水温)约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I)
+            and _DEGREE_READING.fullmatch("".join(value.split()))):
+        return "unclear_degree"
 
 
 def broken_answer_fragments(text, issues):
@@ -1392,12 +1405,12 @@ def _blank_prompt(before):
     return re.sub(r"\s+is$", "", prompt, flags=re.I) + "?"
 
 
-def _blank_fragment(before, reading):
+def _blank_fragment(before, reading, *, include_symbols=False):
     # 限当前空的直接量名。单位或指数可留在空外，不把相邻空的答案和提示拼进读数。
-    return scan_fragment(_blank_prompt(before), reading)
+    return scan_fragment(_blank_prompt(before), reading, include_symbols=include_symbols)
 
 
-def scan_cloze_hint(front):
+def scan_cloze_hint(front, *, include_symbols=False):
     """只显示补录原文中可疑读数的位置。不能由此还原旧答或决定是否匹配旧卡。"""
     layout = cloze_layout(front)
     if not layout:
@@ -1407,7 +1420,8 @@ def scan_cloze_hint(front):
         if not answer or len(answer) > 48:
             continue
         suffix = _blank_suffix(after)
-        if kind := _blank_fragment(before, answer + " " + suffix if suffix else answer):
+        reading = answer + " " + suffix if suffix else answer
+        if kind := _blank_fragment(before, reading, include_symbols=include_symbols):
             if len(hints) == 3:
                 return "、".join(hints) + "等处"
             hints.append(f"{position}（{SCAN_FRAGMENTS[kind]}）")

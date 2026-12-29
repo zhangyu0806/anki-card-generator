@@ -2453,6 +2453,46 @@ class MixedPDFTests(unittest.TestCase):
             "3": "reading_change", "4": "reading_change"})
         self.assertNotIn("上标和指数", data["stats"]["material_warning"])
 
+    def test_new_scan_fragments_keep_low_resolution_power_and_degree_issues_until_corrected(self):
+        low = ("Q: Mass? A: 1 x IOA-3 kg\nQ: Small reading? A: IOA—4\nQ: Rise? A: -1.5 oc\n"
+               "Q: Range? A: -5 to +10 oc\n质量 {{c2::1 × IOA-3}} kg，温差 {{c2::−1.5}} oc。")
+        controls = ("Q: Current? A: 10 A-3 mA\nQ: Temperature? A: −1.5 °C\nQ: Range? A: -5 to +10 ℃\n"
+                    "Q: Model? A: IOA—4\nQ: Model temperature? A: 1.5 oc\nQ: Formula? A: 1 x IOA-3 kg\n"
+                    "Q: Reading? A: 1003\nQ: Small length? A: 0.5 pm\nQ: Frequency? A: 3 × 10⁻³ Hz\n"
+                    "Q: Temperature? A: 300C\nQ: Mass? A: 1 × 10^-3 kg\n型号 {{c3::IOA—4}}。")
+
+        def send(path, text, **options):
+            result = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "练习.pdf"),
+                                      full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                                      **options))
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        editor = send("/editor", low)
+        expected = {"0": "unclear_power", "1": "unclear_power", "2": "unclear_degree", "3": "unclear_degree"}
+        hint = editor["scan_fragments"]["4"]["reading_hint"]
+        self.assertIn("c2 第 1 处（数字 10", hint)
+        self.assertIn("c2 第 2 处（温度", hint)
+        expected["4"] = {"reading_hint": hint}
+        self.assertEqual(editor["scan_fragments"], expected)
+        self.assertEqual([row["back"] for row in editor["notes"][:4]],
+                         ["1 x IOA-3 kg", "IOA—4", "-1.5 oc", "-5 to +10 oc"])
+        self.assertNotIn("scan_fragments", self.client.post("/editor", data=dict(text=low)).get_json())
+        self.assertNotIn("scan_fragments", send("/editor", controls))
+        for path in ("/check", "/upload"):
+            result = send(path, low)
+            self.assertEqual(result["stats"]["scan_fragments"], expected)
+            for hidden in ("IOA", "1.5 oc", "10 oc"):
+                self.assertNotIn(hidden, str(result))
+            self.assertEqual(send(path, low, export_indices="[3]")["stats"]["scan_fragments"], {"3": "unclear_degree"})
+            edits = {"0": dict(front="Mass?", back="1 × 10^-3 kg"), "1": None, "2": None,
+                     "3": dict(front="Range?", back="−5 to +10 °C"), "4": None}
+            self.assertNotIn("scan_fragments", send(path, low, edits=json.dumps(edits))["stats"])
+        previous = self.root / "output" / result["files"]["apkg"]
+        repeated = send("/check", low, previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name))
+        self.assertEqual(repeated["stats"]["previous_matches"], 5)
+        self.assertNotIn("scan_fragments", repeated["stats"])
+
     def test_first_import_scan_fragment_counts_follow_edits_selection_and_retained_old_notes(self):
         low = "Q: Model? A: 28 rn3\nQ: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Area? A: 20 m²"
         expected = {"1": "missing_factor", "2": "unclear_unit"}

@@ -94,9 +94,9 @@ def new_scan_fragments(cards, indices, matched, warned):
     for i, card in zip(indices, cards):
         if not card.has_transcript or (matched and i in matched) or i in warned:
             continue
-        if card.card_type == 'qa' and (kind := scan_fragment(card.front, card.back)):
+        if card.card_type == 'qa' and (kind := scan_fragment(card.front, card.back, include_symbols=True)):
             found[i] = kind
-        elif card.card_type == 'cloze' and (hint := scan_cloze_hint(card.front)):
+        elif card.card_type == 'cloze' and (hint := scan_cloze_hint(card.front, include_symbols=True)):
             found[i] = {'reading_hint': hint}
     return found
 

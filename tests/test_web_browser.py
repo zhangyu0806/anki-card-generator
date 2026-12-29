@@ -7912,6 +7912,58 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("47 μF", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_first_import_power_and_degree_fragments_survive_draft_review_without_exposing_answers(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        text = ("Q: Mass? A: 1 x IOA-3 kg\nQ: Model? A: 10A\nQ: Rise? A: -1.5 oc\n"
+                "质量 {{c2::1 × IOA-3}} kg，温差 {{c2::−1.5}} oc。")
+
+        def opened():
+            loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                                  buffer=synthetic_pdf([SCAN])))
+            loc("#fileList .page-text-open").click()
+            loc("#pageTextValue").fill(text)
+            loc("#applyPageText").click()
+            loc("#checkBtn").click()
+            loc("#checkResult").filter(has_text="3 条新增笔记").wait_for()
+            self.assertNotIn("IOA", loc("#checkResult").inner_text())
+            loc("#editBeforeExport").click()
+            loc("#materialScope").select_option("scan-fragment")
+            self.assertIn("指数的正负号", loc("#noteInfo").inner_text())
+
+        opened()
+        loc("#keepMatches").click()
+        loc("#noteBack").fill("1 × 10^-3 kg")
+        loc("#draftTools summary").click()
+        with page.expect_download() as draft:
+            loc("#exportDraft").click()
+        path = self.root / "校对草稿.json"
+        draft.value.save_as(path)
+        page.reload()
+        opened()
+        loc("#draftFile").set_input_files(path)
+        loc("#restoreImpact").filter(has_text="1 条在当前筛选范围外").wait_for()
+        loc("#restoreAll").click()
+        loc("#draftStatus").filter(has_text="已恢复 2 条").wait_for()
+        loc("#materialScope").select_option("scan-fragment")
+        self.assertEqual(loc("#noteBack").input_value(), "1 × 10^-3 kg")
+        loc("#nextNote").click()
+        self.assertIn("度数符号", loc("#noteInfo").inner_text())
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        loc("#noteBack").fill("−1.5 °C")
+        loc("#nextNote").click()
+        self.assertIn("c2 第 2 处", loc("#noteInfo").inner_text())
+        loc("#saveNotes").click()
+        loc("#sourceConflicts").filter(has_text="1 条新增笔记").wait_for()
+        loc("#scanFragmentOnly").check()
+        self.assertEqual(loc(".preview-card").count(), 1)
+        for secret in ("IOA", "1.5 oc", "10^-3"):
+            self.assertNotIn(secret, loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_first_import_scan_fragments_can_be_filtered_and_corrected_before_download(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
