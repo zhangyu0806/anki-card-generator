@@ -206,6 +206,41 @@ def draft_answer_key(original, old, index, guid):
         return _answer_key(guid, old)
 
 
+def original_answer_key(card, index):
+    """同题多答中，原材料本身已完整匹配的那条也可能在恢复编辑时被误换。"""
+    if card.card_type == "qa" and index.by_question.get(fingerprint(card.front)) is None:
+        guid = index.exact(card)
+        if guid and guid not in index.concept_guids and card.anki_identity[1] == guid:
+            return _answer_key(guid, card)
+
+
+def _valid_answer_key(key):
+    return isinstance(key, str) and len(key) == 128 and all(c in "0123456789abcdef" for c in key)
+
+
+def check_answer_targets(originals, cards, indices, index, checks, matched, prior_edits, answer_bases):
+    """在成品匹配后复核草稿的去向。核对键只能阻止错配，不参与分配标识。"""
+    error = ("无法核实草稿对应的同题旧答。请重选当时的旧包或累计对照。"
+             "暂不处理可取消导出本条，确需新增时请选择另存。")
+    if not isinstance(checks, dict) or not checks or not checks.keys() <= {str(i) for i in indices}:
+        raise ValueError(error)
+    for i, card in zip(indices, cards):
+        if str(i) not in checks:
+            continue
+        key = checks[str(i)]
+        if _valid_answer_key(key) and card.card_type == "qa" and i in matched:
+            guid = card.anki_identity[1]
+            # 成品已经完整命中指定卡，无需再改答。修订则必须有同一标识下的完整旧题答。
+            if index.exact(card) == guid and key[:64] == fingerprint(("qa", guid)):
+                continue
+            original = originals[i]
+            if index.exact(original) == guid and _answer_key(guid, original) == key:
+                continue
+            if prior_edits.get(i) == guid and draft_answer_key(original, answer_bases.get(guid), index, guid) == key:
+                continue
+        raise NoteEditError(error, i, "back")
+
+
 def _verified_answers(index, updates):
     """只认用户补充、完整命中旧包的问答。草稿中的摘要不能独立确定旧卡。"""
     if not updates or not updates.qa or updates.table_batch:
@@ -250,8 +285,7 @@ def selected_old_answers(originals, cards, indices, index, updates, links, separ
         if str(i) not in links:
             continue
         key = links[str(i)]
-        if (not isinstance(key, str) or len(key) != 128 or any(c not in "0123456789abcdef" for c in key)
-                or i in separate or card.card_type != "qa" or card.front != originals[i].front):
+        if not _valid_answer_key(key) or i in separate or card.card_type != "qa" or card.front != originals[i].front:
             raise NoteEditError(invalid, i, "answer_link")
         if (exact := index.exact(card)) and key[:64] == fingerprint(("qa", exact)):
             # 已切换为刚导入的成品包。无需再持有旧稿，不能凭这一项更新任何答案。

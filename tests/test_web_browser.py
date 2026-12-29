@@ -7561,6 +7561,230 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(data["reference"]["count"], 2)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_second_draft_after_restoring_a_verified_answer_keeps_the_old_target_private(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸"
+        first = app.test_client().post("/upload", data=dict(text=old)).get_json()
+
+        def open_draft(data=None, proof=False, package=first):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：bank？答：堤岸")
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(self.root / "output" / package["files"]["apkg"])
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            if proof:
+                loc("#previousOriginal").set_input_files({
+                    "name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+            loc("#draftTools summary").click()
+            if data:
+                loc("#draftFile").set_input_files({
+                    "name": "备份.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()})
+
+        def backup(selector="#exportDraft"):
+            with page.expect_download() as download:
+                loc(selector).click()
+            return json.loads(download.value.path().read_bytes())
+
+        open_draft()
+        loc("#noteBack").fill("河岸")
+        loc("#saveNotes").click()
+        exact = backup("#backupApplied")
+        self.assertEqual(exact["format"], "anki-card-generator/edits-v6")
+        key = exact["entries"][0]["answer_check"]
+        self.assertNotIn("answer_link", exact["entries"][0])
+        open_draft(exact)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertTrue(loc("#answerLinkBlock").is_hidden())
+        self.assertEqual(backup(), exact)
+        loc("#noteBack").fill("河畔")
+        second = backup()
+        self.assertEqual(second["entries"][0]["answer_link"], key)
+        self.assertNotIn("answer_check", second["entries"][0])
+        self.assertNotIn("河岸", str(second))
+        self.assertNotIn("银行", str(second))
+        # 下载草稿不会改变正在编辑的匹配路径。上一版的完整题答仍由服务端核对。
+        with page.expect_response("**/upload") as current:
+            loc("#saveNotes").click()
+        self.assertTrue(current.value.json()["preview"][0]["matched_edit"])
+        self.assertNotIn(b"answer_links", current.value.request.post_data_buffer)
+        open_draft(second)
+        loc("#answerLinkHint").filter(has_text="未核实的选择无法导出").wait_for()
+        with page.expect_response("**/upload") as denied:
+            loc("#saveNotes").click()
+        self.assertEqual(denied.value.status, 400)
+        open_draft(second, proof=True)
+        loc("#linkedAnswer").filter(has_text="河岸").wait_for()
+        with page.expect_response("**/upload") as verified:
+            loc("#saveNotes").click()
+        self.assertEqual(verified.value.json()["stats"]["answer_links"], 1)
+
+        # 另一份同题旧包中只有「银行」。不能按唯一原题把它改成「河岸」或「河畔」。
+        wrong = app.test_client().post("/upload", data=dict(text="问：bank？答：银行")).get_json()
+        open_draft(exact, package=wrong)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        for value in ("河岸", "河畔"):
+            loc("#noteBack").fill(value)
+            with page.expect_response("**/upload") as mismatch:
+                loc("#saveNotes").click()
+            self.assertEqual(mismatch.value.status, 400)
+            loc("#editorError").filter(has_text="旧答").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), value)
+            self.assertTrue(loc("#noteBack").evaluate("el => el === document.activeElement"))
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as independent:
+            loc("#saveNotes").click()
+        self.assertEqual(independent.value.json()["stats"]["previous_matches"], 0)
+        self.assertNotIn(b"answer_checks", independent.value.request.post_data_buffer)
+
+        open_draft(exact)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        loc("#includeNote").uncheck()
+        held = backup()
+        self.assertFalse(held["entries"][0]["include"])
+        self.assertEqual(held["entries"][0]["answer_link"], key)
+        open_draft(held, package=wrong)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertFalse(loc("#includeNote").is_checked())
+        loc("#includeNote").check()
+        with page.expect_response("**/upload") as recheck:
+            loc("#saveNotes").click()
+        self.assertEqual(recheck.value.status, 400)
+        self.assertEqual(recheck.value.json()["field"], "answer_link")
+
+        exact["entries"][0]["answer_check"] = "broken"
+        open_draft(exact)
+        loc("#editorError").filter(has_text="草稿格式无效").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "堤岸")
+        del exact["entries"][0]["answer_check"]
+        open_draft(exact)
+        loc("#editorError").filter(has_text="草稿格式无效").wait_for()
+        exact["format"] = "anki-card-generator/edits-v2"
+        del exact["entries"][0]["separate"]
+        open_draft(exact)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        loc("#noteBack").fill("河畔")
+        unverified = backup()
+        self.assertEqual(unverified["review"]["indices"], [0])
+        self.assertTrue(unverified["review"]["links"])
+        self.assertNotIn("河岸", str(unverified))
+        self.assertNotIn("answer_link", unverified["entries"][0])
+        open_draft(unverified)
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        loc("#saveNotes").click()
+        loc("#exclusionImpact").filter(has_text="未匹配的旧卡选择不会套用").wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_draft_from_an_original_answer_does_not_overwrite_another_old_meaning(self):
+        page, loc = self.page, self.page.locator
+        source = "问：bank？答：河岸"
+
+        def restore(old, draft=None):
+            if isinstance(old, str):
+                package = app.test_client().post("/upload", data=dict(text=old)).get_json()
+                old = self.root / "output" / package["files"]["apkg"]
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(source)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(old)
+            loc("#updateAnswers").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            if draft:
+                loc("#draftFile").set_input_files(draft)
+                loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+                self.assertEqual(loc("#noteBack").input_value(), "河畔")
+
+        restore("问：bank？答：银行\n" + source)
+        loc("#noteBack").fill("河畔")
+        with page.expect_download() as download:
+            loc("#exportDraft").click()
+        file = self.root / "旧稿.json"
+        download.value.save_as(file)
+        restore("问：bank？答：银行", file)
+        with page.expect_response("**/upload") as blocked:
+            loc("#saveNotes").click()
+        self.assertEqual(blocked.value.status, 400)
+        self.assertNotIn("files", blocked.value.json())
+        self.assertEqual(loc("#noteBack").input_value(), "河畔")
+        restore(source, file)
+        with page.expect_response("**/upload") as valid:
+            loc("#saveNotes").click()
+        self.assertEqual(valid.value.json()["stats"]["matched_changes"], 1)
+        # 单题全包本身即可作对照。保留另一个词义时需用累计对照。
+        restore("问：bank？答：银行\n" + source, file)
+        with page.expect_response("**/upload") as partial:
+            loc("#saveNotes").click()
+        self.assertEqual(partial.value.json()["reference"]["count"], 2)
+        with page.expect_download() as download:
+            loc("#batchReference a").first.click()
+        latest = self.root / "新对照.ankiref"
+        download.value.save_as(latest)
+        restore(latest, file)
+        with page.expect_response("**/upload") as same:
+            loc("#saveNotes").click()
+        self.assertEqual(same.value.json()["stats"]["matched_changes"], 0)
+        loc("#openEditor").click()
+        loc("#noteBack").fill("河边")
+        with page.expect_response("**/upload") as again:
+            loc("#saveNotes").click()
+        self.assertEqual(again.value.json()["stats"]["matched_changes"], 1)
+        self.assertNotIn(b"answer_checks", again.value.request.post_data_buffer)
+        self.assertIn(b"matched_edits", again.value.request.post_data_buffer)
+
+    def test_replacing_the_reference_cannot_redirect_an_unchanged_verified_answer(self):
+        page, loc = self.page, self.page.locator
+
+        def package(text):
+            first = app.test_client().post("/upload", data=dict(text=text)).get_json()
+            return self.root / "output" / first["files"]["apkg"]
+
+        full = package("问：bank？答：银行\n问：bank？答：河岸")
+        wrong = package("问：bank？答：银行")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：堤岸\n问：apple？答：苹果")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(full)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteBack").fill("河岸")
+        loc("#saveNotes").click()
+        loc("#backupApplied").wait_for()
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(wrong)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        for button, path in (("#checkBtn", "/check"), ("#generateBtn", "/upload")):
+            with page.expect_response("**" + path) as result:
+                loc(button).click()
+            self.assertEqual(result.value.status, 400)
+            self.assertIn(b"answer_checks", result.value.request.post_data_buffer)
+            self.assertNotIn(b"restored_edits", result.value.request.post_data_buffer)
+        loc("#matchEdits").click()
+        loc("#oldAnswerSource").filter(has_text="草稿曾匹配同题旧答").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "河岸")
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as remaining:
+            loc("#saveNotes").click()
+        self.assertEqual([n["index"] for n in remaining.value.json()["preview"]], [1])
+        self.assertNotIn(b"answer_checks", remaining.value.request.post_data_buffer)
+        self.assertNotIn("河岸".encode(), remaining.value.request.post_data_buffer)
+        loc("#openEditor").click()
+        loc("#includeNote").check()
+        with page.expect_response("**/upload") as mismatch:
+            loc("#saveNotes").click()
+        self.assertEqual(mismatch.value.status, 400)
+        self.assertEqual(mismatch.value.json()["field"], "answer_link")
+
     def test_switching_reference_after_reset_keeps_the_target_of_an_exact_manual_match(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})

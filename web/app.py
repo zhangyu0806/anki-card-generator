@@ -31,8 +31,9 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import (PRINTED_UNITS, browser_reading_patterns, cloze_preview, cloze_warning,
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
-from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_cloze_assignment,
-                              confirmed_cloze_bases, draft_answer_key, editable_note, matched_edit_ids, original_answer_groups,
+from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_answer_targets,
+                              check_cloze_assignment, confirmed_cloze_bases, draft_answer_key,
+                              editable_note, matched_edit_ids, original_answer_groups, original_answer_key,
                               restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
@@ -547,6 +548,8 @@ def upload(editing, checking=False, progress=None):
     supplemental = request.files.getlist('previous_original')
     if 'answer_links' in request.form and (editing or 'edits' not in request.form or not package):
         return jsonify(error='沿用手选的旧答需要开启问答修订、添加旧包和补充原稿，或在编辑器里取消沿用。'), 400
+    if 'answer_checks' in request.form and (editing or 'edits' not in request.form or not package):
+        return jsonify(error='草稿中的同题旧答需要添加对应的旧包或累计对照。请先备份修改，或取消导出本条。'), 400
     if supplemental:
         if not package or not (update_answers or update_cloze):
             return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
@@ -703,10 +706,14 @@ def upload(editing, checking=False, progress=None):
                 inferred = {i: reason for i in matched if (reason := previous_index.inferred_match(cards[i]))}
                 if inferred:
                     data['inferred_matches'] = inferred
-            # 只回传序号，不把旧标识或旧答写进编辑草稿。按题面推断的修订已有单独的对照提示。
+            # 同题多答只附核对键，不把旧标识或额外旧答写进草稿。按题面推断的修订不算。
             original_matches = matched.difference(updates.revised) if updates else matched
             if original_matches:
                 data['original_matches'] = sorted(original_matches)
+                if package:
+                    for i in original_matches:
+                        if key := original_answer_key(cards[i], previous_index):
+                            notes[i]['original_check'] = key
                 # 仅供编辑器核对草稿原题，不允许把旧文本里没有的分组当成可切换的旧卡。
                 origins = {i: automatic[i] for i in original_matches if i in automatic and cards[i].kept_blank_numbers}
                 if origins:
@@ -827,7 +834,7 @@ def upload(editing, checking=False, progress=None):
                 # 成品匹配会重新计算歧义。先记下编辑前需要区分同题旧答的序号。
                 conflicts = (updates.answer_conflicts if remember and package and updates
                              and updates.qa and not updates.table_batch else set())
-                answer_bases = {} if conflicts else None
+                answer_bases = {} if conflicts or 'answer_checks' in request.form else None
                 if 'matched_edits' in request.form or matched_versions:
                     prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
                                                    answer_bases=answer_bases,
@@ -856,6 +863,12 @@ def upload(editing, checking=False, progress=None):
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
                                               prior_edits=prior_edits, prompt_changes=prompt_changes,
                                               separate=separate, edited=edited, progress=progress)
+                if 'answer_checks' in request.form:
+                    checks = json.loads(request.form['answer_checks'])
+                    check_answer_targets(originals, cards, indices, previous_index, checks, matched,
+                                         prior_edits, answer_bases)
+                    if remember:
+                        conflicts = conflicts.union(map(int, checks))
                 if conflicts:
                     for i, card in zip(indices, cards):
                         if i not in conflicts or i not in matched or i in separate or i in linked:

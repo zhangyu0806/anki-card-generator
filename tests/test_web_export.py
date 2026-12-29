@@ -2364,6 +2364,54 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn(b"limited_bases", raw)
             self.assertNotIn(key.encode(), raw)
 
+    def test_restored_old_meaning_cannot_overwrite_a_single_different_answer(self):
+        from core.package_index import recover_reference
+
+        def package(text):
+            result = self.client.post("/upload", data=dict(text=text, bidirectional="true")).get_json()
+            path = self.root / "output" / result["files"]["apkg"]
+            return (path.name, path.read_bytes()), ("旧.ankiref", recover_reference([path], compact=True)[0])
+
+        both = package("问：bank？答：银行\n问：bank？答：河岸")
+        bank = package("问：bank？答：银行")
+        shore = package("问：bank？答：河岸")
+        exact = json.dumps({"1": dict(front="bank？", back="河岸")})
+        edited = json.dumps({"1": dict(front="bank？", back="河畔")})
+
+        def send(source, path="/upload", **opts):
+            name, contents = source
+            data = dict(text="问：apple？答：苹果\n问：bank？答：堤岸", bidirectional="true",
+                        previous_pdf=(io.BytesIO(contents), name), update_answers="true",
+                        edits=exact, full_preview="1", changes_only="true")
+            return self.client.post(path, data={**data, **opts})
+
+        key = send(both[0]).get_json()["stats"]["draft_answer_keys"]["1"]
+        checks = dict(answer_checks=json.dumps({"1": key}))
+        before = set((self.root / "output").iterdir())
+        for path in ("/check", "/upload"):
+            for wrong in bank:
+                for change in ({}, dict(edits=edited, restored_edits=exact)):
+                    response = send(wrong, path, **checks, **change, card_limit="1")
+                    self.assertEqual(response.status_code, 400, response.get_json())
+                    error = response.get_json()
+                    self.assertEqual((error["note_index"], error["field"]), (1, "back"))
+                    self.assertIn("旧答", error["error"])
+                    self.assertNotIn("银行", str(error))
+                    self.assertNotIn("files", error)
+            # 即使标识吻合，只有核对键、没有原完整题答也不能授权改写。
+            self.assertEqual(send(shore[0], path, **checks, edits=edited).status_code, 400)
+            for invalid in (None, [], {}, {"2": key}, {"1": 1}, {"1": "0" * 128}, {"1": key[:-1]}):
+                self.assertEqual(send(both[0], path, answer_checks=json.dumps(invalid)).status_code, 400)
+        self.assertEqual(before, set((self.root / "output").iterdir()))
+        for source in (*both, *shore):
+            same = send(source, **checks).get_json()
+            self.assertEqual(same["stats"]["unchanged_edits"], [1])
+            changed = send(source, **checks, edits=edited, restored_edits=exact).get_json()
+            self.assertEqual(changed["stats"]["restored_matches"], [1])
+            self.assertEqual(changed["stats"]["matched_changes"], 1)
+            self.assertNotIn(key, str(changed["preview"]))
+            self.assertNotIn("河岸", str(changed))
+
     def test_changes_only_uses_final_edits_and_never_broadens_a_selection(self):
         text = "Q: Shared? A: old\nQ: Private? A: unchanged\nQ: Edit? A: first"
         first = self.download(self.client.post("/upload", data=dict(text=text)).get_json(), "apkg")
