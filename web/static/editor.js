@@ -79,6 +79,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     const reviewExclusions = new Set();
     let reviewSeparate = false;
     let reviewLinks = false;
+    // 部分恢复时能准确定位但暂未采用的决定。只记录决定，不复制题答。
+    const pendingDecisions = new Map();
     let edited = false;
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
@@ -793,8 +795,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const initial = originals();
         const scopes = new Map();
         if (restored) scopes.set('restored', {label: '本次恢复', items: restored});
-        if (reviewExclusions.size) scopes.set('review-exclusions', {
-            label: '需核对旧' + decisionLabel(reviewLinks, reviewSeparate), items: reviewExclusions});
+        const review = draftReview(true);
+        if (review.reviewItems.length) scopes.set('review-exclusions', {
+            label: '需核对旧' + decisionLabel(review.skippedLinks, review.skippedSeparate), items: new Set(review.reviewItems)});
         function add(key, label, i) {
             if (!scopes.has(key)) scopes.set(key, {label, items: new Set()});
             scopes.get(key).items.add(i);
@@ -864,6 +867,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         reviewSeparate = skippedSeparate;
         reviewLinks = skippedLinks;
         reviewExclusions.clear();
+        pendingDecisions.clear();
         for (const i of reviewItems) reviewExclusions.add(i);
         restoredEdits.clear();
         if (candidate) draft.forEach((_, i) => rememberRestored(i));
@@ -1274,7 +1278,27 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function decisionLabel(links, separate) {
+        if (links && separate) return '排除项、另存决定或旧卡选择';
         return links ? '排除项或旧卡选择' : separate ? '排除项或另存决定' : '排除项';
+    }
+
+    function decision(note) {
+        return !note.include ? 'exclude' : note.separate ? 'separate' : note.answer_link;
+    }
+
+    function draftReview(keepScope = false) {
+        const items = new Set(reviewExclusions);
+        let skippedSeparate = reviewSeparate, skippedLinks = reviewLinks;
+        for (const [i, keys] of pendingDecisions) {
+            for (const key of keys) {
+                // 保持逐条核对的范围，保存时再以当前选择为准。
+                if (!keepScope && decision(draft[i]) === key) continue;
+                items.add(i);
+                if (key === 'separate') skippedSeparate = true;
+                else if (key !== 'exclude') skippedLinks = true;
+            }
+        }
+        return {reviewItems: [...items], skippedSeparate, skippedLinks};
     }
 
     function restoreMessage({restored, skipped, reviewItems, next, skippedSeparate, skippedLinks}, selected = restored) {
@@ -1307,6 +1331,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     // 同批草稿可能比当前编辑旧。缩小范围或已有修改时，先说明整批恢复的影响。
     async function selectRestored({restored, next}) {
         const safe = new Set();
+        const pending = new Map();
         let outside = 0, conflicts = 0;
         const initial = originals();
         for (const i of restored) {
@@ -1315,15 +1340,26 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             // 手动还原到原题也可能是对上次应用结果的未保存修改。
             const changed = !sameNote(current, initial[i]) || !sameNote(current, baseline()[i]);
             const conflict = changed && !sameNote(current, next[i]);
+            const key = decision(next[i]);
             if (out) outside++;
             if (conflict) conflicts++;
             if (!out && !conflict) safe.add(i);
+            else if (current.include && key && key !== decision(current)) pending.set(i, key);
         }
         if (!outside && !conflicts) return restored;
         const review = byId('restoreReview');
         const impact = ['草稿可恢复 ' + restored.size + ' 条。'];
         if (outside) impact.push('其中 ' + outside + ' 条在当前筛选范围外。');
         if (conflicts) impact.push('全部恢复会覆盖 ' + conflicts + ' 条已有修改或排除决定。');
+        if (safe.size && pending.size) {
+            const keys = [...pending.values()];
+            const excluded = keys.filter(key => key === 'exclude').length;
+            const separate = keys.filter(key => key === 'separate').length;
+            const links = keys.length - excluded - separate;
+            const skipped = [excluded && excluded + ' 条排除决定', separate && separate + ' 条另存决定',
+                links && links + ' 条旧卡选择'].filter(Boolean);
+            impact.push('只恢复范围内无冲突的笔记会跳过' + skipped.join('、') + '，这些题仍勾选，导出前请核对。');
+        }
         byId('restoreImpact').textContent = impact.join('');
         byId('restoreSafe').hidden = !safe.size;
         byId('restoreSafe').textContent = '只恢复范围内无冲突的 ' + safe.size + ' 条';
@@ -1332,7 +1368,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const closed = new Promise(resolve => review.addEventListener('close', resolve, {once: true}));
         review.showModal();
         await closed;
-        if (review.returnValue === 'safe') return safe;
+        if (review.returnValue === 'safe') {
+            for (const [i, key] of pending) {
+                if (!pendingDecisions.has(i)) pendingDecisions.set(i, new Set());
+                pendingDecisions.get(i).add(key);
+            }
+            return safe;
+        }
         if (review.returnValue === 'all') return restored;
         return null;
     }
@@ -1420,6 +1462,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             previousSelection.clear();
             for (const i of selected) {
                 draft[i] = merged.next[i];
+                const pending = pendingDecisions.get(i);
+                if (pending?.delete(decision(draft[i])) && !pending.size) pendingDecisions.delete(i);
                 rememberRestored(i);
                 draftCopies.set(i, {...draft[i]});
             }
@@ -1428,7 +1472,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (merged.skippedLinks && merged.reviewItems.length) reviewLinks = true;
             prepareScopes(selected.size ? selected : null);
             display(selected.size ? order[0] : merged.reviewItems[0]);
-            status.textContent = restoreMessage(merged, selected);
+            status.textContent = restoreMessage({...merged, ...draftReview()}, selected);
         } catch (err) {
             error.textContent = err instanceof SyntaxError ? '无法解析草稿，请检查 JSON 文件。' : err.message;
         } finally {
@@ -1461,6 +1505,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (dialog.open) return;
         parts.replaceChildren();
         reviewExclusions.clear();
+        pendingDecisions.clear();
         restoredEdits.clear();
         draftCopies.clear();
         clozeTools.cancel();
@@ -1482,17 +1527,12 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         answerLink.replaceChildren();
     };
     const saving = byId('savingNotes');
-    async function confirmExclusions(count) {
+    async function confirmExclusions(count, {skippedSeparate, skippedLinks}) {
         const review = byId('exclusionReview');
-        byId('exclusionTitle').textContent = reviewSeparate ? '核对上次排除或另存的题' : '核对上次排除的题';
+        byId('exclusionTitle').textContent = '核对未恢复的' + decisionLabel(skippedLinks, skippedSeparate);
         byId('exclusionImpact').textContent = '仍勾选 ' + count +
-            (reviewSeparate ? ' 条与上次排除或另存项同题面的笔记。未能完整匹配，请确认是否会覆盖旧答案。'
-                            : ' 条与上次排除项题面相同的笔记。原题或答案未能完整匹配，这些题和答案会写入下载。');
-        if (reviewLinks) {
-            byId('exclusionTitle').textContent = '核对未能恢复的旧卡选择';
-            byId('exclusionImpact').textContent = '仍勾选 ' + count
-                + ' 条同题笔记。未匹配的旧卡选择不会套用，请确认是否会新增笔记或覆盖旧答案。';
-        }
+            ' 条相关笔记，题目和答案可能写入下载。' + (skippedLinks ? '未匹配的旧卡选择不会套用。' : '') +
+            (skippedSeparate || skippedLinks ? '请确认是否会新增笔记或覆盖旧答案。' : '');
         review.returnValue = '';
         const closed = new Promise(resolve => review.addEventListener('close', resolve, {once: true}));
         review.showModal();
@@ -1508,8 +1548,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     save.onclick = async () => {
         if (draft.some((note, i) => note.include && damagedEdit(note, i))) return;
         if (draft.some((_, i) => movedAppliedCloze(i, true))) return;
-        const included = [...reviewExclusions].filter(i => draft[i].include).length;
-        if (included && !(await confirmExclusions(included))) return;
+        const review = draftReview();
+        const included = review.reviewItems.filter(i => draft[i].include).length;
+        if (included && !(await confirmExclusions(included, review))) return;
         const body = copySource(activeSource());
         appendEdits(body, draft);
         // 刚恢复就继续改题时，旧稿仅用于向已导入的包核对。排除项和未改动项无需附带。
