@@ -58,7 +58,7 @@ _FLAT_POWER = re.compile(
     r"(?P<unit>[kcmμn]?m[23]?|m/s2?|[kμm]?(?:[gAVΩ]|V/m)|k?Hz)?[。.]*", re.I)
 # 只核对直接询问物理量的短问答。保留常用写法 m2、m^2 和 m²，不能从裸数字反推单位。
 _UNIT_POWERS = (
-    (r"(?:面积|体积|容积)", r"\b(?:area|volume)", r"[kcdmμun]?(?:m|ms|rn[23]?)"),
+    (r"(?:面积|体积|容积)", r"\b(?:area|volume)", r"[kcdmμun]?(?:m|ms|rn(?:\^?[23])?)"),
     (r"(?<!线)(?<!线性)密度", r"(?<!linear )\bdensity", r"[kmμ]?g/[kcdmμun]?m"),
     (r"加速度", r"\bacceleration", r"[kcm]?m/s"),
 )
@@ -289,7 +289,7 @@ def _missing_unit_power(question, answer):
     # 识别时上标可能消失，m³ 也可能变为 ms、m² 变为 rn2。
     if len(answer) > 64:
         return False
-    match = re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?([a-zμ/]+[23]?)[。.]*", "".join(answer.split()), re.I)
+    match = re.fullmatch(r"[+±−-]?\d+(?:[.,·]\d+)?([a-zμ/]+(?:\^?[23])?)[。.]*", "".join(answer.split()), re.I)
     if not match:
         return False
     for zh, en, unit in _UNIT_POWERS:
@@ -298,9 +298,11 @@ def _missing_unit_power(question, answer):
         prompt = " ".join(question.split())
         if re.search(zh + r"(?:约?[是为]?(?:多少|多大))?\?$", prompt.replace(" ", "")):
             return True
-        if re.fullmatch(r"(?:(?:Q(?:uestion)?|问题?): *)?(?:what is |find |calculate )?(?:(?:the|its) )?(?:[a-z'-]+ )?"
-                        + en + r"(?: of(?: [a-z'-]+){1,4})? *\?", prompt, re.I):
-            return True
+        if field := re.fullmatch(r"(?:(?:Q(?:uestion)?|问题?): *)?(?:what is |find |calculate )?"
+                                 r"(?:(?:the|its) )?([a-z'-]+ )?" + en + r"(?: of(?: [a-z'-]+){1,4})? *\?",
+                                 prompt, re.I):
+            # 型号、编码字段不作测量题处理。保留 Volume of the model? 这类直接量名。
+            return not _CODE_CONTEXT.search(field[1] or "")
     return False
 
 
@@ -1332,12 +1334,14 @@ def scan_fragment(question, answer, *, include_symbols=False):
     prompt = " ".join(normalize("NFKC", question).split())
     value = normalize("NFKC", answer).strip().rstrip("。.")
     # 限定直接问电荷的短题。不把公式中的变量 C、普通倍率或电池型号当成缺失指数。
-    if (re.fullmatch(r"[+−-]?\d[.,]\d+\s*[×x]\s*C", value)
+    if (re.fullmatch(r"[+−-]?\d[ \t]*[.,][ \t]*\d+\s*[×x]\s*C", value)
             and re.fullmatch(r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?",
                              prompt, re.I)):
         return "missing_factor"
     # 小写 rn 常见于低清的面积、体积单位。只在量名和尾数相符时核对，保留原单位。
-    if unit := re.fullmatch(r"[+−-]?\d+(?:[.,]\d+)?\s*[kcdmμun]?rn([23])", value):
+    # 只容许小数点、单位字形和上标旁的间隔，不把两组整数并成一个值。
+    if unit := re.fullmatch(r"[+−-]?\d+(?:[ \t]*[.,][ \t]*\d+)?\s*(?:[kcdmμun][ \t]*)?"
+                            r"r[ \t]*n[ \t]*(?:\^[ \t]*)?([23])", value):
         en, zh = ("area", "面积") if unit[1] == "2" else ("volume", "(?:体积|容积)")
         if re.fullmatch(rf"(?:(?:what is (?:the )?)?{en}|{zh}约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
             return "unclear_unit"

@@ -2815,6 +2815,74 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("10⁻¹⁹", str(revised))
                 self.assertEqual(PackageIndex(output / revised["files"]["apkg"]).guids, PackageIndex(pkg).guids)
 
+    def test_scan_fragments_follow_split_decimal_and_unit_glyphs_without_rewriting_cards(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        low = ("Q: Electric charge? A: 1 . 6 x C\n问：电荷量？答：１ ． ６ × Ｃ\nQ: Volume? A: 28 r n ³\n"
+               "问：容积？答：28 crn ^ 3\nQ: Area? A: 13 crn^2\n电荷为 {{c2::1. 6 x}} C，面积为 {{c2::13 c rn ²}}。")
+        good = ("Q: Electric charge? A: 1.6 × 10⁻¹⁹ C\n问：电荷量？答：1.6 × 10⁻¹⁹ C\nQ: Volume? A: 28 m³\n"
+                "问：容积？答：28 cm^3\nQ: Area? A: 13 cm²\n电荷为 {{c2::1.6 × 10⁻¹⁹}} C，面积为 {{c2::13 cm²}}。")
+        controls = ("Q: Model volume? A: 28 rn3\nQ: Code area? A: 13 rn^2\n问：型号体积？答：28 r n ³\n"
+                    "Q: Volume? A: 28 m ^ 3\nQ: Volume? A: 2 8 rn3\nQ: Volume? A: 28 RN3\n"
+                    "Q: Volume? A: 28 rn^2\nQ: Area? A: 3 rn² + x\nQ: Charge? A: 1 . 6 x C + x\n"
+                    "Q: Charge? A: 1.6 x 10^-19 C\nQ: Charge formula? A: 1. 6 x C\n型号 {{c2::28 r n3}}。")
+
+        def send(route, text, prior=None, **opts):
+            if prior:
+                opts["previous_pdf"] = (io.BytesIO(prior.read_bytes()), prior.name)
+            response = self.client.post(route, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "实验.pdf"),
+                                        full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                                        **opts))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        editor = send("/editor", low)
+        self.assertEqual([n["back"] for n in editor["notes"][:5]],
+                         ["1 . 6 x C", "１ ． ６ × Ｃ", "28 r n ³", "28 crn ^ 3", "13 crn^2"])
+        fragments = editor["scan_fragments"]
+        self.assertEqual(set(fragments), set("012345"))
+        self.assertEqual([fragments[str(i)] for i in range(5)], ["missing_factor"] * 2 + ["unclear_unit"] * 3)
+        self.assertIn("c2 第 1 处（乘号", fragments["5"]["reading_hint"])
+        self.assertIn("c2 第 2 处（单位", fragments["5"]["reading_hint"])
+        self.assertNotIn("scan_fragments", send("/editor", controls))
+        for route in ("/check", "/upload"):
+            result = send(route, low)
+            self.assertEqual(result["stats"]["scan_fragments"], fragments)
+            for reading in ("1 . 6", "28 crn", "13 crn", "13 c rn"):
+                self.assertNotIn(reading, str(result))
+        output = self.root / "output"
+        prior = send("/upload", good)
+        self.assertNotIn("scan_fragments", prior["stats"])
+        pkg = output / prior["files"]["apkg"]
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for history in (pkg, ref):
+            check = send("/check", low, history)["stats"]
+            self.assertEqual(check["previous_matches"], 0)
+            self.assertEqual(check["material_checks"]["0"], "missing_factor")
+            self.assertEqual(check["material_checks"]["3"], "unclear_unit")
+            revised = send("/upload", low, history, update_answers="true", update_cloze_answers="true")
+            self.assertEqual(revised["stats"]["review_required"], 6)
+            self.assertEqual(revised["preview"][5]["reading_hint"], fragments["5"]["reading_hint"])
+            self.assertEqual(PackageIndex(output / revised["files"]["apkg"]).guids, PackageIndex(pkg).guids)
+            # 若可疑的单位实际在空外，题面已变。仍定位到该处，但不能据此沿用旧卡。
+            outside = low.replace("13 c rn ²}}", "13}} c rn ²")
+            other = send("/check", outside, history, update_answers="true", update_cloze_answers="true")["stats"]
+            self.assertEqual(other["previous_matches"], 5)
+            self.assertEqual(other["scan_fragments"], {"5": fragments["5"]})
+            checked = send("/check", good, history)["stats"]
+            self.assertEqual(checked["previous_matches"], 6)
+            self.assertNotIn("material_checks", checked)
+
+    def test_page_unit_power_skips_code_prompts_and_keeps_physical_questions(self):
+        text = ("Q: Model volume? A: 28 rn3\nQ: Model area? A: 28 rn²\nQ: Code volume? A: 28 rn3\n"
+                "Q: What is model volume? A: 28 rn3\nQ: Volume of the model? A: 28 rn3\n"
+                "Q: Volume? A: 28 r n ^ 3\n问：面积？答：13 crn^2\n问：面积？答：13 cm^2\n"
+                "Q: Volume? A: 28 m ^ 3\nQ: Code area? A: 13 rn^2")
+        report = self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
+        self.assertEqual([ns for reason, ns in report["symbols"].items() if "单位中的上标" in reason],
+                         [[5, 6, 7]])
+
     def test_fragment_warnings_require_a_measurement_prompt_and_a_unique_different_previous_answer(self):
         pairs = [
             ("Charge?", "1.6 × 10⁻¹⁹ C"), ("Volume?", "28 m³"), ("面积？", "28 cm2"),
