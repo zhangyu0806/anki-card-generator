@@ -2144,6 +2144,79 @@ class MixedPDFTests(unittest.TestCase):
             "3": "reading_change", "4": "reading_change"})
         self.assertNotIn("上标和指数", data["stats"]["material_warning"])
 
+    def test_scan_fragments_locate_unmatched_and_revised_answers_without_guessing_a_value(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "Q: Charge? A: 1.6 × 10⁻¹⁹ C\nQ: Volume? A: 28 m³\n问：面积是多少？答：13 cm²"
+        low = "Q: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\n问：面积是多少？答：13 crn²"
+        expected = {"0": "missing_factor", "1": "unclear_unit", "2": "unclear_unit"}
+
+        def pages(text):
+            return json.dumps([dict(file=1, page=1, text=text)])
+
+        output = self.root / "output"
+        with patch("core.anki_exporter.time", return_value=1757000000):
+            files = self.upload([SCAN], page_texts=pages(old), save_original="true").get_json()["files"]
+        pkg = output / files["apkg"]
+        proof = output / files["original"]
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for prior in (pkg, ref):
+            def submit(path, source=low, **opts):
+                form = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), page_texts=pages(source),
+                            previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), full_preview="1", **opts)
+                response = self.client.post(path, data=form)
+                self.assertEqual(response.status_code, 200, response.get_json())
+                return response.get_json()
+
+            editor = submit("/editor")
+            self.assertEqual(editor["transcript_checks"], expected)
+            self.assertEqual([n["back"] for n in editor["notes"]], ["1.6 x C", "28 rn3", "13 crn²"])
+            for route in ("/check", "/upload"):
+                result = submit(route)
+                self.assertEqual(result["stats"]["material_checks"], expected)
+                self.assertEqual(result["stats"]["previous_matches"], 0)
+                self.assertIn("乘号与单位之间", result["stats"]["material_warning"])
+                self.assertNotIn("旧答带指数", result["stats"]["material_warning"])
+                for answer in ("1.6", "10⁻¹⁹", "28 rn3", "28 m³", "13 cm²"):
+                    self.assertNotIn(answer, str(result))
+            self.assertTrue(PackageIndex(output / result["files"]["apkg"]).guids.isdisjoint(PackageIndex(pkg).guids))
+            self.assertNotIn("material_checks", submit("/check", old)["stats"])
+            fixed = json.dumps({"0": dict(front="Charge?", back="1.6 × 10⁻¹⁹ C"), "1": None, "2": None})
+            corrected = submit("/upload", edits=fixed)
+            self.assertEqual(corrected["stats"]["previous_matches"], 1)
+            self.assertNotIn("material_checks", corrected["stats"])
+            for with_proof in (False, True):
+                options = dict(update_answers="true")
+                if with_proof:
+                    options["previous_original"] = (io.BytesIO(proof.read_bytes()), proof.name)
+                revised = submit("/upload", **options)
+                self.assertEqual(revised["stats"]["review_required"], 3)
+                self.assertNotIn("material_checks", revised["stats"])
+                self.assertNotIn("power_revisions", revised["stats"])
+                self.assertIn("乘号与单位之间", revised["preview"][0]["reading_hint"])
+                self.assertIn("上标", revised["preview"][1]["reading_hint"])
+                self.assertNotIn("10⁻¹⁹", str(revised))
+                self.assertEqual(PackageIndex(output / revised["files"]["apkg"]).guids, PackageIndex(pkg).guids)
+
+    def test_fragment_warnings_require_a_measurement_prompt_and_a_unique_different_previous_answer(self):
+        pairs = [
+            ("Charge?", "1.6 × 10⁻¹⁹ C"), ("Volume?", "28 m³"), ("面积？", "28 cm2"),
+            ("电荷量是多少？", "1.6 C"), ("Area?", "18 m²"), ("What is the volume?", "3.5 L"),
+            ("Model?", "28 rn3"), ("型号？", "1.6 x C"), ("Unit of charge?", "C"),
+            ("Charge formula?", "1.6 x C"), ("Volume code?", "28 rn3"), ("容积型号？", "28 rn3"),
+            ("Battery?", "1.6xC"), ("电荷？", "1.6 x C + Q"), ("体积？", "28 RN3"),
+            ("Electric charge?", "1.6 x C"), ("容积？", "28 rn3"),
+        ]
+        old = "\n".join(f"问：{q}答：旧答" for q, _ in pairs[:-1]) + "\nQ: Electric charge? A: 另一种旧答"
+        text = "\n".join(f"问：{q}答：{a}" for q, a in pairs)
+        prior = self.client.post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        package = self.root / "output" / prior
+        result = self.upload([SCAN], previous_pdf=(io.BytesIO(package.read_bytes()), package.name),
+                             page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
+        self.assertEqual(result["stats"]["notes_generated"], len(pairs))
+        self.assertNotIn("material_checks", result["stats"])
+
     def test_transcribed_short_readings_warn_before_adding_a_note_only_with_a_complete_old_reading(self):
         pairs = [
             ("电感是多少？", "12 μH", "12 pH"), ("Duration?", "100 μs", "100 ps"),

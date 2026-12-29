@@ -97,6 +97,8 @@ function transcriptDifference(kind) {
         case 'tolerance_form': return '旧答带容差，请核对';
         case 'reading_change': return '读数符号不同';
         case 'power_change': return '旧答带指数，请核对上标和指数正负号';
+        case 'missing_factor': return '请核对乘号与单位之间是否漏了数字或指数';
+        case 'unclear_unit': return '请核对单位字母和上标';
         case 'reading_format': return '读数写法不同';
         default: return '';
     }

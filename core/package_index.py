@@ -13,8 +13,8 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, distinct_layouts, layout_aliases, layout_front,
                     legacy_reading_fronts, previous_blank_fronts, printed_reading_forms, reveal_cloze,
                     single_reading_forms)
-from .page_checks import (reading_variants, revision_variants, scan_reading_candidates, short_meter_prompt, short_meter_reading,
-                          tolerance_count, unit_variants)
+from .page_checks import (SCAN_FRAGMENTS, reading_variants, revision_variants, scan_fragment, scan_reading_candidates,
+                          short_meter_prompt, short_meter_reading, tolerance_count, unit_variants)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -580,6 +580,8 @@ class NoteIndex:
             question = fingerprint(card.front)
             prior = self.by_question.get(question)
             if prior and prior not in self.concept_guids:
+                if fragment := scan_fragment(card.front, card.back):
+                    return fragment
                 if (meter and self.previous_tolerances(prior) and not tolerance_count(card)
                         and re.match(r"[+−–—-]?\s*\d", card.back)):
                     return "tolerance_form"
@@ -665,6 +667,10 @@ class NoteIndex:
         if powers := transcripts["power_change"]:
             warnings.append(f"{powers} 条补录问答的同题旧答带指数。原样导入会新增笔记。"
                             "请对照原页核对 10 的上标和指数正负号。")
+        for kind, hint in SCAN_FRAGMENTS.items():
+            if count := transcripts[kind]:
+                warnings.append(f"{count} 条补录问答与旧题同题面，本次读数可能残缺。原样导入会新增笔记。"
+                                f"请对照原页核对{hint}，无法确认时可排除本条。")
         if readings := transcripts["reading_format"]:
             warnings.append(f"{readings} 条补录笔记与旧题同题面，读数写法不同。原样导入会新增笔记。"
                             "请核对负号、单位和间距，若是同一读数，请改回旧写法或排除本条。")

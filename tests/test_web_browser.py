@@ -7446,6 +7446,46 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("47 μF", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_scan_fragment_filter_shows_source_without_guessing_and_drops_resolved_items(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        raw = "Q: Charge? A: 1.6 × 10⁻¹⁹ C\nQ: Volume? A: 28 m³"
+        old = app.test_client().post("/upload", data=dict(text=raw)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="扫描.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Model? A: RN3")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / old)
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="乘号与单位之间").wait_for()
+        self.assertNotIn("10⁻¹⁹", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="补录题首或读数不同（2 条）")
+        self.assertEqual(loc("#noteBack").input_value(), "1.6 x C")
+        self.assertIn("乘号与单位之间", loc("#oldAnswerSource").inner_text())
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        self.assertEqual(loc("#note-pageImage").get_attribute("alt"), "PDF 第 1 页原图")
+        loc("#noteBack").fill("1.6 × 10⁻¹⁹ C")
+        loc("#nextNote").click()
+        self.assertIn("单位字母和上标", loc("#oldAnswerSource").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "28 rn3")
+        self.assertTrue(loc("#nextNote").is_disabled())
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        stats = applied.value.json()["stats"]
+        self.assertEqual((stats["notes_generated"], stats["previous_matches"]), (2, 1))
+        self.assertNotIn("material_checks", stats)
+        self.assertNotIn("10⁻¹⁹", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_different_transcribed_question_mark_warns_without_matching_or_revealing_answers(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

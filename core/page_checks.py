@@ -1228,6 +1228,30 @@ def short_meter_prompt(question):
                             question, re.I))
 
 
+SCAN_FRAGMENTS = {
+    "missing_factor": "乘号与单位之间是否漏了数字或指数",
+    "unclear_unit": "单位字母和上标",
+}
+
+
+def scan_fragment(question, answer):
+    """只定位本次读数的残缺处。不能从残片推算旧值，也不能用它判定两次是同一题。"""
+    if len(question) > 80 or len(answer) > 48:
+        return
+    prompt = " ".join(normalize("NFKC", question).split())
+    value = normalize("NFKC", answer).strip().rstrip("。.")
+    # 限定直接问电荷的短题。不把公式中的变量 C、普通倍率或电池型号当成缺失指数。
+    if (re.fullmatch(r"[+−-]?\d[.,]\d+\s*[×x]\s*C", value)
+            and re.fullmatch(r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?",
+                             prompt, re.I)):
+        return "missing_factor"
+    # 小写 rn 常见于低清的面积、体积单位。只在量名和尾数相符时核对，保留原单位。
+    if unit := re.fullmatch(r"[+−-]?\d+(?:[.,]\d+)?\s*[kcdmμun]?rn([23])", value):
+        en, zh = ("area", "面积") if unit[1] == "2" else ("volume", "(?:体积|容积)")
+        if re.fullmatch(rf"(?:(?:what is (?:the )?)?{en}|{zh}约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
+            return "unclear_unit"
+
+
 def scan_reading_candidates(question, answer, *, meter):
     """仅为补录后的潜在重复生成旧读数，调用者还须匹配同一题的唯一旧答。"""
     if len(question) > 80 or len(answer) > 64:

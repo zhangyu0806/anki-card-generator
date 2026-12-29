@@ -18,9 +18,9 @@ from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants,
-                          reading_positions, reading_variants, revision_variants, symbol_checks, temperature_variants,
-                          tolerance_count, unit_variants)
+from .page_checks import (SCAN_FRAGMENTS, decimal_variants, ocr_language_warning, possible_columns, power_variants,
+                          reading_positions, reading_variants, revision_variants, scan_fragment, symbol_checks,
+                          temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -602,6 +602,11 @@ class AnswerUpdates:
                     self.revision_groups[kind].add(i)
                     self.review_revisions.add(i)
                     return
+        if card.card_type == "qa" and (not manual or (original and original.back != card.back)):
+            if fragment := scan_fragment(card.front, card.back):
+                self.reading_hints[i] = SCAN_FRAGMENTS[fragment]
+                self.review_revisions.add(i)
+                return
         if not manual:
             # 手工修改也可能只动了题面或备注。没有旧读数依据时不把原有字符疑点说成改答。
             text = f"{card.front}\n答：{card.back}"
