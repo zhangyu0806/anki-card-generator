@@ -276,6 +276,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (material === 'page' || material === 'both') badge.textContent += ' · 核对原 PDF 页码';
             if (material === 'blank' || material === 'both') badge.textContent += ' · 核对旧填空分组';
             if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
+            if (material === 'question_mark') badge.textContent += ' · 末尾问号写法或间距不同，将新增';
             if (material === 'initial') badge.textContent += ' · 首字母大小写不同，将新增';
             if (material === 'initial_reading') badge.textContent += ' · 首字母和读数符号不同，将新增';
             if (material === 'tolerance_form') badge.textContent += ' · 旧答带容差，请核对，原样将新增';

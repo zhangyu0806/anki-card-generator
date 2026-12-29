@@ -1910,6 +1910,46 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(revised["previous_matches"], len(pairs))
         self.assertNotIn("material_checks", revised)
 
+    def test_transcribed_question_marks_only_flag_differences_at_the_end_of_an_unmatched_prompt(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = ("问：bank？答：银行\n问：bank？答：河岸\n问：方向? 答：向东\n问：城市 ？答：台北\n"
+               "问：word? 答：单词\n问：word？答：承诺\n问：note？答：笔记")
+        new = ("问：bank? 答：银行\n问：bank? 答：河滩\n问：方向 ？答：向东\n问：城市？答：台北\n"
+               "问：word? 答：其他\n问：Note? 答：笔记\n问：note?? 答：笔记\n问：note？答：笔记")
+        base = self.client.post("/upload", data=dict(text=old)).get_json()
+        output = self.root / "output"
+        package = output / base["files"]["apkg"]
+        prior = self.root / "词汇.ankiref"
+        prior.write_bytes(recover_reference([package], compact=True)[0])
+
+        def scan(path, route, **kw):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "扫描.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=new)]),
+                        previous_pdf=(io.BytesIO(path.read_bytes()), path.name))
+            result = self.client.post(route, data={**data, **kw})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        for path in (package, prior):
+            for update in ("false", "true"):
+                opts = dict(update_answers=update, repair_ocr_prompts=update)
+                self.assertEqual(scan(path, "/editor", **opts)["question_mark_checks"], [0, 1, 2, 3])
+                for route in ("/check", "/upload"):
+                    result = scan(path, route, **opts)
+                    stats = result["stats"]
+                    self.assertEqual(stats["material_checks"], {str(i): "question_mark" for i in range(4)})
+                    self.assertEqual(stats["previous_matches"], 2 if update == "true" else 1)
+                    self.assertNotIn("河岸", str(result))
+                    self.assertNotIn("银行", str(result))
+            selected = scan(path, "/upload", export_indices="[0,1,2,3]")
+            self.assertTrue(PackageIndex(output / selected["files"]["apkg"]).guids.isdisjoint(PackageIndex(path).guids))
+            clean = scan(path, "/check", export_indices="[4,5,6,7]")
+            self.assertNotIn("material_warning", clean["stats"])
+            pasted = self.client.post("/check", data=dict(text=new,
+                                      previous_pdf=(io.BytesIO(path.read_bytes()), path.name))).get_json()
+            self.assertNotIn("material_warning", pasted["stats"])
+
     def test_transcribed_initial_changes_warn_only_for_unmatched_full_answers_without_guessing_a_match(self):
         from core.package_index import PackageIndex, recover_reference
 

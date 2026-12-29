@@ -536,11 +536,24 @@ class NoteIndex:
         original = self.originals.get(guid)
         return tolerance_count(original) if original else self.tolerance_counts.get(guid, 0)
 
+    def other_question_mark(self, card):
+        """仅提醒补录题的末尾问号差异。旧题可能有多个答案，不能据此分配标识。"""
+        front = card.front
+        if not card.has_transcript or card.card_type != "qa" or not front.endswith(("?", "？")):
+            return False
+        stem = front[:-1].rstrip(" 　")
+        if not stem or stem.endswith(("?", "？")) or fingerprint(front) in self.by_question:
+            return False
+        return any(fingerprint(stem + gap + mark) in self.by_question
+                   for gap in ("", " ", "　") for mark in ("?", "？") if gap + mark != front[len(stem):])
+
     def _transcript_conflict(self, card):
         if self._other_reading_form(card):
             return "reading_format"
         if card.card_type != "qa":
             return
+        if self.other_question_mark(card):
+            return "question_mark"
 
         def known(front, back):
             guid = self.find_note("qa", (front, back))
@@ -614,6 +627,9 @@ class NoteIndex:
         if conflicts:
             warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一、与本次对照不符或已由同批其他题沿用。"
                             "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
+        if marks := transcripts["question_mark"]:
+            warnings.append(f"{marks} 条补录问答的题面与旧题仅末尾问号写法或间距不同，原样导入会新增笔记。"
+                            "请对照原页和旧稿核对题意、全角或半角问号及答案。若是同一道题，请先修正补录或排除本条。")
         if initials := transcripts["initial"]:
             warnings.append(f"{initials} 条补录问答与旧题只差首字母大小写，答案相同。原样导入会新增笔记。"
                             "请查看原页，若是同一道题，请把题面改回旧写法或排除本条。")

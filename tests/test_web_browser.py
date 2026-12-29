@@ -6982,6 +6982,48 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_different_transcribed_question_mark_warns_without_matching_or_revealing_answers(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="词义.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("问：bank? 答：河岸\n问：color？答：颜色")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="末尾问号").wait_for()
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="末尾问号").wait_for()
+        loc("#previousMatchFilter").select_option(label="需核对旧材料（1 条）")
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["bank?"])
+        self.assertIn("末尾问号", loc(".preview-card").inner_text())
+        self.assertNotIn("河岸", loc("#result").inner_text())
+        self.assertNotIn("银行", loc("#result").inner_text())
+        messages = []
+        page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("末尾问号", messages[0])
+        loc("#batchEdit").click()
+        loc("#oldAnswerSource").filter(has_text="末尾问号").wait_for()
+        self.assertIn("补录问号不同（1 条）", loc("#materialScope").inner_text())
+        self.assertEqual(loc("#noteFront").input_value(), "bank?")
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#noteFront").fill("bank？")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        loc("#previousSummary").filter(has_text="与旧版匹配 2 条").wait_for()
+        self.assertNotIn("末尾问号", loc("#result").inner_text())
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_pdf_text_reference_warning_follows_the_selected_cards_and_clears_on_real_source(self):
         from test_pdf_recovery import QA, synthetic_pdf
 

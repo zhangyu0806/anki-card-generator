@@ -638,6 +638,10 @@ def upload(editing, checking=False, progress=None):
         for i in restored_periods:
             notes[i].update(front=cards[i].front, restored_period=True)
         data = {'success': True, 'notes': notes, 'note_count': len(notes), 'batch_key': hashlib.sha256(raw).hexdigest()}
+        if previous_index:
+            marks = [i for i, card in enumerate(cards) if i not in matched and previous_index.other_question_mark(card)]
+            if marks:
+                data['question_mark_checks'] = marks
         if matched:
             # 只回传序号，不把旧标识或旧答写进编辑草稿。按题面推断的修订已有单独的对照提示。
             original_matches = matched.difference(updates.revised) if updates else matched
