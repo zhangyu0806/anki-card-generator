@@ -110,6 +110,7 @@ function transcriptDifference(kind) {
         case 'unit_spacing': return '填空后的单位间距不同';
         case 'unit_spacing_period': return '单位间距和句末的中文句号不同';
         case 'cloze_period': return '句末的中文句号不同';
+        case 'multiple_spacing': return '单位间距或句号有多种旧写法';
         default: return '';
     }
 }

@@ -2117,6 +2117,51 @@ class MixedPDFTests(unittest.TestCase):
                                                                                   path.name))).get_json()
             self.assertNotIn("material_warning", pasted["stats"])
 
+    def test_old_unit_layout_hints_only_in_editor_and_only_for_one_confirmed_candidate(self):
+        from core.package_index import recover_reference
+
+        old = ("电流 {{c2::10}} mA、{{c2::10}} mA 和 {{c7::20}}mA\n"
+               "探头甲 {{c3::5.74::值}} V / m\n探头乙 {{c4::3.31}}V/ m\n探头丙 {{c1::2}} V /m\n"
+               "场强 {{c5::3.6}} V/m\n场强 {{c5::3.6}} V / m\n"
+               "长度 ___ cm。答：12")
+        new = ("电流 {{c2::10}} mA、{{c2::10}}mA 和 {{c7::20}}mA\n"
+               "探头甲 {{c3::5.74::值}}V/m\n探头乙 {{c4::3.31}} V/m\n探头丙 {{c1::2}}V/m\n"
+               "场强 {{c5::3.6}}V/m\n长度 {{c1::12}}cm。")
+        package = self.root / "output" / self.upload(
+            [SCAN], page_texts=json.dumps([dict(file=1, page=1, text=old)])).get_json()["files"]["apkg"]
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        for prior in (package, ref):
+            def send(path):
+                response = self.client.post(path, data=dict(
+                    file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), full_preview="1",
+                    previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), update_cloze_answers="true",
+                    page_texts=json.dumps([dict(file=1, page=1, text=new)])))
+                self.assertEqual(response.status_code, 200, response.get_json())
+                return response.get_json()
+
+            editor = send("/editor")
+            self.assertEqual(editor["transcript_checks"]["4"], "multiple_spacing")
+            hints = editor["spacing_hints"]
+            self.assertEqual(set(hints), set("01235"))
+            self.assertIn("c2 第 2 处", hints["0"])
+            self.assertNotIn("c7", hints["0"])
+            self.assertIn("单位前留一格", hints["0"])
+            self.assertIn("斜线两侧各留一格", hints["1"])
+            self.assertIn("单位前不留空格", hints["2"])
+            self.assertIn("斜线仅右侧留一格", hints["2"])
+            self.assertIn("斜线仅左侧留一格", hints["3"])
+            self.assertIn("句末保留「。」", hints["5"])
+            for secret in ("5.74", "3.31", "mA", "探头"):
+                self.assertNotIn(secret, str(hints))
+            for route in ("/check", "/upload"):
+                data = send(route)
+                self.assertEqual(data["stats"]["previous_matches"], 0)
+                self.assertEqual(data["stats"]["material_checks"]["4"], "multiple_spacing")
+                self.assertIn("多种旧写法", data["stats"]["material_warning"])
+                for hidden in ("5.74", "spacing_hints", "c2 第 2 处", "斜线仅右侧"):
+                    self.assertNotIn(hidden, str(data))
+
     def test_unit_spacing_check_retains_evidence_of_a_split_period_after_manual_edits(self):
         def scan(text, path=None, **extra):
             if path:

@@ -7533,6 +7533,43 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("旧编号", loc("#selectionStatus").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_ambiguous_unit_spacing_keeps_both_review_candidates_private(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = ("电流 {{c2::10}} mA、{{c2::10}} mA 和 {{c7::20}}mA\n"
+               "场强 {{c5::3.61}} V/m\n场强 {{c5::3.61}} V / m")
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="练习.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("电流 {{c2::10}} mA、{{c2::10}}mA 和 {{c7::20}}mA\n场强 {{c5::3.61}}V/m")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="多种旧写法").wait_for()
+        self.assertNotIn("3.61", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="补录题首或读数不同（2 条）")
+        source = loc("#oldAnswerSource")
+        self.assertIn("c2 第 2 处", source.inner_text())
+        self.assertIn("单位前留一格", source.inner_text())
+        loc("#noteFront").fill(old.splitlines()[0])
+        loc("#nextNote").click()
+        self.assertIn("多种旧写法", source.inner_text())
+        self.assertNotIn("单位前留一格", source.inner_text())
+        self.assertNotIn("3.61", source.inner_text())
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        stats = applied.value.json()["stats"]
+        self.assertEqual((stats["previous_matches"], stats["cards_generated"]), (1, 2))
+        self.assertNotIn("material_checks", stats)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unit_spacing_outside_the_blank_without_exposing_the_value(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -671,8 +671,11 @@ def upload(editing, checking=False, progress=None):
         if previous_index:
             marks, checks = [], {}
             for i, card in enumerate(cards):
-                if i in matched or not (issue := previous_index.transcript_conflict(card)):
+                details = {}
+                if i in matched or not (issue := previous_index.transcript_conflict(card, details=details)):
                     continue
+                if details.get("spacing"):
+                    data.setdefault("spacing_hints", {})[i] = details["spacing"]
                 if issue == 'question_mark':
                     marks.append(i)
                 else:

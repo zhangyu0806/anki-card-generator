@@ -10,9 +10,9 @@ from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_unit_spacing_variants,
-                    distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts, previous_blank_fronts,
-                    printed_reading_forms, reveal_cloze, single_reading_forms)
+from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_hint,
+                    cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
+                    previous_blank_fronts, printed_reading_forms, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_reading_candidates, short_meter_prompt, short_meter_reading, tolerance_count,
                           unit_variants)
@@ -540,7 +540,7 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
-    def _other_cloze_spacing(self, card):
+    def _matching_cloze_spacings(self, card):
         """只提示完整匹配的空外间距或按句提取时省略的句号，不据此沿用标识。"""
         if len(card.front) + len(card.back) > 1024 or card.front.count("{{c") > 16:
             return
@@ -552,12 +552,12 @@ class NoteIndex:
         # 手改空格后不能替用户恢复标点，但仍要提示与旧题的最后一处差异。
         period = card.cloze_sentence and not card.front.endswith("。")
         if period and known(card.front + "。"):
-            return "cloze_period"
+            yield "cloze_period", card.front + "。"
         for front in cloze_unit_spacing_variants(card.front):
             if known(front):
-                return "unit_spacing"
+                yield "unit_spacing", front
             if period and known(front + "。"):
-                return "unit_spacing_period"
+                yield "unit_spacing_period", front + "。"
 
     def previous_tolerances(self, guid):
         original = self.originals.get(guid)
@@ -574,14 +574,22 @@ class NoteIndex:
         return any(fingerprint(stem + gap + mark) in self.by_question
                    for gap in ("", " ", "　") for mark in ("?", "？") if gap + mark != front[len(stem):])
 
-    def transcript_conflict(self, card):
+    def transcript_conflict(self, card, *, details=None):
         """仅供未匹配的补录原稿和最终成品核对，不能据此决定沿用哪张旧卡。"""
         if not card.has_transcript or card.blank_conflict or card.prior_blank_front:
             return
         if self._other_reading_form(card):
             return "reading_format"
         if card.card_type == "cloze":
-            return self._other_cloze_spacing(card)
+            matches = self._matching_cloze_spacings(card)
+            if first := next(matches, None):
+                kind, front = first
+                if any(other != front for _, other in matches):
+                    return "multiple_spacing"
+                if details is not None:
+                    details["spacing"] = cloze_spacing_hint(card.front, front)
+                return kind
+            return
         if card.card_type != "qa":
             return
         if self.other_question_mark(card):
@@ -704,6 +712,9 @@ class NoteIndex:
             if count := transcripts[reason]:
                 warnings.append(f"{count} 条补录填空与旧题的{part}不同。原样导入会新增笔记。"
                                 "请对照旧稿，核实分句前的句号，再修改或排除。")
+        if count := transcripts["multiple_spacing"]:
+            warnings.append(f"{count} 条补录填空有多种旧写法，可能对应不同旧卡。原样导入会新增笔记。"
+                            "请核对间距、句号与各卡的来源，无法确认时排除本条。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

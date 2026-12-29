@@ -917,6 +917,32 @@ def cloze_unit_spacing_variants(text):
                 yield "".join(pieces) + text[offset:]
 
 
+def cloze_spacing_hint(text, prior):
+    """已核实完整题答后，只说明旧写法中有差异的空位，不返回读数或单位。"""
+    positions, changes = Counter(), []
+    for now, old in zip(_CLOZE.finditer(text), _CLOZE.finditer(prior)):
+        positions[now[1]] += 1
+        current = _OUTSIDE_UNIT.match(text, now.end())
+        previous = _OUTSIDE_UNIT.match(prior, old.end())
+        if not current or not previous or current[0] == previous[0]:
+            continue
+        parts = [f"c{now[1]} 第 {positions[now[1]]} 处"]
+        if current[0].startswith(" ") != previous[0].startswith(" "):
+            parts.append("单位前留一格" if previous[0].startswith(" ") else "单位前不留空格")
+        if "/" in previous["unit"] and previous["unit"] != current["unit"]:
+            left, _, right = previous["unit"].partition("/")
+            spaces = {(True, True): "两侧各留一格", (True, False): "仅左侧留一格",
+                      (False, True): "仅右侧留一格", (False, False): "两侧不留空格"}
+            parts.append("斜线" + spaces[left.endswith(" "), right.startswith(" ")])
+        changes.append("，".join(parts))
+    summary = changes[:3]
+    if len(changes) > 3:
+        summary.append(f"另有 {len(changes) - 3} 处需逐空核对")
+    if prior.endswith("。") and not text.endswith("。"):
+        summary.append("句末保留「。」")
+    return "。".join(summary)
+
+
 def _unit_forms(unit):
     # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
     # 只对已识别的单位枚举等价字形，保留微、毫、兆等前缀的区别。

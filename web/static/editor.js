@@ -51,7 +51,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         for (const i of data.question_mark_checks ?? []) result[i] = {...result[i], question_mark: true};
         for (const [i, kind] of Object.entries(data.transcript_checks ?? {})) {
-            result[i] = {...result[i], transcript_check: kind};
+            result[i] = {...result[i], transcript_check: kind, spacing_hint: data.spacing_hints?.[i]};
         }
         for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
         for (const [i, kind] of Object.entries(data.inferred_matches ?? {})) {
@@ -673,6 +673,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (prior?.transcript_check) {
             byId('oldAnswerSource').textContent += '补录原稿与旧题对照 · ' + transcriptDifference(prior.transcript_check)
                 + '。原样导入会新增笔记。请查看原页和旧稿，核对后修改或排除本条。';
+            if (prior.spacing_hint) byId('oldAnswerSource').textContent += '对照稿中，' + prior.spacing_hint + '。';
         }
         if (prior?.source_conflict) {
             const risk = prior.source_conflict === 'overwrite' ? '可能覆盖旧答案' : '可能重复新增';
