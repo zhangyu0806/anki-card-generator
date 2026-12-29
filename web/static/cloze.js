@@ -143,6 +143,13 @@ const clozeAnswerKey = (() => {
     const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
+    const strict = new RegExp('^(?:' + field.dataset.strictUnit + ')$');
+    const similar = new RegExp(strict.source, 'i');
+    // 与服务端保持一致。pC 是电荷单位，PC 和 pc 仍按普通文字处理。
+    function match(pattern, plain, group) {
+        const hit = pattern && pattern.exec(plain);
+        return hit && (!hit[group] || !similar.test(hit[group]) || strict.test(hit[group])) ? hit : null;
+    }
     return function (value, readingOnly = false) {
         // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
         const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
@@ -156,14 +163,14 @@ const clozeAnswerKey = (() => {
             const [left, right, extra] = plain.split('±');
             const margin = right.trimStart();
             if (extra === undefined && /^[0-9]/.test(margin)
-                    && (measurement?.test(margin) || scientific?.exec(margin)?.[3])) {
+                    && (match(measurement, margin, 2) || match(scientific, margin, 3)?.[3])) {
                 const nominal = clozeAnswerKey(left, true);
                 if (nominal) return nominal + '±' + clozeAnswerKey(margin, true);
             }
         }
-        const reading = measurement && measurement.exec(plain);
-        const power = scientific && scientific.exec(plain);
-        if (power || reading || (!readingOnly && unit?.test(plain))) {
+        const reading = match(measurement, plain, 2);
+        const power = match(scientific, plain, 3);
+        if (power || reading || (!readingOnly && match(unit, plain, 0))) {
             const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
                 .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
             if (power) {

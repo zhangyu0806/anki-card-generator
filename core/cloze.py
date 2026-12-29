@@ -95,6 +95,8 @@ def previous_blank_fronts(front):
         keys.append(lambda v: _repeat_key(v, tolerance=False, old_meters=True))
     if _NEW_METER.search(plain):
         keys.append(lambda v: _repeat_key(v, old_meters=True))
+    if _CHARGE_MARK.search(plain) and _METER_MARK.search(plain):
+        keys.append(lambda v: _repeat_key(v, old_charge=True))
     for answer_key in keys:
         numbers = {}
         old = _CLOZE.sub(prior, front)
@@ -284,12 +286,17 @@ def single_reading_forms(text):
         if labels[label] == 1:
             layouts = _PAIRED_TOLERANCES if parts[1] else (("",), (" ",), ("printed",))
             forms = {_reading_form(parts, *layout) for layout in layouts}
-            yield label, sorted(forms | {answer})
+            forms.add(answer)
+            if not parts[1] and len(forms) < 4 and "μ" in parts[0][1]:
+                forms.add(_reading_form(parts, "micro"))
+            yield label, sorted(forms)
 
 
-def cloze_reading_front(text, *, legacy=None, tolerance_style=None, meter_style=None, keep_literal=()):
+def cloze_reading_front(text, *, legacy=None, tolerance_style=None, meter_style=None, keep_literal=(),
+                        charge_only=False):
     """只用于编号摘要。普通文字、原卡字段和笔记标识都不改。"""
     keys = {}
+    pattern = _CHARGE_MARK if charge_only else _NEW_METER
     for answer in cloze_answer_groups(text, literal=True):
         if answer in keep_literal:
             continue
@@ -297,7 +304,7 @@ def cloze_reading_front(text, *, legacy=None, tolerance_style=None, meter_style=
         if not parts:
             continue
         style = tolerance_style if parts[1] else None
-        if meter_style is not None and _NEW_METER.search(_repeat_text(answer)):
+        if meter_style is not None and pattern.search(_repeat_text(answer)):
             style = meter_style
         if style is not None:
             if style:
@@ -325,7 +332,8 @@ def legacy_reading_fronts(text, coexist):
     if len(text) > 4096 or text.count("{{c") > 28:
         return
     seen = {text}
-    meter = _NEW_METER.search(_repeat_text(text))
+    plain = _repeat_text(text)
+    meter = _NEW_METER.search(plain)
     if not meter and "±" not in text:
         return
     # 旧题若曾同时使用紧排和带空格的两种写法，改掉其中一项后不能把另一项套到它的编号上。
@@ -340,11 +348,14 @@ def legacy_reading_fronts(text, coexist):
             if coexist(forms | {answer}):
                 literal.add(answer)
     if meter:
-        for layout in meter_styles:
-            old = cloze_reading_front(text, meter_style=layout, keep_literal=literal)
-            if old not in seen:
-                seen.add(old)
-                yield old
+        # 认识 μH 而尚未识别 nC 的旧包只在电荷读数上保留原写法。
+        mixed = _CHARGE_MARK.search(plain) and _METER_MARK.search(plain)
+        for charge_only in ((True, False) if mixed else (False,)):
+            for layout in meter_styles:
+                old = cloze_reading_front(text, meter_style=layout, keep_literal=literal, charge_only=charge_only)
+                if old not in seen:
+                    seen.add(old)
+                    yield old
     if "±" in text:
         for layout in _SHARED_TOLERANCES:
             old = cloze_reading_front(text, tolerance_style=layout, meter_style=layout if meter else None,
@@ -527,8 +538,13 @@ _ENERGY = (rf"(?:{_BASE}|[kMGmμu]?[WA](?: ?[·⋅∙] ?| )?h|[kMGmμun]?[JNF]|"
 _PRINTED_UNIT = rf"(?:{_ENERGY}|[fn]m(?: ?[²³]|[23])?|[pn][AVWs]|pF|G[AVWΩ]|GPa|THz)"
 _FIELD_UNIT = rf"(?:{_PRINTED_UNIT}|[pnμumkMG]?V ?/ ?[μumckn]?m)"
 _METER = r"(?:[pnμumk]H|dBm)"
-_NEW_METER = re.compile(rf"(?<![A-Za-z]){_METER}(?![A-Za-z])", re.I)
-_UNIT = rf"(?:{_FIELD_UNIT}|{_METER})"
+_METER_MARK = re.compile(rf"(?<![A-Za-z]){_METER}(?![A-Za-z])", re.I)
+# 电荷单位严格区分大小写。避免把 PC、nc 或带度数符号的 °C 当作 pC、nC 或 C。
+_CHARGE = r"[pnuµμmk]?C"
+_STRICT_CHARGE = rf"(?-i:{_CHARGE})(?!\+\+|#)"
+_CHARGE_MARK = re.compile(rf"(?<![A-Za-z°])(?<!° ){_STRICT_CHARGE}(?![A-Za-z])")
+_NEW_METER = re.compile(rf"{_METER_MARK.pattern}|{_CHARGE_MARK.pattern}", re.I)
+_UNIT = rf"(?:{_FIELD_UNIT}|{_METER}|{_STRICT_CHARGE})"
 
 
 def _unit_rules(pattern, number=_DECIMAL):
@@ -547,6 +563,17 @@ _TEN = (r"((?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+)? ?[×xX] ?)?10) ?"
         r"([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^ ?(?:[+−-] ?)?[0-9]+)")
 _POWER_NUMBER = re.compile(r"(?<![0-9])" + _TEN)
 SCIENTIFIC = re.compile(rf"{_TEN}(?: ?({_UNIT}))?", re.I)
+
+
+def browser_reading_patterns():
+    """浏览器分开核对大小写，兼容不支持局部正则标志的引擎。"""
+    def pattern(regex):
+        return regex.pattern.replace(_STRICT_CHARGE, _CHARGE)
+
+    return dict(measurement=pattern(MEASUREMENT), unit=pattern(UNIT), reading=READING.pattern,
+                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE)
+
+
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
 _NUMBER_START = r"(?<![A-Za-z0-9_+±−.-])(?<![0-9],)"
 _GAP = f"(?:{_SPACING.pattern})?"
@@ -683,6 +710,8 @@ def _repeat_matches(pattern, text, after_blank=False):
                     left -= 1
             return left > 0 and bool(re.fullmatch("[A-Za-z_]", plain[left - 1]))
         op = previous(start)
+        if plain[start] in "CFcf" and op >= 0 and plain[op] == "°":
+            return True  # 不把有空格的 ° C 或 ° F 拆成独立单位。
         if plain[start] in "hH" and op >= 0 and plain[op] in "WwAa":
             # 不能把 kW h 中的 h 单独当作小时。排除以 a 结尾的普通单词。
             left = op
@@ -771,10 +800,10 @@ def _power_spellings(plain):
     return forms
 
 
-def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False):
+def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False, old_charge=False):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
-    if old_meters and _NEW_METER.search(value):
+    if (old_meters and _NEW_METER.search(value)) or (old_charge and _CHARGE_MARK.search(value)):
         return _answer_key(value)
     if previous is None and tolerance and (parts := _tolerance_parts(value)):
         return "".join(parts[0]) + "±" + "".join(parts[1])
@@ -887,6 +916,8 @@ def _repeat_pattern(value):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
         return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
     end = _UNIT_END
+    if value.endswith("C"):
+        end += r"(?!\+\+|#)"
     if value[-1] in "WwAa":
         end += rf"(?!{_SPACING.pattern}[hH](?![A-Za-z0-9_]))"
     if _tolerance_parts(value):

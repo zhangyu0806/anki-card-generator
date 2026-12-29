@@ -429,6 +429,10 @@ class PackageIndexTests(unittest.TestCase):
                 (("12mV", "24mV"), ("２４ ㎷", "１２ ㎷")),
                 (("−18 ℃", "−12 ℃"), ("-12°C", "-18°C")),
                 (("5.0 × 10⁻³ mV", "6.0 × 10⁻³ mV"), ("6.0x10^-3mV", "5.0x10^-3mV")),
+                (("1.6 × 10⁻¹⁹ C", "3.2 × 10⁻¹⁹ C"), ("3.2x10^-19C", "1.6x10^-19C")),
+                (("10 nC", "20 nC"), ("20nC", "10nC")),
+                (("10 μC", "20 µC"), ("20μC", "10µC")),
+                (("10 C", "20 C"), ("20C", "10C")),
                 (("3 000 m", "4 000 m"), ("4000m", "3000m")),
                 (("1/3 kg", "2/3 kg"), ("2 ／ 3㎏", "1 ／ 3㎏"))):
             old = line(*initial)
@@ -516,7 +520,8 @@ class PackageIndexTests(unittest.TestCase):
         def line(a, b, c):
             return "一 {{c2::" + a + "}} 二 {{c5::" + b + "}} 三 {{c8::" + c + "}}"
 
-        for left, right, other in (("12 μH", "12μH", "24μH"), ("12 mV ±5%", "12mV±5%", "24mV±5%")):
+        for left, right, other in (("12 μH", "12μH", "24μH"), ("12 mV ±5%", "12mV±5%", "24mV±5%"),
+                                   ("10 nC", "10nC", "20nC")):
             current = line(left, right, "3 mV")
             exporter = AnkiExporter()
             exporter.add_cards(generate_batch([], self.types, text=current)[0])

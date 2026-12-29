@@ -3239,6 +3239,21 @@ class WebExportTests(unittest.TestCase):
             self.assertEqual(data["stats"].get("kept_blank_numbers", 0), kept)
             self.assertEqual(data["stats"]["previous_matches"], int(bool(kept) or current in previous))
 
+    def test_charge_grouping_keeps_the_imported_inductance_and_charge_numbers(self):
+        prior = "测量 {{c1::10 nC}} 和 {{c2::10nC}} 及 {{c3::12 μH}} 与 {{c3::12μH}}"
+        source = "测量 ___ 和 ___ 及 ___ 与 ___ 答案：10 nC、10nC、12 μH、12μH"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            initial = self.client.post("/upload", data=dict(text=prior)).get_json()
+        old = self.download(initial, "apkg")
+        fresh = self.client.post("/upload", data=dict(text=source)).get_json()
+        self.assertEqual(fresh["stats"]["cards_generated"], 2)
+        for route in ("/check", "/upload"):
+            form = dict(text=source, previous_pdf=(io.BytesIO(old), "旧.apkg"))
+            data = self.client.post(route, data=form).get_json()
+            self.assertEqual(data["stats"]["cards_generated"], 3)
+            self.assertEqual(data["stats"]["kept_blank_numbers"], 1)
+            self.assertEqual(data["stats"]["previous_matches"], 1)
+
     def test_scored_table_choice_accepts_only_unique_complete_old_fields(self):
         from core import AnkiCard, AnkiExporter
         from core.package_index import PackageIndex

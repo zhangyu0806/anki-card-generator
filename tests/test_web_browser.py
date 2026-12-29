@@ -11712,6 +11712,31 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze [data-undo]").click()
         self.assertEqual(loc("#noteFront").input_value(), raw)
 
+    def test_charge_selection_masks_equivalent_values_without_changing_temperature_or_models(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        tail = "10PC、10 C++、10°C、10nC/s、10 NC"
+        raw = "电荷 {{c4::10 nC}}，复测 10nC，另测 10 pC，再次 １０ｎＣ，型号 " + tail
+        field.fill(raw)
+        for word, number in (("10nC", 4), ("10 pC", 1)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "2")
+        self.assertNotIn("１０ｎＣ", loc("#previewCards").inner_text())
+        self.assertIn(tail, loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace("１０ｎＣ", "{{c4::１０ｎＣ}}"))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+
     def test_scientific_selection_and_fill_keep_signed_values_and_unit_prefixes(self):
         loc = self.page.locator
         loc("#pasteSummary").click()
@@ -12831,6 +12856,12 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(len(posted), 1)
         self.assertIn("3 张卡", loc(".preview-card-type").inner_text())
+
+    def test_charge_swaps_are_blocked_before_saving_even_with_rewritten_exponents(self):
+        self.check_independent_clozes(
+            "甲 {{c2::1.6 × 10⁻¹⁹ C}}，乙 {{c5::3.2 × 10⁻¹⁹ C}}，丙 {{c8::10 μC}}，丁 {{c9::6 mV}}。",
+            "甲 {{c2::3.2x10^-19C}}，乙 {{c5::1.6x10^-19C}}，丙 {{c8::10µC}}，丁 {{c9::6mV}}。",
+            "甲 {{c2::1.6x10^-19C}}，乙 {{c5::3.2x10^-19C}}，丙 {{c8::10µC}}，丁 {{c9::7mV}}。")
 
     def test_inductance_and_signal_swaps_are_blocked_before_saving_even_with_tight_units(self):
         self.check_independent_clozes("甲 {{c2::12 μH}}，乙 {{c5::24 μH}}，丙 {{c8::−3.5 dBm}}，丁 {{c9::6 mV}}。",

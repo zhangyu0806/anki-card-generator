@@ -333,6 +333,34 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(cloze_preview(raw), ("［…］ 和 " + rest, ""))
             self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
 
+    def test_charge_readings_preserve_case_prefix_temperature_and_original_spelling(self):
+        from core.cloze import fill_blanks, moved_cloze_answers, previous_blank_fronts
+
+        for answer, repeat, others in (
+                ("10 nC", "10nC", "10NC、10 nc、10°C、110 nC、10 nC/s"),
+                ("−10 μC", "-10µC", "−10mC、10 µC、-10µc、-10 µC²"),
+                ("1.6 × 10⁻¹⁹ C", "1.6x10^-19C", "1.6x10^19C、1.6x10^-19°C、1.6x10^-19c"),
+                ("10 pC", "10pC", "10 PC、10PC、10pc、X10pC"),
+                ("10 C", "10C", "10°C、10℃、10c、10mC、10C/s、10 C++"),
+                ("3 mC ±0.1 mC", "3mC±0.1mC", "3mC±0.1C、3 mC ±0.1 MC")):
+            with self.subTest(answer=answer):
+                original = "{{c2::" + answer + "}}"
+                source = original + " 与 " + repeat + "，另有 " + others
+                self.assertEqual(cloze_preview(source)[0], "［…］ 与 ［…］，另有 " + others)
+                self.assertEqual(fill_repeated_clozes(source),
+                                 (original + " 与 {{c2::" + repeat + "}}，另有 " + others, 1, 0))
+                new, _ = fill_blanks("甲 ___，乙 ___", "、".join((answer, repeat)))
+                self.assertEqual(new, "甲 {{c1::" + answer + "}}，乙 {{c1::" + repeat + "}}")
+        mixed, _ = fill_blanks("甲 ___，乙 ___，丙 ___，丁 ___", "10 nC、10nC、12 μH、12μH")
+        self.assertIn("甲 {{c1::10 nC}}，乙 {{c2::10nC}}，丙 {{c3::12 μH}}，丁 {{c3::12μH}}",
+                      list(previous_blank_fronts(mixed)))
+        for unit in ("PC", "MC", "nc", "°C", "µC", "C"):
+            self.assertFalse(moved_cloze_answers("甲 {{c1::10 pC}}，乙 {{c5::20 pC}}",
+                                                 "甲 {{c1::20" + unit + "}}，乙 {{c5::10" + unit + "}}"))
+        for value in ("C", "F", "10"):
+            raw = "{{c1::" + value + "}} 以及 10C++、10C#、12°C、12° C、20°\u202fF、20 ° F"
+            self.assertEqual(fill_repeated_clozes(raw), (raw, 0, 0))
+
     def test_inductance_and_signal_level_keep_scale_and_grouping_across_repeat_edits(self):
         from core.cloze import fill_blanks, moved_cloze_answers, previous_blank_fronts
         for value, same, other in (("12 μH", "12µH", "12pH"), ("3 mH", "3mH", "3 MH"),
