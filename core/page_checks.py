@@ -219,6 +219,28 @@ def _series_checks(rows, checks):
                 checks.setdefault("连续题目的编号可能混淆了数字和字母。请对照原页核对题干，避免重导时新增卡片。", []).extend(suspect)
 
 
+def _gloss_checks(row, following, number, checks):
+    """短英文词条配中文释义。只定位残缺的字形，不能从偏旁或上下文推断原字。"""
+    prompt, _, tail = row.partition("?")
+    question = "".join(prompt.split())
+    answer = "".join((tail.strip() or following or "").split())
+    if not re.fullmatch(r"(?:答案?|[Aa])[:·.,、]:?[\u3400-\u9fff]{1,16}[。.]?", answer):
+        return
+    word = re.sub(r"^(?:问题?[:·.,、]|[Qq]:)", "", question)
+    if re.fullmatch(r"(?:\(0[A-Za-z\u3400-\u9fff]{0,12}|\|[a-z]{3,16})", word):
+        checks.setdefault("短词题面中的左括号、数字或竖线可能由字母误读，请对照原页核对。", []).append(number)
+        return
+    if not re.fullmatch(r"[A-Za-z][A-Za-z'’-]{1,31}", word):
+        return
+    if question.startswith(("问、", "问题、")):
+        checks.setdefault("英文词条前的问标出现顿号，请对照原页核对冒号。", []).append(number)
+    target = number if tail.strip() else number + 1
+    if "::" in answer:
+        checks.setdefault("词义的答标后可能多出冒号，请对照原页核对答案开头。", []).append(target)
+    if re.search(r"[氵忄冫][\u3400-\u9fff]", answer):
+        checks.setdefault("中文词义中可能把汉字拆成了偏旁，请对照原页核对。", []).append(target)
+
+
 def _label_checks(rows, checks):
     # 单独的 Q 或 0 也可能是题意的一部分。仅在同页有相同起首词的 Q: 问句时提示漏冒号。
     starts = {m[1].lower() for row in rows if "?" in row and (m := _INTACT_Q.match(row))}
@@ -226,14 +248,17 @@ def _label_checks(rows, checks):
         if not row or row[0] not in "Qq问0" or CLOZE_START.search(row) or BLANK.search(row):
             continue
         following = rows[i + 1] if i + 1 < len(rows) else None
+        one_question = row.count("?") == 1
+        if one_question:
+            _gloss_checks(row, following, i + 1, checks)
         # 问标损坏时，整行可能被跳过，也可能带着错标制成卡片。仅提示，不改变题面和标识。
-        if _BROKEN_PROMPT.match(row) and row.count("?") == 1:
+        if one_question and _BROKEN_PROMPT.match(row):
             tail = row.partition("?")[2].strip()
             if re.fullmatch(r"(?:(?:参考|正确|标准)?答案|答)", tail):
                 checks.setdefault("题首问标可能有误，行末答标后未见答案。请对照原页核对行序和答案。", []).append(i + 1)
             elif _ANSWER_CUE.match(tail or following or ""):
                 checks.setdefault("题首问标的冒号可能识别有误，请对照原页核对问标和答标。", []).append(i + 1)
-        elif row.count("?") == 1:
+        elif one_question:
             missing = _MISSING_COLON.match(row)
             if _DAMAGED_Q.match(row) or (missing and missing[1].lower() in starts):
                 answer = row.partition("?")[2].strip() or following or ""

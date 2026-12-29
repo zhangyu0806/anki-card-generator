@@ -4426,6 +4426,29 @@ class MixedPDFTests(unittest.TestCase):
                 "问：比例？答：1,250 %\n问：编号？答：X123 0\n问：首日？答：大年初一 12 点\n一 3 章")
         self.assertNotIn("symbols", self.client.post("/pdf/check-text", data={"text": text}).get_json())
 
+    def test_low_resolution_glosses_mark_the_correct_line_without_guessing_letters_or_radicals(self):
+        text = ("问：（ 0 ？答：颜色\n问：（ 0 尾？答：冷的\n问： | etter? 答，字母\n问、 ocean? 答：：每氵羊\n"
+                "Q: river?\nA: 冫可氵充\n问： case? 答 ． 忄吉冫兄\n问：book (n.)？答：书本\n"
+                "问：(0)？答：零\n问：|abc|？答：绝对值\n问：radical？答：氵\n问：|abc?答：123\n"
+                "问、答的顺序？答：先问后答\n问：(0,1]？答：区间\n问：ocean？答：海洋\n问：偏旁？答：氵可")
+        check = self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
+        self.assertEqual((check["notes"], check["cards"]), (13, 13))
+        symbols = check["symbols"]
+        self.assertEqual(len(symbols), 4)
+        for keyword, expected in (("竖线", [1, 2, 3]), ("顿号", [4]), ("多出冒号", [4]), ("偏旁", [4, 6, 7])):
+            self.assertEqual([v for k, v in symbols.items() if keyword in k], [expected])
+        separate = "问：ocean？\n答：：海洋\n问：river？\n\n答：氵可氵充"
+        self.assertEqual(list(self.client.post("/pdf/check-text", data=dict(text=separate))
+                              .get_json()["symbols"].values()), [[2]])
+        pages = json.dumps([dict(file=1, page=1, text=text)])
+        result = self.upload([SCAN], page_texts=pages).get_json()
+        self.assertEqual(result["stats"]["notes_generated"], check["notes"])
+        self.assertIn("（ 0 ？", result["preview"][0]["front"])
+        self.assertIn("问、 ocean?", result["preview"][2]["front"])
+        self.assertIn("偏旁", result["issue_report"])
+        for term in ("每氵羊", "冷的", "忄吉冫兄", "ocean"):
+            self.assertNotIn(term, str(check) + result["issue_report"])
+
     def test_damaged_vocabulary_prompts_point_to_the_source_without_rewriting_or_echoing_it(self):
         text = ("问：（ 0 《 or ？\n答：颜色\n问： CO 《 our ？答：色彩\nQ: cl》ck? A: 时钟\n"
                 "问：book (n.)？答：书本\n问：《Oliver Twist》？答：书名\n问：Ca(OH)2？答：物质\n"
