@@ -466,9 +466,9 @@ def main():
                         if selected := group.intersection(positions):
                             print("   " + messages[kind].format(len(selected)))
                     if missing_at:
-                        print("   首个需核对的空位见" + "、".join(missing_at[:10]) + ("…" if len(missing_at) > 10 else "。"))
+                        print("   首个需核对的位置见" + "、".join(missing_at[:10]) + ("…" if len(missing_at) > 10 else "。"))
                     if readings:
-                        print("   各类读数疑点的首个空位见" + "、".join(readings[:10]) + ("…" if len(readings) > 10 else "。"))
+                        print("   各类读数疑点的首个位置见" + "、".join(readings[:10]) + ("…" if len(readings) > 10 else "。"))
             missing = unversioned_matches(cards, previous_index)
             if missing:
                 advice = "请先备份并核对变动。" if args.changes_only else "请先备份，或用 --changes-only 缩小范围。"

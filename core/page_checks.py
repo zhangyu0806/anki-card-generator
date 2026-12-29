@@ -1071,23 +1071,87 @@ def _complete_tolerance(value):
     return bool(parts and (reading := _REVISION_READING.fullmatch(parts[0])) and reading["unit"])
 
 
-def cloze_reading_positions(original, card, checks):
-    """完整旧稿能逐空对齐时，按读数疑点类别返回首个位置。无法对齐时仍由调用方核对整题。"""
-    if not original or original.card_type != "cloze" or card.card_type != "cloze":
+_SERIES_DIVIDER = re.compile(r"([、，；;和与及]|(?<!\d),|\band\b)", re.I)
+_SERIES_LABEL = re.compile(r"([甲乙丙丁戊己庚辛]|[A-Za-z]{1,4}\d{0,3})\s*[:：=为]\s*")
+
+
+def _nominal(value):
+    return "".join(value.partition("±")[0].split()).replace("−", "-").rstrip("。.")
+
+
+def _parallel_values(answer):
+    """只拆同一行的 2 至 8 个短读数，保留分隔符和元件标号用于逐项核对。"""
+    if len(answer) > 640 or "\n" in answer or "\r" in answer:
         return
-    layout = cloze_layout(original.front)
-    if not layout or layout != cloze_layout(card.front):
+    parts = _SERIES_DIVIDER.split(answer, maxsplit=8)
+    if not 3 <= len(parts) <= 15:
         return
-    occurrences, positions = {}, {}
+    labels, values = [], []
+    for part in parts[::2]:
+        value = part.strip()
+        if label := _SERIES_LABEL.match(value):
+            labels.append(label[1])
+            value = value[label.end():]
+        if not short_meter_reading(value):
+            # 上标可能已被读成普通数字。仍须有完整单位，之后还要核实旧指数。
+            power = len(value) <= 64 and _POWER_READING.fullmatch(value)
+            if not power or not power["tail"].strip(" 。."):
+                return
+        values.append(value)
+    if labels and len(set(labels)) != len(values):
+        return
+    return parts[1::2], labels, values
+
+
+def _parallel_pairs(original, card):
+    if original.front != card.front:
+        return
+    before, after = _parallel_values(original.back), _parallel_values(card.back)
+    if not before or not after or before[:2] != after[:2]:
+        return
+    _, labels, old_values = before
+    new_values = after[2]
+    if not labels:
+        # 无标签时不把重复值或从别处移来的值当成同一位置的修订。
+        left, right = list(map(_nominal, old_values)), list(map(_nominal, new_values))
+        if (len(set(left)) != len(left) or len(set(right)) != len(right)
+                or any(a != b and (a in right or b in left) for a, b in zip(left, right))):
+            return
+    return ((f"第 {i} 项", old, new) for i, (old, new) in enumerate(zip(old_values, new_values), 1))
+
+
+def _cloze_pairs(original, card, layout):
+    occurrences = {}
     for (number, _), (_, old, _), (_, current, _) in zip(
             layout[1::2], cloze_contexts(original.front), cloze_contexts(card.front)):
         occurrences[number] = occurrences.get(number, 0) + 1
+        if old != current:
+            yield f"c{number} 第 {occurrences[number]} 处", old, current
+
+
+def reading_positions(original, card, checks):
+    """完整旧稿能逐项对齐时返回各类疑点首个位置。不能对齐时仍由调用方核对整题。"""
+    if not original or original.card_type != card.card_type:
+        return
+    if card.card_type == "cloze":
+        layout = cloze_layout(original.front)
+        if not layout or layout != cloze_layout(card.front):
+            return
+        pairs = _cloze_pairs(original, card, layout)
+    elif card.card_type == "qa":
+        pairs = _parallel_pairs(original, card)
+        if pairs is None:
+            return
+    else:
+        return
+    positions = {}
+    for position, old, current in pairs:
         if old == current:
             continue
-        position = f"c{number} 第 {occurrences[number]} 处"
-        if "±" not in current and _complete_tolerance(old):
+        if ("±" not in current and _complete_tolerance(old)
+                and (card.card_type == "cloze" or _nominal(old) == _nominal(current))):
             positions.setdefault("tolerance", position)
-        # 另一空、提示外的补充说明可以同时修订。旧空的完整答案须命中，不拼接多空候选。
+        # 其他项或补充说明可以同时修订。旧读数须完整命中，不拼接多项候选。
         for kind, variants in checks.items():
             if kind not in positions and old in revision_variants(current, variants):
                 positions[kind] = position

@@ -18,8 +18,8 @@ from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
-from .page_checks import (cloze_reading_positions, decimal_variants, ocr_language_warning, possible_columns,
-                          power_variants, reading_variants, revision_variants, symbol_checks, temperature_variants,
+from .page_checks import (decimal_variants, ocr_language_warning, possible_columns, power_variants,
+                          reading_positions, reading_variants, revision_variants, symbol_checks, temperature_variants,
                           tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
@@ -372,7 +372,7 @@ class AnswerUpdates:
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.revision_groups["tolerance"] = set()
-        self.tolerance_positions = {}  # 能核实完整旧稿时，记录首个缺少容差的原空位。
+        self.tolerance_positions = {}  # 能核实完整旧稿时，记录首个缺少容差的位置。
         self.reading_hints = {}  # 只写编号、出现次序及需核对的符号，不携带答案。
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
         self.table_batch = False
@@ -581,7 +581,7 @@ class AnswerUpdates:
         original = index.originals.get(guid) or self.verified_originals.get(guid)
         if not old_count and original:
             old_count = tolerance_count(original)
-        positions = cloze_reading_positions(original, card, _READING_CHECKS)
+        positions = reading_positions(original, card, _READING_CHECKS)
         if positions:
             for kind in positions:
                 self.revision_groups[kind].add(i)

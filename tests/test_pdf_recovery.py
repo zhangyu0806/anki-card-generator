@@ -1690,6 +1690,75 @@ class MixedPDFTests(unittest.TestCase):
                 selected = run(path, export_indices="[0,1]", **links)
                 self.assertEqual(selected["stats"]["tolerance_revisions"], 1)
 
+    def test_verified_parallel_readings_flag_shifted_tolerances_and_other_changes_only_when_aligned(self):
+        pairs = [
+            ("3.3 V ±0.1 V、12 V", "3.3 V、12 V ±0.1 V"),
+            ("甲为 12 V，乙为 3.3 V ±10%", "甲为 12 V ±10%，乙为 3.3 V"),
+            ("R1 = 10 kΩ ±5%，R2 = 47 kΩ", "R1 = 10 kΩ，R2 = 47 kΩ"),
+            ("12.5 mV、−18 mV", "125 mV、18 mV"),
+            ("C1=47 μF；C2=10 μF", "C1=47 pF；C2=11 μF"),
+            ("20 V、−2.5 × 10⁻³ V/m", "24 V、−2.5 x 1003 V/m"),
+            ("3.3 V ±0.1 V、12 V", "3.3 V ±0.1 V、15 V ±0.2 V"),
+            ("12 mV、−45 mV", "12mV、-45mV"),
+            ("R1 = 10 kΩ ±5%，R2 = 47 kΩ", "R2 = 47 kΩ，R1 = 10 kΩ ±5%"),
+            ("3.3 V ±5%、12 V", "12 V、3.3 V ±5%"),
+            ("10 V ±1%、50 V", "12 V、20 V、30 V"),
+            ("10 V ±1% 和 12 V", "10 V 至 12 V"),
+            ("10 V ±1%、20 V", "10 V ±、20 V"),
+            ("12、1.2", "12、12"),
+            ("10 V ±1%、20 V", "10 V、见下图"),
+            ("10 V ±1%、10 V", "10 V、10 V ±1%"),
+            ("甲为 12 V ±1%，乙为 24 V", "丙为 12 V，乙为 24 V"),
+            ("、".join(f"{i} V" for i in range(1, 10)) + " ±1%", "、".join(f"{i} V" for i in range(1, 10))),
+        ]
+
+        def pages(side):
+            rows = [dict(file=1, page=i + 1, text=f"问：读数{chr(65 + i)}分别是多少？答：{p[side]}")
+                    for i, p in enumerate(pairs)]
+            return dict(file=(io.BytesIO(synthetic_pdf([SCAN] * len(rows))), "读数.pdf"), page_texts=json.dumps(rows))
+
+        files = self.client.post("/upload", data=dict(**pages(0), save_original="true")).get_json()["files"]
+        package, proof = [(self.root / "output" / files[k]).read_bytes() for k in ("apkg", "original")]
+
+        def run(route, verified=True, **more):
+            data = dict(**pages(1), previous_pdf=(io.BytesIO(package), "旧.apkg"), update_answers="true",
+                        full_preview="1", **more)
+            if verified:
+                data["previous_original"] = (io.BytesIO(proof), "旧.json")
+            response = self.client.post(route, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for path in ("/check", "/upload"):
+            data = run(path)
+            stats = data["stats"]
+            self.assertEqual((stats["review_revisions"], stats["tolerance_positions"], stats["reading_positions"]),
+                             (6, 3, 3))
+            for hidden in ("3.3 V", "47 μF", "20 V", "−18 mV"):
+                self.assertNotIn(hidden, str(data))
+        self.assertEqual({row["index"]: row["tolerance_position"] for row in data["preview"]
+                          if row.get("tolerance_position")}, {0: "第 1 项", 1: "第 2 项", 2: "第 1 项"})
+        hints = run("/editor")["previous_answers"]
+        self.assertEqual(hints["3"]["reading_hint"], "第 1 项（小数点）、第 2 项（正负号、指数或单位前缀）")
+        self.assertEqual(hints["4"]["reading_hint"], "第 1 项（正负号、指数或单位前缀）")
+        self.assertEqual(hints["5"]["reading_hint"], "第 2 项（上标和指数）")
+        self.assertNotIn("review_revisions", run("/check", verified=False)["stats"])
+        self.assertNotIn("review_revisions", run("/check", export_indices="[7,8,9]")["stats"])
+        fixed = {"0": dict(front="读数A分别是多少？", back=pairs[0][0])}
+        self.assertNotIn("review_revisions", run("/check", edits=json.dumps(fixed), export_indices="[0,7]")["stats"])
+
+        pdf, page = self.root / "读数.pdf", self.root / "补录.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        page.write_text("问：读数A分别是多少？答：" + pairs[0][1], encoding="utf8")
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(page), "--previous-file",
+                str(self.root / "output" / files["apkg"]), "--previous-original",
+                str(self.root / "output" / files["original"]), "--update-answers", "--check"]
+        log = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("第 1 条 第 1 项", log.getvalue())
+        self.assertNotIn("3.3 V", log.getvalue())
+
     def test_verified_readings_are_checked_when_another_blank_or_explanation_is_revised(self):
         from core.package_index import recover_reference
 
