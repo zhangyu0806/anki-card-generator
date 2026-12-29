@@ -14,8 +14,8 @@ from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cl
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
                     previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
-                          scan_reading_candidates, short_meter_prompt, short_meter_reading, tolerance_count,
-                          unit_variants)
+                          scan_model_codes, scan_model_prompts, scan_reading_candidates, short_meter_prompt,
+                          short_meter_reading, tolerance_count, unit_variants)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -574,6 +574,19 @@ class NoteIndex:
         return any(fingerprint(stem + gap + mark) in self.by_question
                    for gap in ("", " ", "　") for mark in ("?", "？") if gap + mark != front[len(stem):])
 
+    def model_code_difference(self, card, guid=None):
+        """只比较已知旧题和完整型号。修订时必须正是实际沿用的旧卡。"""
+        for prompt in scan_model_prompts(card.front):
+            if fingerprint(prompt) not in self.by_question:
+                continue
+            for code in scan_model_codes(card.back):
+                if prompt == card.front and code == card.back:
+                    continue
+                prior = self.find_note("qa", (prompt, code))
+                if prior and prior not in self.concept_guids and (guid is None or guid == prior):
+                    return True
+        return False
+
     def transcript_conflict(self, card, *, details=None):
         """仅供未匹配的补录原稿和最终成品核对，不能据此决定沿用哪张旧卡。"""
         if not card.has_transcript or card.blank_conflict or card.prior_blank_front:
@@ -601,6 +614,8 @@ class NoteIndex:
             return
         if self.other_question_mark(card):
             return "question_mark"
+        if self.model_code_difference(card):
+            return "model_code"
 
         def known(front, back):
             guid = self.find_note("qa", (front, back))
@@ -728,6 +743,9 @@ class NoteIndex:
         if count := transcripts["blank_qa"]:
             warnings.append(f"{count} 条补录填空的旧卡是普通问答，下划线紧接单位。导入会新增笔记，"
                             "旧复习记录仍在原问答上。请核对原页和旧卡，不想新增可排除本条。")
+        if count := transcripts["model_code"]:
+            warnings.append(f"{count} 条补录型号题与旧卡有形似字符差异。原样导入会新增笔记。"
+                            "请查看原页，核对题面和型号中的字母 I、l、O 与数字 1、0。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

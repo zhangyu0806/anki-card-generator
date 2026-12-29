@@ -2453,6 +2453,87 @@ class MixedPDFTests(unittest.TestCase):
                 for i in range(3):
                     self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
 
+    def test_scanned_model_letters_need_full_old_code_and_never_choose_a_previous_card(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        pairs = [("Model?", "10A", "1 OA"), ("型号？", "XI-01", "XI-O1"),
+                 ("设备型号？", "1 OA", "10A"), ("Model number?", "IOA", "10A"),
+                 ("产品型号？", "X-10A", "X-10B"), ("Model volume?", "10A", "1 OA"),
+                 ("类型？", "IOA", "10A"), ("型号是什么？", "11V", "12V")]
+        old, new = ("\n".join(f"Q: {q} A: {v[i]}" for q, *v in pairs) for i in (0, 1))
+
+        def check(path, text, prior=None, **options):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "型号.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=text)]), **options)
+            if prior:
+                data["previous_pdf"] = (io.BytesIO(prior.read_bytes()), prior.name)
+            if source := options.get("previous_original"):
+                data["previous_original"] = (io.BytesIO(source.read_bytes()), source.name)
+            response = self.client.post(path, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        output = self.root / "output"
+        original = check("/upload", old, save_original="true")
+        package, proof = (output / original["files"][key] for key in ("apkg", "original"))
+        ref = self.root / "累计.ankiref"
+        ref.write_bytes(recover_reference([package], compact=True)[0])
+        self.assertNotIn("scan_fragments", check("/check", new)["stats"])
+        for prior in (package, ref):
+            expected = {str(i): "model_code" for i in range(4)}
+            result = check("/check", new, prior)["stats"]
+            self.assertEqual(result["material_checks"], expected)
+            self.assertNotIn("10A", result["material_warning"])
+            self.assertEqual(result["previous_matches"], 0)
+            for title in ("ModeI?", "Mode1?"):
+                for code in ("10A", "1 OA"):
+                    added = check("/upload", f"Q: {title} A: {code}", prior, update_answers="true")
+                    self.assertEqual(added["stats"]["material_checks"], {"0": "model_code"})
+                    self.assertEqual(added["stats"]["previous_matches"], 0)
+                    self.assertTrue(PackageIndex(output / added["files"]["apkg"]).guids.isdisjoint(
+                        PackageIndex(package).guids))
+            for value in ("10B", "1 OA-2", "110A", "10 mA", "V = 10A", "X-10A", "10a"):
+                other = check("/check", f"Q: ModeI? A: {value}", prior)["stats"]
+                self.assertNotIn("material_checks", other, value)
+            for verified in (False, True):
+                opts = {"update_answers": "true"}
+                if verified:
+                    opts["previous_original"] = proof
+                revised = check("/upload", new, prior, **opts)
+                stats = revised["stats"]
+                self.assertEqual(stats["previous_matches"], len(pairs))
+                self.assertEqual(stats["review_revisions"], 4)
+                self.assertEqual(stats["model_revisions"], 4)
+                self.assertNotIn("material_checks", stats)
+                self.assertEqual([c["index"] for c in revised["preview"] if c.get("model_revision")], [0, 1, 2, 3])
+                self.assertIn("型号", revised["preview"][0]["reading_hint"])
+                self.assertNotIn("1 OA", str(revised["preview"]))
+                same = check("/check", old, prior, **opts)["stats"]
+                self.assertNotIn("review_revisions", same)
+
+        pdf, draft = self.root / "型号.pdf", self.root / "本页.txt"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        draft.write_text(new, encoding="utf8")
+        log = io.StringIO()
+        args = ["anki_gen.py", str(pdf), "--page-text", "1", "1", str(draft), "--previous-file", str(ref),
+                "--update-answers", "--changes-only", "--limit", "2", "--check"]
+        with patch.object(sys, "argv", args), redirect_stdout(log):
+            self.assertEqual(main(), 0, log.getvalue())
+        self.assertIn("2 条需核对型号", log.getvalue())
+        self.assertNotIn("1 OA", log.getvalue())
+
+    def test_model_code_checks_keep_spacing_and_bound_the_number_of_alternatives(self):
+        from core.page_checks import scan_model_codes
+
+        for left, right in (("10 A", "1O A"), ("X-IO A", "X-10 A"), ("1 OA", "10A")):
+            self.assertIn(left, set(scan_model_codes(right)))
+            self.assertIn(right, set(scan_model_codes(left)))
+        for code in ("1" * 21, "10A?", "A-12.3", "10A/5", "型号 1 OA", "I"):
+            self.assertFalse(list(scan_model_codes(code)), code)
+        candidates = list(scan_model_codes("1" * 20))
+        self.assertLessEqual(len(candidates), 124)
+        self.assertEqual(len(candidates), len(set(candidates)))
+
     def test_prefix_loss_needs_matching_quantity_number_and_full_prior_reading(self):
         from core.package_index import recover_reference
         from core.page_checks import symbol_checks

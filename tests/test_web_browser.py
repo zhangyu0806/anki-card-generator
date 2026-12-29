@@ -1539,7 +1539,10 @@ class BrowserTests(unittest.TestCase):
     def test_missing_unit_can_be_checked_before_download_without_showing_the_reading(self):
         self._check_reading_comparison("4.7 kΩ", "47 kQ", "1 条需对照旧题核对读数和单位", "核对读数和单位")
 
-    def _check_reading_comparison(self, old, new, warning, badge):
+    def test_old_scan_model_code_correction_can_be_reviewed_without_showing_the_code(self):
+        self._check_reading_comparison("10A", "1 OA", "1 条需核对型号", "核对型号", question="Model?")
+
+    def _check_reading_comparison(self, old, new, warning, badge, *, question="Sample?"):
         from test_pdf_recovery import SCAN, synthetic_pdf
 
         page, loc = self.page, self.page.locator
@@ -1547,18 +1550,18 @@ class BrowserTests(unittest.TestCase):
         loc("#fileInput").set_input_files({"name": "练习.pdf", "mimeType": "application/pdf",
                                           "buffer": synthetic_pdf([SCAN])})
         loc("#fileList .page-text-open").click()
-        loc("#pageTextValue").fill(f"Q: Sample? A: {new}\nQ: Other? A: 77 V")
+        loc("#pageTextValue").fill(f"Q: {question} A: {new}\nQ: Other? A: 77 V")
         loc("#applyPageText").click()
         loc("#previousLabel").click()
         loc("#previousFiles").set_input_files({"name": "old.txt", "mimeType": "text/plain",
-                                               "buffer": f"Q: Sample? A: {old}\nQ: Other? A: 78 V".encode()})
+                                               "buffer": f"Q: {question} A: {old}\nQ: Other? A: 78 V".encode()})
         loc("#updateAnswers").check()
         loc("#checkBtn").click()
         loc("#checkResult").filter(has_text=warning).wait_for()
         loc("#generateBtn").click()
         loc("#previousSummary").filter(has_text=warning).wait_for()
         loc("#previousMatchFilter").select_option(label="待核对的修订（1 条）")
-        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Sample?"])
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), [question])
         self.assertIn(badge, loc(".preview-card-type").inner_text())
         self.assertNotIn(new.lstrip("-"), loc("#result").inner_text())
         self.assertNotIn(old.lstrip("-"), loc("#result").inner_text())

@@ -379,6 +379,7 @@ class AnswerUpdates:
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.revision_groups["tolerance"] = set()
+        self.revision_groups["model"] = set()
         self.tolerance_positions = {}  # 能核实完整旧稿时，记录首个缺少容差的位置。
         self.reading_hints = {}  # 只写编号、出现次序及需核对的符号，不携带答案。
         self.multiple_answers = set()  # 整表分批时发现的同题多答。编辑、限量后仍须保护。
@@ -582,6 +583,11 @@ class AnswerUpdates:
     def review_transcription(self, i, card, index, guid, *, manual=False):
         # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
         if not card.has_transcript:
+            return
+        if card.card_type == "qa" and index.model_code_difference(card, guid):
+            self.revision_groups["model"].add(i)
+            self.reading_hints[i] = "型号中的字母 I、l、O 与数字 1、0"
+            self.review_revisions.add(i)
             return
         old_count = index.previous_tolerances(guid)
         # 早期包没有容差计数。只看实际沿用的旧卡及其完整命中的旧稿，手选同题旧答也适用。

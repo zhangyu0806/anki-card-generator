@@ -83,11 +83,12 @@ function revisionWarning(stats, checking = false) {
     const powers = stats.power_revisions ? stats.power_revisions + ' 条需对照旧题核对 10 的上标和指数正负号。' : '';
     const decimals = stats.decimal_revisions ? stats.decimal_revisions + ' 条需对照旧题核对小数点位置。' : '';
     const units = stats.unit_revisions ? stats.unit_revisions + ' 条需对照旧题核对读数和单位。' : '';
+    const models = stats.model_revisions ? stats.model_revisions + ' 条需核对型号中的字母 I、l、O 与数字 1、0。' : '';
     const tolerances = stats.tolerance_revisions ? stats.tolerance_revisions + (stats.tolerance_positions
         ? ' 条修订可能漏读了 ±，请核对容差位置和单位。' : ' 条比旧读数少了 ±，请核对容差和单位。') : '';
     const temperatures = stats.temperature_revisions ? stats.temperature_revisions + ' 条需对照旧题核对温度单位和度数符号，并留意负号是否漏读。' : '';
     return stats.review_revisions + ' 条来自补录页的答案修订仍有字符疑点，导入可能覆盖正确的旧答案。'
-        + readings + powers + temperatures + decimals + units + tolerances
+        + readings + powers + temperatures + decimals + units + tolerances + models
         + (checking ? '请先对照原页校对。' : '') + pages + blanks + missing + action;
 }
 
@@ -96,8 +97,12 @@ function keptBlankNumbers(stats) {
         + ' 条下划线填空沿用旧编号以保留复习记录，请逐张核对遮盖范围。' : '';
 }
 
+function readingReviewText(hint) {
+    return (/^c\d+/.test(hint) ? '核对 ' : '核对') + hint;
+}
+
 function transcriptDifference(kind) {
-    if (kind?.reading_hint) return '请核对 ' + kind.reading_hint;
+    if (kind?.reading_hint) return '请' + readingReviewText(kind.reading_hint);
     switch (kind) {
         case 'initial': return '首字母大小写不同';
         case 'initial_reading': return '首字母和读数符号不同';
@@ -113,6 +118,7 @@ function transcriptDifference(kind) {
         case 'multiple_spacing': return '单位间距或句号有多种旧写法';
         case 'merged_readings': return '旧卡多个读数在同一空，评分不会拆分';
         case 'blank_qa': return '旧卡为普通问答，复习记录留在原卡';
+        case 'model_code': return '型号题的形似字符需核对';
         default: return '';
     }
 }
@@ -300,7 +306,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             if (card.unlocated_revision) badge.textContent += ' · 缺少旧题页码';
             if (card.old_pdf_page) badge.textContent += ' · 修订旧 PDF 第 ' + card.old_pdf_page + ' 页';
             if (card.manual_source_revision) badge.textContent += ' · 请核对文件名';
-            if (card.reading_hint) badge.textContent += ' · 核对 ' + card.reading_hint;
+            if (card.reading_hint) badge.textContent += ' · ' + readingReviewText(card.reading_hint);
             else if (card.reading_revision) badge.textContent += ' · 核对正负号、指数或单位';
             else if (card.power_revision) badge.textContent += ' · 核对 10 的上标和正负号';
             else if (card.temperature_revision) badge.textContent += ' · 核对温度单位、度数符号和负号';

@@ -452,6 +452,7 @@ def main():
                         "temperature": "{} 条需对照旧题核对温度单位和度数符号，并留意负号是否漏读。",
                         "decimal": "{} 条需对照旧题核对小数点位置。",
                         "unit": "{} 条需对照旧题核对读数和单位。",
+                        "model": "{} 条需核对型号中的字母 I、l、O 与数字 1、0。",
                         "tolerance": "{} 条比旧读数少了 ±，请核对容差和单位。",
                     }
                     missing_at = [f"第 {n} 条 {updates.tolerance_positions[i]}" for n, i in enumerate(positions, 1)

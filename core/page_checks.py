@@ -1280,6 +1280,43 @@ def short_meter_prompt(question):
                             question, re.I))
 
 
+def scan_model_prompts(question):
+    """只核对直接问型号的短题，保留其他词和问号。Model 的末字母可能被读作 I 或 1。"""
+    if len(question) > 48:
+        return
+    if re.fullmatch(r"(?:设备|产品|机器|仪器)?型号(?:是什么|是多少|为何)?[?？]", question):
+        yield question
+    elif match := re.fullmatch(r"(?i:what is (?:the )?)?[Mm]ode([lI1])(?: [Nn]umber)?[?？]", question):
+        for char in "lI1":
+            yield question[:match.start(1)] + char + question[match.end(1):]
+
+
+def scan_model_codes(value):
+    """试算短型号里一处形似字符或整串同向误读。只供核对已有完整旧答，不用于修正或分配标识。"""
+    if (not 2 <= len(value) <= 20 or not re.fullmatch(r"[A-Za-z0-9](?:[ -]?[A-Za-z0-9])+", value)
+            or not re.search(r"[0-9IOl]", value)):
+        return
+    yield value
+    code = value.replace(" ", "")
+    # 一次只换一处，允许该字符与紧邻数字之间多出一格，例如「10A」与「1 OA」。
+    alternatives = {"0": "O", "O": "0", "1": "Il", "I": "1", "l": "1"}
+    forms = set()
+    for pos, char in enumerate(value):
+        for other in alternatives.get(char, ""):
+            before, after = value[:pos], value[pos + 1:]
+            forms.add(before + other + after)
+            before, after = before.replace(" ", ""), after.replace(" ", "")
+            forms.add(before + other + after)
+            if before[-1:].isdigit():
+                forms.add(before + " " + other + after)
+            if after[:1].isdigit():
+                forms.add(before + other + " " + after)
+    for table in ({"O": "0", "I": "1", "l": "1"}, {"0": "O", "1": "I"}, {"0": "O", "1": "l"}):
+        changed = value.translate(str.maketrans(table))
+        forms.update((changed, changed.replace(" ", "")))
+    yield from sorted(forms - {value, code})
+
+
 SCAN_FRAGMENTS = {
     "missing_factor": "乘号与单位之间是否漏了数字或指数",
     "unclear_unit": "单位字母和上标",

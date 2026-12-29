@@ -594,7 +594,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             + transcriptDifference(fragments[index]) + '。点「查看原页」对照，无法确认时可排除本条。';
         if (checkReading) byId('noteInfo').textContent += ' · 上次应用的读数有疑点，请对照原页和旧答案。';
         if (applied?.tolerance) byId('noteInfo').textContent += toleranceHint(applied);
-        if (applied?.reading_hint) byId('noteInfo').textContent += '请核对 ' + applied.reading_hint + '。';
+        if (applied?.reading_hint) byId('noteInfo').textContent += '请' + readingReviewText(applied.reading_hint) + '。';
         if (applied?.oldPage) byId('noteInfo').textContent += ' · 上次应用的编辑会修订旧 PDF 第 '
             + applied.oldPage + ' 页的卡片。请核对题意，若含义不同可另存为新笔记。';
         if (applied?.uncertainSource) byId('noteInfo').textContent += '无法确认来自同一份 PDF，请核对文件名。';
@@ -657,7 +657,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             byId('oldAnswerSource').textContent += (old.transcript ? '同题的补录页' : '这条补录的原稿')
                 + '有字符疑点。请点「查看原页」对照读数，再核对应用结果。';
             if (old.tolerance_revision) byId('oldAnswerSource').textContent += toleranceHint(old);
-            if (old.reading_hint) byId('oldAnswerSource').textContent += '请核对 ' + old.reading_hint + '。';
+            if (old.reading_hint) byId('oldAnswerSource').textContent += '请' + readingReviewText(old.reading_hint) + '。';
         }
         if (old?.unlocated_revision) {
             byId('oldAnswerSource').textContent += '旧题没有页码。请点「查看原页」与旧答案核对。若是另一种含义，可以另存为新笔记。';
