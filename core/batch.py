@@ -19,8 +19,8 @@ from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, 
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
 from .page_checks import (SCAN_FRAGMENTS, decimal_variants, ocr_language_warning, possible_columns, power_variants,
-                          reading_positions, reading_variants, revision_variants, scan_fragment, symbol_checks,
-                          temperature_variants, tolerance_count, unit_variants)
+                          reading_positions, reading_variants, revision_variants, scan_cloze_hint, scan_fragment,
+                          symbol_checks, temperature_variants, tolerance_count, unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
                            open_text_input, parse_pasted_table, question_line, table_batches)
 from .pdf_parser import (PDFParser, PageExtractionError, PageRangeError, PageTextLimitError, PageTextRangeError,
@@ -580,6 +580,10 @@ class AnswerUpdates:
         original = index.originals.get(guid) or self.verified_originals.get(guid)
         if not old_count and original:
             old_count = tolerance_count(original)
+        if card.card_type == "cloze" and (not manual or (original and original.front != card.front)):
+            if hint := scan_cloze_hint(card.front):
+                self.reading_hints[i] = hint
+                self.review_revisions.add(i)
         positions = reading_positions(original, card, _READING_CHECKS)
         if positions:
             for kind in positions:
@@ -587,8 +591,10 @@ class AnswerUpdates:
             if position := positions.pop("tolerance", None):
                 self.tolerance_positions[i] = position
             if positions:
-                self.reading_hints[i] = "、".join(
-                    f"{place}（{_READING_LABELS[kind]}）" for kind, place in positions.items())
+                hints = [f"{place}（{_READING_LABELS[kind]}）" for kind, place in positions.items()]
+                if i in self.reading_hints:
+                    hints.append(self.reading_hints[i])
+                self.reading_hints[i] = "、".join(hints)
             self.review_revisions.add(i)
             return
         if old_count and tolerance_count(card, include_partial=True) < old_count:

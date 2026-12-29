@@ -7549,6 +7549,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(files), 2)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_scan_fragment_cloze_preview_locates_repeated_blank_and_masks_every_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        raw = "型号 {{c2::RN3}}，电荷量为 {{c2::1.6 x}} C，体积为 {{c7::28 rn3}}"
+        loc("#fileInput").set_input_files(dict(name="读数.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill(raw + "。\n样品编号 {{c3::28 rn3}}。")
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#scanFragmentOnly").check()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["型号 ［…］，电荷量为 ［…］ C，体积为 ［…］"])
+        summary = loc("#result").inner_text()
+        self.assertIn("c2 第 2 处", summary)
+        self.assertIn("c7 第 1 处", summary)
+        for hidden in ("RN3", "1.6 x", "28 rn3", "c2 第 1 处"):
+            self.assertNotIn(hidden, summary)
+        loc("#batchEdit").click()
+        loc("#noteFront").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw)
+        self.assertIn("c2 第 2 处", loc("#noteInfo").inner_text())
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        loc("#noteFront").fill(raw.replace("1.6 x", "1.6 × 10⁻¹⁹").replace("28 rn3", "28 m³"))
+        with page.expect_response("**/upload") as changed:
+            loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("scan_fragments", changed.value.json()["stats"])
+        self.assertEqual(changed.value.json()["stats"]["cards_generated"], 3)
+        self.assertTrue(loc("#scanFragmentFilter").is_hidden())
+        self.assertNotIn("10⁻¹⁹", loc("#result").inner_text())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_scan_fragment_filter_shows_source_without_guessing_and_drops_resolved_items(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

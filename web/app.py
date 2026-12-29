@@ -37,7 +37,7 @@ from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.original_notes import original_bytes, original_note_count
-from core.page_checks import scan_fragment
+from core.page_checks import scan_cloze_hint, scan_fragment
 from core.package_index import fingerprint, recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
@@ -92,10 +92,12 @@ def new_scan_fragments(cards, indices, matched, warned):
     """只核对本次要新增的补录短题。沿用旧卡或已有重导提示的笔记不再重复计数。"""
     found = {}
     for i, card in zip(indices, cards):
-        if not card.has_transcript or card.card_type != 'qa' or (matched and i in matched) or i in warned:
+        if not card.has_transcript or (matched and i in matched) or i in warned:
             continue
-        if kind := scan_fragment(card.front, card.back):
+        if card.card_type == 'qa' and (kind := scan_fragment(card.front, card.back)):
             found[i] = kind
+        elif card.card_type == 'cloze' and (hint := scan_cloze_hint(card.front)):
+            found[i] = {'reading_hint': hint}
     return found
 
 

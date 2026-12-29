@@ -608,7 +608,7 @@ def _blank_unit_issues(row, previous, marker):
         if (_TEMPERATURE.search(before) and re.fullmatch(r"[+±−一–—-]?\d+(?:[.,·]\d+)?", "".join(answer.split()))
                 and re.match(r"\s*[0O。]\s*[CF]\s*(?:[,.，。;；、!?！？]|$)", after, re.I)):
             yield _DEGREE_HINT
-        suffix = re.split(r"[,.，。;；、!?！？]", after, maxsplit=1)[0].strip()
+        suffix = _blank_suffix(after)
         reading = answer + " " + suffix if suffix else answer
         if suffix in ("C", "F") and _degree_reading(before, reading):
             yield _DEGREE_HINT
@@ -621,14 +621,16 @@ def _blank_unit_issues(row, previous, marker):
         question = before.rstrip("是为 ") + "?"
         if issue := _tolerance_issue(question, answer + " " + after, blank=True):
             yield issue
-        if issue := _incomplete_reading(question, reading):
-            yield issue
+        if incomplete := _incomplete_reading(question, reading):
+            yield incomplete
         # 上标也可能在空外，例如「面积 {{c1::2 m}}²」。先核对完整读数，再判断是否漏了上标。
         issue = _formula_issue(before, answer) or _unit_issue(before if suffix else question, answer)
         if not issue and suffix:
             issue = _unit_issue(question, answer + " " + suffix)
         if issue:
             yield issue
+        elif not incomplete and (kind := _blank_fragment(before, reading)):
+            yield f"请对照原页核对{SCAN_FRAGMENTS[kind]}。"
 
 
 def _unit_issue(question, answer):
@@ -1120,13 +1122,18 @@ def _parallel_pairs(original, card):
     return ((f"第 {i} 项", old, new) for i, (old, new) in enumerate(zip(old_values, new_values), 1))
 
 
-def _cloze_pairs(original, card, layout):
+def _located_blanks(front, layout):
     occurrences = {}
-    for (number, _), (_, old, _), (_, current, _) in zip(
-            layout[1::2], cloze_contexts(original.front), cloze_contexts(card.front)):
+    for (number, _), context in zip(layout[1::2], cloze_contexts(front)):
         occurrences[number] = occurrences.get(number, 0) + 1
+        yield f"c{number} 第 {occurrences[number]} 处", context
+
+
+def _cloze_pairs(original, card, layout):
+    for (position, (_, current, _)), (_, old, _) in zip(
+            _located_blanks(card.front, layout), cloze_contexts(original.front)):
         if old != current:
-            yield f"c{number} 第 {occurrences[number]} 处", old, current
+            yield position, old, current
 
 
 def reading_positions(original, card, checks):
@@ -1250,6 +1257,35 @@ def scan_fragment(question, answer):
         en, zh = ("area", "面积") if unit[1] == "2" else ("volume", "(?:体积|容积)")
         if re.fullmatch(rf"(?:(?:what is (?:the )?)?{en}|{zh}约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
             return "unclear_unit"
+
+
+def _blank_suffix(after):
+    return re.split(r"[,.，。;；、!?！？]", after, maxsplit=1)[0].strip()
+
+
+def _blank_fragment(before, reading):
+    # 限当前空的直接量名。单位或指数可留在空外，不把相邻空的答案和提示拼进读数。
+    prompt = re.split(r"[，,、;；。]", before)[-1].strip().rstrip("：:?？ ")
+    prompt = re.sub(r"\s+is$", "", prompt, flags=re.I)
+    return scan_fragment(prompt + "?", reading)
+
+
+def scan_cloze_hint(front):
+    """只显示补录原文中可疑读数的位置。不能由此还原旧答或决定是否匹配旧卡。"""
+    layout = cloze_layout(front)
+    if not layout:
+        return
+    hints = []
+    for position, (before, answer, after) in _located_blanks(front, layout):
+        if not answer or len(answer) > 48:
+            continue
+        suffix = _blank_suffix(after)
+        if kind := _blank_fragment(before, answer + " " + suffix if suffix else answer):
+            if len(hints) == 3:
+                return "、".join(hints) + "等处"
+            hints.append(f"{position}（{SCAN_FRAGMENTS[kind]}）")
+    if hints:
+        return "、".join(hints)
 
 
 def scan_reading_candidates(question, answer, *, meter):

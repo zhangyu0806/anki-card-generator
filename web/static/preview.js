@@ -97,6 +97,7 @@ function keptBlankNumbers(stats) {
 }
 
 function transcriptDifference(kind) {
+    if (kind?.reading_hint) return '请核对 ' + kind.reading_hint;
     switch (kind) {
         case 'initial': return '首字母大小写不同';
         case 'initial_reading': return '首字母和读数符号不同';

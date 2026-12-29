@@ -2216,6 +2216,85 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(revised["review_revisions"], 1)
         self.assertEqual(revised["scan_fragments"], {"2": "unclear_unit"})
 
+    def test_scan_fragments_locate_each_cloze_by_number_and_occurrence_without_revealing_answers(self):
+        from core.package_index import recover_reference
+        from core.page_checks import symbol_checks
+
+        low = ("型号 {{c2::28 rn3}}，电荷量为 {{c2::1.6 x}} C，体积为 {{c7::28 rn3}}。\n"
+               "Area: {{c3::13 crn²::单位}}.\nVolume {{c5::28}} rn3.\n"
+               "样品编号 {{c2::28 rn3}}。\n型号 {{c1::X3::1.6 x C}}。\nCharge {{c8::1.6 × 10⁻¹⁹ C}}.\n"
+               "体积为 {{c4::28 m}}³。\n公式 {{c1::1.6 x C}}。\nModel volume: {{c5::28 rn3}}.")
+        prior = (low.replace("1.6 x}} C", "1.6 × 10⁻¹⁹}} C").replace("c7::28 rn3", "c7::28 m³")
+                 .replace("13 crn²", "13 cm²").replace("c5::28}}", "c5::27}}"))
+
+        def submit(route, text, previous=None, **opts):
+            form = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=text)]), **opts)
+            if previous:
+                form["previous_pdf"] = (io.BytesIO(previous.read_bytes()), previous.name)
+            response = self.client.post(route, data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        self.assertEqual(set().union(*symbol_checks(low).values()), {1, 2, 3})
+        hints = submit("/editor", low)["scan_fragments"]
+        self.assertEqual(set(hints), {"0", "1", "2"})
+        first = hints["0"]["reading_hint"]
+        self.assertIn("c2 第 2 处（乘号", first)
+        self.assertIn("c7 第 1 处（单位", first)
+        self.assertNotIn("c2 第 1 处", first)
+        self.assertIn("c3 第 1 处（单位", hints["1"]["reading_hint"])
+        self.assertIn("c5 第 1 处（单位", hints["2"]["reading_hint"])
+        self.assertNotIn("scan_fragments", self.client.post("/editor", data=dict(text=low)).get_json())
+        for route in ("/check", "/upload"):
+            data = submit(route, low)
+            self.assertEqual(data["stats"]["scan_fragments"], hints)
+            self.assertEqual(data["stats"]["notes_generated"], 9)
+            self.assertEqual(data["stats"]["cards_generated"], 10)
+            for value in ("28 rn3", "1.6 x", "13 crn²", "10⁻¹⁹"):
+                self.assertNotIn(value, str(data))
+            selected = submit(route, low, export_indices="[1,4]")
+            self.assertEqual(selected["stats"]["scan_fragments"], {"1": hints["1"]})
+
+        with patch("core.anki_exporter.time", return_value=1757000000):
+            files = submit("/upload", prior, save_original="true")["files"]
+        pkg, proof = (self.root / "output" / files[f] for f in ("apkg", "original"))
+        ref = self.root / "old.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for previous in (pkg, ref):
+            self.assertEqual(submit("/check", low, previous)["stats"]["scan_fragments"], hints)
+            self.assertNotIn("scan_fragments", submit("/check", prior, previous)["stats"])
+            for verify in (False, True):
+                def revise(route):
+                    opts = dict(update_cloze_answers="true")
+                    if verify:
+                        opts["previous_original"] = (io.BytesIO(proof.read_bytes()), proof.name)
+                    return submit(route, low, previous, **opts)
+
+                answers = revise("/editor")["previous_answers"]
+                self.assertEqual(answers["0"]["reading_hint"], first)
+                for route in ("/check", "/upload"):
+                    data = revise(route)
+                    stats = data["stats"]
+                    self.assertEqual(stats["previous_matches"], 9)
+                    self.assertEqual(stats["review_revisions"], 3)
+                    self.assertNotIn("scan_fragments", stats)
+                    for value in ("28 rn3", "1.6 x", "13 crn²", "10⁻¹⁹"):
+                        self.assertNotIn(value, str(data))
+                for i in range(3):
+                    self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
+
+    def test_cloze_fragment_does_not_hide_verified_sign_or_missing_tolerance(self):
+        before = "电压 {{c3::3.3 V ±1%}}，电荷 {{c2::1.6 × 10⁻¹⁹ C}}，电流 {{c8::−10 mA}}"
+        after = "电压 {{c3::3.3 V}}，电荷 {{c2::1.6 x C}}，电流 {{c8::10 mA}}"
+        result = self.upload([SCAN], previous_pdf=(io.BytesIO(before.encode()), "旧.txt"),
+                             page_texts=json.dumps([dict(file=1, page=1, text=after)]),
+                             update_cloze_answers="true", full_preview="1").get_json()
+        self.assertEqual(result["stats"]["review_required"], 1)
+        self.assertEqual(result["preview"][0]["tolerance_position"], "c3 第 1 处")
+        self.assertIn("c8 第 1 处（正负号", result["preview"][0]["reading_hint"])
+        self.assertIn("c2 第 1 处（乘号", result["preview"][0]["reading_hint"])
+
     def test_scan_fragments_locate_unmatched_and_revised_answers_without_guessing_a_value(self):
         from core.package_index import PackageIndex, recover_reference
 
