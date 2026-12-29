@@ -7659,6 +7659,51 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("material_checks", stats)
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_exclude_repaired_unit_blanks_that_would_duplicate_old_cards(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "电流 {{c1::7.4、20}} mA 与 ___mA\nQ: Length ___cm. A: 12\nQ: Model? A: 10A"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="练习.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("电流 ___ mA 与 ___ mA 答：7.4、20\nQ: Length ___ cm. A: 12\nQ: Model? A: 10A")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateClozeAnswers").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="同一空").wait_for()
+        self.assertIn("普通问答", loc("#checkResult").inner_text())
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="同一空").wait_for()
+        loc("#previousMatchFilter").select_option(label="需核对旧材料（2 条）")
+        self.assertIn("同一空", loc(".preview-card").first.inner_text())
+        self.assertNotIn("7.4", loc("#result").inner_text())
+        messages = []
+        page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("评分", messages[0])
+        self.assertNotIn("7.4", messages[0])
+        loc("#batchEdit").click()
+        source = loc("#oldAnswerSource")
+        source.filter(has_text="同一空").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertIn("普通问答", source.inner_text())
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as resp:
+            loc("#saveNotes").click()
+        stats = resp.value.json()["stats"]
+        self.assertNotIn("material_checks", stats)
+        self.assertEqual((stats["previous_matches"], stats["notes_generated"]), (1, 1))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_review_unit_spacing_outside_the_blank_without_exposing_the_value(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

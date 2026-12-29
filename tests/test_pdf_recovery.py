@@ -2117,6 +2117,55 @@ class MixedPDFTests(unittest.TestCase):
                                                                                   path.name))).get_json()
             self.assertNotIn("material_warning", pasted["stats"])
 
+    def test_repaired_unit_blanks_warn_about_complete_old_merged_and_basic_notes(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = ("电流 {{c1::10、20}} mA 与 ___mA\n电量为 ___C 和 {{c1::1.3; 2}} C\n"
+               "电压 {{c1::3，3}} V 和 ___V\nQ: Length ___cm. A: 12\nQ: Model? A: 10A")
+        new = ("电流 ___ mA 与 ___ mA 答：10、20\n电量为 ___ C 和 ___ C 答：1.3; 2\n"
+               "电压 ___ V 和 ___ V 答：3、3\nQ: Length ___ cm. A: 12\nQ: Model? A: 10A")
+        output = self.root / "output"
+        previous = output / self.upload([SCAN], page_texts=json.dumps(
+            [dict(file=1, page=1, text=old)])).get_json()["files"]["apkg"]
+        before = PackageIndex(previous).guids
+        self.assertEqual(len(before), 5)
+        reference = self.root / "累计.ankiref"
+        reference.write_bytes(recover_reference([previous], compact=True)[0])
+        for prior in (previous, reference):
+            def compare(path, text=new, source=prior, **opts):
+                result = self.client.post(path, data=dict(
+                    file=(io.BytesIO(synthetic_pdf([SCAN])), "讲义.pdf"), full_preview="1",
+                    previous_pdf=(io.BytesIO(source.read_bytes()), source.name), update_cloze_answers="true",
+                    page_texts=json.dumps([dict(file=1, page=1, text=text)]), **opts))
+                self.assertEqual(result.status_code, 200, result.get_json())
+                return result.get_json()
+
+            expected = {"0": "merged_readings", "1": "merged_readings", "2": "merged_readings", "3": "blank_qa"}
+            editor = compare("/editor")
+            self.assertEqual(editor["transcript_checks"], expected)
+            self.assertNotIn("spacing_hints", editor)
+            for path in ("/check", "/upload"):
+                result = compare(path)
+                stats = result["stats"]
+                self.assertEqual(stats["material_checks"], expected)
+                self.assertEqual((stats["previous_matches"], stats["cards_generated"]), (1, 7))
+                self.assertIn("同一空", stats["material_warning"])
+                self.assertIn("普通问答", stats["material_warning"])
+                self.assertNotIn("1.3", stats["material_warning"])
+            self.assertEqual(len(PackageIndex(output / result["files"]["apkg"]).guids & before), 1)
+            kept = compare("/upload", edits=json.dumps({k: None for k in expected}))
+            self.assertNotIn("material_checks", kept["stats"])
+            self.assertLess(PackageIndex(output / kept["files"]["apkg"]).guids, before)
+            other = new.replace("10、20", "20、10").replace("1.3;", "1.5;").replace("和 ___ V", "和 ___ mV")
+            other = other.replace("12", "120")
+            self.assertNotIn("material_checks", compare("/check", other)["stats"])
+            # 累计对照同时保留早期和新卡。新题已完整匹配时，不再提示早期错误。
+            complete = output / Path(result["reference"]["url"]).name
+            self.assertEqual(result["stats"]["reference_count"], 9)
+            exact = compare("/check", source=complete)["stats"]
+            self.assertEqual(exact["previous_matches"], 5)
+            self.assertNotIn("material_checks", exact)
+
     def test_old_unit_layout_hints_only_in_editor_and_only_for_one_confirmed_candidate(self):
         from core.package_index import recover_reference
 

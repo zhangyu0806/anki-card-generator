@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_spacing_hint,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
-                    previous_blank_fronts, printed_reading_forms, reveal_cloze, single_reading_forms)
+                    previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_reading_candidates, short_meter_prompt, short_meter_reading, tolerance_count,
                           unit_variants)
@@ -589,6 +589,13 @@ class NoteIndex:
                 if details is not None:
                     details["spacing"] = cloze_spacing_hint(card.front, front)
                 return kind
+            if card.automatic_blanks:
+                risks = set()
+                for kind, sides in prior_unit_blanks(card.front, card.back):
+                    if (guid := self.find_note(kind, sides)) and guid not in self.concept_guids:
+                        risks.add(kind)
+                if risks:
+                    return "merged_readings" if "cloze" in risks else "blank_qa"
             return
         if card.card_type != "qa":
             return
@@ -715,6 +722,12 @@ class NoteIndex:
         if count := transcripts["multiple_spacing"]:
             warnings.append(f"{count} 条补录填空有多种旧写法，可能对应不同旧卡。原样导入会新增笔记。"
                             "请核对间距、句号与各卡的来源，无法确认时排除本条。")
+        if count := transcripts["merged_readings"]:
+            warnings.append(f"{count} 条补录填空的多个读数在旧卡中挤进了同一空。导入会新增笔记，"
+                            "旧卡的评分不会拆给新空。请查看原页和旧卡，不想新增可排除本条。")
+        if count := transcripts["blank_qa"]:
+            warnings.append(f"{count} 条补录填空的旧卡是普通问答，下划线紧接单位。导入会新增笔记，"
+                            "旧复习记录仍在原问答上。请核对原页和旧卡，不想新增可排除本条。")
         return "".join(warnings)
 
     def _add_cloze(self, guid, key):

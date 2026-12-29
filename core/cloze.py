@@ -882,6 +882,40 @@ def _repeat_forms(value, powers, tolerances, visible=None):
     return tuple(n + gap + variant for n in numbers for gap in ("", " ") for variant in units)
 
 
+def prior_unit_blanks(text, back):
+    """旧版可能把 ___mA 当成文字，只剩一处可填，或整题按问答制卡。只供核对完整旧笔记。"""
+    if len(text) + len(back) > 1024 or not 1 <= text.count("{{c") <= 4:
+        return
+    marks = list(_CLOZE.finditer(text))
+    if not marks or "___" in text:
+        return
+    values, tails = [], []
+    for i, mark in enumerate(marks):
+        unit = _OUTSIDE_UNIT.match(text, mark.end())
+        value = mark[2]
+        parts = len(value) <= 64 and _reading_parts(_repeat_text(value))
+        if (not unit or not re.match(r" [a-zA-Z]", unit[0])
+                or not parts or parts[1]):
+            return
+        values.append(value)
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        tails.append(text[mark.end():end])
+
+    # 只试全部漏空、或恰好保留一空的旧解析。每种分隔符最多五种题面，不逐空组合。
+    prefix = text[:marks[0].start()]
+    tight = ["___" + tail[1:] for tail in tails]
+    repeat = reveal_cloze(text) == back
+    separators = ("、", "、 ", "，", ",", ", ", "；", ";", "; ") if len(values) > 1 else ("",)
+    for sep in separators:
+        answer = sep.join(values)
+        if repeat:
+            yield "qa", (prefix + "".join(tight), answer)
+        if len(values) > 1:
+            for i, tail in enumerate(tails):
+                front = prefix + "".join(tight[:i]) + "{{c1::" + answer + "}}" + tail + "".join(tight[i + 1:])
+                yield "cloze", (front, reveal_cloze(front) if repeat else back)
+
+
 def cloze_unit_spacing_variants(text):
     """只试算数字空外紧接的完整单位。单独核对每处，再试统一排版，不组合各空的候选。"""
     if len(text) > 1024 or text.count("{{c") > 16:

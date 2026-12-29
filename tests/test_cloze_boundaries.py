@@ -753,6 +753,23 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertFalse(cards)
             self.assertIn("其中一侧", stats["files"][0]["issues"][0])
 
+    def test_prior_unit_blanks_only_try_one_lost_group_or_basic_with_complete_numeric_readings(self):
+        from core.cloze import prior_unit_blanks, reveal_cloze
+
+        def variants(line, extra=""):
+            return list(prior_unit_blanks(line, extra or reveal_cloze(line)))
+
+        item = "电流 {{c1::10}} mA"
+        self.assertEqual(variants(item), [("qa", ("电流 ___mA", "10"))])
+        self.assertLessEqual(len(variants("、".join([item] * 4))), 40)
+        same = variants(item + " 与 {{c1::10}} mA", "解析：数值相同")
+        self.assertIn(("cloze", ("电流 ___mA 与 {{c1::10、10}} mA", "解析：数值相同")), same)
+        self.assertNotIn("qa", {kind for kind, _ in same})
+        for value in (item * 5, item + "甲" * 1024, "探头 {{c1::10}} µA", "型号 {{c1::10}} ABC",
+                      "电流 {{c1::10::提示}} mA", "电流 {{c1::10mA}} A", "长度 {{c1::10}}cm",
+                      "题号 {{c1::10}} A1", "电压 {{c1::10}} V / mm²", "电阻 {{c1::10}} Ω"):
+            self.assertFalse(variants(value), value)
+
     def test_external_unit_spacing_variants_do_not_enumerate_combinations_or_shorten_units(self):
         from core.cloze import cloze_unit_spacing_variants
 
