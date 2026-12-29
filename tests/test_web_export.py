@@ -1431,6 +1431,48 @@ class WebExportTests(unittest.TestCase):
                 stats = revised.get_json()["stats"]
                 self.assertEqual((stats["answers_revised"], stats["cards_generated"]), (1, 3))
 
+    def test_explicit_old_cloze_numbers_can_repair_and_revise_without_granting_inferred_groups(self):
+        front = "电荷 {{c1::10 nC}} 和 {{c2::20 nC}}"
+        swapped = "电荷 {{c1::20nC}} 和 {{c2::10nC}}"
+        corrected = "电荷 {{c1::10nC}} 和 {{c2::21nC}}"
+        old = ("原稿.txt", front.encode())
+        automatic = ("自动.txt", "电荷 ___ 和 ___ 答案：10 nC、20 nC".encode())
+        package = ("旧.apkg", self.download(self.client.post("/upload", data=dict(text=front)).get_json(), "apkg"))
+
+        def send(route, previous, change=None, back="修订说明", **opts):
+            name, raw = previous
+            if change is not None:
+                opts["edits"] = json.dumps({"0": dict(front=change, back=back)})
+            return self.client.post(route, data=dict(text=swapped, update_cloze_answers="true",
+                                                     previous_pdf=(io.BytesIO(raw), name), **opts))
+
+        annotated = ("带旧注.txt", (front + " 答：原有说明").encode())
+        for route in ("/check", "/upload"):
+            self.assertEqual(send(route, annotated, corrected, "原有说明").status_code, 200)
+            for back in ("", "改注"):
+                self.assertEqual(send(route, annotated, corrected, back).status_code, 400)
+
+        for previous in (old, automatic, package):
+            editor = send("/editor", previous).get_json()["previous_answers"]["0"]
+            self.assertTrue(editor["cloze_conflict"])
+            self.assertEqual(editor.get("explicit_cloze", False), previous == old)
+            self.assertNotIn("cloze_base", editor)
+            for route in ("/check", "/upload"):
+                self.assertEqual(send(route, previous).status_code, 400)
+                response = send(route, previous, corrected)
+                if previous == old:
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    self.assertEqual(response.get_json()["stats"]["answers_revised"], 1)
+                    self.assertNotIn("10 nC", str(response.get_json()))
+                else:
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("复习记录", response.get_json()["error"])
+                    self.assertNotIn("files", response.get_json())
+                for invalid in (swapped, corrected.replace("电荷", "另题"), corrected.replace("10nC", "10nC::提示")):
+                    unsafe = send(route, previous, invalid)
+                    self.assertEqual(unsafe.status_code, 400)
+                    self.assertNotIn("files", unsafe.get_json())
+
     def test_cloze_swap_in_the_input_is_checked_again_after_selection_and_edits(self):
         old = "词对 {{c2::亚洲}} 和 {{c5::台北}}\n问：保留？答：是"
         new = old.replace("亚洲", "临时").replace("台北", "亚洲").replace("临时", "台北")

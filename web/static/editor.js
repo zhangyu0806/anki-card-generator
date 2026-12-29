@@ -642,6 +642,13 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 + '。原样导出会单独保留，复习记录留在旧卡。' + action
                 + '不想新增时，取消「导出这条笔记」。修改后请核对应用结果。';
         }
+        if (old?.explicit_cloze) {
+            byId('oldAnswerSource').textContent += '。请按旧稿原编号逐空纠正，可同时订正其余答案。请保留题干、空位、提示和已有补充说明，应用后再试看。';
+        } else if (old?.cloze_conflict && !old.cloze_base) {
+            byId('oldAnswerSource').textContent += (old.package
+                ? '可补充与旧对照一致的核对稿，或将题面和补充说明逐字改回旧版，先应用再修订。'
+                : '。旧稿的下划线分组由本版推算。请改用已导入的完整卡包或累计对照核实编号。');
+        }
         if (old?.cloze_layout_hint) byId('oldAnswerSource').textContent += old.cloze_layout_hint;
         if (old?.unverified_cloze) {
             byId('oldAnswerSource').textContent += '原稿的填空编号未能全部核实。请对照旧原文逐空检查，无法确认时取消「导出这条笔记」以保留旧卡。';
@@ -907,8 +914,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         if (!verified && canCheckClozeBase(i) && prior.front === originals()[i].front) {
             // 原稿本身换错号时，由服务端核对完整旧题。未经核对不能把改动当作正确的试看基准。
             if (applying) return false;
-            showEditError({noteIndex: i, field: 'front', message:
-                '填空答案换了编号。请先将题面和补充说明完整改回旧版，应用后再试看。'});
+            const explicit = (candidate?.previousAnswers ?? previousAnswers)?.[i]?.explicit_cloze;
+            showEditError({noteIndex: i, field: 'front', message: explicit
+                ? '原稿的填空答案换了编号。请保留旧稿的题干、空位、提示和已有补充说明，按原编号核对，应用后再试看。'
+                : '填空答案换了编号。请先将题面和补充说明完整改回旧版，应用后再试看。'});
             return true;
         }
         showEditError({noteIndex: i, field: 'front', message: '第 ' + (i + 1)
@@ -940,13 +949,24 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return !damagedEdit(draft[index], index);
     }
 
+    function reviewFront() {
+        if (!candidate && canCheckClozeBase(index) && matchedEdits.has(index)) {
+            return matchedEdits.get(index).front;
+        }
+        // 纠正原稿换号并改答后，试看以本页已应用的题面为准。不能用载入的草稿或排除项证明旧卡身份。
+        if (!candidate && previousAnswers?.[index]?.explicit_cloze && saved[index].include
+                && !saved[index].separate && saved[index].front !== originals()[index].front) {
+            return saved[index].front;
+        }
+        return verifiedClozeBase(index) ?? originalForReview().front;
+    }
+
     tryNote.onclick = () => {
         clearError();
         if (!canCorrect() || movedAppliedCloze(index)) return;
         review.draft({
             type: originals()[index].type,
-            original_front: !candidate && canCheckClozeBase(index) && matchedEdits.has(index)
-                ? matchedEdits.get(index).front : verifiedClozeBase(index) ?? originalForReview().front,
+            original_front: reviewFront(),
             edit: {front: front.value, back: back.value},
             bidirectional: activeSource().get('bidirectional') === 'true'
         }, showEditError);

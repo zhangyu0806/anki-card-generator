@@ -647,6 +647,14 @@ def upload(editing, checking=False, progress=None):
                        paste_issue_reasons=stats.get('paste_issue_reasons', {}),
                        paste_is_table=stats.get('paste_is_table', False)), 422
 
+    # 旧原文明确给出编号，或补充原稿完整匹配旧包。下划线题不能凭本版推算的分组纠正旧编号。
+    correctable = {}
+    if previous_index and updates:
+        for i in updates.reassigned_clozes:
+            if (old := updates.revised[i]) and previous_index.known_blank(old.front, old.back):
+                # 只有旧原文时，不能一边换回编号，一边丢掉原有的补充说明。
+                correctable[i] = "" if supplemental else editable_note(old)["back"]
+
     # 仅在主动进入编辑器时返回完整题面与答案，不在服务器保存原 PDF 或草稿。
     if editing:
         notes = [editable_note(card) for card in cards]
@@ -731,6 +739,8 @@ def upload(editing, checking=False, progress=None):
                 answers[str(i)]['cloze_conflict'] = True
                 if supplemental and (old := updates.revised[i]):
                     answers[str(i)]['cloze_base'] = old.front
+                elif i in correctable:
+                    answers[str(i)]['explicit_cloze'] = True
             for i in updates.unverified_clozes:
                 answers[str(i)]['unverified_cloze'] = True
             for i, hint in updates.cloze_layout_hints.items():
@@ -790,7 +800,7 @@ def upload(editing, checking=False, progress=None):
             if updates and updates.cloze:
                 bases = confirmed_cloze_bases(originals, updates.revised, previous_index,
                                               edits, matched_versions, restored_versions,
-                                              corrections=updates.reassigned_clozes if supplemental else ())
+                                              corrections=correctable)
             cards = apply_edits(originals, edits, bidirectional=bidirectional, cloze_bases=bases)
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if not separate.issubset(indices):

@@ -97,11 +97,14 @@ def confirmed_cloze_bases(cards, revisions, previous, *versions, corrections=())
             continue
         guid = cards[i].anki_identity[1]
         if i in corrections and (old := revisions[i]):
-            # 明确提供了与旧包完全一致的旧稿，且本次原题已确认换号。允许一次改回编号并订正答案。
+            # 旧稿明确写了编号或通过了旧包核对，且本次原题已确认换号。允许一次改回编号并订正答案。
             # 不能用这一题的旧稿帮助另一种题干、提示或分组通过校验。
             edit = versions[0].get(str(i)) if versions and isinstance(versions[0], dict) else None
             front = edit.get("front") if isinstance(edit, dict) else None
+            back = edit.get("back") if isinstance(edit, dict) else None
+            extra = corrections[i]
             if (isinstance(front, str) and previous.exact(old) == guid
+                    and (not extra or (isinstance(back, str) and field_text(back).strip() == extra))
                     and cloze_layout(field_text(front).strip()) == cloze_layout(old.front)):
                 bases[i] = old.front
                 continue

@@ -6618,6 +6618,59 @@ class BrowserTests(unittest.TestCase):
         result = response.value.json()["stats"]
         self.assertEqual((result["previous_matches"], result["matched_changes"]), (1, 1))
 
+    def test_correct_swapped_input_and_update_against_explicit_old_text_after_draft_restore(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        source = "电荷 {{c2::20nC}} 和 {{c7::10nC}}"
+        prior = "电荷 {{c2::10 nC}} 和 {{c7::20 nC}}"
+        fixed = "电荷 {{c2::10nC}} 和 {{c7::21nC}}"
+        backup = self.root / "仅保存修改.json"
+
+        def open_conflict():
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(source)
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(dict(name="旧稿.txt", mimeType="text/plain", buffer=prior.encode()))
+            loc("#updateClozeAnswers").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            self.assertIn("可同时订正", loc("#oldAnswerSource").inner_text())
+            self.assertIn(prior, loc("#oldAnswer").inner_text())
+
+        open_conflict()
+        loc("#noteFront").fill(fixed)
+        loc("#tryNote").click()
+        loc("#editorError").filter(has_text="应用后再试看").wait_for()
+        self.assertNotIn("完整改回旧版", loc("#editorError").inner_text())
+        loc("#draftTools summary").click()
+        with page.expect_download() as item:
+            loc("#exportDraft").click()
+        item.value.save_as(backup)
+        for secret in ("10 nC", "20 nC", "explicit_cloze"):
+            self.assertNotIn(secret, backup.read_text(encoding="utf8"))
+        page.reload()
+        open_conflict()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(backup)
+        loc("#draftStatus").filter(has_text="已恢复 1 条修改").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), fixed)
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        result = applied.value.json()
+        self.assertEqual(result["stats"]["answers_revised"], 1)
+        self.assertEqual(result["stats"]["cards_generated"], 2)
+        self.assertNotIn("21nC", str(result))
+        loc("#openEditor").click()
+        loc("#tryNote").click()
+        loc("#reviewQuestion").filter(has_text="21nC").wait_for()
+        self.assertNotIn("10nC", loc("#reviewQuestion").inner_text())
+        loc("#closeReview").click()
+        loc("#noteFront").fill("电荷 {{c2::21nC}} 和 {{c7::10nC}}")
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_reopen_swapped_source_against_a_package_after_one_more_answer_revision(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})
