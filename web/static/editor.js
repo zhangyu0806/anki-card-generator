@@ -36,6 +36,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
+    let transcriptPages = {};
     // 核对信息只对应编辑前的原稿。不得合入笔记、草稿或手动指定匹配的依据。
     function priorStatus(data) {
         const result = {...data.previous_answers, ...data.unmerged_answers};
@@ -97,6 +98,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
+        transcriptPages = {};
         refreshBlankGroups = false;
         matchedEdits.clear();
         manualReviews.clear();
@@ -565,8 +567,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         showBlankChoice();
         const applied = !candidate && manualReviews.get(index);
         const checkReading = applied?.reading;
+        const pages = candidate?.transcriptPages ?? transcriptPages;
         noteImage.select(activeSource(), originals()[index],
-            checkReading ? applied.transcript : originalStatus?.transcript);
+            pages[index] ?? (checkReading ? applied.transcript : originalStatus?.transcript));
         indexField.max = draft.length;
         indexField.value = index + 1;
         byId('noteTotal').textContent = draft.length;
@@ -813,6 +816,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted || !readyToEdit()) return;
                 previousAnswers = priorStatus(data);
+                transcriptPages = data.transcript_pages ?? {};
                 if (!notes || refreshBlankGroups) {
                     const fresh = data.notes.map(note => ({...note, include: true}));
                     saved = !notes ? fresh : fresh.map((note, i) => {
@@ -1278,6 +1282,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             }
         }
         candidate = {source: body, notes: initial, initialDraft, batchKey: data.batch_key,
+                     transcriptPages: data.transcript_pages ?? {},
                      previousIndex: index, previousAnswers: prior};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
         draft = candidate.initialDraft.map(note => ({...note}));
@@ -1437,6 +1442,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             notes = candidate.notes;
             batchKey = candidate.batchKey;
             previousAnswers = candidate.previousAnswers;
+            transcriptPages = candidate.transcriptPages;
             refreshBlankGroups = false;
             candidate = null;
         }

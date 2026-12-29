@@ -42,6 +42,7 @@ class AnkiCard:
     cloze_sentence: str = ""  # 原文按中文句号分句前的完整填空，供旧卡逐字核对
     blank_conflict: bool = False  # 旧分组不唯一或已由同批其他笔记占用，禁止按题面推断改答
     has_transcript: bool = False  # 本题至少一处来自 PDF 补录页，仅用于校对
+    transcript_location: Optional[Tuple[int, int]] = None  # 来源以外的首个补录副本，不改变制卡页码
 
     @property
     def kept_blank_numbers(self):

@@ -1271,6 +1271,48 @@ class BrowserTests(unittest.TestCase):
             loc("#saveNotes").click()
         self.assertNotIn("review_revisions", export.value.json()["stats"])
 
+    def test_repeated_scan_opens_the_transcribed_page_before_and_after_saving_without_an_old_deck(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        layer = b"BT /F 14 Tf 20 500 Td (Q: Charge? A: 1.6 x C) Tj 0 -40 Td (Q: Name? A: Probe) Tj ET"
+        loc("#fileInput").set_input_files(dict(name="混合.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([layer, SCAN])))
+        loc(".page-text-open").click()
+        loc("#pageTextNumber").fill("2")
+        loc("#pageTextValue").fill("Q: Charge? A: 1.6 x C")
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        choice = loc("#notePageChoice")
+        choice.wait_for()
+        self.assertEqual(choice.locator("option").all_text_contents(), ["补录页 · 第 2 页", "来源页 · 第 1 页"])
+        loc("#note-showPageImage").click()
+        page.get_by_alt_text("PDF 第 2 页原图").wait_for()
+        choice.select_option("1")
+        page.get_by_alt_text("PDF 第 1 页原图").wait_for()
+        loc("#noteBack").fill("1.6 × 10⁻¹⁹ C")
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        self.assertNotIn("transcript", saved.value.path().read_text("utf8"))
+        loc("#nextNote").click()
+        self.assertTrue(choice.is_hidden())
+        with page.expect_response("**/upload") as sent:
+            loc("#saveNotes").click()
+        self.assertEqual(sent.value.json()["preview"][0]["source"], "第1页")
+        loc("#editor").wait_for(state="hidden")
+        loc("#openEditor").click()
+        self.assertEqual(loc("#noteFront").input_value(), "Name?")
+        self.assertTrue(choice.is_hidden())
+        loc("#previousNote").click()
+        self.assertEqual(loc("#noteFront").input_value(), "Charge?")
+        loc("#note-showPageImage").click()
+        page.get_by_alt_text("PDF 第 2 页原图").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "1.6 × 10⁻¹⁹ C")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_editor_shows_only_the_selected_original_pdf_page_and_never_saves_the_image(self):
         from core import ocr
         from test_pdf_recovery import QA, SCAN, synthetic_pdf

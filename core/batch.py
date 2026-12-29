@@ -368,7 +368,6 @@ class AnswerUpdates:
         self.unlocated_revisions = set()  # 已选齐本次 PDF，仍无法从旧包确认上次导入的是哪一页。
         self.from_pdf_revisions = {}  # 用文字、表格或另一页修订旧 PDF，需逐条确认旧页。
         self.manual_source_revisions = {}  # 手改沿用已匹配的旧卡，但不能确认来自同一本 PDF。
-        self.transcribed_notes = {}  # 编辑前的笔记序号 -> 首个补录副本所在的文件序号和页码
         self.review_revisions = set()
         self.revision_groups = {kind: set() for kind in _READING_CHECKS}
         self.revision_groups["tolerance"] = set()
@@ -574,7 +573,7 @@ class AnswerUpdates:
 
     def review_transcription(self, i, card, index, guid, *, manual=False):
         # 整页警告也可能来自其他题。仅对实际沿用旧标识的成品复查，读数不能用来推断匹配。
-        if i not in self.transcribed_notes:
+        if not card.has_transcript:
             return
         old_count = index.previous_tolerances(guid)
         # 早期包没有容差计数。只看实际沿用的旧卡及其完整命中的旧稿，手选同题旧答也适用。
@@ -1037,17 +1036,16 @@ def generate_batch(documents, card_types, limit=0, *, text="", paste_format="aut
             if companion_keys is not None and not part:
                 companion_keys.add(fingerprint(card.note_key))
             position = seen.get(card.note_key, len(cards))
-            if is_pdf and point and (answer_updates is None or position not in answer_updates.transcribed_notes):
-                # 去重仍保留第一份材料作来源，但不能因文字层或表格在前就漏掉后续补录的读数疑点。
-                pages = supplied.get(index)
-                if pages:
+            if is_pdf and point and (pages := supplied.get(index)):
+                # 去重保留第一份材料作来源。另存首个补录位置，即使本批没有旧卡也能对图。
+                original = cards[position] if position < len(cards) else card
+                if not original.has_transcript:
                     page = point.page if point.page in pages else next(
                         (n for n in point.repeated_pages if n in pages), None)
                     if page is not None:
-                        original = cards[position] if position < len(cards) else card
                         original.has_transcript = True
-                        if answer_updates is not None:
-                            answer_updates.transcribed_notes[position] = (index, page)
+                        if original is not card or page != point.page:
+                            original.transcript_location = (index, page)
             if position < len(cards):
                 # 同一概念也可能抄入问答表格。保留首次来源，但不能因表格排在前面就允许自动改写概念。
                 first = cards[position]

@@ -80,11 +80,11 @@ def unmerged_answer(updates, index):
     return note
 
 
-def review_transcript_location(note, updates, i, card):
+def alternate_transcript(card):
     """仅供本批对图，重复的补录页不能取代成品原先的来源。"""
-    source, page = updates.transcribed_notes[i]
-    if (source, page) != (card.source_index, card.partial_page):
-        note['transcript'] = {'source_index': source, 'source_page': page}
+    if card.transcript_location and card.transcript_location != (card.source_index, card.partial_page):
+        source, page = card.transcript_location
+        return {'source_index': source, 'source_page': page}
 
 
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
@@ -144,8 +144,8 @@ def preview_note(card, bidirectional, index, full, updates=None, matched=None, c
                 note['reading_hint'] = hint
             if position := updates.tolerance_positions.get(index):
                 note['tolerance_position'] = position
-            if index not in updates.revised:
-                review_transcript_location(note, updates, index, card)
+            if index not in updates.revised and (location := alternate_transcript(card)):
+                note['transcript'] = location
             for kind, group in updates.revision_groups.items():
                 if index in group:
                     note[f'{kind}_revision'] = True
@@ -676,9 +676,11 @@ def upload(editing, checking=False, progress=None):
                 if origins:
                     data['blank_origins'] = origins
         # 原页只供编辑器按本次文件序号定位，不参与旧草稿的整批校验。
-        for card, note in zip(cards, notes):
+        for i, (card, note) in enumerate(zip(cards, notes)):
             if card.partial_page:
                 note['source_page'] = card.partial_page
+            if location := alternate_transcript(card):
+                data.setdefault('transcript_pages', {})[i] = location
         # 历史分组是由当前原题推导出的匹配候选，不改变整批草稿的校验值。
         for i, fronts in alternatives.items():
             notes[i]['blank_fronts'] = fronts
@@ -730,7 +732,8 @@ def upload(editing, checking=False, progress=None):
                     answer['tolerance_revision'] = True
                     if position := updates.tolerance_positions.get(i):
                         answer['tolerance_position'] = position
-                review_transcript_location(answer, updates, i, cards[i])
+                if location := data.get('transcript_pages', {}).get(i):
+                    answer['transcript'] = location
             for i, page in updates.from_pdf_revisions.items():
                 answers[str(i)]['old_pdf_page'] = page
             if conflict := updates.cloze_conflict(range(len(notes))):

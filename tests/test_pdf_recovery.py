@@ -1541,6 +1541,38 @@ class MixedPDFTests(unittest.TestCase):
                        if row.get("review_revision")}
             self.assertEqual(flagged, {expected: dict(source_index=1, source_page=1)})
 
+    def test_duplicate_scan_page_is_available_without_revisions_and_kept_out_of_draft_identity(self):
+        first = b"Q: Charge? A: 1.6 x C\nQ: Voltage? A: 5 V"
+        low = "Q: Charge? A: 1.6 x C"
+        old = b"Q: Charge? A: 1.6 x 10^-19 C"
+
+        def editor(*, pages=(), compare=False, limit="", selection=""):
+            form = dict(file=[(io.BytesIO(first), "题库.txt"),
+                              (io.BytesIO(synthetic_pdf([SCAN, SCAN, SCAN])), "同名.pdf"),
+                              (io.BytesIO(synthetic_pdf([SCAN])), "同名.pdf")],
+                        page_texts=json.dumps([dict(file=f, page=p, text=low) for f, p in pages]),
+                        card_limit=limit, pages=selection)
+            if compare:
+                form["previous_pdf"] = (io.BytesIO(old), "上次.txt")
+            res = self.client.post("/editor", data=form)
+            self.assertEqual(res.status_code, 200, res.get_json())
+            return res.get_json()
+
+        source = editor()
+        self.assertNotIn("transcript_pages", source)
+        for compare in (False, True):
+            data = editor(pages=[(3, 1), (2, 3), (2, 2)], compare=compare)
+            self.assertEqual(data["transcript_pages"], {"0": dict(source_index=1, source_page=2)})
+            self.assertEqual(data["notes"], source["notes"])
+            self.assertEqual(data["batch_key"], source["batch_key"])
+            self.assertEqual(data["notes"][0]["source"], "题库.txt")
+            self.assertNotIn("source_page", data["notes"][0])
+            if compare:
+                self.assertEqual(data["transcript_checks"], {"0": "missing_factor"})
+        other = editor(pages=[(3, 1), (2, 3)], selection="1-2|1", limit="1")
+        self.assertEqual(other["transcript_pages"], {"0": dict(source_index=2, source_page=1)})
+        self.assertEqual(len(other["notes"]), 1)
+
     def test_scan_meter_numbers_and_missing_margins_warn_without_enabling_answer_updates(self):
         from core.package_index import PackageIndex, recover_reference
 
