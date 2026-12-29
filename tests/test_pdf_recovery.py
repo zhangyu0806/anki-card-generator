@@ -2873,6 +2873,66 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertNotIn("10⁻¹⁹", str(revised))
                 self.assertEqual(PackageIndex(output / revised["files"]["apkg"]).guids, PackageIndex(pkg).guids)
 
+    def test_missing_exponent_before_distance_speed_and_field_units_needs_matching_quantity(self):
+        from core.package_index import recover_reference
+
+        raw = ("Q: Length? A: 1.6 x 10^- m\nQ: Distance? A: 2.4 × 10⁻ km\nQ: Wavelength? A: 2.1 × 10 一 nm\n"
+               "Q: Speed? A: 3.0 × 10^+ m/s\nQ: Electric field? A: 5.0 × 10⁻ V/m\n"
+               "Q: Field strength? A: 2.0 x 10^− V / m\n问：长度？答：3 ． 2 × 10 一 cm\n问：速度？答：1.2x10⁻ m / s\n"
+               "问：波长？答：1.2 × 10⁻ μm\n问：场强？答：4.7 x 10^- V/m\n问：电场强度？答：4.7 x 10⁻ V/m\n"
+               "波长为 {{c2::3.6 × 10⁻}} nm，速度为 {{c5::4.0 x 10^−}} m/s。\n场强为 {{c3::5.0 × 10⁻}} V / m。")
+        good = (raw.replace("10⁻", "10⁻³").replace("10^-", "10^-3").replace("10^−", "10^−3")
+                .replace("10^+", "10^+3").replace("10 一", "10⁻³").replace("3 ． 2", "3.2"))
+        controls = ("Q: Model? A: 2.5 x 10^- m\nQ: Current? A: 1.4 x 10^- V/m\nQ: Speed? A: 1.4 x 10^- km\n"
+                    "Q: Wavelength? A: 1.4 x 10^- m/s\nQ: Field strength? A: 5.0 x 10 V/m\n"
+                    "Q: Length? A: 2.0 x 10 - m\nQ: Expression? A: 2.4 x 10^- m\n"
+                    "问：波长单位？答：2.4 x 10^- cm\n问：电场公式？答：5.0 x 10^- V/m\n问：长度？答：1.2×10 -m\n"
+                    "问：场强单位？答：4.7 x 10^- V/m\nQ: Model of electric field? A: 5.0 × 10⁻ V/m\n"
+                    "Q: Speed? A: 2 × 10^−5 m / s\nQ: Length? A: 9.1 x 10^2 mm\n问：场强？答：3 × 10⁻ V/mm")
+
+        def send(source, prior=None, route="/upload", **fields):
+            if prior:
+                fields["previous_pdf"] = (io.BytesIO(prior.read_bytes()), prior.name)
+            response = self.client.post(route, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "练习.pdf"),
+                                        full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=source)]),
+                                        **fields))
+            self.assertEqual(response.status_code, 200, response.get_json().get("error"))
+            return response.get_json()
+
+        page = self.client.post("/pdf/check-text", data=dict(text=raw)).get_json()
+        self.assertEqual({i for reason, rows in page["symbols"].items() if "指数符号" in reason for i in rows},
+                         set(range(1, 14)))
+        direct = ("Q: What is the electric field? A: 5.0 × 10⁻ V/m\nQ: Electric field strength? A: 5.0 × 10⁻ V / m\n"
+                  "问：场强是多少？答：4.7 x 10^- V/m\n问：电场强度约为多少？答：4.7 x 10^- V/m")
+        self.assertEqual(send(direct)["stats"]["scan_fragments"], {str(i): "missing_exponent" for i in range(4)})
+        for safe in (good, controls):
+            self.assertNotIn("scan_fragments", send(safe)["stats"])
+            symbols = self.client.post("/pdf/check-text", data=dict(text=safe)).get_json().get("symbols", {})
+            self.assertFalse(any("指数符号" in reason for reason in symbols))
+        result = send(raw)
+        fragments = result["stats"]["scan_fragments"]
+        self.assertEqual(len(fragments), 13)
+        self.assertTrue(all(fragments[str(i)] == "missing_exponent" for i in range(11)))
+        for number in (2, 5):
+            self.assertIn(f"c{number} 第 1 处", fragments["11"]["reading_hint"])
+        self.assertIn("c3 第 1 处", fragments["12"]["reading_hint"])
+        self.assertNotIn("3.6 × 10", str(result))
+        self.assertNotIn("scan_fragments", self.client.post("/upload", data=dict(text=raw)).get_json()["stats"])
+        previous = send(good, save_original="true")["files"]
+        folder = self.root / "output"
+        pack, original = folder / previous["apkg"], folder / previous["original"]
+        ref = self.root / "重建.ankiref"
+        ref.write_bytes(recover_reference([pack], compact=True)[0])
+        for prior in (pack, ref):
+            for route in ("/check", "/upload"):
+                options = {} if prior == pack else {"previous_original": (io.BytesIO(original.read_bytes()), original.name)}
+                data = send(raw, prior, route, update_answers="true", update_cloze_answers="true",
+                            changes_only="true", **options)
+                stats = data["stats"]
+                self.assertEqual((stats["matched_changes"], stats["review_revisions"], stats["review_required"]),
+                                 (13, 13, 13))
+                self.assertNotIn("5.0 × 10", str(data))
+
     def test_missing_exponent_after_sign_stays_visible_across_first_scan_and_verified_revision(self):
         from core.package_index import recover_reference
 

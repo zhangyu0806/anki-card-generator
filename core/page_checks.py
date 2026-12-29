@@ -412,7 +412,11 @@ _DAMAGED_START = "读数开头的「住」可能是数字和小数点，请对�
 _LOOKALIKE_DIGIT = "读数中有形似数字的字母或汉字，请对照原页核对数值。"
 _MISSING_EXPONENT = re.compile(
     r"[+−-]?[1-9](?:[ \t]*[.,][ \t]*[0-9]+)?[ \t]*[×x][ \t]*10[ \t]*"
-    r"(?:\^[ \t]*[+−一—–-]?|[+−一—–-])(?:[ \t]*[pμnmMk]?(?P<unit>Hz|[CVAFWΩgJ]))?[。.]*")
+    r"(?:\^[ \t]*[+−一—–-]?|[+−一—–-])(?:[ \t]*(?:[pμnmMk]?(?P<unit>Hz|[CVAFWΩgJ])"
+    r"|(?P<distance>[pμnumck]?m)|(?P<speed>[cmk]?m[ \t]*/[ \t]*s)|(?P<field>[mk]?V[ \t]*/[ \t]*m)))?[。.]*")
+_FIELD_QUANTITY = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)\s*[:·]\s*)?(?:(?:电场强度|场强)约?[是为]?(?:多少|多大)?|"
+    r"(?:what\s+is\s+(?:the\s+)?)?(?:electric\s+field(?:\s+strength)?|field\s+strength))\s*\?", re.I)
 _EXPONENT_HINT = "指数符号后是否漏了上标数字"
 _EXPONENT_WARNING = "请对照原页核对" + _EXPONENT_HINT + "。"
 
@@ -421,8 +425,17 @@ def _missing_exponent(question, value):
     # 低清页的「1 ． 7 × 10 一」可能只剩指数的符号。限直接量名，不推算位数或正负号。
     if not (part := _MISSING_EXPONENT.fullmatch(value.strip())):
         return False
+    if part["field"]:
+        return bool(_FIELD_QUANTITY.fullmatch(question.strip()))
     if not _SHORT_MEASUREMENT.fullmatch("".join(question.split())):
         return False
+    if part["distance"]:
+        # 单独的 m 也可以是变量，避免把「× 10 - m」当作缺失指数。
+        if part["distance"] == "m" and re.search(r"10\s+[+−-]\s*m[。.]*$", value.strip()):
+            return False
+        return bool(re.search(r"长度|距离|波长|\b(?:length|distance|wavelength)\b", question, re.I))
+    if part["speed"]:
+        return bool(re.search(r"速度|\bspeed\b", question, re.I))
     unit = part["unit"]
     if not unit:
         return True
