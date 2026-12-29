@@ -2176,6 +2176,46 @@ class MixedPDFTests(unittest.TestCase):
             "3": "reading_change", "4": "reading_change"})
         self.assertNotIn("上标和指数", data["stats"]["material_warning"])
 
+    def test_first_import_scan_fragment_counts_follow_edits_selection_and_retained_old_notes(self):
+        low = "Q: Model? A: 28 rn3\nQ: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Area? A: 20 m²"
+        expected = {"1": "missing_factor", "2": "unclear_unit"}
+
+        def submit(route, prior=None, **more):
+            form = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "本次.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=low)]), **more)
+            if prior:
+                form["previous_pdf"] = (io.BytesIO(prior.read_bytes()), prior.name)
+            response = self.client.post(route, data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        editor = submit("/editor")
+        self.assertEqual(editor["scan_fragments"], expected)
+        self.assertNotIn("previous_answers", editor)
+        plain = self.client.post("/editor", data=dict(text=low)).get_json()
+        self.assertNotIn("scan_fragments", plain)
+        for route in ("/check", "/upload"):
+            data = submit(route)
+            self.assertEqual(data["stats"]["scan_fragments"], expected)
+            self.assertNotIn("1.6 x C", str(data))
+            self.assertNotIn("28 rn3", str(data))
+            self.assertNotIn("scan_fragments", submit(route, export_indices="[0,3]")["stats"])
+            excluded = submit(route, edits=json.dumps({"0": None, "1": None}))
+            self.assertEqual(excluded["stats"]["scan_fragments"], {"2": "unclear_unit"})
+            edits = {"1": dict(front="Charge?", back="1.6 × 10⁻¹⁹ C"), "2": None}
+            self.assertNotIn("scan_fragments", submit(route, edits=json.dumps(edits))["stats"])
+        output = self.root / "output"
+        same = output / data["files"]["apkg"]
+        self.assertNotIn("scan_fragments", submit("/check", same)["stats"])
+        partial = self.client.post("/upload", data=dict(text="Q: Charge? A: 1.6 × 10⁻¹⁹ C")).get_json()
+        old = output / partial["files"]["apkg"]
+        mixed = submit("/check", old)["stats"]
+        self.assertEqual(mixed["material_checks"], {"1": "missing_factor"})
+        self.assertEqual(mixed["scan_fragments"], {"2": "unclear_unit"})
+        revised = submit("/check", old, update_answers="true")["stats"]
+        self.assertEqual(revised["review_revisions"], 1)
+        self.assertEqual(revised["scan_fragments"], {"2": "unclear_unit"})
+
     def test_scan_fragments_locate_unmatched_and_revised_answers_without_guessing_a_value(self):
         from core.package_index import PackageIndex, recover_reference
 

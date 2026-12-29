@@ -37,6 +37,7 @@ from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.original_notes import original_bytes, original_note_count
+from core.page_checks import scan_fragment
 from core.package_index import fingerprint, recover_reference
 from core.pasted_table import HEADERS
 from core.pdf_parser import PageTextError, read_page_text, read_page_texts
@@ -85,6 +86,17 @@ def alternate_transcript(card):
     if card.transcript_location and card.transcript_location != (card.source_index, card.partial_page):
         source, page = card.transcript_location
         return {'source_index': source, 'source_page': page}
+
+
+def new_scan_fragments(cards, indices, matched, warned):
+    """只核对本次要新增的补录短题。沿用旧卡或已有重导提示的笔记不再重复计数。"""
+    found = {}
+    for i, card in zip(indices, cards):
+        if not card.has_transcript or card.card_type != 'qa' or (matched and i in matched) or i in warned:
+            continue
+        if kind := scan_fragment(card.front, card.back):
+            found[i] = kind
+    return found
 
 
 def preview_note(card, bidirectional, index, full, updates=None, matched=None, changed=(), *, manual=False,
@@ -661,6 +673,8 @@ def upload(editing, checking=False, progress=None):
                 data['question_mark_checks'] = marks
             if checks:
                 data['transcript_checks'] = checks
+        if fragments := new_scan_fragments(cards, range(len(cards)), matched, data.get('transcript_checks', {})):
+            data['scan_fragments'] = fragments
         if matched:
             # 核对旧稿与实际入库是两件事。推算风险仅供编辑器显示，不改变草稿和匹配依据。
             if not package:
@@ -947,6 +961,9 @@ def upload(editing, checking=False, progress=None):
                                      checking=checking)
         except BatchReadError as error:
             return jsonify(error=str(error)), 422
+    # 整页报告包含已修改或排除的原行，下载提醒须按最终选中的笔记重新计算。
+    if fragments := new_scan_fragments(cards, indices, matched, stats.get('material_checks', {})):
+        stats['scan_fragments'] = fragments
     if kept := sum(card.kept_blank_numbers for card in cards):
         stats['kept_blank_numbers'] = kept
     counts = Counter(card.source_index for card in cards)

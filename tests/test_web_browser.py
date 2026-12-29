@@ -7488,6 +7488,67 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("47 μF", loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_first_import_scan_fragments_can_be_filtered_and_corrected_before_download(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("Q: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Model? A: RN3")
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="原稿读数可能残缺").wait_for()
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option(label="原稿读数可能残缺（2 条）")
+        self.assertIn("乘号与单位之间", loc("#noteInfo").inner_text())
+        self.assertTrue(loc("#oldAnswerBlock").is_hidden())
+        self.assertEqual(loc("#noteBack").input_value(), "1.6 x C")
+        loc("#nextNote").click()
+        self.assertIn("单位字母和上标", loc("#noteInfo").inner_text())
+        loc("#cancelEdit").click()
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="2 条新增笔记").wait_for()
+        notices, files = [], []
+        page.on("download", lambda d: files.append(d.suggested_filename))
+        page.once("dialog", lambda d: (notices.append(d.message), d.dismiss()))
+        loc("#downloadButtons a").first.click()
+        self.assertIn("核对原页", notices[0])
+        self.assertFalse(files)
+        for answer in ("1.6 x C", "28 rn3"):
+            self.assertNotIn(answer, notices[0] + loc("#result").inner_text())
+        loc("#questionSearch").fill("Model")
+        loc("#saveSelection").click()
+        with page.expect_download():
+            loc("#selectionDownloads a").first.click()
+        self.assertNotIn("可能残缺", loc("#selectionStatus").inner_text())
+        loc("#questionSearch").fill("Volume")
+        loc("#saveSelection").click()
+        loc("#selectionStatus").filter(has_text="1 条新增笔记").wait_for()
+        page.once("dialog", lambda d: (notices.append(d.message), d.dismiss()))
+        loc("#selectionDownloads a").first.click()
+        self.assertIn("1 条新增笔记", notices[1])
+        self.assertEqual(len(files), 1)
+        loc("#questionSearch").fill("")
+        loc("#scanFragmentOnly").check()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Charge?", "Volume?"])
+        loc("#batchEdit").click()
+        loc("#noteBack").fill("1.6 × 10⁻¹⁹ C")
+        loc("#nextNote").click()
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as sent:
+            loc("#saveNotes").click()
+        self.assertNotIn("scan_fragments", sent.value.json()["stats"])
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(loc("#sourceConflicts").is_hidden())
+        self.assertTrue(loc("#scanFragmentFilter").is_hidden())
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Charge?", "Model?"])
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertEqual(len(files), 2)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_scan_fragment_filter_shows_source_without_guessing_and_drops_resolved_items(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

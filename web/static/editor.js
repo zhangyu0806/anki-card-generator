@@ -36,7 +36,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     let previewMatches, order, previousIndex, nextIndex;
     // 对照数据独立于笔记和草稿，只在主动打开编辑器后展示。
     let previousAnswers = {};
-    let transcriptPages = {};
+    function scanReview(data = {}) {
+        return {pages: data.transcript_pages ?? {}, fragments: data.scan_fragments ?? {}};
+    }
+    let scans = scanReview();
     // 核对信息只对应编辑前的原稿。不得合入笔记、草稿或手动指定匹配的依据。
     function priorStatus(data) {
         const result = {...data.previous_answers, ...data.unmerged_answers};
@@ -98,7 +101,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         source = modified = candidate = batchKey = null;
         notes = saved = draft = group = order = previewMatches = null;
         previousAnswers = {};
-        transcriptPages = {};
+        scans = scanReview();
         refreshBlankGroups = false;
         matchedEdits.clear();
         manualReviews.clear();
@@ -567,7 +570,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         showBlankChoice();
         const applied = !candidate && manualReviews.get(index);
         const checkReading = applied?.reading;
-        const pages = candidate?.transcriptPages ?? transcriptPages;
+        const {pages, fragments} = candidate?.scans ?? scans;
         noteImage.select(activeSource(), originals()[index],
             pages[index] ?? (checkReading ? applied.transcript : originalStatus?.transcript));
         indexField.max = draft.length;
@@ -587,6 +590,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const type = {qa: '问答', concept: '概念', cloze: '填空'}[note.type];
         const match = group ? (group.has(index) ? ' · 匹配筛选' : ' · 筛选范围外') : '';
         byId('noteInfo').textContent = [type, note.source, ...(note.headings ?? [])].join(' · ') + match;
+        if (fragments[index]) byId('noteInfo').textContent += ' · 补录原稿读数可能残缺。'
+            + transcriptDifference(fragments[index]) + '。点「查看原页」对照，无法确认时可排除本条。';
         if (checkReading) byId('noteInfo').textContent += ' · 上次应用的读数有疑点，请对照原页和旧答案。';
         if (applied?.tolerance) byId('noteInfo').textContent += toleranceHint(applied);
         if (applied?.reading_hint) byId('noteInfo').textContent += '请核对 ' + applied.reading_hint + '。';
@@ -717,8 +722,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         let included = 0;
         const previous = candidate?.previousAnswers ?? previousAnswers;
+        const {fragments} = candidate?.scans ?? scans;
         for (const i of matches ?? draft.keys()) {
             const note = draft[i];
+            if (fragments[i]) add('scan-fragment', '原稿读数可能残缺', i);
             const prior = previous[i];
             if (prior?.inferred) add('inferred', '需核对旧版来源', i);
             if (!candidate && matchedEdits.has(i) && !prior?.inferred) add('verified', '上次编辑已匹配旧卡', i);
@@ -816,7 +823,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 const data = await send('/editor', source, controller.signal);
                 if (controller.signal.aborted || !readyToEdit()) return;
                 previousAnswers = priorStatus(data);
-                transcriptPages = data.transcript_pages ?? {};
+                scans = scanReview(data);
                 if (!notes || refreshBlankGroups) {
                     const fresh = data.notes.map(note => ({...note, include: true}));
                     saved = !notes ? fresh : fresh.map((note, i) => {
@@ -1282,7 +1289,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             }
         }
         candidate = {source: body, notes: initial, initialDraft, batchKey: data.batch_key,
-                     transcriptPages: data.transcript_pages ?? {},
+                     scans: scanReview(data),
                      previousIndex: index, previousAnswers: prior};
         // 未匹配到旧修改的条目也要与原题分开，避免继续编辑时直接改写比较基准。
         draft = candidate.initialDraft.map(note => ({...note}));
@@ -1442,7 +1449,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             notes = candidate.notes;
             batchKey = candidate.batchKey;
             previousAnswers = candidate.previousAnswers;
-            transcriptPages = candidate.transcriptPages;
+            scans = candidate.scans;
             refreshBlankGroups = false;
             candidate = null;
         }

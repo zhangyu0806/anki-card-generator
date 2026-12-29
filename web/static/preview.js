@@ -1,3 +1,8 @@
+function scanWarning(stats) {
+    const count = Object.keys(stats.scan_fragments ?? {}).length;
+    return count ? count + ' 条新增笔记的补录读数可能残缺，请查看原页核对乘号后的读数或单位上标。' : '';
+}
+
 function renderDownloads(container, data, prefix = '下载 ') {
     container.replaceChildren();
     const formats = {apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV',
@@ -9,11 +14,12 @@ function renderDownloads(container, data, prefix = '下载 ') {
         link.download = format === 'original' ? filename.slice(filename.indexOf('-') + 1) : filename;
         link.textContent = prefix + formats[format];
         if (format === 'apkg' && (data.stats.material_warning || data.stats.review_required
-                || data.stats.source_conflicts)) {
+                || data.stats.source_conflicts || data.stats.scan_fragments)) {
             link.onclick = event => {
-                const warnings = [data.stats.material_warning, sourceConflictWarning(data.stats),
+                const warnings = [scanWarning(data.stats), data.stats.material_warning, sourceConflictWarning(data.stats),
                     revisionWarning(data.stats)].filter(Boolean);
-                const question = data.stats.material_warning ? '已核对首次制卡材料和本次内容，继续下载？'
+                const question = data.stats.scan_fragments ? '已核对原页和本次内容，继续下载？'
+                    : data.stats.material_warning ? '已核对首次制卡材料和本次内容，继续下载？'
                     : data.stats.source_conflicts ? '已核对上次编辑与本次内容，继续下载？' : '已核对这些修订，继续下载？';
                 if (!confirm([...warnings, question].join('\n'))) event.preventDefault();
             };
@@ -151,10 +157,11 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     const sameFront = byId('sameFrontOnly');
     const revisions = byId('revisionOnly');
     const warnings = byId('clozeWarningOnly');
+    const fragments = byId('scanFragmentOnly');
     const markedOnly = byId('markedOnly');
     const editedOnly = byId('editedOnly');
     const menus = [sourceFilter, comparison, type];
-    const toggles = [sameFront, revisions, warnings, markedOnly, editedOnly];
+    const toggles = [sameFront, revisions, warnings, fragments, markedOnly, editedOnly];
     const batchEdit = byId('batchEdit');
     const saveSelection = byId('saveSelection');
     const status = byId('selectionStatus');
@@ -164,7 +171,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
     const previous = byId('prevPage');
     const next = byId('nextPage');
     const size = 5;
-    let data, matches, filtered, hasRevisions, risky, editCount, matchingCards, page = 0;
+    let data, matches, filtered, hasRevisions, risky, fragmentCount, editCount, matchingCards, page = 0;
     let repeated = [];
     let pending;
 
@@ -202,8 +209,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
             status.textContent = '已另存 ' + notes_generated + ' 条笔记' + cards + '。整批下载保持不变。';
             if (result.stats.answer_links) status.textContent += result.stats.answer_links + ' 条将更新手选的旧卡。';
-            status.textContent += (result.stats.material_warning || '') + sourceConflictWarning(result.stats)
-                + metadataWarning(result.stats) + originalSummary(result.stats)
+            status.textContent += scanWarning(result.stats) + (result.stats.material_warning || '')
+                + sourceConflictWarning(result.stats) + metadataWarning(result.stats) + originalSummary(result.stats)
                 + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
             renderDownloads(links, result, '下载筛选结果 · ');
             renderReference(reference, result);
@@ -235,6 +242,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             [editedOnly, 'editedFilter', editCount],
             [sameFront, 'reviewFilter', repeated.length],
             [revisions, 'revisionFilter', hasRevisions],
+            [fragments, 'scanFragmentFilter', fragmentCount],
             [warnings, 'clozeFilter', risky && (data.files.apkg || warnings.checked)]
         ];
         for (const [toggle, id, available] of states) {
@@ -296,6 +304,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             else if (card.tolerance_revision) badge.textContent += ' · 核对容差和单位';
             if (card.kept_blank_numbers) badge.textContent += ' · 沿用旧编号';
             const material = data.stats.material_checks?.[card.index];
+            const fragment = data.stats.scan_fragments?.[card.index];
+            if (fragment) badge.textContent += ' · ' + transcriptDifference(fragment);
             if (material === 'page' || material === 'both') badge.textContent += ' · 核对原 PDF 页码';
             if (material === 'blank' || material === 'both') badge.textContent += ' · 核对旧填空分组';
             if (material === 'conflict') badge.textContent += ' · 旧填空分组冲突，将新增';
@@ -403,6 +413,7 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             && matchesPrevious(card, matchStatus)
             && (!revisions.checked || card.answer_status)
             && (!warnings.checked || card.cloze_warning)
+            && (!fragments.checked || data.stats.scan_fragments?.[card.index])
             && (!markedOnly.checked || card.marked)
             && (!editedOnly.checked || card.manual_edit)
             && (!term || card.front.toLowerCase().includes(term) || card.source.normalize('NFC').toLowerCase().includes(term)));
@@ -476,6 +487,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
         editCount = data.preview.filter(card => card.manual_edit).length;
         byId('editedCount').textContent = '只看手动修改（' + editCount + ' 条）';
         risky = data.preview.filter(card => card.cloze_warning).length;
+        fragmentCount = Object.keys(data.stats.scan_fragments ?? {}).length;
+        byId('scanFragmentCount').textContent = '只看补录读数可能残缺的题（' + fragmentCount + ' 条）';
         byId('clozeWarningCount').textContent = '只看可能提示答案的填空（' + risky + ' 条，已保留原编号）';
         if (!edited) {
             search.value = type.value = '';
