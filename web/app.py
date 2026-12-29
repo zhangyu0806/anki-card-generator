@@ -883,13 +883,23 @@ def upload(editing, checking=False, progress=None):
         # 同预览中的「未匹配或已改动」取交集，始终保留材料原序号供换号校验和逐题核对。
         keep = []
         unchanged = 0
+        # 编辑器仍可继续改整批笔记。只回传已核实的手改序号，不把跳过的题答放入预览或下载。
+        remember = (not checking and selection is None and 'edits' in request.form
+                    and request.form.get('full_preview') == '1')
         for i, card in zip(indices, cards):
             row = stats['files'][card.source_index]
             if i in matched and i not in changed:
                 unchanged += 1
                 row['unchanged_notes'] = row.get('unchanged_notes', 0) + 1
+                if remember and i not in separate and card.note_key != originals[i].note_key:
+                    # match_package_edits 只把完整匹配的成品留在未改动组。
+                    stats.setdefault('unchanged_edits', []).append(i)
             elif card_limit and len(keep) >= card_limit:
                 row['limited_notes'] += 1
+                if (remember and i in prior_edits and i not in linked and i in changed
+                        and prior_edits[i] == card.anki_identity[1]):
+                    # 本次修改尚未导出，保留上次已核对的版本，不把本次答案当成已入库。
+                    stats.setdefault('limited_bases', []).append(i)
             else:
                 keep.append((i, card))
                 continue

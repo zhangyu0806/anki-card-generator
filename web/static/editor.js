@@ -185,6 +185,16 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         for (const [i, before] of matchedEdits) {
             if (!saved[i].include) next.set(i, before);
         }
+        // 增量预览不含跳过和超限项。只记住服务端核实的手改，继续编辑时仍须用同一对照复核。
+        for (const i of data.stats.unchanged_edits || []) {
+            if (!saved[i]?.include || saved[i].separate) continue;
+            delete saved[i].answer_link;
+            const {front, back} = saved[i];
+            next.set(i, {front, back});
+        }
+        for (const i of data.stats.limited_bases || []) {
+            if (matchedEdits.has(i)) next.set(i, matchedEdits.get(i));
+        }
         for (const note of data.preview) {
             if (!note.previous_match || note.answer_status) continue;
             const i = note.index;
@@ -1589,6 +1599,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             candidate = null;
         }
         for (const i of data.stats.restored_matches || []) matchedEdits.set(i, restoredEdits.get(i));
+        for (const i of data.stats.limited_bases || []) {
+            if (!matchedEdits.has(i) && restoredEdits.has(i)) matchedEdits.set(i, restoredEdits.get(i));
+        }
         modified = data.modified ?? modified;
         saved = draft;
         dialog.close();

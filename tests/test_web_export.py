@@ -2280,6 +2280,45 @@ class WebExportTests(unittest.TestCase):
         self.assertIn("未生成文件", stopped.get_json()["error"])
         self.assertEqual(set((self.root / "output").iterdir()), files)
 
+    def test_changes_only_reports_verified_manual_positions_without_exporting_skipped_answers(self):
+        old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色\n位置 {{c2::北方}}"
+        current = "问：apple？答：苹果\n问：bank？答：堤岸\n问：color？答：颜色\n位置 {{c2::新值}}\n问：私题？答：机密"
+        previous = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+        exact = dict(front="bank？", back="河岸")
+        edits = {"1": exact, "3": dict(front="位置 {{c2::北方}}", back=""), "4": None}
+
+        def send(path="/upload", **opts):
+            data = dict(text=current, previous_pdf=(io.BytesIO(previous), "旧.apkg"), changes_only="true",
+                        full_preview="1", card_limit="1", update_answers="true", edits=json.dumps(edits))
+            result = self.client.post(path, data={**data, **opts})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        first = send()
+        self.assertEqual(first["stats"]["unchanged_edits"], [1, 3])
+        self.assertEqual(first["stats"]["unchanged_notes"], 3)
+        self.assertEqual([n["index"] for n in first["preview"]], [0])
+        self.assertNotIn("limited_bases", first["stats"])
+        for other in (send("/check"), send(full_preview="0"), send(export_indices="[0,1,3]")):
+            self.assertNotIn("unchanged_edits", other["stats"])
+        edits["1"] = dict(front="bank？", back="河堤")
+        limited = send(matched_edits=json.dumps({"1": exact}))
+        self.assertEqual(limited["stats"]["unchanged_edits"], [3])
+        self.assertEqual(limited["stats"]["limited_bases"], [1])
+        self.assertEqual(limited["stats"]["files"][0]["limited_notes"], 1)
+        self.assertNotIn("limited_bases", send()["stats"])
+        self.assertNotIn("limited_bases", send(separate_answers="[1]")["stats"])
+        for batch in (first, limited):
+            self.assertEqual(batch["reference"]["count"], 5)
+            self.assertEqual(batch["stats"]["previous_matches"], 0)
+            with ZipFile(io.BytesIO(self.download(batch, "apkg"))) as archive:
+                raw = b"".join(archive.read(name) for name in archive.namelist())
+            for value in ("银行", "河岸", "河堤", "北方", "机密"):
+                self.assertNotIn(value, str(batch))
+                self.assertNotIn(value.encode(), raw)
+            self.assertNotIn(b"unchanged_edits", raw)
+            self.assertNotIn(b"limited_bases", raw)
+
     def test_changes_only_uses_final_edits_and_never_broadens_a_selection(self):
         text = "Q: Shared? A: old\nQ: Private? A: unchanged\nQ: Edit? A: first"
         first = self.download(self.client.post("/upload", data=dict(text=text)).get_json(), "apkg")

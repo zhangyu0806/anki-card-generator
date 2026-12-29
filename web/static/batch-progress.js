@@ -129,6 +129,19 @@ function completeBatch(path, data, body) {
         seen.add(row.index);
         cards += row.card_count;
     }
+    for (const field of ['unchanged_edits', 'limited_bases']) {
+        const positions = data.stats[field];
+        if (positions === undefined) continue;
+        if (!delta || !body.has('edits') || !body.has('full_preview') || body.has('export_indices')
+            || !Array.isArray(positions)) return false;
+        const limit = field === 'unchanged_edits' ? data.stats.unchanged_notes
+            : rows.reduce((total, row) => total + row.limited_notes, 0);
+        if (!Number.isSafeInteger(limit) || positions.length > limit) return false;
+        for (const i of positions) {
+            if (!Number.isSafeInteger(i) || i < 0 || seen.has(i)) return false;
+            seen.add(i);
+        }
+    }
     // 另存筛选包只返回前几条预览，JSON、CSV 则按笔记而非复习卡计数。
     if (saveOriginal) {
         const visible = preview.filter(row => row.type === 'qa' || row.type === 'cloze').length;

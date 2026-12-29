@@ -10581,6 +10581,57 @@ class BrowserTests(unittest.TestCase):
             loc("#previousNames").filter(has_text=".ankiref").wait_for()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_changes_only_keeps_exact_manual_answer_through_skipping_limiting_and_reediting(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色"
+        first = app.test_client().post("/upload", data=dict(text=old, bidirectional="true")).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：apple？答：苹果\n问：bank？答：堤岸\n问：color？答：颜色")
+        loc("#bidirectional").check()
+        loc("#cardLimit").fill("1")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / first["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#nextNote").click()
+        loc("#oldAnswerSource").filter(has_text="同题多答未合并").wait_for()
+
+        def apply(answer, index):
+            loc("#noteBack").fill(answer)
+            with page.expect_response("**/upload") as res:
+                loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            result = res.value.json()
+            self.assertEqual([n["index"] for n in result["preview"]], [index])
+            self.assertNotIn("河岸", str(result))
+            self.assertNotIn("银行", str(result))
+            return result
+
+        skipped = apply("河岸", 0)
+        self.assertEqual(skipped["stats"]["unchanged_notes"], 2)
+        loc("#openEditor").click()
+        loc("#materialScope").select_option(label="上次编辑已匹配旧卡（1 条）")
+        self.assertEqual(loc("#noteBack").input_value(), "河岸")
+        limited = apply("河堤", 0)
+        self.assertEqual(limited["stats"]["files"][0]["limited_notes"], 1)
+        loc("#openEditor").click()
+        loc("#materialScope").select_option(label="上次编辑已匹配旧卡（1 条）")
+        self.assertEqual(loc("#noteBack").input_value(), "河堤")
+        loc("#materialScope").select_option("")
+        loc("#previousNote").click()
+        self.assertEqual(loc("#noteFront").input_value(), "apple？")
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "河堤")
+        result = apply("河畔", 1)
+        self.assertTrue(result["preview"][0]["matched_edit"])
+        self.assertEqual(result["stats"]["matched_changes"], 1)
+        self.assertEqual(result["reference"]["count"], 3)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_changes_only_rejects_an_unmarked_or_unfiltered_response_and_keeps_the_last_result(self):
         page, loc = self.page, self.page.locator
         old = "Q: Private? A: hidden"
@@ -10619,6 +10670,9 @@ class BrowserTests(unittest.TestCase):
             return response
 
         for change in (lambda d: d.pop("package_scope"), lambda d: d["package_scope"].clear(),
+                       lambda d: d["stats"].update(unchanged_edits=[1]),
+                       lambda d: d["stats"].update(unchanged_edits=[0, 0]),
+                       lambda d: d["stats"].update(limited_bases=[0]),
                        lambda d: d["stats"].pop("unchanged_notes"), lambda d: d["preview"][0].update(previous_match=True)):
             with patch.dict(app.view_functions, upload=damaged), page.expect_response("**/upload"):
                 loc("#generateBtn").click()
