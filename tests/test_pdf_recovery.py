@@ -2515,7 +2515,8 @@ class MixedPDFTests(unittest.TestCase):
         def check(text):
             return self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
 
-        for fragment in ("-19\n1.7 x IO", "−１９\n１．７ Ｘ ＩＯ", "1.7 × IO\n+12"):
+        for fragment in ("-19\n1.7 x IO", "−１９\n１．７ Ｘ ＩＯ", "1.7 × IO\n+12",
+                         "-19\n1.7 X 1O", "１．７ × Ｉ０\n−１９"):
             result = check("03\n" + fragment + "\n\n04\nQ: Length ___ cm.\nA: 12")
             self.assertEqual((result["notes"], result["cards"]), (1, 1))
             self.assertFalse(result["issues"])
@@ -2991,6 +2992,60 @@ class MixedPDFTests(unittest.TestCase):
                 self.assertEqual((stats["matched_changes"], stats["review_revisions"], stats["review_required"]),
                                  (13, 13, 13))
                 self.assertNotIn("5.0 × 10", str(data))
+
+    def test_incomplete_powers_with_misread_tens_are_reviewed_before_incremental_import(self):
+        from core.package_index import recover_reference
+
+        old = ("Q: Charge? A: 1.6 × 10⁻¹⁹ C\n问：频率？答：2.4 × 10⁻³ Hz\nQ: Field strength? A: 5.0 × 10⁻³ V/m\n"
+               "问：波长？答：6.2 × 10⁻⁵ m\nQ: Mass? A: 2.0 × 10⁻³ kg\n问：速度？答：3.0 × 10⁸ m/s\n"
+               "电荷量为 {{c2::1.6 × 10⁻¹⁹}} C，频率为 {{c2::2.4 × 10⁻³}} Hz，场强为 {{c7::5.0 × 10⁻³}} V/m。")
+        raw = ("Q: Charge? A: 1.6 X 10 ⁻ C\n问：频率？答：2.4 x I0^- Hz\nQ: Field strength? A: 5.0 X 10^- V / m\n"
+               "问：波长？答：6.2 × 1O ⁻ m\nQ: Mass? A: 2.0 * 10^- kg\n问：速度？答：３．０ × ＩＯ⁺ m/s\n"
+               "电荷量为 {{c2::1.6 X 10⁻}} C，频率为 {{c2::2.4 x I0^-}} Hz，场强为 {{c7::5.0 × IO^-}} V/m。")
+        safe = ("Q: Charge? A: 1.6 X 10⁻¹⁹ C\nQ: Frequency? A: 2.0 * 10^-3 Hz\n问：速度？答：3.0 X 10^8 m/s\n"
+                "Q: Charge? A: 1.7 x IO + C\n问：电荷量？答：1.7 x IO+C\n问：长度？答：2.0 X 10 - m\nQ: Model? A: 1.6 X 10⁻ C\n"
+                "Q: Charge? A: 1.6 X 10\nQ: Mass? A: 1.2 x IO^- Hz\n问：场强公式？答：2.1 × IO^- V/m")
+
+        def send(text, path="/check", **opts):
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            response = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "测量.pdf"),
+                                        page_texts=pages, full_preview="1", **opts))
+            self.assertEqual(response.status_code, 200, response.get_json().get("error"))
+            return response.get_json()
+
+        for text in (safe, old):
+            self.assertNotIn("scan_fragments", send(text)["stats"])
+            self.assertNotIn("指数符号", str(self.client.post("/pdf/check-text", data=dict(text=text)).get_json()))
+        page = self.client.post("/pdf/check-text", data=dict(text=raw)).get_json()
+        self.assertEqual({n for hint, lines in page["symbols"].items() if "指数符号" in hint for n in lines},
+                         set(range(1, 8)))
+        editor = send(raw, "/editor")
+        self.assertEqual(editor["notes"][1]["back"], "2.4 x I0^- Hz")
+        self.assertEqual(editor["notes"][6]["front"], raw.splitlines()[-1].removesuffix("。"))
+        short = send("Q: Charge? A: 1.6 X I0 C\n问：电荷量？答：1.7 x 1O", "/editor")
+        self.assertEqual(short["scan_fragments"], {"0": "missing_factor", "1": "truncated_factor"})
+        hint = editor["scan_fragments"]["6"]["reading_hint"]
+        for position in ("c2 第 1 处", "c2 第 2 处", "c7 第 1 处"):
+            self.assertIn(position, hint)
+        self.assertEqual(send(raw)["stats"]["scan_fragments"],
+                         {**{str(i): "missing_exponent" for i in range(6)}, "6": {"reading_hint": hint}})
+        previous = send(old, "/upload", save_original="true")["files"]
+        folder = self.root / "output"
+        pkg, proof = folder / previous["apkg"], folder / previous["original"]
+        ref = self.root / "上次.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        for prior in (pkg, ref):
+            for path in ("/check", "/upload"):
+                opts = {} if prior == pkg else dict(previous_original=(io.BytesIO(proof.read_bytes()), proof.name))
+                result = send(raw, path, previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                              update_answers="true", update_cloze_answers="true", changes_only="true", **opts)
+                stats = result["stats"]
+                self.assertEqual((stats["matched_changes"], stats["review_revisions"], stats["review_required"]),
+                                 (7, 7, 7))
+                self.assertNotIn("2.4 x I0", str(result))
+                self.assertNotIn("10⁻¹⁹", str(result))
+                if path == "/upload":
+                    self.assertEqual(result["preview"][6]["reading_hint"], hint)
 
     def test_missing_exponent_after_sign_stays_visible_across_first_scan_and_verified_revision(self):
         from core.package_index import recover_reference

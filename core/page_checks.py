@@ -410,9 +410,12 @@ _READING_FRAGMENT = re.compile(
     r"(?:[pμnmMk]?(?:[AVCJFΩWmg]|Hz)|m/s)")
 _DAMAGED_START = "读数开头的「住」可能是数字和小数点，请对照原页核对。"
 _LOOKALIKE_DIGIT = "读数中有形似数字的字母或汉字，请对照原页核对数值。"
+# 至少有一位是字母。独立的「1.7 x 10」可以是完整乘法，不据此提示指数缺失。
+_MISREAD_TEN = r"(?:[IＩ][0０OＯ]|[1１][OＯ])"
 _MISSING_EXPONENT = re.compile(
-    r"[+−-]?[1-9](?:[ \t]*[.,][ \t]*[0-9]+)?[ \t]*[×x][ \t]*10[ \t]*"
-    r"(?:\^[ \t]*[+−一—–-]?|[+−一—–-])(?:[ \t]*(?:[pμnmMk]?(?P<unit>Hz|[CVAFWΩgJ])"
+    r"[+−-]?[1-9](?:[ \t]*[.,][ \t]*[0-9]+)?[ \t]*(?P<times>[×xX*])[ \t]*"
+    rf"(?P<base>10|{_MISREAD_TEN})(?P<gap>[ \t]*)(?P<mark>\^[ \t]*[+−一—–-]?|[+−一—–-])"
+    r"(?:[ \t]*(?:[pμnmMk]?(?P<unit>Hz|[CVAFWΩgJ])"
     r"|(?P<distance>[pμnumck]?m)|(?P<speed>[cmk]?m[ \t]*/[ \t]*s)|(?P<field>[mk]?V[ \t]*/[ \t]*m)))?[。.]*")
 _FIELD_QUANTITY = re.compile(
     r"(?:(?:问题?|Q(?:uestion)?)\s*[:·]\s*)?(?:(?:电场强度|场强)约?[是为]?(?:多少|多大)?|"
@@ -422,18 +425,29 @@ _EXPONENT_HINT = "指数符号后是否漏了上标数字"
 _EXPONENT_WARNING = "请对照原页核对" + _EXPONENT_HINT + "。"
 
 
+def _scan_symbols(raw):
+    # 单页与逐题检查都要在 NFKC 前区分上标正负号和普通加减号。仅标记校对副本。
+    marked = _TEN_POWER.sub(r"\1^", raw)
+    if "⁻" in marked or "⁺" in marked:
+        marked = re.sub(_MISREAD_TEN + r"(?=\s*[⁺⁻])", r"\g<0>^", marked)
+    return normalize("NFKC", marked)
+
+
 def _missing_exponent(question, value):
     # 低清页的「1 ． 7 × 10 一」可能只剩指数的符号。限直接量名，不推算位数或正负号。
     if not (part := _MISSING_EXPONENT.fullmatch(value.strip())):
         return False
+    # IO 也可能是变量。普通的「IO+C」和「2.0 X 10 - m」按表达式保留。
+    if part["mark"] in "+−-":
+        if part["base"] != "10":
+            return False
+        if part["gap"] and (part["distance"] == "m" or part["times"] in "X*"):
+            return False
     if part["field"]:
         return bool(_FIELD_QUANTITY.fullmatch(question.strip()))
     if not _SHORT_MEASUREMENT.fullmatch("".join(question.split())):
         return False
     if part["distance"]:
-        # 单独的 m 也可以是变量，避免把「× 10 - m」当作缺失指数。
-        if part["distance"] == "m" and re.search(r"10\s+[+−-]\s*m[。.]*$", value.strip()):
-            return False
         return bool(re.search(r"长度|距离|波长|\b(?:length|distance|wavelength)\b", question, re.I))
     if part["speed"]:
         return bool(re.search(r"速度|\bspeed\b", question, re.I))
@@ -459,7 +473,7 @@ def _short_unit_fragment(prompt, value):
     # 英文识别同一电荷题时，上标和单位可能一起消失，只剩「1.7 X」或「1.7 x IO」。
     # 没有单位时要求系数与乘号分开，避免把 1.7X 等倍率当作漏读。
     if part := re.fullmatch(r"[+−-]?\d[ \t]*[.,][ \t]*\d+(?P<gap>[ \t]*)[×xX]"
-                            r"(?:[ \t]*IO)?[ \t]*(?P<unit>C)?", value):
+                            rf"(?:[ \t]*{_MISREAD_TEN})?[ \t]*(?P<unit>C)?", value):
         if (part["gap"] or part["unit"]) and re.fullmatch(
                 r"(?:(?:what is (?:the )?)?(?:electric )?charge|电荷量?约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I):
             return "missing_factor" if part["unit"] else "truncated_factor"
@@ -1398,7 +1412,7 @@ def scan_fragment(question, answer, *, include_symbols=False):
     if len(question) > 80 or len(answer) > 48:
         return
     prompt = " ".join(normalize("NFKC", question).split())
-    value = normalize("NFKC", answer).strip().rstrip("。.")
+    value = _scan_symbols(answer).strip().rstrip("。.")
     if _missing_exponent(prompt, value):
         return "missing_exponent"
     if fragment := _short_unit_fragment(prompt, value):
@@ -1431,7 +1445,7 @@ def _detached_exponents(rows):
         value = normalize("NFKC", row).strip()
         if re.fullmatch(r"[+−-][1-9][0-9]?", value):
             return "sign"
-        if re.fullmatch(r"[+−-]?[1-9][.,][0-9]{1,4} +[×xX] +IO", value):
+        if re.fullmatch(r"[+−-]?[1-9][.,][0-9]{1,4} +[×xX] +" + _MISREAD_TEN, value):
             return "factor"
 
     parts = [kind(row) for row in rows]
@@ -1452,7 +1466,7 @@ def broken_answer_fragments(text, issues):
     if "\f" in text:
         return
     rows = text.splitlines()
-    if "I" in text or "Ｉ" in text:
+    if re.search(_MISREAD_TEN, text):
         yield from _detached_exponents(rows)
     for n in sorted({number for group in issues.values() for number in group}):
         if not 1 <= n <= len(rows) or len(rows[n - 1]) > 160:
@@ -1604,7 +1618,7 @@ def symbol_checks(text):
     checks = {}
     previous = ""
     raw_rows = text.rstrip().splitlines()
-    rows = [normalize("NFKC", _TEN_POWER.sub(r"\1^", raw)).strip() for raw in raw_rows]
+    rows = [_scan_symbols(raw).strip() for raw in raw_rows]
     _label_checks(rows, checks)
     _series_checks(rows, checks)
     _choice_checks(rows, checks)
