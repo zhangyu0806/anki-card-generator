@@ -7766,6 +7766,130 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn(b"answer_checks", again.value.request.post_data_buffer)
         self.assertIn(b"matched_edits", again.value.request.post_data_buffer)
 
+    def test_reincluding_unedited_original_from_draft_still_checks_old_meaning(self):
+        from core.package_index import recover_reference
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        bank, shore = "问：bank？答：银行", "问：bank？答：河岸"
+
+        def package(text):
+            first = app.test_client().post("/upload", data=dict(text=text, bidirectional="true")).get_json()
+            return self.root / "output" / first["files"]["apkg"]
+
+        both, wrong = package(bank + "\n" + shore), package(bank)
+        compact = self.root / "仅银行.ankiref"
+        compact.write_bytes(recover_reference([wrong], compact=True)[0])
+
+        def open_batch(prior, draft=None):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(shore + "\n问：apple？答：苹果")
+            loc("#bidirectional").check()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(prior)
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            if draft:
+                loc("#draftFile").set_input_files(draft)
+                loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+
+        def save(name):
+            with page.expect_download() as result:
+                loc("#exportDraft").click()
+            result.value.save_as(self.root / name)
+            return self.root / name
+
+        def blocked():
+            with page.expect_response("**/upload") as result:
+                loc("#saveNotes").click()
+            self.assertEqual(result.value.status, 400)
+            self.assertIn(b"answer_checks", result.value.request.post_data_buffer)
+            self.assertNotIn("files", result.value.json())
+            self.assertEqual(loc("#noteBack").input_value(), "河岸")
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        open_batch(both)
+        loc("#includeNote").uncheck()
+        first = save("排除.json")
+        old_key = json.loads(first.read_bytes())["entries"][0]["original_check"]
+        open_batch(wrong, first)
+        self.assertFalse(loc("#includeNote").is_checked())
+        loc("#includeNote").check()
+        blocked()
+        second = save("重新勾选.json")
+        self.assertEqual(json.loads(second.read_bytes())["entries"][0]["original_check"], old_key)
+        self.assertNotIn("银行", second.read_text("utf-8"))
+        open_batch(compact, second)
+        blocked()
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as remaining:
+            loc("#saveNotes").click()
+        self.assertEqual([n["index"] for n in remaining.value.json()["preview"]], [1])
+        self.assertNotIn(b"answer_checks", remaining.value.request.post_data_buffer)
+        loc("#openEditor").click()
+        loc("#includeAll").click()
+        blocked()
+        open_batch(both, second)
+        with page.expect_response("**/upload") as valid:
+            loc("#saveNotes").click()
+        self.assertEqual(valid.value.status, 200)
+        self.assertEqual(valid.value.json()["stats"]["unchanged_notes"], 1)
+        self.assertEqual([n["index"] for n in valid.value.json()["preview"]], [1])
+
+    def test_refreshing_mixed_clozes_keeps_excluded_qa_target_on_reference_change(self):
+        page, loc = self.page, self.page.locator
+
+        def package(text):
+            result = app.test_client().post("/upload", data=dict(text=text)).get_json()
+            return self.root / "output" / result["files"]["apkg"]
+
+        old = package("问：bank？答：银行\n问：bank？答：河岸")
+        wrong = package("问：bank？答：银行")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：河岸\n城市 {{c2::台北}}，洲名 {{c5::亚洲}}。")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(old)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "河岸")
+        self.assertTrue(loc("#includeNote").is_checked())
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as first:
+            loc("#saveNotes").click()
+        self.assertEqual([n["index"] for n in first.value.json()["preview"]], [1])
+        loc("#backupApplied").wait_for()
+        loc("#clearPrevious").click()
+        loc("#previousFiles").set_input_files(wrong)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        with page.expect_response("**/upload") as result:
+            loc("#generateBtn").click()
+        self.assertEqual([n["index"] for n in result.value.json()["preview"]], [1])
+        self.assertNotIn(b"answer_checks", result.value.request.post_data_buffer)
+        loc("#openEditor").click()
+        loc("#oldAnswerSource").filter(has_text="草稿曾匹配同题旧答").wait_for()
+        self.assertFalse(loc("#includeNote").is_checked())
+        loc("#includeAll").click()
+        loc("#resetNote").click()
+        with page.expect_response("**/upload") as blocked:
+            loc("#saveNotes").click()
+        self.assertEqual(blocked.value.status, 400)
+        self.assertIn(b"answer_checks", blocked.value.request.post_data_buffer)
+        self.assertNotIn("files", blocked.value.json())
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as added:
+            loc("#saveNotes").click()
+        self.assertEqual(added.value.status, 200)
+        self.assertNotIn(b"answer_checks", added.value.request.post_data_buffer)
+        self.assertEqual(added.value.json()["stats"]["matched_changes"], 0)
+
     def test_replacing_the_reference_cannot_redirect_an_unchanged_verified_answer(self):
         page, loc = self.page, self.page.locator
 

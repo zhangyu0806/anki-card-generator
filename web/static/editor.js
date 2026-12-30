@@ -275,6 +275,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             const links = {};
             const checks = {};
             const switching = items === saved && matchedEdits.size && !sameReference(body);
+            const comparing = body.has('previous_pdf');
             items.forEach((note, i) => {
                 if (note.include && note.separate) independent.push(i);
                 if (edits[i] && note.blank_base) bases[i] = note.blank_base;
@@ -284,7 +285,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 let check;
                 if (items !== saved) check = restoredEdits.get(i)?.backupKey;
                 else if (switching) check = matchedEdits.get(i)?.draftKey;
-                if (!check && edits[i]) check = note.original_check;
+                // 恢复排除项再勾选时，题答与原文相同，edits 中没有这项。对照可能只剩另一词义。
+                if (!check && (edits[i] || comparing)) check = note.original_check;
                 if (note.include && !note.separate && !key && check) checks[i] = check;
             });
             if (Object.keys(links).length) body.set('answer_links', JSON.stringify(links));
@@ -386,7 +388,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     function hasAnswerLinks() {
         // 换对照后即使还未改动已核实的旧答，也可能要回到编辑器排除这条。
         return saved?.some((note, i) => note.answer_link || matchedEdits.get(i)?.draftKey
-            || note.original_check && (note.front !== notes[i].front || note.back !== notes[i].back));
+            || note.original_check && (note.original_check !== notes[i].original_check
+                || note.front !== notes[i].front || note.back !== notes[i].back));
     }
 
     async function send(path, body, signal, onProgress) {
@@ -974,7 +977,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 if (!notes || refreshBlankGroups) {
                     const fresh = data.notes.map(note => ({...note, include: true}));
                     saved = !notes ? fresh : fresh.map((note, i) => {
-                        const {front, back, include, blank_base, cloze_count, separate} = saved[i];
+                        const {front, back, include, blank_base, cloze_count, separate, original_check, answer_link} = saved[i];
+                        // 混合批次换对照后重读填空编号，不要丢掉被排除问答的旧卡选择。
+                        if (note.type === 'qa' && (original_check || answer_link)) {
+                            note = {...note, original_check, answer_link};
+                        }
                         if (front === notes[i].front && back === notes[i].back) return {...note, include, separate};
                         const edit = {...note, front, back, include, separate};
                         if (blank_base && note.blank_fronts?.includes(blank_base)) {
@@ -1151,7 +1158,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         invalidateParts();
         previousSelection.delete(index);
         restoredEdits.delete(index);
+        const check = draft[index].original_check;
         draft[index] = {...originals()[index]};
+        if (check) draft[index].original_check = check;
         display(index);
     };
 
@@ -1493,7 +1502,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
 
     function sameNote(a, b) {
         return a.include === b.include && a.front === b.front && a.back === b.back && !!a.separate === !!b.separate
-            && a.answer_link === b.answer_link;
+            && a.answer_link === b.answer_link
+            && (!!a.separate || !!a.answer_link || a.original_check === b.original_check);
     }
 
     function hasPendingEdits() {
