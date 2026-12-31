@@ -5603,6 +5603,104 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#ocrPreview").input_value(), "")
         self.assertEqual(loc("#pageTextList option").count(), 1)
 
+    def test_pending_page_alternatives_merge_across_imports_but_not_files_or_backups(self):
+        from core.page_draft import read_draft, write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 540})
+        loc = self.page.locator
+        pdf = self.root / "校对.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 5))
+        copy = {"name": pdf.name, "mimeType": "application/pdf", "buffer": pdf.read_bytes()}
+        loc("#fileInput").set_input_files([copy, copy])
+        buttons = loc("#fileList .page-text-open")
+        buttons.first.click()
+        picker = loc("#draftDifferences")
+
+        drafts = iter(range(6))
+
+        def receive(rows, message):
+            file = self.root / f"选稿{next(drafts)}.json"
+            write_draft(pdf, file, [dict(page=n, text=v) for n, v in rows])
+            loc("#pageTextFile").set_input_files(file)
+            loc("#pageTextStatus").filter(has_text=message).wait_for()
+
+        receive([(1, "甲"), (2, "乙")], "已读取 2 页")
+        receive([(1, "新甲"), (3, "丙")], "其中 1 页不同")
+        receive([(2, "新乙"), (4, "丁")], "目前共 2 页不同")
+        receive([(1, "新甲"), (2, "乙")], "跳过已有补录 2 页")
+        receive([(5, "戊"), (1, "另一个版本")], "本次未合并")
+        loc("#pageTextNumber").fill("5")
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        self.assertIn("2 页待选稿", loc("#pageBackupHint").inner_text())
+        with self.page.expect_download() as dl:
+            loc("#exportPageText").click()
+        exported = self.root / "已填稿.json"
+        dl.value.save_as(exported)
+        self.assertEqual([r["text"] for r in read_draft(pdf, exported)], list("甲乙丙丁"))
+        loc("#applyPageText").click()
+        self.assertIn("待选稿 2 页", buttons.first.inner_text())
+        buttons.last.click()
+        self.assertTrue(picker.is_hidden())
+        loc("#cancelPageText").click()
+        buttons.first.click()
+        self.assertEqual(picker.locator("option").evaluate_all("os => os.map(o => o.value)"), ["", "1", "2"])
+        picker.select_option("2")
+        self.assertEqual(loc("#ocrPreview").input_value(), "新乙")
+        loc("#useOcr").click()
+        loc("#cancelPageText").click()
+        buttons.first.click()
+        picker.select_option("2")
+        self.assertEqual(loc("#pageTextValue").input_value(), "乙")
+        loc("#keepPageText").click()
+        picker.select_option("1")
+        self.assertEqual(loc("#ocrPreview").input_value(), "新甲")
+        loc("#useOcr").click()
+        self.assertTrue(picker.is_hidden())
+        receive([(1, "另一个版本"), (5, "戊")], "其中 1 页不同")
+        picker.select_option("1")
+        self.assertEqual(loc("#pageTextValue").input_value(), "新甲")
+        self.assertEqual(loc("#ocrPreview").input_value(), "另一个版本")
+
+    def test_pending_page_draft_can_coexist_with_ocr_comparison(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf, file = self.root / "核对.pdf", self.root / "校订.json"
+        pdf.write_bytes(synthetic_pdf([SCAN, SCAN]))
+        write_draft(pdf, file, [dict(page=2, text="手工修订")])
+        loc("#fileInput").set_input_files(pdf)
+        opener = loc("#fileList .page-text-open")
+        opener.click()
+        for n in (1, 2):
+            loc("#pageTextNumber").fill(str(n))
+            loc("#pageTextValue").fill("手录" + str(n))
+        loc("#reviewPages summary").click()
+        loc("#reviewRange").fill("1-2")
+        loc("#setReviewRange").click()
+        rows = [dict(page=1, text="识别修订"), dict(page=2, text="手录2")]
+        with patch("web.app.ocr.languages", return_value=["en-US"]), \
+                patch("web.app.ocr.recognize_pages", return_value=iter(rows)):
+            loc("#loadOcr").click()
+            loc("#compareOcr").click()
+            loc("#pageTextStatus").filter(has_text="对照识别稿").wait_for()
+            loc("#pageTextFile").set_input_files(file)
+            loc("#pageTextStatus").filter(has_text="对照待选稿").wait_for()
+            loc("#applyPageText").click()
+            opener.click()
+            picker = loc("#draftDifferences")
+            self.assertIn("第 1 页 · 识别稿", picker.inner_text())
+            self.assertIn("第 2 页 · 补录稿", picker.inner_text())
+            picker.select_option("2")
+            self.assertEqual(loc("#ocrPreview").input_value(), "手工修订")
+            loc("#keepPageText").click()
+            self.assertEqual(picker.get_attribute("aria-label"), "对照识别稿")
+            picker.select_option("1")
+            loc("#useOcr").click()
+            self.assertEqual(loc("#pageTextValue").input_value(), "识别修订")
+            self.assertTrue(picker.is_hidden())
+
     def test_restore_checks_real_pdf_bounds_without_sending_the_transcript_or_losing_edits(self):
         import hashlib
         from test_pdf_recovery import QA, SCAN, synthetic_pdf

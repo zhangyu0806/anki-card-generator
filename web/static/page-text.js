@@ -1062,7 +1062,7 @@ function createPageTexts(onChange, options, firstPage) {
                     const retry = failed.length ? '未' + action + '第 ' + failed.join('、') + ' 页，可重试或手动补录。' : '';
                     if (comparing) {
                         showDifferences = !!active.differences.size;
-                        const result = showDifferences ? '请在「对照识别稿」逐页核对差异。'
+                        const result = showDifferences ? '请在「' + differenceLabel() + '」逐页核对差异。'
                             : count > failed.length ? '已对照的页面未发现差异。' : '';
                         status.textContent = '已对照 ' + (count - failed.length) + ' 页，原文未改动。' + retry + result;
                         return;
@@ -1202,13 +1202,27 @@ function createPageTexts(onChange, options, firstPage) {
         return {additions, reviewRanges, rotations, settings, incomplete: !!tail.length};
     }
 
+    function differenceLabel() {
+        let ocr = false, draft = false;
+        for (const row of active.differences.values()) {
+            if (row.ocr) ocr = true;
+            else draft = true;
+        }
+        return ocr && draft ? '对照待选稿' : ocr ? '对照识别稿' : '对照补录稿';
+    }
+
     function renderDifferences() {
         const pages = entries(active.differences);
         differences.hidden = !pages.length;
-        const label = active.comparison ? '对照识别稿' : '对照补录稿';
-        differences.setAttribute('aria-label', active.comparison ? label : '对照上次读取的补录稿');
+        const label = differenceLabel();
+        differences.setAttribute('aria-label', label);
         differences.replaceChildren(new Option(label + ' · ' + pages.length + ' 页不同', ''),
-            ...pages.map(([n]) => new Option('对照第 ' + n + ' 页', String(n))));
+            ...pages.map(([n, row]) => new Option('对照第 ' + n + ' 页 · ' + candidateSource(row), String(n))));
+        showBackupHint();
+    }
+
+    function candidateSource(row) {
+        return row.ocr ? '识别稿' : row.saved ? '补录稿' : '识别进度';
     }
 
     function finishComparison() {
@@ -1223,8 +1237,7 @@ function createPageTexts(onChange, options, firstPage) {
         page.value = String(n);
         showPage();
         const row = active.differences.get(n);
-        const source = row.ocr ? '识别稿' : row.saved ? '补录稿' : '识别进度';
-        showCandidate(row.text, source, row.check, {fromList: true, fromOcr: !!row.ocr});
+        showCandidate(row.text, candidateSource(row), row.check, {fromList: true, fromOcr: !!row.ocr});
     };
 
     // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
@@ -1273,6 +1286,9 @@ function createPageTexts(onChange, options, firstPage) {
         const hint = byId('pageBackupHint');
         hint.textContent = missingHint(pending) + (count ? '本文件有 ' + count + ' 页补录尚未备份，刷新或关闭网页前请下载补录稿。' : '');
         if (count && splitDraft) hint.textContent += '请下载同一批次的全部分份。';
+        if (active.differences.size) {
+            hint.textContent += '还有 ' + active.differences.size + ' 页待选稿，只在当前网页保留，不参与制卡或备份。';
+        }
         hint.hidden = !hint.textContent;
     }
 
@@ -1658,8 +1674,16 @@ function createPageTexts(onChange, options, firstPage) {
                 return;
             }
             const fresh = !active.pages.length && !pending.size && !range.value.trim();
-            active.differences.clear();
-            active.comparison = null;
+            // 不同页可以继续合并。遇到同一页第三个版本，先保留本轮所有文字和原来的待选稿。
+            const before = active.differences.size;
+            for (const [n, value] of additions) {
+                const other = active.differences.get(n);
+                if (n <= bounds.total && other && value !== pending.get(n) && value !== other.text) {
+                    status.textContent = '第 ' + n + ' 页还有另一份待选稿，本次未合并。请先在「'
+                        + differenceLabel() + '」核对该页，选择保留或替换后再读取。';
+                    return;
+                }
+            }
             let skipped = 0, restored = 0;
             const applied = new Map();
             const known = backed.get(active.file) || new Map();
@@ -1668,7 +1692,9 @@ function createPageTexts(onChange, options, firstPage) {
                 else if (pending.has(n)) {
                     skipped++;
                     if (pending.get(n) !== value) {
-                        active.differences.set(n, {text: value, saved: !progress, angle: views.get(n) || 0});
+                        if (!active.differences.has(n)) {
+                            active.differences.set(n, {text: value, saved: !progress, angle: views.get(n) || 0});
+                        }
                     } else if (known.get(n)?.text === value && known.get(n).angle === (active.rotations.get(n) || 0)) {
                         continue;  // 同文但不同方向的备份不能抹掉已有的有效备份记录。
                     }
@@ -1746,7 +1772,8 @@ function createPageTexts(onChange, options, firstPage) {
             const warning = outside.length
                 ? `第 ${outside.join('、')} 页超过文件总页数 ${bounds.total}，未读取，请核对原稿。` : '';
             const compare = active.differences.size
-                ? '其中 ' + active.differences.size + ' 页不同，可在上方「对照补录稿」逐页选择。' : '';
+                ? (before ? '目前共 ' : '其中 ') + active.differences.size + ' 页不同，可在上方「'
+                    + differenceLabel() + '」逐页选择。' : '';
             const total = files.length > 1 ? '共 ' + files.length + ' 份，' : '';
             status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare +
                 (missingHint(pending) + reviewHint + versionHint + progressHint || '请核对后应用。');
@@ -1871,19 +1898,20 @@ function createPageTexts(onChange, options, firstPage) {
         const current = saved.get(file);
         if (!current) return;
         const pass = active.comparison;
-        if (!pass) return comparisons.delete(current);
-        const remaining = comparisonPages(pass.pages, pass.settings).length;
+        const remaining = pass ? comparisonPages(pass.pages, pass.settings).length : 0;
         const differences = new Map([...active.differences].filter(([n]) => current.has(n)));
         if (!remaining && !differences.size) return comparisons.delete(current);
-        const done = new Map([...pass.done].filter(([n, row]) => row.text === current.get(n)));
-        comparisons.set(current, {pass: {...pass, done}, differences, remaining,
+        const done = pass && new Map([...pass.done].filter(([n, row]) => row.text === current.get(n)));
+        comparisons.set(current, {pass: pass && {...pass, done}, differences, remaining,
             rotations: active.rotations, options: JSON.stringify(options())});
     }
 
     function resumeComparison(last) {
         // 采用新稿会更新该页的比较基准。另开副本，放弃本轮修改时不影响上次应用的进度。
-        const done = new Map([...last.pass.done].map(([n, entry]) => [n, {...entry}]));
-        active.comparison = {...last.pass, done};
+        if (last.pass) {
+            const done = new Map([...last.pass.done].map(([n, entry]) => [n, {...entry}]));
+            active.comparison = {...last.pass, done};
+        }
         const same = last.options === JSON.stringify(options());
         for (const [n, entry] of last.differences) {
             active.differences.set(n, same ? entry : {...entry, check: undefined});
@@ -2199,7 +2227,7 @@ function createPageTexts(onChange, options, firstPage) {
                 showRun(resume);
                 status.textContent = '已恢复上批核对列表，还有 ' + last.count + ' 页待补。'
                     + (status.textContent ? status.textContent + ' ' : '请核对识别设置后继续。');
-            } else if (review && !pages.length) {
+            } else if (review?.pass && !pages.length) {
                 showRun(active.comparison);
             } else {
                 reviewPages.open = false;
@@ -2207,7 +2235,7 @@ function createPageTexts(onChange, options, firstPage) {
                 resetRange.hidden = true;
                 showTargets(pages);
             }
-            if (review) status.textContent += '上次识别对照已保留。待选稿只在当前网页保留，不参与制卡或备份。';
+            if (review) status.textContent += review.pass ? '上次识别对照已保留。' : '已恢复上次应用时的待选稿。';
             dialog.showModal();
             page.select();
         };
@@ -2295,7 +2323,7 @@ function createPageTexts(onChange, options, firstPage) {
         if (active.differences.size) {
             resetOcr();
             status.textContent = '还有 ' + active.differences.size + ' 页差异。'
-                + (active.comparison ? '应用补录可留到下次打开核对。' : '请先核对。') + '点击「放弃」可取消本次修改。';
+                + '应用补录可留到下次打开核对。点击「放弃」可取消本次修改。';
             differences.focus();
             return;
         }
