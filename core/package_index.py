@@ -50,6 +50,13 @@ def cloze_prompt(front):
     return fingerprint(layout) if layout else ""
 
 
+def blank_layout_key(layout):
+    """忽略编号和答案，保留所有固定文字与空位边界。下划线题不可能带提示。"""
+    if layout and len(layout) >= 5 and all(not hint for _, hint in layout[1::2]):
+        return fingerprint(layout[::2])
+    return ""
+
+
 def _assignment_key(items, guid):
     return fingerprint([guid, [(a, len(labels)) for a, labels in items]])
 
@@ -541,6 +548,7 @@ class NoteIndex:
         self.originals = {}
         self._reviewed_fronts = {}  # 仅本次核对的旧题面。不会写入索引或用于匹配标识。
         self._all_clozes_reviewed = False
+        self._blank_prompts = {}  # 不含编号的题干摘要 -> 已核对的各组题干摘要，仅用于提示冲突。
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
     def add(self, guid, kind, sides, prompt, original=None):
@@ -573,14 +581,21 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
-    def review_unit_layouts(self, notes):
-        """旧原文和补充稿均须匹配整条旧题答。每组最多保留两种排版，足以确认有无歧义。"""
+    def review_cloze_layouts(self, notes):
+        """只接受完整匹配的原稿。先核对分组，空外间距和标点的比较另限短题。"""
         self._reviewed_fronts.clear()
+        self._blank_prompts.clear()
         reviewed = set()
         for note in notes:
             if note.card_type != "cloze" or not (guid := self.exact(note)):
                 continue
             reviewed.add(guid)
+            parts = cloze_layout(note.front)
+            if (shape := blank_layout_key(parts)) and self.cloze_prompts.get(guid) == fingerprint(parts):
+                # 当前分组外只需区分不存在、唯一或多种。避免同题多解时逐条反复扫描旧库。
+                prompts = self._blank_prompts.setdefault(shape, set())
+                if len(prompts) < 3:
+                    prompts.add(self.cloze_prompts[guid])
             if len(note.front) + len(note.back) > 1024:
                 continue
             layout = cloze_unit_layout(note.front)
@@ -842,11 +857,18 @@ class NoteIndex:
             self.by_cloze[key] = None if key in self.by_cloze else guid
 
     def regrouped_prompts(self, front):
-        """单个答案变动可拆开、合并或移动同号空。只查旧题干摘要，绝不用推算的分组更新卡。"""
-        if not self.by_cloze or len(front) > 4096 or not 2 <= front.count("{{c") <= 16:
+        """只找可能冲突的旧分组，绝不用推算的编号更新卡。"""
+        if not self.by_cloze or front.count("{{c") < 2:
             return
         layout = cloze_layout(front)
         if not layout:
+            return
+        if self._blank_prompts:
+            prompts = self._blank_prompts.get(blank_layout_key(layout))
+            if prompts:
+                yield from prompts.difference((fingerprint(layout),))
+        # 部分旧稿可能没包含其他版本。对未核实的短题继续检查一处答案改变造成的改组。
+        if self._all_clozes_reviewed or len(front) > 4096 or len(layout) > 33:
             return
         # 下划线按首次出现顺序从 1 编号。移走第一处时，后续完全没改的答案也可能连带换号。
         labels = [label for label, _ in layout[1::2]]

@@ -735,6 +735,57 @@ class PackageIndexTests(unittest.TestCase):
                     self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                     self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_original_groups_protect_long_questions_and_multiple_splits_without_inferring_an_answer(self):
+        from core.batch import load_previous_index, reuse_package_ids
+
+        paper = self.path.with_suffix(".txt")
+        partial = self.path.with_name("只补第一组.txt")
+
+        def line(values):
+            return "词语" + "、".join("___" for _ in values) + "。答案：" + "、".join(values)
+
+        for count in (4, 17, 40):
+            words = ["甲" + str(i) for i in range(count)]
+            words[0] = words[1]
+            words[2] = words[3]
+            first = line(words)
+            other = line(["乙" + str(i) for i in range(count)])
+            changed = first.replace("甲1、", "改甲、", 1).replace("甲3", "改乙", 1)
+            paper.write_text(first + "\n" + other, encoding="utf8")
+            partial.write_text(first, encoding="utf8")
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=paper.read_text(encoding="utf8"))[0])
+            exporter.export(str(self.path))
+            for path, proof in ((paper, None), (self.path, paper), (self.path, partial)):
+                with self.subTest(size=count, path=path.suffix, proof=proof):
+                    index = load_previous_index([(path, path.name)], self.types, False)
+                    updates = AnswerUpdates(cloze=True)
+                    if proof:
+                        updates.verify_originals(index, [(proof, proof.name)])
+                    for text, conflict, present in ((changed, True, False), (other, False, True),
+                                                    (first, False, True), (changed.replace("词语", "外语"), False, False)):
+                        notes, _ = generate_batch([], self.types, text=text, answer_updates=updates)
+                        matched = reuse_package_ids(notes, index, False, updates)
+                        self.assertEqual(matched, {0} if present else set())
+                        self.assertFalse(updates.revised)
+                        self.assertEqual(notes[0].blank_conflict, conflict)
+
+    def test_reviewed_blank_group_ignores_a_different_hint_or_fixed_text_and_resets_between_files(self):
+        from core.package_index import NoteIndex, cloze_prompt, index_entry
+
+        old = ["甲{{c8::红}}乙{{c8::红}}", "甲{{c2::绿::颜色}}乙{{c2::绿}}", "甲乙{{c1::白}}{{c1::白}}"]
+        notes, _ = generate_batch([], self.types, text="\n".join(old))
+        self.assertEqual(len(notes), len(old))
+        index = NoteIndex(False)
+        for i, note in enumerate(notes):
+            index.add(*index_entry(note, str(i)), original=note)
+        front = "甲{{c1::蓝}}乙{{c2::红}}"
+        index.review_cloze_layouts(notes)
+        self.assertEqual(list(index.regrouped_prompts(front)), [cloze_prompt(old[0])])
+        index.review_cloze_layouts(notes[1:])
+        # 部分原稿重算时，短题仍会用其余笔记的分组摘要。显式非顺序编号不能由下划线猜出。
+        self.assertFalse(any(index.regrouped_prompts(front)))
+
     def test_new_layout_collision_does_not_confirm_an_unproven_blank_number(self):
         old = "甲 {{c2::New  York}} 乙 {{c3::Chicago}} 丙 {{c5::São Paulo}}"
         new = "甲 {{c2::New York}} 乙 {{c3::New  York}} 丙 {{c5::São Paulo}}"
