@@ -14793,6 +14793,32 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
 
+    def test_spacing_changes_do_not_hide_angle_and_compound_unit_swaps_in_the_editor(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        angles = "起点 {{c2::30 °}}，终点 {{c5::60 °}}"
+        torque = "前 {{c7::24 N · m}}，后 {{c9::16 N·m}}"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(angles + "，" + torque)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
+        for changed in ("起点 {{c2::60°}}，终点 {{c5::30°}}，" + torque,
+                        angles + "，前 {{c7::16N·m}}，后 {{c9::24N·m}}"):
+            loc("#noteFront").fill(changed)
+            loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            self.assertEqual(loc("#noteFront").input_value(), changed)
+            self.assertEqual(posted, [])
+        loc("#noteFront").fill("终点 {{c5::60°}}，起点 {{c2::30°}}，前 {{c7::24N·m}}，后 {{c9::18N·m}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_printed_cloze_edits_do_not_transfer_grades_across_fullwidth_and_word_glyphs(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 590})

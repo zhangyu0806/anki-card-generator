@@ -219,6 +219,10 @@ function movedClozeAnswers(before, after) {
                     .replace(/[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\ufb00-\ufb06]/gu, c => c.normalize('NFKC'))
                     .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, c, mark) => c + (mark === '’' ? "'" : '-'))
                     .normalize('NFC');
+                // 与 _LAYOUT_QUANTITY 对齐，只核对整空的读数间隔。
+                if (/^(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)? ?(?:°|mmol ?\/ ?L|mL ?\/ ?min|V ?\/ ?s|mWb|N ?· ?m)$/.test(key)) {
+                    key = key.replace(/ /g, '');
+                }
             }
             keys.set(answer, key);
             counts.set(key, (counts.get(key) || 0) + 1);

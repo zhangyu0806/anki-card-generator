@@ -480,6 +480,63 @@ class PackageIndexTests(unittest.TestCase):
         self.assertFalse(list(single_printed_forms(lines[0] + "长" * 4096)))
         self.assertFalse(list(single_printed_forms("甲 {{c2::A}}、乙 {{c5::Ａ}}")))
 
+    def test_complete_degree_and_compound_readings_check_ordinals_across_unit_spacing(self):
+        from core.cloze import moved_cloze_answers, single_printed_forms
+
+        def line(i, values):
+            return f"读数{i} " + "，".join("{{c%d::%s}}" % (n, v) for n, v in enumerate(values, 2))
+
+        cases = [
+            (["30 °", "60 °"], ["30°", "60°"]),
+            (["−30.0 °", "45 °"], ["−30.0°", "45°"]),
+            (["2 mmol/L", "8 mmol/L"], ["2mmol/L", "8mmol/L"]),
+            (["2 mL/min", "8 mL/min"], ["2mL/min", "8mL/min"]),
+            (["2 V/s", "8 V/s"], ["2V/s", "8V/s"]),
+            (["5 mWb", "6 mWb"], ["5mWb", "6mWb"]),
+            (["24 N·m", "16 N·m"], ["24N·m", "16N·m"]),
+            (["12 N · m", "48 V / s"], ["12N·m", "48V/s"]),
+            (["2 mmol /L", "8 mmol/ L"], ["2mmol/L", "8mmol/L"]),
+            (["12N ·m", "48V/ s"], ["12N·m", "48V/s"]),
+            (["30°", "60°", "甲"], ["30 °", "60 °", "乙"]),
+            (["30 °", "60 °", "20 °", "20°"], ["30°", "60°", "20 °", "20°"]),
+        ]
+        for size in (9, 12, 28):
+            keep = [f"Item{n}" for n in range(3, size)]
+            cases.append((["30 °", "60 °", "甲", *keep], ["30°", "60°", "乙", *keep]))
+
+        before = [line(i, old) for i, (old, _) in enumerate(cases)]
+        for legacy in (True, False):
+            def export():
+                exporter = AnkiExporter()
+                exporter.add_cards(generate_batch([], self.types, text="\n".join(before))[0])
+                exporter.export(str(self.path))
+
+            if legacy:
+                # 早期卡包逐字区分读数中的空格。
+                with patch("core.cloze._layout_key", side_effect=lambda word: word):
+                    export()
+            else:
+                export()
+            for swap in (True, False):
+                revised = [line(i, [b, a, *tail] if swap else [a, b, *tail])
+                           for i, (_, (a, b, *tail)) in enumerate(cases)]
+                with self.subTest(legacy=legacy, swap=swap):
+                    self.assertEqual([moved_cloze_answers(a, b) for a, b in zip(before, revised)],
+                                     [swap] * len(cases))
+                    updates = AnswerUpdates(cloze=True)
+                    cards, _ = generate_batch([], self.types, text="\n".join(revised), answer_updates=updates)
+                    all_items = set(range(len(cases)))
+                    self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), all_items)
+                    self.assertEqual(updates.reassigned_clozes, all_items if swap else set())
+                    self.assertEqual([c.front for c in cards], revised)
+
+        for first, second in (("30 °", "30°C"), ("30 °", "30°N"), ("30 °", "30°20′"), ("−30 °", "30°"),
+                              ("30.0 °", "30°"), ("30 O", "30°"), ("2 mL/min", "2ml/min"),
+                              ("24 N·m", "24Nm"), ("2 V/s", "2V"), ("5 mWb", "5MWb"), ("HX-30 °", "HX-30°")):
+            self.assertFalse(moved_cloze_answers(line(0, [first, "旧"]), line(0, ["新", second])), first)
+        self.assertFalse(list(single_printed_forms(line(0, ["30 °", "30°"]))))
+        self.assertFalse(moved_cloze_answers(line(0, ["30 °", "60 °"]), line(0, ["30°", "65°"])))
+
     def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
         from core.cloze import moved_cloze_answers
 

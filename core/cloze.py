@@ -137,6 +137,8 @@ def _layout_key(answer):
     # 限于字母、数字、印刷连字和词内标点。整段 NFKC 会把上标、圈号等也变成普通数字。
     if _PRINTED.search(plain):
         plain = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", plain.translate(_PRINTED_WORD))
+    if _LAYOUT_QUANTITY.fullmatch(plain):
+        plain = plain.replace(" ", "")
     return normalize("NFC", plain)
 
 
@@ -156,6 +158,8 @@ def layout_aliases(front):
                 difference = "有不可见字符"
             elif " ".join(raw.split()) != raw:
                 difference = "有连续或特殊空白"
+            elif _LAYOUT_QUANTITY.fullmatch(raw):
+                difference = "有读数或单位间距"
             elif _PRINTED.search(raw):
                 difference = "使用了全角字符、印刷连字或词内标点"
             else:
@@ -288,12 +292,20 @@ def single_printed_forms(text):
         if occupied[label] != 1:
             continue
         # 一次只试一种整词排版。不会逐个字符、按题序或根据近似拼写猜答案。
-        forms = [raw, key, key.translate(_WIDE_WORD), key.translate(_WIDE_CAPS)]
-        if "'" in key or "-" in key:
-            for dash in "‐‑":
-                forms.append(_IN_PRINT.sub(lambda m: "’" if m[0] == "'" else dash, key))
-        if "f" in key or "st" in key:
-            forms.append(_LATIN_PAIR.sub(lambda m: _LIGATURE_FOR[m[0]], key))
+        if quantity := _LAYOUT_QUANTITY.fullmatch(key):
+            number, unit = quantity.groups()
+            forms = [raw, key, number + " " + unit]
+            if "/" in unit or "·" in unit:
+                for style in (r" \g<0> ", r" \g<0>", r"\g<0> "):
+                    expanded = re.sub(r"[/·]", style, unit)
+                    forms.extend((number + " " + expanded, number + expanded))
+        else:
+            forms = [raw, key, key.translate(_WIDE_WORD), key.translate(_WIDE_CAPS)]
+            if "'" in key or "-" in key:
+                for dash in "‐‑":
+                    forms.append(_IN_PRINT.sub(lambda m: "’" if m[0] == "'" else dash, key))
+            if "f" in key or "st" in key:
+                forms.append(_LATIN_PAIR.sub(lambda m: _LIGATURE_FOR[m[0]], key))
         # 长题沿用普通读数每空最多四种的预算。短题也不超过含容差读数的八种。
         yield label, list(dict.fromkeys(forms))[:4 if slots > 8 else 8]
 
@@ -555,6 +567,8 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 # 整个答案是常用读数时才允许单位前有无空格。正则也供网页选词使用。
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
 _DECIMAL = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
+# 只核对整空读数的排版，不据此选词、补挖或给未编号的原稿分配新编号。
+_LAYOUT_QUANTITY = re.compile(rf"({_DECIMAL}) ?(°|mmol ?/ ?L|mL ?/ ?min|V ?/ ?s|mWb|N ?· ?m)")
 _FRACTION_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?"
 # 印刷数字仅接受整数部分按三位分组。小数点、逗号和分数线仍按原文区分。
 _READING = r"(?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?|[0-9]{1,3}(?: [0-9]{3})+(?:[.,][0-9]+)?)"
