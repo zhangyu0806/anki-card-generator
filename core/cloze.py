@@ -673,6 +673,7 @@ _DECIMAL = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 # 只核对整空读数的排版，不据此选词、补挖或给未编号的原稿分配新编号。
 # 紧排大写型号，连接符后至少三位并含连续数字。排除负数、日期和单字母变量。
 _MODEL_CODE = re.compile(r"([A-Z]{2,6})[-‐‑－–]((?=[A-Z0-9]{3})[A-Z]{0,4}[0-9]{2,6}[A-Z]{0,2})")
+_MODEL_ECHO = re.compile(_MODEL_CODE.pattern, re.ASCII | re.I)
 _QUANTITY_MARKS = str.maketrans("−－＋／⋅∙", "--+/··")
 _LAYOUT_QUANTITY = re.compile(rf"({_DECIMAL}) ?(°|mmol ?/ ?L|mL ?/ ?min|V ?/ ?s|mWb|N ?· ?m)")
 _FRACTION_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?"
@@ -726,7 +727,8 @@ def browser_reading_patterns():
         return regex.pattern.replace(_STRICT_CHARGE, _CHARGE)
 
     return dict(measurement=pattern(MEASUREMENT), unit=pattern(UNIT), reading=READING.pattern,
-                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE, extra_unit=_EXTRA_UNIT)
+                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE, extra_unit=_EXTRA_UNIT,
+                model_code=_MODEL_CODE.pattern)
 
 
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
@@ -975,6 +977,8 @@ def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False, old_c
         return "".join(parts)
     # 题面查重和主动补挖不改变已有下划线题的自动编号，避免下次改答时错配。
     if echo:
+        if code := _MODEL_ECHO.fullmatch(value):
+            return code[1] + "-" + code[2]
         if hit := _REPEAT_MEASUREMENT.fullmatch(value):
             return hit[1].replace(" ", "").replace("−", "-") + _repeat_unit_key(hit[2])
         if _EXTRA_UNIT_MARK.fullmatch(value):
@@ -1027,6 +1031,9 @@ def _tolerance_spellings(plain, *, folded=False):
 
 def _repeat_forms(value, powers, tolerances, visible=None):
     value = _repeat_text(value).strip()
+    if code := _MODEL_ECHO.fullmatch(value):
+        # 全角横线已转为半角。这里只尝试连接符，不替换数学负号、字母或数字。
+        return tuple(code[1] + dash + code[2] for dash in "-‐‑–")
     if _tolerance_parts(value):
         key = _repeat_key(value)
         return tolerances.get(key if visible is not None else key.casefold(), ())
@@ -1265,6 +1272,9 @@ def _repeat_pattern(value):
     right = r"(?![A-Za-z0-9_])" if word(value[-1]) else ""
     # 在原有空格处匹配，不改变长度，补挖时保留原文。
     literal = _SPACING.pattern.join(re.escape(part) for part in value.split(" "))
+    if _MODEL_ECHO.fullmatch(value):
+        # 型号按实际大小写比较，不能从带前后缀、斜线或点号的长型号中截出一部分。
+        return (left + r"(?<![A-Za-z0-9_][./‐‑–−-])", right + r"(?![./‐‑–−-][A-Za-z0-9_])"), literal
     power = SCIENTIFIC.fullmatch(value)
     if READING.fullmatch(value) or (power and not power[3]):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。

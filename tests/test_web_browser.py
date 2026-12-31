@@ -14121,6 +14121,34 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(loc("#statCards").inner_text(), "2")
 
+    def test_model_code_selection_and_repeat_repair_preserve_case_digits_and_long_codes(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = ("铭牌 {{c4::HX-30O}}，核对 HX‑30O、hx-30O、HX-300，"
+               "复测 ＨＸ－３０Ｏ、HX–300，保留 HX-300/1、HX−300、HX-30o。")
+        field.fill(raw)
+        for word, number in (("HX‑30O", 4), ("hx-30O", 1), ("HX-300", 2)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "3")
+        self.assertIn("复测 ［…］、［…］，保留 HX-300/1、HX−300、HX-30o", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 2 处").wait_for()
+        original = raw.rstrip("。")
+        expected = original.replace("复测 ＨＸ－３０Ｏ、HX–300", "复测 {{c4::ＨＸ－３０Ｏ}}、{{c2::HX–300}}")
+        self.assertEqual(loc("#noteFront").input_value(), expected)
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), original)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_angle_and_compound_unit_selection_keeps_temperature_and_unit_case_separate(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 590})

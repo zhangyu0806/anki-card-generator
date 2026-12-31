@@ -176,6 +176,27 @@ class ClozeBoundaryTests(unittest.TestCase):
         self.assertIn("相邻文字", cloze_warning("{{c3::3 V/s}}，旁边是 3{{c2::V / s}}"))
         self.assertNotIn("相邻文字", cloze_warning("{{c3::5°}}，旁边是 5{{c2::° C}}"))
 
+    def test_model_repeats_keep_case_and_digits_and_do_not_take_parts_of_longer_codes(self):
+        for value, echo, others in (
+                ("HX-30O", "HX‑30O", "HX-300、hx-30O、HX-30o、HX-30O-XL"),
+                ("AB‐125", "AB–125", "AB-12S、AB−125、ab‐125、AB‐125-007"),
+                ("KY‑AX82", "ＫＹ－ＡＸ８２", "Ky‑ax82、KY−AX82、KY-AX82-11"),
+                ("MR–05Q", "MR‐05Q", "MR–05q、MR–050、A/MR–05Q、MR–05Q.1"),
+                ("LX-2345", "LX‐2345", "LX-23450、LX-2345.2、ABC-LX-2345、LX-2345/A")):
+            with self.subTest(code=value):
+                raw = "型号 {{c4::" + value + "}}，复测 " + echo + "，对比 " + others
+                marked = raw.replace("复测 " + echo, "复测 {{c4::" + echo + "}}")
+                front, warning = cloze_preview(raw)
+                self.assertEqual(front, "型号 ［…］，复测 ［…］，对比 " + others)
+                self.assertIn("未挖空", warning)
+                self.assertEqual(fill_repeated_clozes(raw), (marked, 1, 0))
+                self.assertEqual(reveal_cloze(marked), reveal_cloze(raw))
+                self.assertEqual(cloze_warning(marked), "")
+                self.assertEqual(remove_revealing_hints(raw.replace("}}", "::" + echo + "}}")), (raw, 1))
+                ambiguous = raw + "，另有 {{c7::" + echo + "}}"
+                self.assertIn("不同编号", cloze_warning(ambiguous))
+                self.assertEqual(fill_repeated_clozes(ambiguous), (ambiguous, 0, 1))
+
     def test_new_repeat_spellings_preserve_underlined_layouts_and_warn_when_two_numbers_expose_them(self):
         from core.cloze import fill_blanks
         front, _ = fill_blanks("甲___乙___丙___丁___戊___", "−30 °、-30°、30 °C、12 µF ±5% 、12μF±5%")
