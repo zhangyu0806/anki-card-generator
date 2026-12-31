@@ -42,6 +42,7 @@ function createPageTexts(onChange, options, firstPage) {
     const draftParts = byId('pageDraftParts');
     let splitDraft;
     const differences = byId('draftDifferences');
+    const finishReminder = byId('finishPageReminder');
     const check = byId('checkPageText'), result = byId('pageCheckResult');
     const checkPending = byId('checkPendingPages');
     const line = byId('pageCheckLine'), locate = byId('gotoPageLine');
@@ -744,6 +745,7 @@ function createPageTexts(onChange, options, firstPage) {
         batchLayer.textContent = '批量载入原文 ' + nativeCount + ' 页';
         backup.disabled = restoreFile.disabled = busy || !candidate.hidden;
         differences.disabled = busy || !candidate.hidden;
+        finishReminder.hidden = busy || !candidate.hidden || !active?.reminders.has(page.valueAsNumber);
         fixMark.disabled = undo.disabled = busy || !candidate.hidden;
         check.disabled = busy || !candidate.hidden || !text.value.trim();
         const unchecked = uncheckedPages().length;
@@ -1090,7 +1092,10 @@ function createPageTexts(onChange, options, firstPage) {
                     if (comparing) {
                         const before = pending.get(row.page);
                         active.comparison.done.set(row.page, {text: before, angle: active.rotations.get(row.page) || 0});
-                        if (row.text !== before) active.differences.set(row.page, {text: row.text, check: row.check, ocr: true});
+                        if (row.text !== before) {
+                            active.reminders.delete(row.page);
+                            active.differences.set(row.page, {text: row.text, check: row.check, ocr: true});
+                        }
                     } else {
                         active.errors.delete(row.page);
                         if (row.check) active.checks.set(row.page, row.check);
@@ -1219,6 +1224,7 @@ function createPageTexts(onChange, options, firstPage) {
 
     function renderDifferences() {
         const pages = entries(active.differences);
+        if (splitDraft && !splitDraft.current()) clearParts();
         differences.hidden = !pages.length;
         const label = differenceLabel();
         differences.setAttribute('aria-label', label);
@@ -1235,6 +1241,13 @@ function createPageTexts(onChange, options, firstPage) {
         active.differences.delete(page.valueAsNumber);
         renderDifferences();
     }
+
+    finishReminder.onclick = () => {
+        if (!active.reminders.delete(page.valueAsNumber)) return;
+        renderList();
+        updateActions();
+        status.textContent = '已移除本页的核对提醒，文字未改。';
+    };
 
     differences.onchange = () => {
         const n = Number(differences.value);
@@ -1331,7 +1344,10 @@ function createPageTexts(onChange, options, firstPage) {
                 + '若要保留上次的版本，请先备份本次修改，再点「放弃」并重新打开补录窗口下载。';
         }
         if (active.differences.size) {
-            hint.textContent += '还有 ' + active.differences.size + ' 页待选稿，只在当前网页保留，不参与制卡或备份。';
+            hint.textContent += '还有 ' + active.differences.size + ' 页待选稿。备份只记页码，待选文字不参与制卡或备份。';
+        }
+        if (active.reminders.size) {
+            hint.textContent += '还有 ' + active.reminders.size + ' 页待核对。请从「待处理」选择仅存页码的页，重读另一份稿或查看原页。';
         }
         hint.hidden = !hint.textContent;
     }
@@ -1381,7 +1397,7 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function downloadDraft(digest, options = {}) {
-        const {omitReview, recordPages = gaps(pending).length ? true : undefined,
+        const {omitReview, omitChoices, recordPages = gaps(pending).length ? true : undefined,
             recordVersion = true, resplit, omitAngles, omitSettings} = options;
         // 只为中断的批次附带核对页码。未完成页不能写成空的补录，旧版和命令行仍只读 pages。
         const run = active.run;
@@ -1406,9 +1422,12 @@ function createPageTexts(onChange, options, firstPage) {
                 if (sources.size) versions = coverage.map(n => origins.has(n) ? origins.get(n) ?? '' : null);
             }
         }
+        // 未解决的差异只记原页码，不保存候选文字、来源或识别结果。
+        const choices = [...active.differences.keys(), ...active.reminders].sort((a, b) => a - b);
+        const reminders = !omitChoices && choices.length ? choices : undefined;
         // 已填页的方向只附在该页所在分份，不混入待识别页的设置。保留原有的 page/text 两列。
         const encode = (pages, turns) => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
-            pages, page_rotations: turns?.length ? turns : undefined,
+            pages, page_rotations: turns?.length ? turns : undefined, compare_pages: reminders,
             review_pages: review, review_rotations: rotations, review_settings: settings,
             backup_pages: coverage, backup_id: version, backup_origins: versions})],
             {type: 'application/json'});
@@ -1440,7 +1459,9 @@ function createPageTexts(onChange, options, firstPage) {
                 : omitSettings ? '空间不足以记录上批设置，请另行记下。' : '';
             const warning = recordPages === false ? '空间不足以记录整组页码，请手动核对分份。'
                 : coverage && !version ? '未记录备份批次，请手动核对分份版本。' : '';
-            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + views + recognition + warning + '请确认文件已保存并妥善保管。';
+            const compare = reminders ? '待选稿只记了页码，请另存各份原稿。' : omitChoices ? '空间不足，待选页码请另行记下。' : '';
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + views
+                + recognition + compare + warning + '请确认文件已保存并妥善保管。';
         };
         // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
         const encoder = new TextEncoder();
@@ -1453,6 +1474,7 @@ function createPageTexts(onChange, options, firstPage) {
             const row = {page, text};
             const size = encoder.encode(JSON.stringify(row)).length;
             if (base + size > maxDraft) {
+                if (reminders) return downloadDraft(digest, {...options, omitChoices: true});
                 if (settings) return downloadDraft(digest, {...options, omitSettings: true});
                 if (rotations) return downloadDraft(digest, {...options, omitAngles: true});
                 // 优先保留整组页码和批次号，防止不同修订互相补齐。
@@ -1491,6 +1513,8 @@ function createPageTexts(onChange, options, firstPage) {
         const draft = {
             sent: 0,
             current: () => active.run === run && sameEntries(snapshot, pending)
+                && choices.length === active.differences.size + active.reminders.size
+                && choices.every(n => active.differences.has(n) || active.reminders.has(n))
                 && sameEntries(origins, openVersions(pending)) && sameEntries(directions, active.rotations)
         };
         splitDraft = draft;
@@ -1619,7 +1643,8 @@ function createPageTexts(onChange, options, firstPage) {
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
             const views = new Map();
-            let invalidViews = false;
+            const reminders = new Set(), blankChoices = new Set();
+            let invalidViews = false, invalidChoices = false;
             let review, reviewRanges, rotations, settings;
             const expected = openVersions(pending);
             let versionHint = '';
@@ -1693,6 +1718,19 @@ function createPageTexts(onChange, options, firstPage) {
                         expected.set(n, id);
                     }
                 }
+                // 分份中的已填页只随该份恢复提醒。空白页没有正文，另读候选时先让用户选择。
+                if (data.compare_pages !== undefined) {
+                    const numbers = sharedReview(undefined, data.compare_pages);
+                    if (!numbers) invalidChoices = true;
+                    else {
+                        const filled = new Set(data.pages.map(row => row?.page));
+                        const covered = new Set(data.backup_pages);
+                        for (const n of numbers) {
+                            if (filled.has(n)) reminders.add(n);
+                            else if (!covered.has(n)) blankChoices.add(n);
+                        }
+                    }
+                }
                 for (const row of data.pages) {
                     if (!validPage(row)) {
                         status.textContent = part + '补录稿' + invalidPageReason(row) + '本次未合并，请核对原稿。';
@@ -1728,19 +1766,21 @@ function createPageTexts(onChange, options, firstPage) {
                     return;
                 }
             }
+            for (const n of blankChoices) {
+                if (n > bounds.total) invalidChoices = true;
+                else if (!active.differences.has(n)) active.reminders.add(n);
+            }
             let skipped = 0, restored = 0, waiting = 0;
             const applied = new Map();
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of entries(additions)) {
                 if (n > bounds.total) outside.push(n);
-                else if (!pending.has(n) && active.differences.has(n)) {
-                    // 移走或清空原文后，再读同一份待选稿也不能替用户决定采用它。
-                    waiting++;
-                    continue;
-                } else if (pending.has(n)) {
-                    skipped++;
+                else if (pending.has(n) || active.differences.has(n) || active.reminders.has(n)) {
+                    if (pending.has(n)) skipped++;
+                    else waiting++;
                     if (pending.get(n) !== value) {
                         if (!active.differences.has(n)) {
+                            active.reminders.delete(n);
                             active.differences.set(n, {text: value, saved: !progress, angle: views.get(n) || 0});
                         }
                     } else if (known.get(n)?.text === value && known.get(n).angle === (active.rotations.get(n) || 0)) {
@@ -1759,6 +1799,9 @@ function createPageTexts(onChange, options, firstPage) {
                 if (!progress && n <= bounds.total && pending.get(n) === value) {
                     markBackup(known, n, {text: value, angle: views.get(n) || 0});
                 }
+            }
+            for (const n of reminders) {
+                if (n <= bounds.total && !active.differences.has(n)) active.reminders.add(n);
             }
             backed.set(active.file, known);
             missingParts.set(pending, openVersions(pending, expected));
@@ -1811,6 +1854,8 @@ function createPageTexts(onChange, options, firstPage) {
             for (const [n, angle] of applied) active.rotations.set(n, angle);
             if (applied.size) reviewHint += '已恢复 ' + applied.size + ' 个已填页的旋转方向。';
             if (invalidViews) reviewHint += '部分已填页方向无效，已忽略该份方向，请对照原图。';
+            if (invalidChoices) reviewHint += '部分待核对页码无效，请手动核对原稿。';
+            if (active.reminders.size) reviewHint += '还有 ' + active.reminders.size + ' 页待核对，请查看「待处理」。';
             if (resume) {
                 active.run = resume;
                 showRun(resume);
@@ -1950,9 +1995,10 @@ function createPageTexts(onChange, options, firstPage) {
         const remaining = pass ? comparisonPages(pass.pages, pass.settings).length : 0;
         // 待选稿对应原 PDF 的页码，不跟随当前文字移动，原页暂时留空也应能继续核对。
         const differences = new Map(active.differences);
-        if (!remaining && !differences.size) return comparisons.delete(current);
+        const reminders = new Set(active.reminders);
+        if (!remaining && !differences.size && !reminders.size) return comparisons.delete(current);
         const done = pass && new Map([...pass.done].filter(([n, row]) => row.text === current.get(n)));
-        comparisons.set(current, {pass: pass && {...pass, done}, differences, remaining,
+        comparisons.set(current, {pass: pass && {...pass, done}, differences, reminders, remaining,
             rotations: active.rotations, options: JSON.stringify(options())});
     }
 
@@ -1963,6 +2009,7 @@ function createPageTexts(onChange, options, firstPage) {
             active.comparison = {...last.pass, done};
         }
         const same = last.options === JSON.stringify(options());
+        active.reminders = new Set(last.reminders);
         for (const [n, entry] of last.differences) {
             active.differences.set(n, same ? entry : {...entry, check: undefined});
         }
@@ -1995,6 +2042,7 @@ function createPageTexts(onChange, options, firstPage) {
         const hints = [];
         if (retry) hints.push('上批待补 ' + retry.count + ' 页');
         if (review?.differences.size) hints.push('待选稿 ' + review.differences.size + ' 页');
+        if (review?.reminders.size) hints.push('待核对 ' + review.reminders.size + ' 页');
         if (review?.remaining) hints.push('待对照 ' + review.remaining + ' 页');
         if (hints.length) {
             const hint = hints.join(' · ');
@@ -2036,7 +2084,7 @@ function createPageTexts(onChange, options, firstPage) {
         setPageOptions(list, [['', '已补录 ' + pending.size + ' 页'], ...options]);
         list.disabled = !pending.size;
         list.value = pending.has(index) ? String(index) : '';
-        const unresolved = [];
+        let unresolved = [];
         active.pages.forEach(([n, reason], i) => {
             const issue = issueState(n);
             const state = issue || (active.invalid.has(n) ? '已处理' : pending.has(n) ? '已填' : reason);
@@ -2053,7 +2101,15 @@ function createPageTexts(onChange, options, firstPage) {
                 if (issue) unresolved.push([String(n), '第 ' + n + ' 页 · ' + issue]);
             }
         }
-        problems.hidden = !unresolved.length || (active.pages.length || pending.size) < 2;
+        if (active.reminders.size) {
+            const present = new Map(unresolved);
+            for (const n of active.reminders) {
+                const label = present.get(String(n)) || '第 ' + n + ' 页';
+                present.set(String(n), label + ' · 待选稿仅存页码');
+            }
+            unresolved = [...present].sort(([a], [b]) => Number(a) - Number(b));
+        }
+        problems.hidden = !active.reminders.size && (!unresolved.length || (active.pages.length || pending.size) < 2);
         setPageOptions(problems, [['', '待处理 ' + unresolved.length + ' 页'], ...unresolved]);
         problems.selectedIndex = 0;
         renderCheck(followLine);
@@ -2261,7 +2317,8 @@ function createPageTexts(onChange, options, firstPage) {
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
                     .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
-                rotations: new Map(appliedAngles.get(saved.get(file))), manualDirections: new Set(), differences: new Map()};
+                rotations: new Map(appliedAngles.get(saved.get(file))), manualDirections: new Set(),
+                differences: new Map(), reminders: new Set()};
             for (const [n, angle] of last?.rotations ?? []) active.rotations.set(n, angle);
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
@@ -2286,7 +2343,8 @@ function createPageTexts(onChange, options, firstPage) {
                 resetRange.hidden = true;
                 showTargets(pages);
             }
-            if (review) status.textContent += review.pass ? '上次识别对照已保留。' : '已恢复上次应用时的待选稿。';
+            if (review) status.textContent += review.reminders.size ? '已恢复待核对页码，请重读另一份稿或对照原页。'
+                : review.pass ? '上次识别对照已保留。' : '已恢复上次应用时的待选稿。';
             dialog.showModal();
             page.select();
         };
@@ -2311,6 +2369,9 @@ function createPageTexts(onChange, options, firstPage) {
         if (!event.target.value) return;
         page.value = event.target.value;
         showPage();
+        if (active.reminders.has(page.valueAsNumber)) {
+            status.textContent = '第 ' + page.value + ' 页上次还有待选稿，备份只记了页码。请重新读取另一份稿，或查看原页后点「本页已核对」。';
+        }
         text.focus();
     };
     text.oninput = () => {
@@ -2361,7 +2422,7 @@ function createPageTexts(onChange, options, firstPage) {
             return;
         }
         const modified = changed();
-        if (modified || (!saved.has(file) && active.differences.size)) saved.set(file, pending);
+        if (modified || (!saved.has(file) && (active.differences.size || active.reminders.size))) saved.set(file, pending);
         const current = saved.get(file);
         if (current) appliedAngles.set(current, new Map([...active.rotations].filter(([n]) => current.has(n))));
         rememberRun(file);

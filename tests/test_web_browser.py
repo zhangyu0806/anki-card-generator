@@ -5752,6 +5752,113 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#pageTextValue").input_value(), "新甲")
         self.assertEqual(loc("#ocrPreview").input_value(), "另一个版本")
 
+    def test_reloading_pdf_backup_keeps_only_comparison_page_numbers_until_choices_are_read_again(self):
+        from core.page_draft import read_draft, write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 540})
+        loc = page.locator
+        pdf, other = self.root / "同页.pdf", self.root / "待选私稿.json"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        write_draft(pdf, other, [dict(page=1, text="私稿甲"), dict(page=2, text="私稿乙")])
+        value, number = loc("#pageTextValue"), loc("#pageTextNumber")
+        status, finish = loc("#pageTextStatus"), loc("#finishPageReminder")
+        opener, choices = loc("#fileList .page-text-open"), loc("#draftDifferences")
+        reminders = loc("#pageProblems")
+
+        def start():
+            loc("#fileInput").set_input_files(pdf)
+            opener.click()
+
+        def save(name):
+            target = self.root / name
+            with page.expect_download() as dl:
+                loc("#exportPageText").click()
+            dl.value.save_as(target)
+            return target
+
+        start()
+        value.fill("误录到本页")
+        number.fill("2")
+        value.fill("保留的第二页")
+        loc("#pageRotation").select_option("90")
+        loc("#pageTextFile").set_input_files(other)
+        status.filter(has_text="其中 2 页不同").wait_for()
+        number.fill("1")
+        value.fill("")
+        first = save("进度.json")
+        data = json.loads(first.read_bytes())
+        self.assertEqual(data["compare_pages"], [1, 2])
+        self.assertEqual(data["page_rotations"], [[2, 90]])
+        self.assertEqual(read_draft(pdf, first), [dict(page=2, text="保留的第二页")])
+        for private in ("私稿", "误录", other.name):
+            self.assertNotIn(private, str(data))
+        self.assertTrue(self.can_leave())
+
+        page.reload()
+        start()
+        loc("#pageTextFile").set_input_files(first)
+        status.filter(has_text="2 页待核对").wait_for()
+        self.assertEqual(reminders.locator("option").filter(has_text="仅存页码").count(), 2)
+        self.assertTrue(choices.is_hidden())
+        reminders.select_option("1")
+        self.assertEqual(value.input_value(), "")
+        self.assertTrue(finish.is_visible())
+        self.assertIn("重新读取", status.inner_text())
+        self.assertTrue(loc("#pageTextDialog").evaluate("d => d.scrollWidth <= d.clientWidth"))
+        loc("#applyPageText").click()
+        self.assertIn("待核对 2 页", opener.inner_text())
+        opener.click()
+        reminders.select_option("2")
+        self.assertEqual(loc("#pageRotation").input_value(), "90")
+        finish.click()
+        self.assertEqual(value.input_value(), "保留的第二页")
+        self.assertEqual(json.loads(save("只剩一页.json").read_bytes())["compare_pages"], [1])
+        loc("#cancelPageText").click()
+        opener.click()
+        self.assertEqual(reminders.locator("option").filter(has_text="仅存页码").count(), 2)
+
+        loc("#pageTextFile").set_input_files(other)
+        status.filter(has_text="未自动填入").wait_for()
+        self.assertTrue(reminders.is_hidden())
+        choices.select_option("1")
+        self.assertTrue(finish.is_hidden())
+        self.assertEqual(value.input_value(), "")
+        self.assertEqual(loc("#ocrPreview").input_value(), "私稿甲")
+        loc("#useOcr").click()
+        choices.select_option("2")
+        loc("#keepPageText").click()
+        last = save("完成.json")
+        self.assertNotIn("compare_pages", json.loads(last.read_bytes()))
+        self.assertEqual([r["text"] for r in read_draft(pdf, last)], ["私稿甲", "保留的第二页"])
+        self.assertTrue(choices.is_hidden())
+
+    def test_comparison_reminders_follow_their_own_part_and_bad_metadata_keeps_the_text(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "两份.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 4))
+        loc = self.page.locator
+        loc("#fileInput").set_input_files(pdf)
+        loc("#fileList .page-text-open").click()
+
+        def part(n, choices):
+            data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), pages=[dict(page=n, text=f"保留{n}")],
+                        backup_pages=[1, 2, 3], backup_id="a" * 32, compare_pages=choices)
+            return dict(name=f"分份{n}.json", mimeType="application/json", buffer=json.dumps(data).encode())
+
+        picker = loc("#pageProblems")
+        for n, expected in ((2, "还有 2 页待核对"), (1, "还有 3 页待核对"), (3, "待核对页码无效")):
+            loc("#pageTextFile").set_input_files(part(n, [1, 2, 4] if n != 3 else [0, "不合法"]))
+            loc("#pageTextStatus").filter(has_text=expected).wait_for()
+            loc("#pageTextNumber").fill(str(n))
+            self.assertEqual(loc("#pageTextValue").input_value(), f"保留{n}")
+            self.assertEqual(picker.locator("option").count(), 3 if n == 2 else 4)
+        self.assertEqual(picker.locator("option").evaluate_all("os => os.map(o => o.value)"), ["", "1", "2", "4"])
+        self.assertNotIn("分份稿还缺", loc("#pageBackupHint").inner_text())
+
     def test_pending_page_choice_stays_on_original_page_when_current_text_moves(self):
         from core.page_draft import read_draft, write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf
