@@ -1908,6 +1908,7 @@
             }
             checkResult.hidden = true;
             checkResult.replaceChildren();
+            editor.setReviewAction(null);
             checkBtn.disabled = !!pendingUpload || (!selectedFiles.length && !pastedText());
             lastPackage.refresh();
             const changed = !!lastTitle && !sameMaterials();
@@ -1997,6 +1998,7 @@
             pendingCheck = checking || editing ? controller : null;
             checkResult.hidden = true;
             checkResult.replaceChildren();
+            editor.setReviewAction(null);
             lastPackage.refresh();
             
             // 如重新导出失败，仍可下载和编辑上一版。
@@ -2077,6 +2079,9 @@
                     checkResult.replaceChildren();
                     offerBeforeExport('按当前对照和数量核对已应用的修改', 'match');
                     checkResult.hidden = false;
+                    if (hadResult && !comparisonNotice.hidden && sameMaterials() && previous === previousFiles()) {
+                        editor.setReviewAction(() => generateCards('match'));
+                    }
                 } else if (reuse && err.locations?.blank_base_errors?.length && !sameComparison(options, previous)) {
                     const rows = err.locations.blank_base_errors;
                     checkResult.replaceChildren();

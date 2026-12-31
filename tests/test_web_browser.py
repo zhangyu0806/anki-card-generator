@@ -8130,6 +8130,107 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["preview"][0]["answer_status"], "separate")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_manual_revisions_do_not_follow_another_old_meaning_after_replacing_a_reference(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：河岸\n问：apple？答：苹果")
+        loc("#previousLabel").click()
+
+        def use_text(answer):
+            loc("#previousFiles").set_input_files(dict(
+                name="同名.txt", mimeType="text/plain", buffer=f"问：bank？答：{answer}".encode()))
+            loc("#updateAnswers").check()
+
+        use_text("岸边")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#oldAnswer").filter(has_text="岸边").wait_for()
+        loc("#noteBack").fill("河畔")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        old = loc("#downloadButtons a").first.get_attribute("href")
+        loc("#clearPrevious").click()
+        use_text("银行")
+        for button, path in (("#checkBtn", "/check"), ("#generateBtn", "/upload")):
+            with page.expect_response("**" + path) as blocked:
+                loc(button).click()
+            self.assertEqual(blocked.value.status, 400)
+            self.assertEqual(set(blocked.value.json()["draft_reviews"]), {"0"})
+            self.assertNotIn("银行", blocked.value.text())
+            self.assertEqual(loc("#downloadButtons a").first.get_attribute("href"), old)
+        loc("#openEditor").filter(has_text="按当前对照核对改答").click()
+        loc("#oldAnswer").filter(has_text="银行").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "河畔")
+        loc("#cancelEdit").click()
+        self.assertEqual(loc("#downloadButtons a").first.get_attribute("href"), old)
+        loc("#matchEdits").click()
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        self.assertTrue(saved.value.ok)
+        self.assertEqual(saved.value.json()["stats"]["matched_changes"], 0)
+        self.assertEqual(saved.value.json()["preview"][0]["answer_status"], "separate")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_switched_package_requires_review_even_after_reopening_limited_mixed_edits(self):
+        page, loc = self.page, self.page.locator
+
+        def corpus(answer):
+            return "问：bank？答：" + answer + "\nbank 是 {{c2::" + answer + "}}，地点 {{c7::台北}}"
+
+        def use_package(answer):
+            text = corpus(answer)
+            data = app.test_client().post("/upload", data=dict(text=text, bidirectional="true")).get_json()
+            loc("#previousFiles").set_input_files(self.root / "output" / data["files"]["apkg"])
+            loc("#previousOriginal").set_input_files(dict(name="旧稿.txt", mimeType="text/plain", buffer=text.encode()))
+            for item in ("#updateAnswers", "#updateClozeAnswers", "#changesOnly"):
+                loc(item).check()
+
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：apple？答：苹果\n" + corpus("河岸"))
+        loc("#bidirectional").check()
+        loc("#previousLabel").click()
+        use_package("岸边")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("河畔")
+        loc("#nextNote").click()
+        loc("#noteFront").fill(corpus("河畔").splitlines()[1])
+        with page.expect_response("**/upload") as first:
+            loc("#saveNotes").click()
+        self.assertEqual(first.value.json()["stats"]["matched_changes"], 2)
+        loc("#editor").wait_for(state="hidden")
+        loc("#clearPrevious").click()
+        use_package("银行")
+        loc("#cardLimit").fill("1")
+        with page.expect_response("**/upload") as limited:
+            loc("#generateBtn").click()
+        self.assertEqual([r["index"] for r in limited.value.json()["preview"]], [0])
+        loc("#openEditor").click()
+        loc("#cancelEdit").click()
+        loc("#cardLimit").fill("")
+        with page.expect_response("**/upload") as blocked:
+            loc("#generateBtn").click()
+        self.assertEqual(blocked.value.status, 400)
+        self.assertEqual(set(blocked.value.json()["draft_reviews"]), {"1", "2"})
+        loc("#editBeforeExport").click()
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        loc("#separateAnswer").check()
+        loc("#nextNote").click()
+        self.assertIn("银行", loc("#oldAnswer").inner_text())
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as result:
+            loc("#saveNotes").click()
+        self.assertEqual([r["index"] for r in result.value.json()["preview"]], [0, 1])
+        self.assertEqual(result.value.json()["stats"]["matched_changes"], 0)
+
     def test_enabling_revisions_later_or_expanding_a_limit_does_not_silently_approve_edits(self):
         page, loc = self.page, self.page.locator
         source = "问：新增？答：正确\n问：bank？答：河岸"

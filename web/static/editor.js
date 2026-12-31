@@ -344,8 +344,10 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
                 if (check) checks[i] = check;
                 else if (comparing && updatesEnabled(body, note.type)) {
                     // 直接改题也可能把修订转向另一张旧卡。只有真正按题面推断的改答才需确认。
-                    if (note.unbound_edit || promptChanged(note, originals()[i])) reviews[i] = note.draft_review ?? null;
-                    else if (note.draft_review !== undefined) {
+                    // 换对照时仅凭题面匹配的旧答可能已经是另一个词义。
+                    if (note.unbound_edit || (switched && edits[i]) || promptChanged(note, originals()[i])) {
+                        reviews[i] = note.draft_review ?? null;
+                    } else if (note.draft_review !== undefined) {
                         const typed = manual?.get(i);
                         if (typed && typed.front === note.front && typed.back === note.back
                             && typed.previous === prior?.[i]?.back && typed.source === prior[i].source) return;
@@ -423,6 +425,12 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         else if (!sameReference(body)) {
             // 换用旧包后下划线的编号可能变化，必须重新读取原题，同时保留已应用的编辑。
             refreshBlankGroups = notes?.some(note => note.type === 'cloze');
+            // 本次超限、排除或选择另存的手改尚未核实去向。下次纳入旧卡修订时仍须核对。
+            saved?.forEach((note, i) => {
+                if (note.type !== 'concept' && (note.front !== notes[i].front || note.back !== notes[i].back)) {
+                    note.unbound_edit = true;
+                }
+            });
             // 仅在新对照成功处理后转成需复核的旧卡选择。失败或取消时原页仍能用完整手改继续。
             for (const i of matchedEdits.keys()) {
                 const key = savedAnswerLink(saved[i], i);
@@ -454,8 +462,8 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     function hasAnswerLinks() {
         // 换对照后即使还未改动已核实的旧答，也可能要回到编辑器排除这条。
         return saved?.some((note, i) => note.answer_link || note.draft_review !== undefined || matchedEdits.get(i)?.draftKey
-            || note.unbound_edit || promptChanged(note, notes[i]) || note.original_check && (note.original_check !== notes[i].original_check
-                || note.front !== notes[i].front || note.back !== notes[i].back));
+            || note.unbound_edit || note.original_check && note.original_check !== notes[i].original_check
+            || note.type !== 'concept' && (note.front !== notes[i].front || note.back !== notes[i].back));
     }
 
     async function send(path, body, signal, onProgress) {
@@ -1120,6 +1128,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
                         const {front, back, include, blank_base, cloze_count, separate, original_check, answer_link} = saved[i];
                         // 混合批次换对照后重读填空编号，不要丢掉被排除问答的旧卡选择。
                         if (saved[i].draft_review !== undefined) note = {...note, draft_review: saved[i].draft_review};
+                        if (saved[i].unbound_edit) note = {...note, unbound_edit: true};
                         if (note.type === 'qa' && (original_check || answer_link)) {
                             note = {...note, original_check, answer_link};
                         }
@@ -1143,7 +1152,12 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             if (pendingRead === controller) cancelRead();
         }
     }
-    open.onclick = () => openAt(index);
+    // 比对已过期时不能打开旧题答。核对请求被拦截后，从结果区也可以直接重读当前对照。
+    function setReviewAction(action) {
+        open.onclick = action ?? (() => openAt(index));
+        if (!pendingRead) open.textContent = action ? '按当前对照核对改答' : '查看答案与编辑笔记';
+    }
+    setReviewAction(null);
 
     function setIncluded(action) {
         const changed = new Map();
@@ -1964,6 +1978,6 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         showResult(data, true, replacing);
         byId(data.no_changes ? 'previousSummary' : 'downloadButtons').scrollIntoView({block: 'center'});
     };
-    return {reset, cancelRead, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows, forEditing,
+    return {reset, cancelRead, setReviewAction, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows, forEditing,
         matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasAnswerLinks, hasPendingEdits, rememberMatches};
 }
