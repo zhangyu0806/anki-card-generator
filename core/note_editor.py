@@ -207,8 +207,8 @@ def draft_answer_key(original, old, index, guid):
 
 
 def original_answer_key(card, index):
-    """同题多答中，原材料本身已完整匹配的那条也可能在恢复编辑时被误换。"""
-    if card.card_type == "qa" and index.by_question.get(fingerprint(card.front)) is None:
+    """即使本包只有一个词义，换包时也可能只剩另一个同题旧答。"""
+    if card.card_type == "qa":
         guid = index.exact(card)
         if guid and guid not in index.concept_guids and card.anki_identity[1] == guid:
             return _answer_key(guid, card)
@@ -290,9 +290,12 @@ def selected_old_answers(originals, cards, indices, index, updates, links, separ
         if (exact := index.exact(card)) and key[:64] == fingerprint(("qa", exact)):
             # 已切换为刚导入的成品包。无需再持有旧稿，不能凭这一项更新任何答案。
             continue
-        if key not in choices or i not in available:
+        if key not in choices:
             raise NoteEditError(invalid, i, "answer_link")
         guid, old = choices[key]
+        # 单一旧答只可沿用本次已经核实的目标，不用草稿键跨题另选旧卡。
+        if i not in available and updates.revised.get(i) is not old:
+            raise NoteEditError(invalid, i, "answer_link")
         if card.front != old.front or prior_edits.get(i, guid) != guid:
             raise NoteEditError("所选旧答与本次原题、题面或已核对的旧卡不符。请重新选择。", i, "answer_link")
         if not updates.can_revise_page(i, card, index, guid):

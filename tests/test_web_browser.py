@@ -7766,6 +7766,126 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn(b"answer_checks", again.value.request.post_data_buffer)
         self.assertIn(b"matched_edits", again.value.request.post_data_buffer)
 
+    def test_single_manual_match_needs_the_same_answer_when_resuming_a_later_draft(self):
+        page, loc = self.page, self.page.locator
+        shore = "问：bank？答：河岸"
+        client = app.test_client()
+
+        def start(old, draft=None, proof=False):
+            package = client.post("/upload", data=dict(text=old)).get_json()
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill("问：bank？答：堤岸")
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(self.root / "output" / package["files"]["apkg"])
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            if proof:
+                loc("#previousOriginal").set_input_files({
+                    "name": "旧.txt", "mimeType": "text/plain", "buffer": old.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            if draft:
+                loc("#draftFile").set_input_files(draft)
+                loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+
+        start(shore)
+        loc("#noteBack").fill("河岸")
+        loc("#saveNotes").click()
+        with page.expect_download() as down:
+            loc("#backupApplied").click()
+        exact = down.value.path()
+        key = json.loads(exact.read_bytes())["entries"][0]["answer_check"]
+        start(shore, exact)
+        loc("#noteBack").fill("河畔")
+        with page.expect_download() as down:
+            loc("#exportDraft").click()
+        revised = down.value.path()
+        self.assertEqual(json.loads(revised.read_bytes())["entries"][0]["answer_link"], key)
+        self.assertNotIn("河岸", revised.read_text(encoding="utf-8"))
+
+        for old, proof in (("问：bank？答：银行", True), (shore, False)):
+            start(old, revised, proof)
+            self.assertIn("未核实", loc("#answerLinkHint").inner_text())
+            with page.expect_response("**/upload") as blocked:
+                loc("#saveNotes").click()
+            self.assertEqual(blocked.value.status, 400)
+            self.assertEqual(blocked.value.json()["field"], "answer_link")
+            self.assertNotIn("files", blocked.value.json())
+        start(shore, revised, proof=True)
+        self.assertEqual(loc("#linkedAnswer").inner_text(), "河岸")
+        with page.expect_response("**/upload") as accepted:
+            loc("#saveNotes").click()
+        result = accepted.value.json()
+        self.assertEqual(result["stats"]["answer_links"], 1)
+        self.assertEqual(result["stats"]["matched_changes"], 1)
+        self.assertNotIn("河岸", str(result))
+
+    def test_unique_old_answer_in_an_edit_draft_cannot_silently_switch_meanings(self):
+        from core.package_index import recover_reference
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 650})
+        shore = "问：bank？答：河岸"
+        apple = "问：apple？答：苹果"
+        mixed = "城市 {{c2::台北}}，洲名 {{c5::亚洲}}。"
+
+        def package(text):
+            data = app.test_client().post("/upload", data=dict(text=text, bidirectional="true")).get_json()
+            return self.root / "output" / data["files"]["apkg"]
+
+        right, wrong = package(shore), package("问：bank？答：银行")
+        other = self.root / "其他.ankiref"
+        other.write_bytes(recover_reference([wrong], compact=True)[0])
+
+        def start(prior, backup=None):
+            page.reload()
+            loc("#pasteSummary").click()
+            rows = [apple, shore, mixed] if backup else [shore, apple, mixed]
+            loc("#sourceText").fill("\n".join(rows))
+            loc("#bidirectional").check()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(prior)
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            if backup:
+                loc("#matchDraft").check()
+                loc("#draftFile").set_input_files(backup)
+                loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+                self.assertEqual(loc("#noteBack").input_value(), "河畔")
+
+        start(right)
+        loc("#noteBack").fill("河畔")
+        with page.expect_download() as down:
+            loc("#exportDraft").click()
+        draft = self.root / "河畔.json"
+        down.value.save_as(draft)
+        for prior in (wrong, other):
+            start(prior, draft)
+            with page.expect_response("**/upload") as blocked:
+                loc("#saveNotes").click()
+            self.assertEqual(blocked.value.status, 400)
+            self.assertEqual(blocked.value.json()["note_index"], 1)
+            self.assertNotIn("files", blocked.value.json())
+            self.assertIn("旧答", loc("#editorError").inner_text())
+            self.assertEqual(loc("#noteBack").input_value(), "河畔")
+            loc("#includeNote").uncheck()
+            with page.expect_response("**/upload") as kept:
+                loc("#saveNotes").click()
+            self.assertEqual([v["index"] for v in kept.value.json()["preview"]], [0, 2])
+            self.assertNotIn(b"answer_checks", kept.value.request.post_data_buffer)
+        start(right, draft)
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertEqual(applied.value.status, 200)
+        self.assertEqual(applied.value.json()["stats"]["matched_changes"], 1)
+        self.assertNotIn("河岸", str(applied.value.json()))
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_reincluding_unedited_original_from_draft_still_checks_old_meaning(self):
         from core.package_index import recover_reference
 

@@ -43,7 +43,12 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         return {pages: data.transcript_pages ?? {}, fragments: data.scan_fragments ?? {}};
     }
     let scans = scanReview();
-    // 核对信息只对应编辑前的原稿。不得合入笔记、草稿或手动指定匹配的依据。
+    function initialNotes(data) {
+        return data.notes.map((note, i) => ({...note, include: true,
+            original_check: data.original_checks?.[i] ?? note.original_check}));
+    }
+
+    // 原稿核对状态只供查看，不能据此指定手改后要沿用的旧卡。
     function priorStatus(data) {
         const result = {...data.previous_answers, ...data.unmerged_answers};
         for (const row of Object.values(data.unmerged_answers ?? {})) {
@@ -57,7 +62,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             result[i] = {...result[i], transcript_check: kind, spacing_hint: data.spacing_hints?.[i],
                          spacing_review: data.spacing_reviews?.[i]};
         }
-        for (const i of data.original_matches ?? []) result[i] ??= {original_match: true};
+        for (const i of data.original_matches ?? []) {
+            result[i] ??= {original_match: true};
+            result[i].original_check = data.original_checks?.[i] ?? data.notes?.[i]?.original_check;
+        }
         for (const [i, kind] of Object.entries(data.inferred_matches ?? {})) {
             result[i] = {...result[i], inferred: kind};
         }
@@ -274,7 +282,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             const bases = {};
             const links = {};
             const checks = {};
-            const switching = items === saved && matchedEdits.size && !sameReference(body);
+            const switched = items === saved && !sameReference(body);
+            const switching = switched && matchedEdits.size;
+            const prior = candidate?.previousAnswers ?? previousAnswers;
             const comparing = body.has('previous_pdf');
             items.forEach((note, i) => {
                 if (note.include && note.separate) independent.push(i);
@@ -286,7 +296,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 if (items !== saved) check = restoredEdits.get(i)?.backupKey;
                 else if (switching) check = matchedEdits.get(i)?.draftKey;
                 // 恢复排除项再勾选时，题答与原文相同，edits 中没有这项。对照可能只剩另一词义。
-                if (!check && (edits[i] || comparing)) check = note.original_check;
+                // 同一对照里未变的原题已经完整核实，不要把整批核对键都发回去。
+                if (!check && note.original_check && (edits[i] || comparing
+                    && (switched || note.original_check !== prior?.[i]?.original_check))) check = note.original_check;
                 if (note.include && !note.separate && !key && check) checks[i] = check;
             });
             if (Object.keys(links).length) body.set('answer_links', JSON.stringify(links));
@@ -565,7 +577,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
 
     function showAnswerLink(prior) {
         resetAnswerComparison();
-        const note = draft[index], choices = prior?.group?.choices ?? [];
+        const note = draft[index];
+        const single = note.answer_link && prior?.verified_key === note.answer_link;
+        const choices = single ? [{key: prior.verified_key, back: prior.back, page: prior.page}]
+            : prior?.group?.choices ?? [];
         const selected = choices.find(v => v.key === note.answer_link);
         byId('answerLinkBlock').hidden = !choices.length && !note.answer_link;
         answerLink.replaceChildren();
@@ -600,7 +615,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             answerLink.add(stale);
         }
         answerLink.value = note.answer_link ?? '';
-        const count = choices.length ? '补充原稿核实了 ' + choices.length + ' / ' + prior.group.count + ' 条同题旧答。' : '';
+        const count = single ? '补充原稿已核实草稿对应的旧答。'
+            : choices.length ? '补充原稿核实了 ' + choices.length + ' / ' + prior.group.count + ' 条同题旧答。' : '';
         byId('answerLinkHint').textContent = count + (selected
             ? '请对照原页与下方旧答。导入会更新所选旧卡并沿用复习记录，其他旧卡保留。'
             : note.answer_link ? '请重新添加对应旧包和补充原稿，或取消指定。未核实的选择无法导出。'
@@ -975,7 +991,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 previousAnswers = priorStatus(data);
                 scans = scanReview(data);
                 if (!notes || refreshBlankGroups) {
-                    const fresh = data.notes.map(note => ({...note, include: true}));
+                    const fresh = initialNotes(data);
                     saved = !notes ? fresh : fresh.map((note, i) => {
                         const {front, back, include, blank_base, cloze_count, separate, original_check, answer_link} = saved[i];
                         // 混合批次换对照后重读填空编号，不要丢掉被排除问答的旧卡选择。
@@ -1571,7 +1587,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function editBatch(body, data, match, failedBlanks) {
-        const initial = data.notes.map(note => ({...note, include: true}));
+        const initial = initialNotes(data);
         const file = match ? draftData(saved) : null;
         const failed = new Set(failedBlanks);
         const mismatch = '无法完整核对其余编辑。请先备份上次的草稿并检查材料、题型和旧版对照。';

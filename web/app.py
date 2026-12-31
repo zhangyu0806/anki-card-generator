@@ -706,14 +706,14 @@ def upload(editing, checking=False, progress=None):
                 inferred = {i: reason for i in matched if (reason := previous_index.inferred_match(cards[i]))}
                 if inferred:
                     data['inferred_matches'] = inferred
-            # 同题多答只附核对键，不把旧标识或额外旧答写进草稿。按题面推断的修订不算。
+            # 核对键随对照变化，和原题及整批草稿校验分开。只认原题答完整命中。
             original_matches = matched.difference(updates.revised) if updates else matched
             if original_matches:
                 data['original_matches'] = sorted(original_matches)
                 if package:
                     for i in original_matches:
                         if key := original_answer_key(cards[i], previous_index):
-                            notes[i]['original_check'] = key
+                            data.setdefault('original_checks', {})[i] = key
                 # 仅供编辑器核对草稿原题，不允许把旧文本里没有的分组当成可切换的旧卡。
                 origins = {i: automatic[i] for i in original_matches if i in automatic and cards[i].kept_blank_numbers}
                 if origins:
@@ -745,7 +745,11 @@ def upload(editing, checking=False, progress=None):
                 if old.card_type == 'cloze':
                     extra = editable_note(old)['back']
                     back = old.front + ('\n' + extra if extra else '')
-                answers[str(i)] = {'back': back, 'source': old.display_source}
+                answer = answers[str(i)] = {'back': back, 'source': old.display_source}
+                if supplemental and updates.qa and not updates.table_batch:
+                    guid = cards[i].anki_identity[1]
+                    if key := draft_answer_key(cards[i], old, previous_index, guid):
+                        answer.update(verified_key=key, page=previous_index.partial_pages.get(guid))
             if supplemental:
                 for answer in answers.values():
                     answer.update(package=True, verified_original='back' in answer)
@@ -831,10 +835,11 @@ def upload(editing, checking=False, progress=None):
                 raise ValueError('单独保留的笔记须已勾选导出，请重新核对。')
             if previous_index:
                 prior_clozes = {}
-                # 成品匹配会重新计算歧义。先记下编辑前需要区分同题旧答的序号。
-                conflicts = (updates.answer_conflicts if remember and package and updates
+                edited = {int(i) for i, value in edits.items() if value is not None}
+                # 完整命中的手改旧答可能是本包里唯一的词义。下一份对照未必相同。
+                checkable = (updates.answer_conflicts | edited if remember and package and updates
                              and updates.qa and not updates.table_batch else set())
-                answer_bases = {} if conflicts or 'answer_checks' in request.form else None
+                answer_bases = {} if checkable or 'answer_checks' in request.form else None
                 if 'matched_edits' in request.form or matched_versions:
                     prior_edits = matched_edit_ids(originals, indices, matched_versions, previous_index,
                                                    answer_bases=answer_bases,
@@ -857,7 +862,6 @@ def upload(editing, checking=False, progress=None):
                                                   requested_links, separate, prior_edits)
                     prior_edits.update(linked)
                 # 只核对手改实际沿用的旧页。此时不再解析材料或开启按题面改答。
-                edited = {int(i) for i, value in edits.items() if value is not None}
                 if updates is None and (edited or prior_edits):
                     updates = AnswerUpdates(qa=False, documents=documents)
                 changed = match_package_edits(cards, indices, matched, previous_index, updates,
@@ -868,10 +872,10 @@ def upload(editing, checking=False, progress=None):
                     check_answer_targets(originals, cards, indices, previous_index, checks, matched,
                                          prior_edits, answer_bases)
                     if remember:
-                        conflicts = conflicts.union(map(int, checks))
-                if conflicts:
+                        checkable.update(map(int, checks))
+                if checkable:
                     for i, card in zip(indices, cards):
-                        if i not in conflicts or i not in matched or i in separate or i in linked:
+                        if i not in checkable or i not in matched or i in separate or i in linked:
                             continue
                         guid = card.anki_identity[1]
                         # 一次完整命中，或沿用上次手改完整命中的那条。题面推断和被占用的旧卡都不算。
