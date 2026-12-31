@@ -5662,6 +5662,75 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#pageTextValue").input_value(), "新甲")
         self.assertEqual(loc("#ocrPreview").input_value(), "另一个版本")
 
+    def test_pending_page_choice_stays_on_original_page_when_current_text_moves(self):
+        from core.page_draft import read_draft, write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        self.page.set_viewport_size({"width": 320, "height": 540})
+        loc = self.page.locator
+        pdf, draft = self.root / "移页.pdf", self.root / "备选.json"
+        pdf.write_bytes(synthetic_pdf([SCAN, SCAN]))
+        write_draft(pdf, draft, [dict(page=1, text="第 1 页原稿")])
+        loc("#fileInput").set_input_files(pdf)
+        opener, picker = loc("#fileList .page-text-open"), loc("#draftDifferences")
+        opener.click()
+        loc("#pageTextValue").fill("第 2 页的文字")
+        loc("#pageTextFile").set_input_files(draft)
+        picker.wait_for()
+        loc("#movePageText summary").click()
+        loc("#moveToPage").fill("2")
+        loc("#movePage").click()
+        loc("#pageTextStatus").filter(has_text="待选稿仍在原页").wait_for()
+        loc("#applyPageText").click()
+        self.assertIn("待选稿 1 页", opener.inner_text())
+        opener.click()
+        loc("#pageTextFile").set_input_files(draft)
+        loc("#pageTextStatus").filter(has_text="未自动填入").wait_for()
+        picker.select_option("1")
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        self.assertEqual(loc("#ocrPreview").input_value(), "第 1 页原稿")
+        self.assertEqual(loc("#keepPageText").inner_text(), "保留空白")
+        loc("#useOcr").click()
+        self.assertEqual(loc("#pageTextValue").input_value(), "第 1 页原稿")
+        loc("#undoAnswerMark").click()
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        with self.page.expect_download() as export:
+            loc("#exportPageText").click()
+        self.assertEqual(read_draft(pdf, export.value.path()), [dict(page=2, text="第 2 页的文字")])
+        loc("#applyPageText").click()
+        opener.click()
+        picker.select_option("1")
+        loc("#useOcr").click()
+        self.assertTrue(picker.is_hidden())
+        loc("#pageTextNumber").fill("2")
+        self.assertEqual(loc("#pageTextValue").input_value(), "第 2 页的文字")
+
+    def test_pending_page_choice_survives_clearing_the_only_unapplied_text(self):
+        from core.page_draft import write_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf, draft = self.root / "单页.pdf", self.root / "待选.json"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        write_draft(pdf, draft, [dict(page=1, text="待核对")])
+        loc("#fileInput").set_input_files(pdf)
+        opener, picker = loc("#fileList .page-text-open"), loc("#draftDifferences")
+        opener.click()
+        loc("#pageTextValue").fill("文字误贴")
+        loc("#pageTextFile").set_input_files(draft)
+        picker.wait_for()
+        loc("#pageTextValue").clear()
+        loc("#applyPageText").click()
+        self.assertIn("待选稿 1 页", opener.inner_text())
+        self.assertNotIn("已补录", opener.inner_text())
+        opener.click()
+        picker.select_option("1")
+        self.assertEqual(loc("#ocrPreview").input_value(), "待核对")
+        loc("#keepPageText").click()
+        self.assertEqual(loc("#pageTextValue").input_value(), "")
+        loc("#applyPageText").click()
+        self.assertNotIn("待选稿", opener.inner_text())
+
     def test_pending_page_draft_can_coexist_with_ocr_comparison(self):
         from core.page_draft import write_draft
         from test_pdf_recovery import SCAN, synthetic_pdf

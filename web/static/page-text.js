@@ -806,9 +806,12 @@ function createPageTexts(onChange, options, firstPage) {
             checks?.issues.size && checks.issues.size + ' 行待核对',
             checks?.symbols.size && checks.symbols.size + ' 行需核对字符',
             report?.warnings?.join(' ')].filter(Boolean).join(' · ');
-        byId('useOcr').textContent = '用' + source + '替换';
+        const empty = fromList && !pending.has(page.valueAsNumber);
+        byId('keepPageText').textContent = empty ? '保留空白' : '保留原文';
+        byId('useOcr').textContent = empty ? '填入' + source : '用' + source + '替换';
         candidate.hidden = false;
-        status.textContent = append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'
+        status.textContent = empty ? '本页目前没有补录。请核对原页，确认要填入这份' + source + '，或保留空白。'
+            : append.hidden ? '请选择保留原文或用' + source + '替换本页文字。'
             : '可在识别稿中选中漏题补到页末，也可保留原文或整页替换。';
         updateActions();
         if (resume) {
@@ -895,7 +898,7 @@ function createPageTexts(onChange, options, firstPage) {
     byId('keepPageText').onclick = () => {
         if (candidateInfo?.fromList) finishComparison();
         resetOcr();
-        status.textContent = '已保留本页原文。';
+        status.textContent = pending.has(page.valueAsNumber) ? '已保留本页原文。' : '本页仍未补录。';
         text.focus();
     };
     byId('useOcr').onclick = append.onclick = event => {
@@ -940,12 +943,14 @@ function createPageTexts(onChange, options, firstPage) {
             ? '已补到页末。可继续从识别稿补题，完成后请「检查本页」。'
             : '已补到页末。请核对位置和答案，再点「检查本页」。';
         // 程序写入 textarea 不会保留浏览器的撤销记录。只保留本页最近一次替换。
-        if (!before || before === replacement) return;
-        offerUndo('撤销第 ' + n + (adding ? ' 页追加' : ' 页整页替换'), () => {
+        if ((!before && !comparison) || before === replacement) return;
+        const operation = !before ? ' 页填入' : adding ? ' 页追加' : ' 页整页替换';
+        offerUndo('撤销第 ' + n + operation, () => {
             if (n !== page.valueAsNumber || pending.get(n) !== replacement) return resetUndo();
             resetUndo();
-            pending.set(n, before);
-            text.value = before;
+            if (before) pending.set(n, before);
+            else pending.delete(n);
+            text.value = before || '';
             if (report === undefined) active.checks.delete(n);
             else active.checks.set(n, report);
             if (tracked) tracked.text = before;
@@ -953,10 +958,11 @@ function createPageTexts(onChange, options, firstPage) {
                 active.differences.set(n, comparison);
                 renderDifferences();
             }
-            if (priorBackup?.text === before) backed.get(active.file).set(n, priorBackup);
+            if (priorBackup && priorBackup.text === before) backed.get(active.file).set(n, priorBackup);
             renderList();
             updateActions();
-            status.textContent = '已恢复第 ' + n + (adding ? ' 页追加前的补录。' : ' 页替换前的补录。');
+            status.textContent = !before ? '已撤销第 ' + n + ' 页填入，待选稿仍在。'
+                : '已恢复第 ' + n + (adding ? ' 页追加前的补录。' : ' 页替换前的补录。');
             text.focus();
         });
     };
@@ -1684,12 +1690,16 @@ function createPageTexts(onChange, options, firstPage) {
                     return;
                 }
             }
-            let skipped = 0, restored = 0;
+            let skipped = 0, restored = 0, waiting = 0;
             const applied = new Map();
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of entries(additions)) {
                 if (n > bounds.total) outside.push(n);
-                else if (pending.has(n)) {
+                else if (!pending.has(n) && active.differences.has(n)) {
+                    // 移走或清空原文后，再读同一份待选稿也不能替用户决定采用它。
+                    waiting++;
+                    continue;
+                } else if (pending.has(n)) {
                     skipped++;
                     if (pending.get(n) !== value) {
                         if (!active.differences.has(n)) {
@@ -1775,7 +1785,8 @@ function createPageTexts(onChange, options, firstPage) {
                 ? (before ? '目前共 ' : '其中 ') + active.differences.size + ' 页不同，可在上方「'
                     + differenceLabel() + '」逐页选择。' : '';
             const total = files.length > 1 ? '共 ' + files.length + ' 份，' : '';
-            status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。` + compare +
+            status.textContent = warning + total + `已读取 ${restored} 页，跳过已有补录 ${skipped} 页。`
+                + (waiting ? '另有 ' + waiting + ' 页暂留空，未自动填入待选稿。' : '') + compare +
                 (missingHint(pending) + reviewHint + versionHint + progressHint || '请核对后应用。');
         } catch {
             if (controller !== current) return;
@@ -1899,7 +1910,8 @@ function createPageTexts(onChange, options, firstPage) {
         if (!current) return;
         const pass = active.comparison;
         const remaining = pass ? comparisonPages(pass.pages, pass.settings).length : 0;
-        const differences = new Map([...active.differences].filter(([n]) => current.has(n)));
+        // 待选稿对应原 PDF 的页码，不跟随当前文字移动，原页暂时留空也应能继续核对。
+        const differences = new Map(active.differences);
         if (!remaining && !differences.size) return comparisons.delete(current);
         const done = pass && new Map([...pass.done].filter(([n, row]) => row.text === current.get(n)));
         comparisons.set(current, {pass: pass && {...pass, done}, differences, remaining,
@@ -2101,6 +2113,7 @@ function createPageTexts(onChange, options, firstPage) {
             page.value = String(next || to);
             showPage();
             status.textContent = '已将第 ' + from + ' 页补录移到第 ' + to + ' 页。'
+                + (active.differences.has(from) ? '第 ' + from + ' 页的待选稿仍在原页。' : '')
                 + (next ? '请继续更正第 ' + next + ' 页。' : '请核对后应用。');
         } catch {
             if (controller === current) status.textContent = '无法核对页码，原补录已保留。';
@@ -2305,7 +2318,7 @@ function createPageTexts(onChange, options, firstPage) {
             return;
         }
         const modified = changed();
-        if (modified) saved.set(file, pending);
+        if (modified || (!saved.has(file) && active.differences.size)) saved.set(file, pending);
         const current = saved.get(file);
         if (current) appliedAngles.set(current, new Map([...active.rotations].filter(([n]) => current.has(n))));
         rememberRun(file);
