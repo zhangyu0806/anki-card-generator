@@ -414,6 +414,9 @@ class AnswerUpdates:
                 notes = read_originals(documents, kinds)
             else:
                 notes, _ = generate_batch(documents, kinds, max_text_chars=100_000, progress=progress)
+                # 补录的文本和表格与制卡材料采用相同的旧编号、原句核对。JSON 核对稿已是成品。
+                if self.cloze:
+                    _restore_known_clozes(notes, index, progress)
             # 旧稿可跨批次重复，或含有更早版本。以同一份对照的完整题答为准，不按文件次序覆盖。
             self.verified_originals = {guid: note for note in notes if (guid := index.exact(note))}
         except ValueError as exc:
@@ -1396,11 +1399,8 @@ def _cloze_sentence_sides(card):
     return front, back
 
 
-def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None,
-                      prompt_changes=None, progress=None):
-    if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
-            and any(kind != "cloze" for kind, _ in index.by_note)):
-        raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
+def _restore_known_clozes(cards, index, progress):
+    """只恢复本批原文可重现、且与旧对照完整匹配的题答，不推断修订或分配标识。"""
     package = isinstance(index, PackageIndex)
     if package or index.cloze_count or any(card.cloze_sentence for card in cards):
         # 先保留当前成品的精确匹配，再核对可能来自旧卡的完整字段。
@@ -1436,6 +1436,14 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
                 occupied.add(prior)
             elif card.automatic_blanks:
                 card.blank_conflict = True
+
+
+def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=None, choice_changes=None,
+                      prompt_changes=None, progress=None):
+    if (index.bidirectional != bidirectional and any(c.card_type != "cloze" for c in cards)
+            and any(kind != "cloze" for kind, _ in index.by_note)):
+        raise BatchReadError("新旧卡包的复习方向不同，请保持原来的双向复习设置。")
+    _restore_known_clozes(cards, index, progress)
     basic = REVERSE_MODEL_ID if bidirectional else MODEL_ID
     matched = set()
     candidates = {}

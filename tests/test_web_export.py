@@ -1250,6 +1250,64 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(concept["stats"]["original_notes"], 0)
         self.assertFalse(list((self.root / "output").glob("*original.json")))
 
+    def test_supplementary_text_recovers_only_complete_historical_blank_groups_and_sentence_stops(self):
+        from core.package_index import recover_reference
+
+        front = "分压甲{{c1::3.3 V ±0.1 V}}，乙{{c2::3.3V±0.1V}}，批次{{c3::第一批}}。"
+        source = "分压甲___，乙___，批次___。答案：3.3 V ±0.1 V、3.3V±0.1V、第一批"
+        edited = front.replace("第一批", "第二批")
+        swapped = edited.replace("c2::3.3V±0.1V", "c2::第一批").replace("c3::第二批", "c3::3.3V±0.1V")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            result = self.client.post("/upload", data=dict(
+                text=front, edits=json.dumps({"0": dict(front=front, back="")}))).get_json()
+        package = self.root / "旧.apkg"
+        package.write_bytes(self.download(result, "apkg"))
+        index = self.root / "旧.ankiref"
+        index.write_bytes(recover_reference([package], compact=True)[0])
+
+        def send(path, proof, filename="旧.txt", text=edited):
+            return self.client.post(path, data=dict(
+                previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name),
+                previous_original=(io.BytesIO(proof.encode()), filename), text=text, update_cloze_answers="true"))
+
+        for previous in (package, index):
+            for name, proof in (("旧.txt", source), ("旧.txt", front),
+                                ("旧.csv", source.replace("答案：", ",")), ("旧.tsv", source.replace("答案：", "\t"))):
+                with self.subTest(old=previous.name, proof=proof):
+                    for path in ("/check", "/upload"):
+                        response = send(path, proof, name)
+                        self.assertEqual(response.status_code, 200, response.get_json())
+                        stats = response.get_json()["stats"]
+                        self.assertEqual((stats["verified_originals"], stats["matched_changes"],
+                                          stats["cards_generated"]), (1, 1, 3))
+                        self.assertNotIn("第一批", str(response.get_json()))
+                        blocked = send(path, proof, name, swapped)
+                        self.assertEqual(blocked.status_code, 400)
+                        self.assertIn("换了编号", blocked.get_json()["error"])
+                    answer = send("/editor", proof, name).get_json()["previous_answers"]["0"]
+                    self.assertEqual(answer["back"], front)
+                    self.assertTrue(answer["verified_original"])
+            for wrong in (source.replace("3.3", "4.5"), source + "。解析：另有说明", front.rstrip("。"),
+                          front.replace("c2::", "c1::"), front.replace("c2::", "c2::错字")):
+                response = send("/check", wrong)
+                self.assertEqual(response.status_code, 422, wrong)
+                self.assertIn("没有与旧对照完全一致", response.get_json()["error"])
+
+    def test_unmarked_supplementary_blanks_cannot_choose_between_two_historical_groups(self):
+        source = "比较 ___、___、___、___ 答案：3 000 mV、3000 mV、2 / 3kg、2/3kg"
+        first = "比较 {{c1::3 000 mV}}、{{c2::3000 mV}}、{{c3::2 / 3kg}}、{{c4::2/3kg}}"
+        second = first.replace("c4::", "c3::")
+        old = self.client.post("/upload", data=dict(text=first + "\n" + second)).get_json()
+        package = self.download(old, "apkg")
+        for proof, expected in ((source, 422), (first, 200), (source + "\n" + first, 200)):
+            response = self.client.post("/check", data=dict(
+                previous_pdf=(io.BytesIO(package), "旧.apkg"),
+                previous_original=(io.BytesIO(proof.encode()), "旧.txt"),
+                text=first.replace("3000 mV", "7000 mV"), update_cloze_answers="true"))
+            self.assertEqual(response.status_code, expected, response.get_json())
+            if expected == 200:
+                self.assertEqual(response.get_json()["stats"]["verified_originals"], 1)
+
     def test_supplementary_snapshots_share_a_limit_and_never_supply_outdated_answers(self):
         old = "问：bank？答：银行\n问：站名？答：北站\n问：季节？答：初春"
         result = self.client.post("/upload", data=dict(text=old, save_original="true")).get_json()
