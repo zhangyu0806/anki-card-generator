@@ -226,7 +226,10 @@ class ClozeBoundaryTests(unittest.TestCase):
         for a, b in (("10 µF ±5%", "１０㎌± ５ ％"), ("−1.2 V ± 0.1 V", "-1.2V±0.1V"),
                      ("1/3 kg ±5%", "１ ／ ３ ㎏±５％"), ("12 °C ±0.1 °C", "12℃±0.1℃"),
                      ("5.0 × 10⁻³ V / m ±5%", "5.0x10^-3V/m±5%"), ("12 mV ±5%", "12\u200bmV ±\xa05 %"),
-                     ("3 000 mV ±1 000 mV", "3000mV±1000mV"), ("10 ±2 mm", "10±2mm")):
+                     ("3 000 mV ±1 000 mV", "3000mV±1000mV"), ("10 ±2 mm", "10±2mm"),
+                     ("−5.0 × 10⁻³ V/s ±0.1 V/s", "-5.0x10^-3V / s±0.1V/s"),
+                     ("30 ° ±2 °", "30°±2°"), ("3.0 mWb ±5%", "3.0mWb±5%"),
+                     ("1.6 × 10⁻³ N⋅m ±5%", "1.6x10^-3N·m±5%"), ("28 mmol / L ±2%", "28mmol/L±2%")):
             with self.subTest(a=a, b=b):
                 raw = "题 {{c5::" + a + "::" + b + "}}，另见 " + b + "。"
                 front, warning = cloze_preview(raw)
@@ -242,6 +245,19 @@ class ClozeBoundaryTests(unittest.TestCase):
                 shared = "{{c2::" + a + "}} 与 {{c3::" + b + "}}，另见 " + b
                 self.assertIn("不同编号", cloze_warning(shared))
                 self.assertEqual(fill_repeated_clozes(shared), (shared, 0, 1))
+
+    def test_compound_scientific_repeats_require_coefficient_sign_margin_and_whole_unit(self):
+        for original, compact, other in (
+                ("−5.0 × 10⁻³ V / s", "-5.0x10^-3V/s", "-5.0x10^-3V/s²、-5.0x10^3V/s、5.0x10^-3V/s"),
+                ("1.6 × 10⁻³ N⋅m ±5%", "1.6x10^-3N·m±5%", "1.6x10^-3N·m±5、1.6x10^-3N·m±5% ±3%"),
+                ("12 mL/min ±0.5 mL/min", "12mL/min±0.5mL/min", "12mL/min±0.5mL、12mL/min±0.5mL/min²"),
+                ("−30 ° ±2 °", "-30°±2°", "-30°C±2°C、-30°±2° F、30°±2°、-30°±2.0°")):
+            with self.subTest(original=original):
+                text = "题 {{c3::" + original + "}}、" + compact + "，其他 " + other
+                self.assertEqual(cloze_preview(text)[0], "题 ［…］、［…］，其他 " + other)
+                self.assertEqual(fill_repeated_clozes(text),
+                                 (text.replace("、" + compact + "，", "、{{c3::" + compact + "}}，"), 1, 0))
+        self.assertIn("其他编号", cloze_warning("{{c2::5.0 × 10⁻³ V/s ±2%}}，5.0x10^-3{{c7::V/s±2%}}"))
 
     def test_many_tolerances_only_warn_for_readings_visible_under_a_different_number(self):
         blanks = ["{{c%d::−%d mV ±5%%}}" % (i, i) for i in range(1, 101)]

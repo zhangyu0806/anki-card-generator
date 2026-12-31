@@ -141,9 +141,9 @@ const clozeAnswerKey = (() => {
     const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
     const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
-    const compoundPower = field.dataset.compoundPower && new RegExp('^' + field.dataset.compoundPower + '$');
+    const compoundPower = field.dataset.compoundPower && new RegExp('^' + field.dataset.compoundPower + '$', 'i');
     const compoundMeasurement = field.dataset.extraUnit
-        && new RegExp('^(' + field.dataset.reading + ') ?(' + field.dataset.extraUnit + ')$');
+        && new RegExp('^(' + field.dataset.reading + ') ?(' + field.dataset.extraUnit + ')$', 'i');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const strict = new RegExp('^(?:' + field.dataset.strictUnit + ')$');
@@ -170,13 +170,13 @@ const clozeAnswerKey = (() => {
             const margin = right.trimStart();
             if (extra === undefined && /^[0-9]/.test(margin)
                     && (match(measurement, margin, 2) || match(scientific, margin, 3)?.[3]
-                        || (readingOnly && (compoundMeasurement?.test(margin) || compoundPower?.test(margin))))) {
-                const nominal = clozeAnswerKey(left, true, readingOnly);
-                if (nominal) return nominal + '±' + clozeAnswerKey(margin, true, readingOnly);
+                        || compoundMeasurement?.test(margin) || compoundPower?.test(margin))) {
+                const nominal = clozeAnswerKey(left, true, true);
+                if (nominal) return nominal + '±' + clozeAnswerKey(margin, true, true);
             }
         }
         const reading = match(measurement, plain, 2) || (paired && compoundMeasurement?.exec(plain));
-        const power = match(scientific, plain, 3) || (readingOnly && compoundPower?.exec(plain));
+        const power = match(scientific, plain, 3) || compoundPower?.exec(plain);
         if (power || reading || (!readingOnly && match(unit, plain, 0))) {
             const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
                 .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2').replace(/[⋅∙]/g, '·');

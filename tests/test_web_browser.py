@@ -14689,6 +14689,32 @@ class BrowserTests(unittest.TestCase):
         loc("#noteCloze [data-undo]").click()
         self.assertEqual(loc("#noteFront").input_value(), raw)
 
+    def test_compound_reading_selection_reuses_an_ordinal_only_for_the_full_tolerance(self):
+        loc = self.page.locator
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        compact = "-5.0x10^-3V/s±0.1V/s"
+        other = "参照 -5.0x10^-3V/s±0.1V、-5.0x10^3V/s±0.1V/s"
+        raw = "甲 {{c4::−5.0 × 10⁻³ V / s ±0.1 V/s}}，记录 " + compact + "，复测 " + compact + "，" + other
+        field.fill(raw)
+        start = raw.index(compact)
+        field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(compact)])
+        loc("#pasteCloze [data-mark]").click()
+        marked = "{{c4::" + compact + "}}"
+        self.assertEqual(field.input_value(), raw.replace(compact, marked, 1))
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "1")
+        preview = loc("#previewCards").inner_text()
+        self.assertNotIn(compact, preview)
+        self.assertIn(other, preview)
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 1 处").wait_for()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace(compact, marked))
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), raw.replace(compact, marked, 1))
+
     def test_scientific_selection_and_fill_keep_signed_values_and_unit_prefixes(self):
         loc = self.page.locator
         loc("#pasteSummary").click()
