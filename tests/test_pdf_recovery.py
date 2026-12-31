@@ -2822,6 +2822,77 @@ class MixedPDFTests(unittest.TestCase):
                 for i in range(3):
                     self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
 
+    def test_scan_model_fragments_require_a_short_code_and_a_direct_question(self):
+        from core.page_checks import scan_fragment, symbol_checks
+
+        damaged = ("H × ． 300", "HX 刁 00", "H × 刁 00", "× T 一 075", "D × 一 01 5", "0<-200",
+                   "HT ． 710", "VX 一 125", "× 100v", "H ． 24A", "KO 卜 381", "10<-200")
+        for value in damaged:
+            self.assertEqual(scan_fragment("型号是什么？", value), "broken_model")
+            self.assertEqual(scan_fragment("Model number?", value), "broken_model")
+            self.assertIsNone(scan_fragment("模型的面积是多少？", value))
+            self.assertIsNone(scan_fragment("What is the model output?", value))
+            self.assertTrue(symbol_checks("Q: Model? A: " + value))
+        for code in ("Z 型 300", "HX-30O", "HX-300", "X100V", "T14s", "RX 7800 XT", "DM–501",
+                     "M.2 2280", "HT.301", "M8×30", "4 × 100", "10 < -200", "A × B", "H.264", "华夏一号"):
+            self.assertIsNone(scan_fragment("Model?", code, include_symbols=True), code)
+            self.assertFalse(symbol_checks("问：型号是什么？答：" + code), code)
+
+        def check(text):
+            return self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
+
+        for label in ("答：", "：", "．", "·"):
+            data = check("问：型号是什么？\n\n" + label + " V × 一 125")
+            self.assertEqual((data["notes"], data["fragment_ranges"]), (0, {"1": 3}))
+            self.assertIn("型号", str(data["symbols"]))
+            self.assertNotIn("125", str(data))
+        for text in ("问：型号？\n\n： HX-300", "问：型号？\n\n： VX 一 125\nB. 其他",
+                     "问：型号？\n\n： VX 一 125\n答案：A", "问：型号？\n\n\n： VX 一 125",
+                     "Q: Model?\n\n· X100V", "Q: Volume?\n\n： 28 rn3"):
+            self.assertNotIn("fragment_ranges", check(text), text)
+
+    def test_scanned_model_review_keeps_answers_private_and_only_marks_included_broken_codes(self):
+        old = "问：型号是什么？答：HX-30O\nQ: Model? A: KX-200\n型号 {{c2::VX-125}}，型号 {{c2::HX-300}}"
+        raw = "问：型号是什么？答：H × ． 300\nQ: Model? A: 0<-200\n型号 {{c2::VX 一 125}}，型号 {{c2::HX 刁 00}}"
+
+        def send(path, text, prior=None, **opts):
+            pages = json.dumps([dict(file=1, page=1, text=text)])
+            if prior:
+                opts.update(previous_pdf=(io.BytesIO(prior), "型号.apkg"), update_answers="true",
+                            update_cloze_answers="true")
+                if path != "/editor":
+                    opts["changes_only"] = "true"
+            result = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "型号.pdf"),
+                                      full_preview="1", page_texts=pages, **opts))
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        self.assertNotIn("scan_fragments", self.client.post("/editor", data=dict(text=raw)).get_json())
+        editor = send("/editor", raw)
+        self.assertEqual([note["back"] for note in editor["notes"][:2]], ["H × ． 300", "0<-200"])
+        fragments = editor["scan_fragments"]
+        self.assertEqual([fragments[str(i)] for i in (0, 1)], ["broken_model"] * 2)
+        for occurrence in (1, 2):
+            self.assertIn(f"c2 第 {occurrence} 处（型号", fragments["2"]["reading_hint"])
+        good = send("/upload", old)
+        self.assertNotIn("scan_fragments", good["stats"])
+        package = (self.root / "output" / good["files"]["apkg"]).read_bytes()
+        revised = send("/editor", raw, package)["previous_answers"]
+        self.assertEqual(set(revised), {"0", "1", "2"})
+        for row in revised.values():
+            self.assertTrue(row["review_revision"])
+            self.assertIn("型号", row["reading_hint"])
+        for path in ("/check", "/upload"):
+            data = send(path, raw)
+            self.assertEqual(data["stats"]["scan_fragments"], fragments)
+            edits = {"0": dict(front="型号是什么？", back="HX-30O"), "1": None}
+            fixed = send(path, raw, edits=json.dumps(edits))
+            self.assertEqual(fixed["stats"]["scan_fragments"], {"2": fragments["2"]})
+            update = send(path, raw, package)
+            self.assertEqual(update["stats"]["matched_changes"], 3)
+            for value in ("H × ． 300", "0<-200", "HX 刁 00", "VX 一 125", "HX-30O"):
+                self.assertNotIn(value, str([data, fixed, update]))
+
     def test_scanned_model_letters_need_full_old_code_and_never_choose_a_previous_card(self):
         from core.package_index import PackageIndex, recover_reference
 

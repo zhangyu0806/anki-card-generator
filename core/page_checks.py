@@ -732,7 +732,12 @@ def _blank_unit_issues(row, previous, marker):
             if issue := _parallel_reading_issue(fields[0][0], [answer for _, answer, _ in fields]):
                 yield issue
     for before, answer, after in fields:
-        if not answer or len(answer) > 64 or _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
+        if not answer or len(answer) > 64:
+            continue
+        if _broken_model(before, answer, blank=True):
+            yield f"请对照原页核对{SCAN_FRAGMENTS['broken_model']}。"
+            continue
+        if _IDENTIFIER.search(before) or _CODE_CONTEXT.search(before):
             continue
         if _degree_reading(before, answer):
             yield _DEGREE_HINT
@@ -861,6 +866,8 @@ def _mixed_identifier(row, previous, marker) -> bool:
     if not marker or not _IDENTIFIER.search(row[:marker.start()] if marker.start() else previous):
         return False
     value = "".join(row[marker.end():].split()).rstrip("。.")
+    if re.fullmatch(r"[A-Za-z]{1,6}型[0-9]{1,6}[A-Za-z]?", value):  # 如 Z 型 300
+        return False
     if not re.fullmatch(r"[A-Za-z0-9_./+#°|\u3400-\u9fff-]{4,64}", value) or not _INTERRUPTED.search(value):
         return False
     return (re.search("[A-Za-z]", value) is not None and re.search("[0-9]", value) is not None
@@ -1426,6 +1433,25 @@ def scan_model_prompts(question):
             yield question[:match.start(1)] + char + question[match.end(1):]
 
 
+def _broken_model(prompt, value, *, blank=False):
+    # 实际扫描中出现 H × ． 300、HX 刁 00 和 0<-200。仅标出短型号内的断点，不猜字母或数字。
+    if len(value) > 24 or not re.search(r"[×一刁卜丨|<]| [·.。] ", value):
+        return False
+    code = "".join(value.split())
+    damaged = r"(?:[A-Za-z]{0,5}×[A-Za-z]{0,3}[-.·。一刁]?|[A-Za-z]{1,6}[一刁卜丨|])[0-9]{2,6}[A-Za-z]?"
+    # 点号和 <- 只看原来的间距，跳过 HT.301、10 < -200 等普通写法。
+    if not (re.fullmatch(damaged, code)
+            or re.fullmatch(r"[A-Za-z]{1,6} +[.·。] +[0-9]{2,6}[A-Za-z]?", value.strip())
+            or re.fullmatch(r"[0-9]{1,3}<-[0-9]{2,6}", value.strip())):
+        return False
+    if blank:
+        prompt = _blank_prompt(prompt)
+    if len(prompt) > 64:
+        return False
+    prompt = re.sub(r"^(?:问题?|Q(?:uestion)?)\s*[:·]\s*", "", prompt.strip(), flags=re.I)
+    return next(scan_model_prompts(prompt), None) is not None
+
+
 def scan_model_codes(value):
     """试算短型号里一处形似字符或整串同向误读。只供核对已有完整旧答，不用于修正或分配标识。"""
     if (not 2 <= len(value) <= 20 or not re.fullmatch(r"[A-Za-z0-9](?:[ -]?[A-Za-z0-9])+", value)
@@ -1462,6 +1488,7 @@ SCAN_FRAGMENTS = {
     "unclear_degree": "温度读数中的度数符号",
     "unclear_angle": _ANGLE_HINT,
     "split_measurement": "题面中可能拆成偏旁的字及对应读数",
+    "broken_model": "型号中的字母、连接符和数字是否连贯",
     "unclear_ohm": "电阻数值、Ω 和可能附带的容差百分号",
     "unclear_tolerance": "容差中的数字、单位和百分号",
 }
@@ -1475,6 +1502,8 @@ def scan_fragment(question, answer, *, include_symbols=False):
     value = _scan_symbols(answer).strip()
     if include_symbols and _split_measurement(prompt):
         return "split_measurement"
+    if _broken_model(prompt, value.rstrip("。.")):
+        return "broken_model"
     if _unclear_angle(prompt, value):
         return "unclear_angle"
     value = value.rstrip("。.")
@@ -1561,10 +1590,17 @@ def broken_answer_fragments(text, issues):
                 continue
             tail = rows[end - 1].strip()
         pattern = r"[.．·] +(.+)" if split else r"(?:A|答案?) *(?:[:：] *|[.．] +)(.+)"
-        if any("\t" in row for row in rows[n - 1:end]) or not (key := re.fullmatch(pattern, tail)):
+        if any("\t" in row for row in rows[n - 1:end]):
+            continue
+        # 型号清单的答标有时只剩冒号或一个点。仅定位带明显断点的短码，不能据此补上答标。
+        partial = not split and end > n and re.fullmatch(r"[:：.．·] +(.+)", tail)
+        if not (key := partial or re.fullmatch(pattern, tail)):
             continue
         value = key[1]
-        if kind := scan_fragment(question, value):
+        kind = scan_fragment(question, value)
+        if partial and kind != "broken_model":
+            continue
+        if kind:
             clue = SCAN_FRAGMENTS[kind]
         elif (split and re.fullmatch(r"(?:体积|容积)约?[是为]?(?:多少|多大)?\?", normalize("NFKC", question))
               and re.fullmatch(r"\d+(?:\.\d+)? *(?:[kcdmμun]?m) *3[。.]*", normalize("NFKC", value))):
@@ -1583,6 +1619,8 @@ def broken_answer_fragments(text, issues):
                 or re.match(r"[A-H](?:[\s.·、:)]|$)", normalize("NFKC", following[:4]), re.I)):
             continue
         issue = "答标的两点可能被拆到不同行。" if split else ""
+        if partial:
+            issue = "答标可能残缺。"
         yield n, end, issue + "请对照原页核对" + clue + "。"
 
 
@@ -1724,9 +1762,10 @@ def symbol_checks(text):
         if _POINT.search(row):
             checks.setdefault("数字间的点号可能是小数点或乘号，请核对原页。", []).append(number)
         # 中文识别常把负号读成汉字「一」。只看明确的答案和等式，避免把日期和序号当算式。
+        model = marker and _broken_model(row[:marker.start()] or previous, row[marker.end():].rstrip("。."))
         if marker or "=" in row:
             value = "".join(row[marker.end():].split()) if marker else compact
-            if _MINUS.search(value) or ("=" in value and re.search(r"\d一\d", value)):
+            if not model and (_MINUS.search(value) or ("=" in value and re.search(r"\d一\d", value))):
                 checks.setdefault("数字旁的「一」可能是负号或减号，请核对原页。", []).append(number)
             if _DECIMAL_COMMA.fullmatch(value):
                 checks.setdefault("数值中的逗号可能是小数点，请核对原页。", []).append(number)
@@ -1744,6 +1783,8 @@ def symbol_checks(text):
             checks.setdefault("请对照原页核对元件编号，留意数字 1、0，字母 I、l、O 和多余空格。", []).append(number)
         if _mixed_identifier(row, previous, marker):
             checks.setdefault("编号中的字母或数字之间出现汉字、竖线或度数符号，请对照原页核对。", []).append(number)
+        elif model:
+            checks.setdefault(f"请对照原页核对{SCAN_FRAGMENTS['broken_model']}。", []).append(number)
         previous = row
     # 同一行有多道编号题时，每类提示只列一次行号。
     return {reason: list(dict.fromkeys(lines)) for reason, lines in checks.items()}
