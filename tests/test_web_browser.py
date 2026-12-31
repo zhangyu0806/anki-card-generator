@@ -4315,6 +4315,59 @@ class BrowserTests(unittest.TestCase):
             line.select_option(n)
             self.assertTrue(fix.is_hidden(), n)
 
+    def test_only_restore_a_model_answer_marker_after_locating_the_pair_and_allow_undo(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#fileInput").set_input_files(dict(name="型号.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc(".page-text-open").click()
+        value, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix, locate = loc("#fixAnswerMark"), loc("#gotoPageLine")
+        one = "问：型号是什么？\u2028　\u2028  ．  H × ． 300 "
+        two = "Q: Model?\n\n· HX-30O"
+        text = "📖 样例\n\n" + one + "\n\n" + two
+        value.fill(text)
+        loc("#checkPageText").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertTrue(fix.is_hidden())
+        self.assertIn("分栏", loc("#pageCheckMessage").inner_text())
+        self.assertEqual(value.input_value(), text)
+        locate.click()
+        self.assertEqual(value.evaluate("e => e.value.slice(e.selectionStart,e.selectionEnd)"), one)
+        self.assertIn("第 3、5 行", fix.inner_text())
+        self.assertNotIn("300", fix.inner_text())
+        loc("#pageCheckLine").select_option("7")
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        self.assertIn("补「A:」", fix.inner_text())
+        fix.click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(value.input_value(), text.replace("\n\n·", "\nA:"))
+        loc("#undoAnswerMark").click()
+        summary.filter(has_text="0 条笔记").wait_for()
+        self.assertEqual(value.input_value(), text)
+        self.assertTrue(fix.is_hidden())
+        locate.click()
+        fix.filter(has_text="补「答：」").click()
+        summary.filter(has_text="1 条笔记").wait_for()
+        self.assertEqual(value.input_value(), text.replace("　\u2028  ．", "  答："))
+        self.assertIn("1 行需核对字符", summary.inner_text())
+        locate.click()
+        fix.filter(has_text="补「A:」").click()
+        summary.filter(has_text="2 条笔记").wait_for()
+        self.assertEqual(value.input_value(), text.replace("　\u2028  ．", "  答：").replace("\n\n·", "\nA:"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "H × ． 300")
+        self.assertIn("型号", loc("#noteInfo").inner_text())
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "HX-30O")
+
     def test_confirm_only_one_blank_ocr_row_between_explicit_question_and_answer(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

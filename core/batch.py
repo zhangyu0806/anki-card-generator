@@ -19,8 +19,8 @@ from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, 
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
                             index_entry, pdf_name_key, unverified_layout_hint)
 from .page_checks import (SCAN_FRAGMENTS, broken_answer_fragments, cloze_meter_units, decimal_variants,
-                          meter_unit, ocr_language_warning,
-                          possible_columns, power_variants, reading_positions, reading_variants, revision_variants,
+                          meter_unit, ocr_language_warning, possible_columns, power_variants, reading_positions,
+                          reading_variants, repairable_model_marks, revision_variants,
                           scan_cloze_hint, scan_fragment, symbol_checks, temperature_variants, tolerance_count,
                           unit_variants)
 from .pasted_table import (TableLimitError, TableReadError, check_digit_separators, header_delimiter, joint_table_batches,
@@ -1180,6 +1180,8 @@ def check_page_text(text, card_types, bidirectional=False, *, ocr_language=None)
             report["blank_marks"] = repairs
     symbols = symbol_checks(text)
     if not columns and "qa" in card_types:
+        if marks := repairable_model_marks(text, report["issues"]):
+            report["model_marks"] = marks
         for first, end, reason in broken_answer_fragments(text, report["issues"]):
             report.setdefault("fragment_ranges", {})[first] = end
             symbols.setdefault(reason, []).append(first)

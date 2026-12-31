@@ -108,7 +108,9 @@ function createPageTexts(onChange, options, firstPage) {
                 && (group.readings === undefined || (group.readings === true
                     && (!group.fillable || intactReadingPair(rows.slice(group.first - 1, Number(n)))))))
             || ![report.choice_marks, report.blank_marks, report.word_marks].every(rows => rows === undefined || lines(rows))
-            || report.word_marks?.some(n => n >= total)) return false;
+            || report.word_marks?.some(n => n >= total)
+            || (report.model_marks !== undefined && (!lines(report.model_marks)
+                || report.model_marks.some(n => n + 2 > total || !partialModel(rows, n))))) return false;
         // 当前题型无效或单页超长时，服务端只返回警告，不作题量试算。
         if (notes === undefined && cards === undefined) return report.warnings.length > 0;
         return Number.isSafeInteger(notes) && notes >= 0 && Number.isSafeInteger(cards)
@@ -221,6 +223,13 @@ function createPageTexts(onChange, options, firstPage) {
             if (mark?.scoreEnd) {
                 byId('pageCheckMessage').textContent += ' 点「定位原文」核对预填字母和选项，谨防串栏。';
                 fixMark.textContent = '确认第 ' + mark.number + ' 至 ' + mark.scoreEnd + ' 行是同一题，合并分值并去掉空行';
+                return;
+            }
+            if (mark?.model) {
+                byId('pageCheckMessage').textContent += ' 点「定位原文」核实原图、型号和分栏。'
+                    + '仅在两行属于同一题且标点原为答标时确认，型号内容不会改动。';
+                fixMark.textContent = '确认第 ' + mark.number + '、' + (mark.number + 2)
+                    + ' 行是同一题，去掉空行并补「' + mark.model + '」';
                 return;
             }
             if (mark?.gap) {
@@ -371,6 +380,27 @@ function createPageTexts(onChange, options, firstPage) {
             gap: true, footer, selectionStart: offset, selectionEnd: end + gap.length + answer.length};
     }
 
+    // 服务器已试算，仍检查当前文字。只替换空行和残留的标点，不抄写或修正型号本身。
+    function partialModel(rows, n) {
+        const q = /^(问题?|Q(?:uestion)?) *[:：] *(?:(?:设备|产品|机器|仪器)?型号(?:是什么|是多少|为何)?|(?:what is (?:the )?)?model(?: number)?)[?？]$/i;
+        const label = q.exec(rows[n - 1].trim());
+        if (!label || !/^[ 　]*$/.test(rows[n])) return;
+        const answer = /^([ 　]*)[:：.．·] +([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})$/.exec(rows[n + 1]?.trimEnd());
+        if (!answer || !/\d/.test(answer[2]) || /^[A-H] *[.．·]/i.test(answer[2])) return;
+        return {indent: answer[1], label: label[1].startsWith('问') ? '答：' : 'A:'};
+    }
+
+    function modelGap(rows, n, offset) {
+        const pair = partialModel(rows, n);
+        if (!pair || !/[\n\u2028]/.test(text.value[offset + rows[n - 1].length])) return;
+        const start = offset + rows[n - 1].length + 1;
+        const answer = start + rows[n].length + 1;
+        const before = text.value.slice(start, answer + pair.indent.length + 1);
+        if (!/^[ 　]*[\n\u2028][ 　]*[:：.．·]$/.test(before)) return;
+        return {number: n, start, before, after: pair.indent + pair.label, label: '答标', model: pair.label,
+            gap: true, selectionStart: offset, selectionEnd: answer + rows[n + 1].length};
+    }
+
     function scoreGap(rows, n, offset, end) {
         // 只改两处空行和题干末尾的换行。选中整道题供核对，撤销时还原间距。
         if (!Number.isInteger(end) || end < n + 4 || end > rows.length) return;
@@ -440,6 +470,7 @@ function createPageTexts(onChange, options, firstPage) {
             const gap = questionGap(rows, n - 2, offset - rows[n - 3].length - rows[n - 2].length - 2);
             if (gap) return {...gap, selectedLine: n};
         }
+        if (active.checks.get(page.valueAsNumber)?.model_marks?.includes(n)) return modelGap(rows, n, offset);
         const fragments = active.checks.get(page.valueAsNumber)?.fragment_ranges;
         if (fragments) {
             const first = fragments[n] ? n : [n - 1, n - 2].find(i => fragments[i] === n);

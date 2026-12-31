@@ -1565,6 +1565,42 @@ def _detached_exponents(rows):
         yield i + 1, i + 2, "这两行可能是拆开的读数，请核对原图中的乘号、上标位置和正负号。"
 
 
+def repairable_model_marks(text, issues):
+    """只给出可逐条核对的行号。题答之间保留的冒号或圆点需要本人对照原图确认。"""
+    if not issues or "\f" in text or not re.search(r"型号|[Mm]odel", text):
+        return []
+    wanted = {n for group in issues.values() for n in group}
+    rows = text.splitlines()
+    nonempty = [i for i, row in enumerate(rows) if row.strip()]
+    marks = []
+    for j, i in enumerate(nonempty[:-1]):
+        if i + 1 not in wanted or nonempty[j + 1] != i + 2 or len(rows[i]) > 80 or len(rows[i + 2]) > 48:
+            continue
+        # 只处理隔一个空行的短型号。制表、缺失整个答标或后面还有选项、答案时不允许补标。
+        if not re.fullmatch(r"[ 　]*", rows[i + 1]) or any("\t" in line for line in rows[i:i + 3]):
+            continue
+        label = re.fullmatch(r"(问题?|Q(?:uestion)?) *[:：] *(.*)", rows[i].strip(), re.I)
+        key = re.fullmatch(r"[:：.．·] +([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})", rows[i + 2].strip())
+        if not label or not key or not next(scan_model_prompts(label[2]), None):
+            continue
+        prompt, value = label[2], key[1]
+        if re.search(r"[Mm]ode[I1]", prompt) or re.match(r"[A-Ha-h] *[.．·]", value):
+            continue
+        code = r"[A-Z]{1,6}(?:-[A-Z]{1,4})?[- ]?[0-9]{2,6}(?: ?[A-Za-z]{1,3})?"
+        if not re.fullmatch(code, value) and not _broken_model(prompt, value.replace("．", ".")):
+            continue
+        previous = rows[nonempty[j - 1]].strip() if j else ""
+        if (previous.endswith(("?", "？")) or option_line(previous)
+                or (QUESTION.match(previous) and not split_qa(previous))):
+            continue
+        if j + 2 < len(nonempty) and not QUESTION.match(rows[nonempty[j + 2]].strip()):
+            continue
+        mark = "答：" if label[1].startswith("问") else "A: "
+        if split_qa(rows[i].strip() + "\n" + mark + value) == (prompt, value):
+            marks.append(i + 1)
+    return marks
+
+
 def broken_answer_fragments(text, issues):
     """定位本页的残缺读数和已报错的短问句，绝不据疑似选项或空行决定答案。"""
     if "\f" in text:

@@ -2822,6 +2822,35 @@ class MixedPDFTests(unittest.TestCase):
                 for i in range(3):
                     self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
 
+    def test_missing_model_label_after_a_gap_requires_an_explicit_prompt_and_an_isolated_code(self):
+        def check(value, **opts):
+            return self.client.post("/pdf/check-text", data=dict(text=value, **opts)).get_json()
+
+        zh = "问：型号是什么？\n\n： H × ． 300"
+        en = "Q: Model?\n\n· HX-30O"
+        text = zh + "\n\n" + en
+        report = check(text)
+        self.assertEqual(report["model_marks"], [1, 5])
+        self.assertEqual(report["fragment_ranges"], {"1": 3})
+        self.assertEqual((report["notes"], report["cards"]), (0, 0))
+        self.assertNotIn("300", str(report))
+        self.assertNotIn("30O", str(report))
+        result = self.client.post("/pdf/check-texts", data={"text": [zh, en]}).get_json()["checks"]
+        self.assertEqual([r["model_marks"] for r in result], [[1], [1]])
+        self.assertEqual(check("问：产品型号？\n　\n． A × 一 310")["model_marks"], [1])
+        self.assertEqual(check("Question: What is the model number?\n\n: T14s")["model_marks"], [1])
+
+        for invalid in ("问：左栏？\n\n" + zh, zh + "\n答：HX-300", zh + "\n\nB. HX-301", en + "\n\n· VX-125",
+                        "问：甲？\n问：乙？\n答：一\n答：二\n" + zh, "A. 选项\n" + zh,
+                        zh.replace("\n\n", "\f\n"), en.replace("\n\n", "\n\t\n"), en.replace("\n\n", "\n"),
+                        en.replace("\n\n", "\n\n\n"), en.replace("Model?", "ModeI?"), zh.replace("型号", "序号"),
+                        zh.replace("： H", "H"), en.replace("· ", "A. "), en.replace("· ", "A: "),
+                        en.replace("· ", "· A. "), en.replace("HX-30O", "A ． 12"), en.replace("HX-30O", "AC"),
+                        en.replace("HX-30O", "1.6 × 10"), "Q: Left\n\n" + en, en.replace("HX-30O", "0<-200"),
+                        en.replace("HX-30O", "12 mV"), en.replace("HX-30O", "HX_{{c2::300}}"),
+                        en.replace("HX-30O", "HX-30O: HX-300"), en.replace("HX-30O", "H" * 65 + "300")):
+            self.assertNotIn("model_marks", check(invalid), invalid)
+
     def test_scan_model_fragments_require_a_short_code_and_a_direct_question(self):
         from core.page_checks import scan_fragment, symbol_checks
 
