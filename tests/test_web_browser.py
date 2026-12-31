@@ -15213,6 +15213,53 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
 
+    def test_printed_model_code_swaps_stop_before_upload_and_allow_corrected_letters(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 568})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("型号 {{c2::ＨＸ－３０Ｏ}} 与 {{c5::VX‑125}}、{{c6::DM–501}}")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        sent = []
+        page.on("request", lambda r: sent.append(r.url) if r.url.endswith("/upload") else None)
+        loc("#noteFront").fill("型号 {{c2::VX-125}} 与 {{c5::DM-501}}、{{c6::HX-30O}}")
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertEqual(sent, [])
+        loc("#noteFront").fill("型号 {{c2::HX-300}} 与 {{c5::VX-125}}、{{c6::DM-501}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("HX-300", loc("#result").inner_text())
+
+    def test_negative_signs_and_printed_unit_symbols_do_not_hide_switched_clozes(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        before = "甲 {{c2::＋30 °}}，乙 {{c7::＋60 °}}，表 {{c8::Q3}}"
+        after = "甲 {{c2::+60°}}，乙 {{c7::+30°}}，表 {{c8::Q4}}"
+        self.assertTrue(page.evaluate("([a, b]) => movedClozeAnswers(a, b)", [before, after]))
+        start = "甲 {{c2::−30 °}}，乙 {{c5::－60 °}}，丙 {{c6::24 N ⋅ m}}，丁 {{c9::5 mL／min}}"
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(start)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        saved = []
+        page.on("request", lambda r: saved.append(r.url) if r.url.endswith("/upload") else None)
+        for value in ("甲 {{c2::-60°}}，乙 {{c5::-30°}}，丙 {{c6::24N·m}}，丁 {{c9::5mL/min}}",
+                      "甲 {{c2::-30°}}，乙 {{c5::5mL/min}}，丙 {{c6::-60°}}，丁 {{c9::24N·m}}"):
+            loc("#noteFront").fill(value)
+            loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            self.assertEqual(saved, [])
+        loc("#noteFront").fill("甲 {{c2::-30°}}，乙 {{c5::-60°}}，丙 {{c6::24N·m}}，丁 {{c9::6mL/min}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(saved), 1)
+        self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
+        self.assertNotIn("-60°", loc("#result").inner_text())
+
     def test_spacing_changes_do_not_hide_angle_and_compound_unit_swaps_in_the_editor(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 590})

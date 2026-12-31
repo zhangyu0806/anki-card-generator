@@ -12,9 +12,9 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_pair_layout_variants,
                     cloze_spacing_details, cloze_unit_layout,
-                    cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
-                    previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_printed_forms,
-                    single_reading_forms)
+                    cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_code_fronts,
+                    legacy_quantity_fronts, legacy_reading_fronts, previous_blank_fronts, printed_reading_forms,
+                    prior_unit_blanks, reveal_cloze, single_printed_forms, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_model_codes, scan_model_prompts, scan_prompt_variant, scan_reading_candidates,
                           short_meter_prompt, short_meter_reading, tolerance_count, unit_variants)
@@ -65,7 +65,7 @@ def _assignment_pair(items, guid):
     return [_assignment_key(items, guid), _assignment_labels(items, guid)]
 
 
-def assignment_fronts(front, readings, guid, checks, subset_count):
+def assignment_fronts(front, readings, guid, checks, subset_count, full_key):
     """只根据已有的双答案摘要识别旧稿里并列的等价写法，不推断它们的编号。"""
     slots = front.count("{{c")
     # 短题先给其他答案各预留一空。长题只查两种写法合计最多占三个编号的情况。
@@ -97,6 +97,14 @@ def assignment_fronts(front, readings, guid, checks, subset_count):
     yield front, True
     for old in legacy_reading_fronts(front, coexist):
         yield comparable(old)
+
+    def complete(candidate):
+        assignment = cloze_assignment(candidate, guid, literal=True)
+        return assignment and assignment[0] == full_key
+
+    for variants in (legacy_quantity_fronts, legacy_code_fronts):
+        for old in variants(front, coexist, complete):
+            yield old, True
 
 
 def unverified_layout_hint(front, guid, checks):

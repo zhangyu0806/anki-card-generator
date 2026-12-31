@@ -480,6 +480,151 @@ class PackageIndexTests(unittest.TestCase):
         self.assertFalse(list(single_printed_forms(lines[0] + "长" * 4096)))
         self.assertFalse(list(single_printed_forms("甲 {{c2::A}}、乙 {{c5::Ａ}}")))
 
+    def test_model_codes_only_compare_identical_letters_and_digits_across_printed_hyphens(self):
+        from core.cloze import moved_cloze_answers, single_printed_forms
+
+        def line(i, pair):
+            return "型号%d 甲 {{c2::%s}}，乙 {{c5::%s}}" % (i, *pair)
+
+        cases = [
+            (("HX‐30O", "VX‐125"), ("HX-30O", "VX-125")),
+            (("HX‑30O", "VX‑125"), ("HX-30O", "VX-125")),
+            (("ＨＸ－３０Ｏ", "ＶＸ－１２５"), ("HX-30O", "VX-125")),
+            (("ＤＭ－501", "ＴＬ－WR841N"), ("DM-501", "TL-WR841N")),
+            (("DM–501", "MX–700"), ("DM-501", "MX-700")),
+            (("HX－30O", "VX－125"), ("HX-30O", "VX-125")),
+        ]
+        original = [line(i, old) for i, (old, _) in enumerate(cases)]
+        with patch("core.cloze._layout_key", side_effect=lambda word: word):
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text="\n".join(original))[0])
+            exporter.export(str(self.path))
+        for swap in (False, True):
+            revised = [line(i, pair[::-1] if swap else pair) for i, (_, pair) in enumerate(cases)]
+            self.assertEqual([moved_cloze_answers(a, b) for a, b in zip(original, revised)], [swap] * len(cases))
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text="\n".join(revised), answer_updates=updates)
+            all_indices = set(range(len(cases)))
+            self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), all_indices)
+            self.assertEqual(updates.reassigned_clozes, all_indices if swap else set())
+            self.assertEqual([card.front for card in cards], revised)
+        for forms in (single_printed_forms(row) for row in original):
+            self.assertTrue(all(len(values) <= 8 for _, values in forms))
+
+        for a, b in (("HX‐300", "HX-30O"), ("HX−300", "HX-300"), ("HX–300", "Hx-300"), ("HX-300", "HX－301"),
+                     ("HX-300", "HX300"), ("R–345", "R-345"), ("300–301", "300-301"), ("HX – 300", "HX - 300")):
+            self.assertFalse(moved_cloze_answers(line(0, (a, "旧")), line(0, ("新", b))), a)
+
+    def test_prior_symbol_index_distinguishes_parallel_spellings_after_one_meaning_changes(self):
+        from core.cloze import _prior_layout_key
+
+        def line(i, pair, tail=("3 mV", "8 mV")):
+            return "表%d {{c2::%s}}、{{c3::%s}}、{{c5::%s}}、{{c8::%s}}" % (i, *pair, *tail)
+
+        pairs = [("−30 °", "-30 °"), ("−30 V / s", "-30V/s"), ("HX-30O", "ＨＸ－３０Ｏ"),
+                 ("ＨＸ－３０Ｏ", "ＨＸ-３０Ｏ"), ("TL-WR841N", "ＴＬ－ＷＲ８４１Ｎ")]
+        with patch("core.cloze._layout_key", side_effect=_prior_layout_key):
+            exporter = AnkiExporter()
+            original = "\n".join(line(i, pair) for i, pair in enumerate(pairs))
+            exporter.add_cards(generate_batch([], self.types, text=original)[0])
+            exporter.export(str(self.path))
+        for edit, swap in ((0, False), (1, False), (0, True), (1, True), (None, False)):
+            revised = []
+            for i, original in enumerate(pairs):
+                pair = list(original)
+                if edit is None:
+                    pair.reverse()
+                else:
+                    pair[edit] = "改答"
+                revised.append(line(i, pair, ("8mV", "3mV") if swap else ("3 mV", "8 mV")))
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text="\n".join(revised), answer_updates=updates)
+            expected = set(range(len(pairs)))
+            self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), expected)
+            self.assertEqual(updates.reassigned_clozes, expected if swap or edit is None else set(), (edit, swap))
+
+    def test_verified_single_revision_does_not_probe_legacy_symbol_combinations(self):
+        def line(row):
+            return "仪表 " + "，".join("{{c%d::%s}}" % (n, value) for n, value in enumerate(row, 1))
+
+        old = [f"−{i} V / s" for i in range(6)] + [f"HX‐{i}" for i in range(100, 106)]
+        new = [f"-{i}V/s" for i in range(6)] + [f"HX-{i}" for i in range(100, 106)]
+        new[2] = "校正"
+        exporter = AnkiExporter()
+        exporter.add_cards(generate_batch([], self.types, text=line(old))[0])
+        exporter.export(str(self.path))
+        with (patch("core.package_index.legacy_quantity_fronts") as quantities,
+              patch("core.package_index.legacy_code_fronts") as models):
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text=line(new), answer_updates=updates)
+            self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+            self.assertFalse(updates.reassigned_clozes | updates.unverified_clozes)
+            quantities.assert_not_called()
+            models.assert_not_called()
+
+    def test_old_indexes_check_signed_quantities_through_punctuation_changes_without_guessing_units(self):
+        from core.cloze import layout_aliases, legacy_quantity_fronts, moved_cloze_answers
+
+        def line(i, values):
+            return f"测量题{i} " + "，".join("{{c%d::%s}}" % (n, v) for n, v in enumerate(values, 2))
+
+        cases = [
+            (["−30 °", "−60 °"], ["-30°", "-60°"]),
+            (["−30 °", "＋60 °", "Q0"], ["-30°", "+60°", "Q4"]),
+            (["＋10 °", "＋30 °", "Q0"], ["+10°", "+30°", "Q4"]),
+            (["−3.2 V/s", "+1.8 V/s", "Q0"], ["-3.2V/s", "+1.8V/s", "Q4"]),
+            (["−10 V / s", "＋30 V / s", "Q0"], ["-10V/s", "+30V/s", "Q4"]),
+            (["－30 °", "－60 °"], ["-30°", "-60°"]),
+            (["−30 °", "－60 °"], ["-30°", "-60°"]),
+            (["−30 V / s", "60 V/s"], ["-30V/s", "60V/s"]),
+            (["−30.0 mWb", "−60 mWb"], ["-30.0mWb", "-60mWb"]),
+            (["2 mmol／L", "8 mmol／L"], ["2mmol/L", "8mmol/L"]),
+            (["2 mL ／ min", "8 mL ／ min"], ["2mL/min", "8mL/min"]),
+            (["12 N⋅m", "48 N⋅m"], ["12N·m", "48N·m"]),
+            (["12 N · m", "48 N · m"], ["12N∙m", "48N∙m"]),
+            (["−20 °", "−30 °", "旧答"], ["-20°", "-30°", "新答"]),
+        ]
+        cases += [(new, old) for old, new in cases]
+        for size in (9, 12, 28):
+            cases.append(([f"−{n} V / s" for n in range(size)], [f"-{n}V/s" for n in range(size)]))
+
+        before = [line(i, old) for i, (old, _) in enumerate(cases)]
+        for legacy in (True, False):
+            initial = generate_batch([], self.types, text="\n".join(before))[0]
+            exporter = AnkiExporter()
+            exporter.add_cards(initial)
+            if legacy:
+                with patch("core.cloze._layout_key", side_effect=lambda word: word):
+                    exporter.export(str(self.path))
+            else:
+                exporter.export(str(self.path))
+            for swap in (False, True):
+                rows = []
+                for i, (_, values) in enumerate(cases):
+                    current = list(values)
+                    if swap:
+                        pos = 0 if len(values) <= 8 else -2
+                        current[pos], current[pos + 1] = current[pos + 1], current[pos]
+                    rows.append(line(i, current))
+                    self.assertEqual(moved_cloze_answers(before[i], rows[-1]), swap)
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text="\n".join(rows), answer_updates=updates)
+                expected = set(range(len(cases)))
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), expected)
+                self.assertEqual(updates.reassigned_clozes, expected if swap else set())
+                self.assertEqual([card.front for card in cards], rows)
+
+        for a, b in (("−30 °", "30°"), ("－30 °", "+30°"), ("−30 °", "-30°C"), ("−30.0 °", "-30°"),
+                     ("24 N⋅m", "24Nm"), ("2 mL／min", "2ml/min"), ("45 V／s", "45V"), ("HX－30", "HX-30")):
+            self.assertFalse(moved_cloze_answers(line(1, [a, "old"]), line(1, ["new", b])), (a, b))
+        self.assertFalse(moved_cloze_answers(line(1, ["−30 °", "-30°"]), line(1, ["−30 °", "45°"])))
+        (_, hint), = layout_aliases(line(1, ["−30 °", "－30 °"]))
+        self.assertIn("读数符号", hint)
+        self.assertNotIn("30", hint)
+        variants = list(legacy_quantity_fronts(rows[-1], lambda _: False, lambda _: False))
+        self.assertTrue(0 < len(variants) <= 18)
+        self.assertFalse(list(legacy_quantity_fronts(rows[-1] + " {{c99::−4 °}}", None, None)))
+
     def test_complete_degree_and_compound_readings_check_ordinals_across_unit_spacing(self):
         from core.cloze import moved_cloze_answers, single_printed_forms
 

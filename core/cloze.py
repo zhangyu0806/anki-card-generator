@@ -132,7 +132,8 @@ def _unique_forms(keys):
     return {answer: key for answer, key in keys.items() if key and counts[key] == 1}
 
 
-def _layout_key(answer):
+def _prior_layout_key(answer):
+    """上一个索引版本已压缩部分间隔和字宽，但尚未统一读数符号或型号连接符。"""
     plain = " ".join(_LAYOUT_CHAR.sub("", answer).split())
     # 限于字母、数字、印刷连字和词内标点。整段 NFKC 会把上标、圈号等也变成普通数字。
     if _PRINTED.search(plain):
@@ -142,15 +143,27 @@ def _layout_key(answer):
     return normalize("NFC", plain)
 
 
+def _layout_key(answer):
+    plain = _prior_layout_key(answer)
+    if code := _MODEL_CODE.fullmatch(plain):
+        return code[1] + "-" + code[2]
+    if _LAYOUT_QUANTITY.fullmatch(quantity := plain.translate(_QUANTITY_MARKS)):
+        return quantity.replace(" ", "")
+    return plain
+
+
 def _layout_keys(answers):
     return _unique_forms({answer: _layout_key(answer) for answer in answers})
 
 
 def layout_aliases(front):
     groups = cloze_answer_groups(front, literal=True)
+    seen = {}
     for raw, labels in groups.items():
-        key = _layout_key(raw)
-        if raw != key and key in groups:
+        form = _layout_key(raw)
+        # 两种写法都未必是紧排半角，如「−30 °」与「－30 °」。只比较原有的两处。
+        key = form if form in groups else seen.setdefault(form, raw)
+        if form and raw != key:
             # 只指出本题中需要对照的编号，不把答案或提示带入预览和错误信息。
             first = min(labels - groups[key] or labels, key=int)
             second = min(groups[key] - {first} or groups[key], key=int)
@@ -158,8 +171,12 @@ def layout_aliases(front):
                 difference = "有不可见字符"
             elif " ".join(raw.split()) != raw:
                 difference = "有连续或特殊空白"
+            elif _LAYOUT_QUANTITY.fullmatch(form) and raw.replace(" ", "") != key.replace(" ", ""):
+                difference = "有不同的读数符号"
             elif _LAYOUT_QUANTITY.fullmatch(raw):
                 difference = "有读数或单位间距"
+            elif _MODEL_CODE.fullmatch(form):
+                difference = "有不同的型号连接符或字宽"
             elif _PRINTED.search(raw):
                 difference = "使用了全角字符、印刷连字或词内标点"
             else:
@@ -183,7 +200,7 @@ def distinct_layouts(front, coexist):
     if len(front) > 4096 or front.count("{{c") > 28:
         return set()
     keys = _layout_keys(cloze_answer_groups(front, literal=True))
-    return {raw for raw, key in keys.items() if raw != key and coexist((raw, key))}
+    return {raw for raw, key in keys.items() if raw != key and coexist({raw, _prior_layout_key(raw), key})}
 
 
 def layout_front(front, distinct):
@@ -278,6 +295,86 @@ def printed_reading_forms(answer):
             yield value
 
 
+def _printed_codes(code):
+    # 不用减号替代连接符，也不在 0/O 之间猜测。整串或前缀全角时仍要求完整核对。
+    prefix, tail = code.groups()
+    for mark in "‐‑－–":
+        yield prefix + mark + tail
+    yield (prefix + "－" + tail).translate(_WIDE_WORD)
+    yield prefix.translate(_WIDE_WORD) + "－" + tail
+
+
+def legacy_code_fronts(text, coexist, complete):
+    """早期对照记录原样的型号。每次只尝试整题使用一种连接符或字宽。"""
+    if len(text) > 4096 or text.count("{{c") > 28 or not re.search(r"[-‐‑－–]", text):
+        return
+    layouts, uncertain = {}, set()
+    for raw, key in _layout_keys(cloze_answer_groups(text, literal=True)).items():
+        if not (code := _MODEL_CODE.fullmatch(key)):
+            continue
+        forms = list(_printed_codes(code))
+        if coexist({raw, key, *forms}):
+            uncertain.add(raw)
+        for style, value in enumerate(forms):
+            layouts.setdefault(style, {})[raw] = value
+    yield from _legacy_layouts(text, layouts, uncertain, complete)
+
+
+def legacy_quantity_fronts(text, coexist, complete):
+    """旧索引可能原样保留负号、全角斜杠或乘点。只试整题共用的符号和间距，不逐空组合。"""
+    if len(text) > 4096 or text.count("{{c") > 28 or not re.search(r"[°/／·⋅∙]|mWb", text):
+        return
+    groups = cloze_answer_groups(text, literal=True)
+    layouts, separated, uncertain = {}, {}, set()
+    # 旧稿里数学负号、全角正负号与半角符号可以混排，正负方向始终不变。
+    styles = (("−", "+", "/", "·"), ("－", "+", "/", "·"), ("−", "＋", "/", "·"), ("－", "＋", "/", "·"),
+              ("-", "+", "／", "·"), ("－", "＋", "／", "·"), ("-", "+", "/", "⋅"), ("-", "+", "/", "∙"))
+    # 三种间距分别对应紧排、数值与单位分开、单位内也留空。历史包可能已去掉部分空格。
+    for raw, key in _layout_keys(groups).items():
+        if not (quantity := _LAYOUT_QUANTITY.fullmatch(key)):
+            continue
+        number, unit = quantity.groups()
+        separated[raw] = number + " " + unit
+        variants = {}
+        for style, (minus, plus, slash, dot) in enumerate(styles):
+            amount = number.replace("-", minus).replace("+", plus)
+            symbol = unit.replace("/", slash).replace("·", dot)
+            if amount == number and symbol == unit:
+                continue
+            spaced = symbol.replace(slash, " " + slash + " ").replace(dot, " " + dot + " ")
+            for n, value in enumerate((amount + symbol, amount + " " + symbol, amount + " " + spaced)):
+                variants[style, n] = value
+        if coexist({raw, key, separated[raw], *variants.values()}):
+            uncertain.add(raw)
+        for style, value in variants.items():
+            layouts.setdefault(style, {})[raw] = value
+    yield from _legacy_layouts(text, layouts, uncertain, complete, separated)
+
+
+def _legacy_layouts(text, layouts, uncertain, complete, separated=None):
+    seen = {text}
+    for changes in layouts.values():
+        # 如「−3.2 V/s、+1.8 V/s」，另一空可能只调整了单位间隔。统一尝试一次，不逐空组合。
+        options = [changes]
+        if separated and len(separated) > len(changes):
+            options.append(separated | changes)
+        # 中间版本已压缩「−3.2 V/s」的空格，却原样保留「＋1.8 V/s」。逐题复核当时的记录。
+        for option in tuple(options):
+            prior = {raw: _prior_layout_key(value) for raw, value in option.items()}
+            if prior != option:
+                options.append(prior)
+        for mapping in options:
+            candidate = _replace_answer_keys(text, mapping)
+            if candidate in seen:
+                continue
+            # 存在并列写法或已用完区分它们的预算时，只有整组旧答案完全一致才可使用这些写法。
+            if uncertain.intersection(mapping) and not complete(candidate):
+                candidate = _replace_answer_keys(text, {k: v for k, v in mapping.items() if k not in uncertain})
+            if candidate not in seen:
+                seen.add(candidate)
+                yield candidate
+
+
 def single_printed_forms(text):
     """旧索引可能保留全角字母等原写法。只核对独占一个编号、没有并列等价词的答案。"""
     slots = text.count("{{c")
@@ -299,9 +396,15 @@ def single_printed_forms(text):
                 for style in (r" \g<0> ", r" \g<0>", r"\g<0> "):
                     expanded = re.sub(r"[/·]", style, unit)
                     forms.extend((number + " " + expanded, number + expanded))
+            elif number.startswith(("-", "+")):
+                signs = ("−", "－") if number.startswith("-") else ("＋",)
+                for sign in signs:
+                    forms.extend((sign + key[1:], sign + number[1:] + " " + unit))
         else:
             forms = [raw, key, key.translate(_WIDE_WORD), key.translate(_WIDE_CAPS)]
-            if "'" in key or "-" in key:
+            if code := _MODEL_CODE.fullmatch(key):
+                forms.extend(_printed_codes(code))
+            elif "'" in key or "-" in key:
                 for dash in "‐‑":
                     forms.append(_IN_PRINT.sub(lambda m: "’" if m[0] == "'" else dash, key))
             if "f" in key or "st" in key:
@@ -568,6 +671,9 @@ _SPACING = re.compile(r"[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+")
 # 忽略大小写只用于辨认格式，比较时保留原符号（如 MW 与 mW）。
 _DECIMAL = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 # 只核对整空读数的排版，不据此选词、补挖或给未编号的原稿分配新编号。
+# 紧排大写型号，连接符后至少三位并含连续数字。排除负数、日期和单字母变量。
+_MODEL_CODE = re.compile(r"([A-Z]{2,6})[-‐‑－–]((?=[A-Z0-9]{3})[A-Z]{0,4}[0-9]{2,6}[A-Z]{0,2})")
+_QUANTITY_MARKS = str.maketrans("−－＋／⋅∙", "--+/··")
 _LAYOUT_QUANTITY = re.compile(rf"({_DECIMAL}) ?(°|mmol ?/ ?L|mL ?/ ?min|V ?/ ?s|mWb|N ?· ?m)")
 _FRACTION_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?"
 # 印刷数字仅接受整数部分按三位分组。小数点、逗号和分数线仍按原文区分。

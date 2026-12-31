@@ -260,7 +260,8 @@ def _reassigned_cloze(card, index, guid, old):
     """True 表示已确认换号，None 表示仍要对照原稿，单编号不会发生跨号修订。"""
     if old is not None:
         return moved_cloze_answers(old.front, card.front)
-    if len(cloze_numbers(card.front)) < 2:
+    numbers = cloze_numbers(card.front)
+    if len(numbers) < 2:
         return False
     status = None
     if isinstance(index, PackageIndex) and (prior := index.cloze_assignments.get(guid)):
@@ -272,7 +273,7 @@ def _reassigned_cloze(card, index, guid, old):
         checks = index.cloze_checks(guid)
         # 同一题会试几种旧排版。只在本次核对中复用未随排版变化的两空摘要。
         pair_keys = {}
-        for front, literal in assignment_fronts(card.front, readings, guid, checks, len(subsets)):
+        for front, literal in assignment_fronts(card.front, readings, guid, checks, len(subsets), prior[0]):
             current = cloze_assignment(front, guid, literal=literal)
             if not current or tuple(current) in checked:
                 continue
@@ -294,6 +295,10 @@ def _reassigned_cloze(card, index, guid, old):
                 return True
             if result is False:
                 status = False
+                # 原题布局完全一致且每号只出现一次。至少核实了除一空以外的编号，不可能再交换两空。
+                if (readings == card.front and len(numbers) == card.front.count("{{c")
+                        and index.cloze_prompts.get(guid) and index.cloze_prompts[guid] == cloze_prompt(card.front)):
+                    break
         if readings != card.front:
             # 旧包按原写法记录。先核对整组，再核对独立的两空，不枚举整题的写法组合。
             for style in ("", " ", "printed"):

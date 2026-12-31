@@ -92,6 +92,57 @@ class MixedPDFTests(unittest.TestCase):
         self.assertFalse(any((self.root / "uploads").glob("*")))
         return response
 
+    def test_partial_scan_revisions_keep_signed_cloze_positions_in_recovered_references(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        values = [("−30 °", "＋60 °", "-30°", "+60°"), ("−3.2 V/s", "+1.8 V/s", "-3.2V/s", "+1.8V/s"),
+                  ("＋10 °", "＋30 °", "+10°", "+30°")]
+        pdf = synthetic_pdf([SCAN] * len(values))
+
+        def send(prior=None, *, indices=None, revision=0, compact=False, switch=None, path="/upload"):
+            pages = []
+            for i, (a, b, left, right) in enumerate(values):
+                if compact:
+                    a, b = (right, left) if i == switch else (left, right)
+                text = "观测%d 甲 {{c2::%s}}，乙 {{c7::%s}}，组 {{c8::Q%d}}" % (i, a, b, revision)
+                pages.append(dict(file=1, page=i + 1, text=text))
+            data = dict(file=(io.BytesIO(pdf), "实验记录.pdf"), page_texts=json.dumps(pages))
+            if prior:
+                data.update(previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name),
+                            changes_only="true", update_cloze_answers="true")
+            if indices is not None:
+                data["export_indices"] = json.dumps(indices)
+            response = self.client.post(path, data=data)
+            result = response.get_json()
+            if switch is not None:
+                self.assertEqual(response.status_code, 400, result)
+                self.assertIn("复习记录", result["error"])
+                self.assertNotIn(values[switch][2], str(result))
+                return
+            self.assertEqual(response.status_code, 200, result)
+            self.assertEqual(result["stats"]["notes_generated"], len(indices or values))
+            if path == "/upload":
+                return self.root / "output" / result["files"]["apkg"]
+
+        with patch("core.cloze._layout_key", side_effect=lambda word: word):
+            prior = send()
+        history = [prior]
+        for r, selection in enumerate(([0, 1], [1, 2], [2, 0]), 1):
+            delta = send(prior, indices=selection, revision=r)
+            history.append(delta)
+            payload, count = recover_reference([prior, delta], compact=r == 2)
+            self.assertEqual(count, len(values))
+            prior = self.root / f"第{r}轮.ankiref"
+            prior.write_bytes(payload)
+        self.assertEqual(PackageIndex(prior).guids, PackageIndex(history[0]).guids)
+        for source in (prior, self.root / "合并.ankiref", self.root / "精简.ankiref"):
+            if source != prior:
+                source.write_bytes(recover_reference(history, compact=source.stem == "精简")[0])
+            send(source, revision=4, compact=True, path="/check")
+            for i in range(len(values)):
+                send(source, revision=4, compact=True, indices=[i], switch=i, path="/check")
+                send(source, revision=4, compact=True, indices=[i], switch=i)
+
     def test_selected_old_answer_still_requires_the_relevant_scan_pages(self):
         from core.package_index import recover_reference
 

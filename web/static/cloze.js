@@ -219,9 +219,12 @@ function movedClozeAnswers(before, after) {
                     .replace(/[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\ufb00-\ufb06]/gu, c => c.normalize('NFKC'))
                     .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, c, mark) => c + (mark === '’' ? "'" : '-'))
                     .normalize('NFC');
-                // 与 _LAYOUT_QUANTITY 对齐，只核对整空的读数间隔。
-                if (/^(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)? ?(?:°|mmol ?\/ ?L|mL ?\/ ?min|V ?\/ ?s|mWb|N ?· ?m)$/.test(key)) {
-                    key = key.replace(/ /g, '');
+                // 只在完整的大写短型号中核对连接符。数学负号和数字、字母的区别保留。
+                key = key.replace(/^([A-Z]{2,6})[‐‑－–]((?=[A-Z0-9]{3})[A-Z]{0,4}[0-9]{2,6}[A-Z]{0,2})$/, '$1-$2');
+                // 与 _LAYOUT_QUANTITY 对齐，仅在完整读数中核对符号和间距。
+                const quantity = key.replace(/[−－]/g, '-').replace(/＋/g, '+').replace(/／/g, '/').replace(/[⋅∙]/g, '·');
+                if (/^(?:[+±-] ?)?[0-9]+(?:[.,][0-9]+)? ?(?:°|mmol ?\/ ?L|mL ?\/ ?min|V ?\/ ?s|mWb|N ?· ?m)$/.test(quantity)) {
+                    key = quantity.replace(/ /g, '');
                 }
             }
             keys.set(answer, key);
