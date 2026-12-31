@@ -8761,6 +8761,52 @@ class BrowserTests(unittest.TestCase):
             loc("#downloadButtons a").first.click()
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_old_scan_prompt_warning_locates_the_source_without_restoring_a_guessed_answer(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        old = "问：温度是多少？答：20 °C\n问：入射角是多少？答：28.5°"
+        package = app.test_client().post("/upload", data=dict(text=old)).get_json()["files"]["apkg"]
+        loc("#fileInput").set_input_files(dict(name="测量.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        loc("#pageTextValue").fill("问：氵昷度是多少？答：20 OC\n问：新题？答：保留\n问 ． 入射角是多少？答：2 & 5 。")
+        loc("#applyPageText").click()
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / package)
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").wait_for()
+        self.assertIn("偏旁", loc("#checkResult").inner_text())
+        self.assertIn("问标", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        loc("#materialScope").select_option("transcript-check")
+        self.assertIn("2 条", loc("#materialScope option:checked").inner_text())
+        self.assertIn("偏旁", loc("#oldAnswerSource").inner_text())
+        self.assertIn("新增", loc("#oldAnswerSource").inner_text())
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        self.assertEqual(loc("#noteFront").input_value(), "氵昷度是多少？")
+        self.assertEqual(loc("#noteBack").input_value(), "20 OC")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        self.assertGreater(loc("#note-pageImage").evaluate("e => e.naturalWidth"), 0)
+        loc("#noteFront").fill("温度是多少？")
+        loc("#noteBack").fill("20 °C")
+        loc("#nextNote").click()
+        self.assertIn("问标", loc("#oldAnswerSource").inner_text())
+        self.assertNotIn("28.5°", loc("#editor").inner_text())
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        result = saved.value.json()
+        self.assertEqual([row["index"] for row in result["preview"]], [1])
+        self.assertEqual(result["stats"]["unchanged_notes"], 1)
+        self.assertNotIn("material_checks", result["stats"])
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_find_duplicate_scan_risks_before_export_and_keep_applied_corrections(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -104,6 +104,9 @@ function readingReviewText(hint) {
 function transcriptDifference(kind) {
     if (kind?.reading_hint) return '请' + readingReviewText(kind.reading_hint);
     switch (kind) {
+        case 'prompt_label': return '题首可能混入问标，请核对题面和答案';
+        case 'split_prompt': return '题面可能把汉字拆成偏旁，请核对量名和读数';
+        case 'split_measurement': return '请核对题面中可能拆成偏旁的字及对应读数';
         case 'initial': return '首字母大小写不同';
         case 'initial_reading': return '首字母和读数符号不同';
         case 'tolerance_form': return '旧答带容差，请核对';

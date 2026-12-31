@@ -245,6 +245,31 @@ def _gloss_checks(row, following, number, checks):
         checks.setdefault("中文词义中可能把汉字拆成了偏旁，请对照原页核对。", []).append(target)
 
 
+_SCAN_LABEL = re.compile(r"(?:问题? *[·.．,，、] *|Q *['’]?[·.．] +(?=[A-Za-z]{2}))")
+_SPLIT_MEASUREMENT = re.compile(
+    r"(?:(?:气|室|体|水)?氵昷度|(?:总|额定|输入|输出)?电阝且)约?[是为]?(?:多少|多大)?[?？]")
+
+
+def _split_measurement(question):
+    if len(question) > 64 or ("氵" not in question and "阝" not in question):
+        return
+    compact = "".join(question.split())
+    if _SPLIT_MEASUREMENT.fullmatch(compact):
+        return compact
+
+
+def scan_prompt_variant(front):
+    """仅供旧题摘要核对。就算题面候选存在，也不据此改字、显示旧答或沿用标识。"""
+    if (len(front) > 128 or not front.endswith(("?", "？")) or "\n" in front
+            or front.count("?") + front.count("？") != 1):
+        return
+    stem = front[label.end():] if (label := _SCAN_LABEL.match(front)) else front
+    if broken := _split_measurement(stem):
+        return "split_prompt", broken.replace("氵昷", "温").replace("阝且", "阻")
+    if stem != front and len(stem) > 1:
+        return "prompt_label", stem
+
+
 def _label_checks(rows, checks):
     # 单独的 Q 或 0 也可能是题意的一部分。仅在同页有相同起首词的 Q: 问句时提示漏冒号。
     starts = {m[1].lower() for row in rows if "?" in row and (m := _INTACT_Q.match(row))}
@@ -255,6 +280,9 @@ def _label_checks(rows, checks):
         one_question = row.count("?") == 1
         if one_question:
             _gloss_checks(row, following, i + 1, checks)
+            if ("氵" in row or "阝" in row) and _split_measurement(
+                    re.sub(r"^问题?\s*[:·.,、]\s*", "", row.partition("?")[0]) + "?"):
+                checks.setdefault("题面可能有汉字拆成偏旁，请核对量名和读数。", []).append(i + 1)
         # 问标损坏时，整行可能被跳过，也可能带着错标制成卡片。仅提示，不改变题面和标识。
         if one_question and _BROKEN_PROMPT.match(row):
             tail = row.partition("?")[2].strip()
@@ -1433,6 +1461,7 @@ SCAN_FRAGMENTS = {
     "unclear_power": "数字 10、上标和指数的正负号",
     "unclear_degree": "温度读数中的度数符号",
     "unclear_angle": _ANGLE_HINT,
+    "split_measurement": "题面中可能拆成偏旁的字及对应读数",
     "unclear_ohm": "电阻数值、Ω 和可能附带的容差百分号",
     "unclear_tolerance": "容差中的数字、单位和百分号",
 }
@@ -1444,6 +1473,8 @@ def scan_fragment(question, answer, *, include_symbols=False):
         return
     prompt = " ".join(normalize("NFKC", question).split())
     value = _scan_symbols(answer).strip()
+    if include_symbols and _split_measurement(prompt):
+        return "split_measurement"
     if _unclear_angle(prompt, value):
         return "unclear_angle"
     value = value.rstrip("。.")

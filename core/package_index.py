@@ -16,8 +16,8 @@ from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cl
                     previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_printed_forms,
                     single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
-                          scan_model_codes, scan_model_prompts, scan_reading_candidates, short_meter_prompt,
-                          short_meter_reading, tolerance_count, unit_variants)
+                          scan_model_codes, scan_model_prompts, scan_prompt_variant, scan_reading_candidates,
+                          short_meter_prompt, short_meter_reading, tolerance_count, unit_variants)
 
 
 INDEX_FILE = "anki-card-generator.index.json"
@@ -680,6 +680,13 @@ class NoteIndex:
             return "question_mark"
         if self.model_code_difference(card):
             return "model_code"
+        if (variant := scan_prompt_variant(card.front)) and fingerprint(card.front) not in self.by_question:
+            issue, prompt = variant
+            # 只标出确实有对应旧题的扫描行。同题多答也可能重复，不能凭题面推断旧答。
+            for mark in ("?", "？"):
+                key = fingerprint(prompt[:-1] + mark)
+                if key in self.by_question and self.by_question[key] not in self.concept_guids:
+                    return issue
 
         def known(front, back):
             guid = self.find_note("qa", (front, back))
@@ -769,6 +776,12 @@ class NoteIndex:
         if marks := transcripts["question_mark"]:
             warnings.append(f"{marks} 条补录问答的题面与旧题仅末尾问号写法或间距不同，原样导入会新增笔记。"
                             "请对照原页和旧稿核对题意、全角或半角问号及答案。若是同一道题，请先修正补录或排除本条。")
+        if labels := transcripts["prompt_label"]:
+            warnings.append(f"{labels} 条补录问答的题首可能混入问标，与已有题面相似。原样导入会新增笔记。"
+                            "请看原页，核实题首和答案后手动修改或排除。")
+        if splits := transcripts["split_prompt"]:
+            warnings.append(f"{splits} 条补录问答的题面可能把汉字拆成偏旁，与已有题面相似。原样导入会新增笔记。"
+                            "请对照原页核对量名、读数和单位，确认后手动修改或排除。")
         if initials := transcripts["initial"]:
             warnings.append(f"{initials} 条补录问答与旧题只差首字母大小写，答案相同。原样导入会新增笔记。"
                             "请查看原页，若是同一道题，请把题面改回旧写法或排除本条。")

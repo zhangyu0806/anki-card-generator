@@ -3368,6 +3368,66 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("transcript_checks", plain)
             self.assertNotIn("transcript_checks", run("/editor", pages(before)))
 
+    def test_scanned_markers_and_split_measurement_prompts_warn_without_claiming_an_old_answer(self):
+        from core.package_index import PackageIndex, recover_reference
+        from core.page_checks import symbol_checks
+
+        old = ("问：温度是多少？答：20 °C\n问：电阻是多少？答：4.7 kΩ ±5%\n问：入射角是多少？答：28.5°\n"
+               "Q: Launch angle? A: 30°\n问：bank？答：银行\n问：bank？答：河岸")
+        text = ("问：氵昷度是多少？答：20 OC\n问：电阝且是多少？答：4 ． 7 kQ ± 5 ％\n"
+                "问 ． 入射角是多少？答：2 & 5 。\nQ. Launch angle? A: 300\n问、bank？答：河堤\n"
+                "问：氵昷字根？答：偏旁\n问：电阝且型号？答：RX-01\nQ. L. Anderson? A: XX\n问：起点？答：甲")
+        base = self.client.post("/upload", data=dict(text=old)).get_json()
+        output = self.root / "output"
+        package = output / base["files"]["apkg"]
+        reference = self.root / "旧版.ankiref"
+        reference.write_bytes(recover_reference([package], compact=True)[0])
+
+        def scan(path, route, transcript=text, **kw):
+            data = dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "扫描.pdf"), full_preview="1",
+                        page_texts=json.dumps([dict(file=1, page=1, text=transcript)]))
+            if path:
+                data["previous_pdf"] = (io.BytesIO(path.read_bytes()), path.name)
+            result = self.client.post(route, data={**data, **kw})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        expected = {"0": "split_prompt", "1": "split_prompt", "2": "prompt_label",
+                    "3": "prompt_label", "4": "prompt_label"}
+        for path in (package, reference):
+            for update in ("false", "true"):
+                options = dict(update_answers=update, changes_only="true")
+                editor = scan(path, "/editor", update_answers=update)
+                self.assertEqual(editor["transcript_checks"], expected)
+                self.assertNotIn("scan_fragments", editor)
+                self.assertFalse(editor.get("original_matches"))
+                self.assertEqual(editor["notes"][0]["front"], "氵昷度是多少？")
+                self.assertEqual(editor["notes"][1]["back"], "4 ． 7 kQ ± 5 ％")
+                for route in ("/check", "/upload"):
+                    result = scan(path, route, **options)
+                    self.assertEqual(result["stats"]["material_checks"], expected)
+                    self.assertEqual(result["stats"]["previous_matches"], 0)
+                    self.assertIn("新增", result["stats"]["material_warning"])
+                    for hidden in ("20 OC", "2 & 5", "银行", "河岸", "4.7 kΩ"):
+                        self.assertNotIn(hidden, str(result))
+                self.assertTrue(PackageIndex(output / result["files"]["apkg"]).guids.isdisjoint(PackageIndex(path).guids))
+            selected = scan(path, "/check", export_indices="[2,5,6,7,8]")
+            self.assertEqual(selected["stats"]["material_checks"], {"2": "prompt_label"})
+            edits = {"0": dict(front="温度是多少？", back="20 °C"), "1": dict(front="电阻是多少？", back="4.7 kΩ ±5%"),
+                     "2": None, "3": None, "4": None}
+            corrected = scan(path, "/check", edits=json.dumps(edits), update_answers="true", changes_only="true")
+            self.assertEqual(corrected["stats"]["unchanged_notes"], 2)
+            self.assertNotIn("material_checks", corrected["stats"])
+            plain = self.client.post("/check", data=dict(text=text, previous_pdf=(io.BytesIO(path.read_bytes()), path.name)))
+            self.assertNotIn("material_checks", plain.get_json()["stats"])
+            unrelated = scan(path, "/editor", "问 ． 终点？答：乙\n问：氵昷度计编号？答：XX\n问：温度是多少？答：20 °C")
+            self.assertNotIn("transcript_checks", unrelated)
+        initial = scan(None, "/editor")
+        self.assertEqual(initial["scan_fragments"], {"0": "split_measurement", "1": "split_measurement",
+                                                     "2": "unclear_angle"})
+        self.assertEqual([lines for hint, lines in symbol_checks(text).items() if "题面" in hint and "偏旁" in hint],
+                         [[1, 2]])
+
     def test_transcribed_question_marks_only_flag_differences_at_the_end_of_an_unmatched_prompt(self):
         from core.package_index import PackageIndex, recover_reference
 
