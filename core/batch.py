@@ -375,7 +375,7 @@ class AnswerUpdates:
         self.period_prompts = {}  # 仅按句提取的原题可另核对句末标点，显式手改不补标点。
         self.current = Counter()
         self.revised = {}  # 当前笔记序号 -> 对照材料中的匹配笔记
-        self.verified_originals = {}  # 只用于已匹配修订的核对，不补写旧包的来源、页码或标识。
+        self.verified_originals = {}  # 仅供修订和人工对照，不补写旧包的来源、页码或标识。
         self.ambiguous = set()
         self.reassigned_clozes = set()
         self.unverified_clozes = set()

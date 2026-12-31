@@ -31,8 +31,8 @@ from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadErro
 from core.cloze import (PRINTED_UNITS, browser_reading_patterns, cloze_layout, cloze_preview, cloze_warning,
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
-from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_answer_targets,
-                              check_cloze_assignment, confirmed_cloze_bases, draft_answer_key,
+from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, blank_comparisons,
+                              check_answer_targets, check_cloze_assignment, confirmed_cloze_bases, draft_answer_key,
                               editable_note, matched_edit_ids, original_answer_groups, original_answer_key,
                               pending_answer_reviews, restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
@@ -748,6 +748,8 @@ def upload(editing, checking=False, progress=None, reviewing=False):
                 positions = [j for j, front in enumerate(alternatives.get(i, ()))
                              if previous_index.known_blank(front, card.back)]
                 data.setdefault('blank_choices', {})[i] = positions
+        if comparisons := blank_comparisons(cards, alternatives, previous_index, updates, data.get('blank_choices')):
+            data['blank_comparisons'] = comparisons
         if package and (conflicts := source_conflicts(cards, previous_index)):
             data['source_conflicts'] = conflicts
         if updates is not None:

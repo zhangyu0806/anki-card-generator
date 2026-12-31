@@ -610,14 +610,15 @@
             #pageImageViewport { max-height: 54vh; max-height: 54dvh; }
         }
         #oldAnswerBlock { margin-top: 12px; border-left: 3px solid #a5b4fc; padding: 4px 12px 10px; background: #f1f5ff; overflow-wrap: anywhere; }
-        #spacingReview, #clozeDiff { margin: 8px 0; padding: 6px 10px; background: white; border-radius: 8px; }
-        #spacingReview summary, #clozeDiff summary { color: #4338ca; cursor: pointer; padding: 5px 0; }
+        #spacingReview, #blankComparison, #clozeDiff { margin: 8px 0; padding: 6px 10px; background: white; border-radius: 8px; }
+        #spacingReview summary, #blankComparison summary, #clozeDiff summary { color: #4338ca; cursor: pointer; padding: 5px 0; }
         #spacingReview ul { padding-left: 20px; margin: 6px 0; }
         #spacingReview button { max-width: 100%; white-space: normal; }
         #clozeDiff select { width: 100%; margin-top: 6px; padding: 8px; }
-        #clozeDiff dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
-        #clozeDiff dt { color: #475569; font-size: .85rem; }
-        #clozeDiff dd { margin: 2px 0 0; white-space: pre-wrap; }
+        #blankComparison { background: #f1f5ff; overflow-wrap: anywhere; }
+        #blankComparison dl, #clozeDiff dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
+        #blankComparison dt, #clozeDiff dt { color: #475569; font-size: .85rem; }
+        #blankComparison dd, #clozeDiff dd { margin: 2px 0 0; white-space: pre-wrap; }
         #answerLink, #blankChoice { width: 100%; text-overflow: ellipsis; }
         #answerComparison { margin: 6px 0; }
         #answerComparison summary { color: #4338ca; cursor: pointer; padding: 8px 0; }
@@ -1321,6 +1322,14 @@
                         <select id="blankChoice" class="option-input" aria-describedby="blankChoiceHint"></select>
                         <small id="blankChoiceHint" role="status"></small>
                     </div>
+                    <details id="blankComparison" hidden>
+                        <summary></summary>
+                        <dl>
+                            <div><dt></dt><dd></dd></div>
+                            <div><dt></dt><dd></dd></div>
+                        </dl>
+                        <small></small>
+                    </details>
                     <label class="option-label" for="noteFront">题面</label>
                     <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
                     <small id="rematchHint" hidden>题面已修改。原题的旧答仅供参考，应用时会按修改后的题面重新核对。</small>

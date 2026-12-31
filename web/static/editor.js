@@ -76,7 +76,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             if (result[i]?.original_match) result[i].blank_origin = front;
         }
         for (const [i, positions] of Object.entries(data.blank_choices ?? {})) {
-            result[i] = {...result[i], blank_choices: positions};
+            result[i] = {...result[i], blank_choices: positions, blank_comparison: data.blank_comparisons?.[i]};
         }
         return result;
     }
@@ -746,6 +746,23 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         else answerLink.focus();
     };
 
+    function showBlankComparison(item = null) {
+        const panel = byId('blankComparison');
+        panel.hidden = !item;
+        panel.open = false;
+        const [oldLabel, newLabel] = panel.querySelectorAll('dt');
+        const [before, after] = panel.querySelectorAll('dd');
+        panel.querySelector('summary').textContent = item
+            ? '对照旧分组 · 第 ' + item.position + ' 处答案不同' : '';
+        oldLabel.textContent = item ? '旧稿 c' + item.old_number + ' · 共 ' + item.old_cards + ' 张' : '';
+        newLabel.textContent = item ? '本次 c' + item.new_number + ' · 共 ' + item.new_cards + ' 张' : '';
+        before.textContent = item?.old_answer ?? '';
+        after.textContent = item?.new_answer ?? '';
+        panel.querySelector('small').textContent = item
+            ? '旧稿「' + item.source + '」已与旧对照核实。按读入时的空位顺序比较，未选择旧卡。'
+                + '如需保留评分，请用旧稿作为制卡材料，核实原编号后再改答。' : '';
+    }
+
     function showBlankChoice() {
         const groups = verifiedGroups(index);
         byId('blankChoiceBlock').hidden = !groups?.length;
@@ -829,6 +846,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         const note = draft[index];
         const originalStatus = (candidate?.previousAnswers ?? previousAnswers)?.[index];
         showBlankChoice();
+        showBlankComparison(originalStatus?.blank_comparison);
         const applied = !candidate && manualReviews.get(index);
         const checkReading = applied?.reading;
         const {pages, fragments} = candidate?.scans ?? scans;
@@ -870,7 +888,9 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         const prior = renamed ? draftTargets.get(note.pending_review) : verified ? null : originalStatus;
         const originalMatch = prior?.original_match;
         const inferred = originalStatus?.inferred;
-        if (originalStatus?.blank_choices?.length === 0) {
+        if (originalStatus?.blank_comparison) {
+            byId('noteInfo').textContent += ' · 本次原题与旧稿的分组不同。直接导出会新增，可先排除本条。';
+        } else if (originalStatus?.blank_choices?.length === 0) {
             byId('noteInfo').textContent += ' · 旧填空分组无法完整核对或已由同批其他题沿用。直接导出会新增。可先排除本条，另用原题和当时的旧答核实编号后再改。';
         }
         if (inferred) {
@@ -1885,6 +1905,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         comparison.open = false;
         originalSides.replaceChildren();
         byId('oldAnswerBlock').hidden = true;
+        showBlankComparison();
         byId('oldAnswer').replaceChildren();
         clozeDiff.reset();
         byId('oldAnswerSource').replaceChildren();

@@ -6,8 +6,8 @@ from dataclasses import replace
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
 from .cloze import (CLOZE_START, cloze_answer_groups, cloze_layout, cloze_numbers, cloze_reading_front,
-                    moved_cloze_answers, previous_blank_fronts, reveal_cloze, review_cloze)
-from .package_index import fingerprint
+                    moved_cloze_answers, previous_blank_fronts, reveal_cloze, review_cloze, single_blank_change)
+from .package_index import cloze_prompt, fingerprint
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
 
@@ -58,6 +58,41 @@ def blank_alternatives(cards, matched, limit, automatic=None):
             if current and (current, card.back) not in occupied:
                 fronts.append(current)
             yield i, fronts
+
+
+def blank_comparisons(cards, alternatives, index, updates, choices):
+    """在答案编辑器单独展示旧分组中的差异。不参与选卡、草稿、修订或下载。"""
+    if not choices or not updates or not updates.cloze or not updates.verified_originals:
+        return {}
+    comparisons = {}
+    for i, available in choices.items():
+        card = cards[i]
+        key = updates.questions[i]
+        if (available or card.partial_page or card.has_transcript or key in index.by_cloze
+                or updates.current[key] != 1 or key in updates.multiple_answers):
+            continue
+        # 空位、题干与某一种历史编号必须一致。同题多解或有别的分组时不展示猜测的答案。
+        prompts = {cloze_prompt(front) for front in alternatives.get(i, ())} & index.by_cloze.keys()
+        if len(prompts) != 1:
+            continue
+        prompt = prompts.pop()
+        guid = index.by_cloze[prompt]
+        # 保留上限之外和同表其他批次的占用关系，避免只显示一条时误认是唯一的旧卡。
+        if (not guid or guid in index.partial_pages or guid in index.pdf_sources
+                or updates.current[prompt] or prompt in updates.multiple_answers):
+            continue
+        if guid in comparisons:
+            comparisons[guid] = None
+            continue
+        comparisons[guid] = None
+        old = updates.verified_originals.get(guid)
+        if not old or index.exact(old) != guid:
+            continue
+        if editable_note(card)["back"] != editable_note(old)["back"]:
+            continue
+        if diff := single_blank_change(old.front, card.front):
+            comparisons[guid] = (i, dict(diff, source=old.display_source))
+    return dict(pair for pair in comparisons.values() if pair)
 
 
 def restore_blank_bases(cards, alternatives, edits, bases):

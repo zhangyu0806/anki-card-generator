@@ -13184,6 +13184,52 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 2))
         self.assertNotIn("仅校对", str(data))
 
+    def test_compare_group_change_by_position_without_exporting_the_private_old_answer(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 620})
+        old = "电感甲{{c1::12 mH}}，乙{{c2::12mH}}，批次{{c3::<b>第一批</b>}}"
+        proof = "电感甲___，乙___，批次___ 答案：12 mH、12mH、<b>第一批</b>"
+        raw = proof.replace("<b>第一批</b>", "第二批") + "\n问：新题？答：保留"
+        data = app.test_client().post("/upload", data=dict(text=old)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / data["files"]["apkg"])
+        loc("#previousOriginal").set_input_files(dict(name="旧稿.txt", mimeType="text/plain", buffer=proof.encode()))
+        loc("#updateClozeAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        panel = loc("#blankComparison")
+        panel.locator("summary").filter(has_text="第 3 处答案不同").wait_for()
+        self.assertNotIn("第一批", loc("#editor").inner_text())
+        panel.locator("summary").click()
+        self.assertEqual(panel.locator("dd").all_text_contents(), ["<b>第一批</b>", "第二批"])
+        self.assertEqual(panel.locator("b").count(), 0)
+        self.assertIn("旧稿 c3 · 共 3 张", panel.inner_text())
+        self.assertIn("本次 c2 · 共 2 张", panel.inner_text())
+        self.assertIn("未选择旧卡", panel.inner_text())
+        self.assertTrue(loc("#blankChoice").is_hidden())
+        self.assertTrue(loc("#oldAnswerBlock").is_hidden())
+        self.assertTrue(loc("#editorBody").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        loc("#includeNote").uncheck()
+        loc("#nextNote").click()
+        self.assertTrue(panel.is_hidden())
+        self.assertNotIn("第一批", panel.text_content())
+        loc("#previousNote").click()
+        self.assertFalse(panel.evaluate("el => el.open"))
+        loc("#draftTools summary").click()
+        with page.expect_download() as draft:
+            loc("#exportDraft").click()
+        self.assertNotIn("第一批", draft.value.path().read_text(encoding="utf8"))
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        self.assertTrue(saved.value.ok)
+        self.assertEqual([row["index"] for row in saved.value.json()["preview"]], [1])
+        self.assertNotIn("第一批", saved.value.text())
+        loc("#editor").wait_for(state="hidden")
+        self.assertNotIn("第一批", panel.text_content())
+
     def test_check_locates_changed_legacy_groups_for_bulk_exclusion_before_first_download(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 600})

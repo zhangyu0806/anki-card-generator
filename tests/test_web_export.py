@@ -3523,6 +3523,57 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("material_warning", stats)
             self.assertNotIn("material_checks", stats)
 
+    def test_compare_one_changed_legacy_blank_only_in_editor_and_with_a_unique_confirmed_old_text(self):
+        from core.package_index import recover_reference
+
+        first = "电感甲{{c1::12 mH}}，乙{{c2::12mH}}，批次{{c3::第一批}}"
+        paper = "电感甲___，乙___，批次___ 答案：12 mH、12mH、第一批"
+        source = paper.replace("第一批", "第二批")
+        other = "问：对照？答：保留"
+        client = self.client
+
+        def make(content):
+            data = client.post("/upload", data=dict(text=content)).get_json()
+            return self.root / "output" / data["files"]["apkg"]
+
+        package = make(first + "\n" + other)
+        reference = self.root / "对照.ankiref"
+        reference.write_bytes(recover_reference([package], compact=True)[0])
+        ambiguous = make(first + "\n" + first.replace("第一批", "另一批"))
+
+        def send(path="/editor", text=source, old=package, proof=paper, enabled=True, status=200, limit=0):
+            data = dict(text=text, previous_pdf=(io.BytesIO(old.read_bytes()), old.name), card_limit=str(limit))
+            if proof:
+                data["previous_original"] = (io.BytesIO(proof.encode()), "原稿.txt")
+            data["update_cloze_answers" if enabled else "update_answers"] = "true"
+            response = client.post(path, data=data)
+            self.assertEqual(response.status_code, status, response.get_json())
+            return response.get_json()
+
+        for old in (package, reference):
+            d = send(old=old)
+            self.assertEqual(d["blank_choices"], {"0": []})
+            self.assertEqual(d["previous_answers"], {})
+            self.assertEqual(d["blank_comparisons"], {"0": dict(
+                position=3, old_number="3", new_number="2", old_answer="第一批", new_answer="第二批",
+                old_cards=3, new_cards=2, source="原稿.txt")})
+            self.assertNotIn("第一批", str(d["notes"]))
+            self.assertEqual(send(old=old, proof=None)["batch_key"], d["batch_key"])
+            for path in ("/check", "/upload"):
+                data = send(path, old=old)
+                self.assertNotIn("blank_comparisons", data)
+                self.assertNotIn("第一批", str(data))
+                stats = data["stats"]
+                self.assertEqual((stats["previous_matches"], stats["matched_changes"]), (0, 0))
+                self.assertEqual(stats["material_checks"], {"0": "conflict"})
+        self.assertIn("补充原稿没有", send(proof=other, status=422)["error"])
+        for args in (dict(proof=None), dict(old=ambiguous), dict(proof=other, enabled=False),
+                     dict(text=source.replace("12", "13")), dict(text=source + "。解析：改动说明"),
+                     dict(text=source + "\n" + first), dict(text=source + "\n" + first, limit=1),
+                     dict(text=source + "\n" + source.replace("第二批", "第三批"), limit=1),
+                     dict(text=source + "\n" + source.replace("第二批", "第三批"))):
+            self.assertNotIn("blank_comparisons", send(**args), args)
+
     def test_legacy_blank_layout_alone_warns_about_a_duplicate_after_another_answer_changed(self):
         from core.package_index import PackageIndex, recover_reference
 

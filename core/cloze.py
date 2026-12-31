@@ -118,6 +118,19 @@ def cloze_numbers(text: str) -> set:
     return numbers
 
 
+def single_blank_change(before, after):
+    """按出现次序比较已核实的同题空位。只返回一处答案差异，不用新旧编号配对。"""
+    old, new = [list(_CLOZE.finditer(text)) for text in (before, after)]
+    if len(old) != len(new) or len(old) < 2:
+        return
+    changes = [i for i, (a, b) in enumerate(zip(old, new)) if a[2] != b[2]]
+    if len(changes) == 1:
+        i = changes[0]
+        return dict(position=i + 1, old_number=old[i][1], new_number=new[i][1],
+                    old_answer=old[i][2].partition("::")[0], new_answer=new[i][2].partition("::")[0],
+                    old_cards=len({a[1] for a in old}), new_cards=len({b[1] for b in new}))
+
+
 def cloze_answer_groups(text, *, literal=False):
     answers = {}
     for match in _CLOZE.finditer(text):
