@@ -23,10 +23,10 @@ from zipfile import ZipFile
 import genanki
 
 from .card_generator import AnkiCard, unique_cards
-from .cloze import cloze_numbers, cloze_reading_front, previous_blank_fronts, reveal_cloze
+from .cloze import cloze_layout, cloze_numbers, cloze_reading_front, previous_blank_fronts, reveal_cloze
 from .original_notes import original_bytes
 from .output_files import publish_files
-from .package_index import (PackageIndex, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
+from .package_index import (PackageIndex, blank_layout_key, cloze_assignment, cloze_neighbors, cloze_pairs, cloze_prompt,
                             cloze_subsets, fingerprint, index_entry, pdf_name_key, unit_layout_digest, write_index,
                             write_reference)
 from .page_checks import tolerance_count
@@ -343,6 +343,7 @@ class AnkiExporter:
         self.session_versions = {}
         self._concept_prompts = {}
         self._cloze_prompts = {}
+        self._blank_layouts = {}
         self._cloze_assignments = {}
         self._cloze_subsets = {}
         self._cloze_pairs = {}
@@ -392,7 +393,9 @@ class AnkiExporter:
             if card.card_type == "concept":
                 self._concept_prompts[note.guid] = fingerprint(card.front)
             elif card.card_type == "cloze":
-                self._cloze_prompts[note.guid] = cloze_prompt(card.front)
+                layout = cloze_layout(card.front)
+                self._cloze_prompts[note.guid] = fingerprint(layout) if layout else ""
+                self._blank_layouts[note.guid] = blank_layout_key(layout)
                 if digest := unit_layout_digest(card):
                     self._unit_layouts[note.guid] = digest
                 checked = cloze_reading_front(card.front)
@@ -463,7 +466,7 @@ class AnkiExporter:
                             cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
                             cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages,
                             pdf_sources=self._pdf_sources, tolerance_counts=self._tolerance_counts,
-                            unit_layouts=self._unit_layouts)
+                            unit_layouts=self._unit_layouts, blank_layouts=self._blank_layouts)
             if reference_path is not None:
                 if self._checkpoint:
                     self._checkpoint()
@@ -473,7 +476,8 @@ class AnkiExporter:
                     cloze_prompts=self._cloze_prompts, batch_edits=edited,
                     cloze_assignments=self._cloze_assignments, cloze_subsets=self._cloze_subsets,
                     cloze_pairs=self._cloze_pairs, partial_pages=self._partial_pages, pdf_sources=self._pdf_sources,
-                    tolerance_counts=self._tolerance_counts, unit_layouts=self._unit_layouts)
+                    tolerance_counts=self._tolerance_counts, unit_layouts=self._unit_layouts,
+                    blank_layouts=self._blank_layouts)
         return output_path
     
     def get_stats(self) -> Dict:

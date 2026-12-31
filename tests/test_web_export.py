@@ -3523,6 +3523,47 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("material_warning", stats)
             self.assertNotIn("material_checks", stats)
 
+    def test_only_exported_blank_layouts_replace_their_own_shapes_in_cumulative_references(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "读数甲___、乙___。答案：12 mV、12mV\n相位甲___、乙___。答案：甲、乙\n问：保留？答：原答"
+        before = self.client.post("/upload", data=dict(text=old)).get_json()
+        initial = self.root / "原包.apkg"
+        initial.write_bytes(self.download(before, "apkg"))
+        source = PackageIndex(initial)
+        original = source.blank_layouts
+        self.assertEqual(len(original), 2)
+
+        def send(path, previous, **kwargs):
+            data = dict(text=old, previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name), **kwargs)
+            response = self.client.post(path, data=data)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        current = send("/editor", initial)["notes"][0]["front"]
+        for name, edited in (("变更", current.replace("读数", "量程")), ("单空", "量程甲{{c1::12 mV}}")):
+            changes = {"0": dict(front=edited, back=""), "1": None}
+            out = send("/upload", initial, changes_only="true", edits=json.dumps(changes))
+            self.assertEqual(out["stats"]["notes_generated"], 1)
+            partial = self.root / (name + ".apkg")
+            partial.write_bytes(self.download(out, "apkg"))
+            update = PackageIndex(partial).blank_layouts
+            self.assertEqual(len(update), 1)
+            guid, = update
+            self.assertIn(guid, original)
+            self.assertNotEqual(update[guid], original[guid])
+            self.assertEqual(bool(update[guid]), name != "单空")
+            rebuilt = self.root / (name + ".ankiref")
+            rebuilt.write_bytes(recover_reference([initial, partial], compact=True)[0])
+            saved = self.root / "output" / out["reference"]["url"].split("/")[-1]
+            for ref in (rebuilt, saved):
+                result = PackageIndex(ref)
+                self.assertEqual(result.blank_layouts, {**original, **update})
+                self.assertEqual(len(result.guids), 3)
+                self.assertFalse(any(result.regrouped_prompts("读数甲{{c1::12 mV}}、乙{{c2::11mV}}。")))
+                conflict = any(result.regrouped_prompts("量程甲{{c1::12 mV}}、乙{{c2::11mV}}。"))
+                self.assertEqual(conflict, name == "变更")
+
     def test_automatic_blank_regrouping_does_not_target_another_answer_with_the_new_numbers(self):
         from core.package_index import PackageIndex, recover_reference
 

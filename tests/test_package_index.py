@@ -47,6 +47,72 @@ class PackageIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(BatchReadError, "单独"):
             reuse_previous_ids(cards, self.previous * 2, self.types)
 
+    def test_blank_layout_keys_only_describe_exported_cloze_positions(self):
+        from core.cloze import cloze_layout
+        from core.package_index import blank_layout_key, recover_reference
+
+        lines = ["标签甲___乙___ 答案：晨星、晨星", "标签甲___乙___ 答案：北斗、猎户",
+                 "单项 {{c5::留空}}", "带提示 {{c2::甲::提示}} 及 {{c2::乙}}",
+                 "问：无关？答：对照", "不共享甲___乙___ 答案：天狼、南极"]
+        cards, _ = generate_batch([], self.types, text="\n".join(lines))
+        self.assertEqual(len(cards), len(lines))
+        ids = assign_note_ids(cards)
+        guids = [ids[card.note_key][1] for card in cards]
+        shape = blank_layout_key(cloze_layout(cards[0].front))
+        self.assertRegex(shape, r"^[0-9a-f]{64}$")
+        expected = {guids[0]: shape, guids[1]: shape, guids[2]: "", guids[3]: ""}
+        exporter = AnkiExporter()
+        exporter.add_cards(cards[:-1])
+        exporter.export(str(self.path))
+        with ZipFile(self.path) as archive:
+            raw = archive.read(INDEX_FILE).decode()
+        data = json.loads(raw)
+        self.assertEqual(data["blank_layouts"], expected)
+        for secret in ("晨星", "北斗", "猎户", "标签甲", "不共享", "天狼", guids[-1],
+                       blank_layout_key(cloze_layout(cards[-1].front))):
+            self.assertNotIn(secret, raw)
+        ref = self.path.with_suffix(".ankiref")
+        ref.write_bytes(recover_reference([self.path], compact=True)[0])
+        for index in (PackageIndex(self.path), PackageIndex(ref)):
+            self.assertEqual(index.blank_layouts, expected)
+            self.assertEqual(set(index.regrouped_prompts(cards[0].front)), {index.cloze_prompts[guids[1]]})
+        bad = self.path.with_name("异常.apkg")
+        for records in ([], {guids[0]: True}, {guids[0]: "tiny"}, {guids[-1]: shape}, {guids[4]: shape}):
+            with ZipFile(bad, "w") as archive:
+                archive.writestr(INDEX_FILE, json.dumps(dict(data, blank_layouts=records)))
+                archive.writestr("collection.anki2", b"")
+            with self.assertRaisesRegex(ValueError, "索引无效"):
+                PackageIndex(bad)
+
+    def test_packaged_groups_alone_protect_a_long_split_but_do_not_block_other_prompts(self):
+        from core.package_index import recover_reference
+
+        def line(prefix, words):
+            return prefix + "、".join("___" for _ in words) + " 答案：" + "、".join(words)
+
+        words = ["甲" + str(i) for i in range(24)]
+        split = line("名称", words)
+        other = line("名称", ["乙" + str(i) for i in range(24)])
+        regular = line("别名", words)
+        words[0], words[10] = words[1], words[11]
+        first = line("名称", words)
+        cards, _ = generate_batch([], self.types, text="\n".join((first, other, regular)))
+        exporter = AnkiExporter()
+        exporter.add_cards(cards)
+        exporter.export(str(self.path))
+        ref = self.path.with_suffix(".ankiref")
+        ref.write_bytes(recover_reference([self.path], compact=True)[0])
+        for path in (self.path, ref):
+            updates = AnswerUpdates(cloze=True)
+            text = "\n".join((split, regular.replace("甲12", "新答")))
+            notes, _ = generate_batch([], self.types, text=text, answer_updates=updates)
+            matched = reuse_previous_ids(notes, [(path, path.name)], self.types, answer_updates=updates)
+            self.assertEqual(matched, {1})
+            self.assertEqual(updates.revised, {1: None})
+            self.assertTrue(notes[0].blank_conflict)
+            self.assertFalse(notes[1].blank_conflict)
+            self.assertNotIn(notes[0].anki_identity[1], PackageIndex(path).guids)
+
     def test_unit_layouts_use_full_exported_notes_only_and_cannot_match_identities(self):
         from core.package_index import recover_reference, unit_layout_digest
 

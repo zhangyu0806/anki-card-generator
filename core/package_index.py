@@ -333,7 +333,7 @@ def unit_layout_digest(card):
 def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=(), legacy_conflicts=(),
                   note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), compact=False,
                   partial_pages=None, pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None,
-                  tolerance_counts=None, unit_layouts=None):
+                  tolerance_counts=None, unit_layouts=None, blank_layouts=None):
     index = {"format": fmt, "bidirectional": bidirectional, "modified": modified, "notes": entries}
     # 空列表表示完整导出。旧工具的部分包和整包都没有这个字段。
     if fmt != REFERENCE_FORMAT:
@@ -346,6 +346,10 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
     if cloze_prompts:
         # 累计对照重新打开时也按笔记顺序读取。修订后再追加一批，结果应与从历史包恢复一致。
         index["cloze_prompts"] = {row[0]: cloze_prompts[row[0]] for row in entries if row[0] in cloze_prompts}
+    if blank_layouts:
+        # 只写本包收录的分组核对依据。空串表示单空、有提示等不会与下划线多空相同的题。
+        index["blank_layouts"] = {g: blank_layouts[g] for g, kind, *_ in entries
+                                  if kind == "cloze" and g in blank_layouts}
     if cloze_assignments:
         index["cloze_assignments"] = {g: cloze_assignments[g] for g, kind, *_ in entries
                                       if kind == "cloze" and g in cloze_assignments}
@@ -395,14 +399,14 @@ def _encode_index(fmt, entries, bidirectional, modified, concept_prompts, scope=
 def write_index(archive, entries, bidirectional, modified, concept_prompts=None, scope=(), *,
                 note_versions=None, no_previous=False, cloze_prompts=None, batch_edits=(), partial_pages=None,
                 pdf_sources=None, cloze_assignments=None, cloze_subsets=None, cloze_pairs=None,
-                tolerance_counts=None, unit_layouts=None):
+                tolerance_counts=None, unit_layouts=None, blank_layouts=None):
     # 部分卡包使用独立格式标记，让旧版读取器也不会把它当成完整对照。
     content = _encode_index(PARTIAL_FORMAT if scope else FORMAT, entries, bidirectional,
                             modified, concept_prompts or {}, scope, note_versions=note_versions,
                             no_previous=no_previous, cloze_prompts=cloze_prompts, batch_edits=batch_edits,
                             partial_pages=partial_pages, pdf_sources=pdf_sources, cloze_assignments=cloze_assignments,
                             cloze_subsets=cloze_subsets, cloze_pairs=cloze_pairs, tolerance_counts=tolerance_counts,
-                            unit_layouts=unit_layouts)
+                            unit_layouts=unit_layouts, blank_layouts=blank_layouts)
     archive.writestr(INDEX_FILE, content, compress_type=ZIP_STORED)
 
 
@@ -420,7 +424,7 @@ def _update_pdf_location(guid, pages, sources, new_pages, new_sources):
 def write_reference(path, previous, entries, bidirectional, modified, concept_prompts, *,
                     note_versions=None, cloze_prompts=None, batch_edits=(), partial_pages=None, pdf_sources=None,
                     cloze_assignments=None, cloze_subsets=None, cloze_pairs=None, tolerance_counts=None,
-                    unit_layouts=None):
+                    unit_layouts=None, blank_layouts=None):
     """按标识替换已修订记录。只从旧索引和本次实际打包的笔记生成，单独保存。"""
     merged = {}
     prompts = {}
@@ -435,9 +439,11 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     sources = {}
     counts = {}
     layouts = {}
+    shapes = {}
     if previous is not None:
         counts.update(previous.tolerance_counts)
         layouts.update(previous.unit_layouts)
+        shapes.update(previous.blank_layouts)
         pages.update(previous.partial_pages)
         sources.update(previous.pdf_sources)
         edited.update(previous.batch_edits)
@@ -456,6 +462,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
         if row[0] in merged and merged[row[0]][2] != row[2]:
             counts.pop(row[0], None)
             layouts.pop(row[0], None)
+            shapes.pop(row[0], None)
             clozes.pop(row[0], None)
             assignments.pop(row[0], None)
             checks.pop(row[0], None)
@@ -469,6 +476,7 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
     pairs.update(cloze_pairs or {})
     counts.update(tolerance_counts or {})
     layouts.update(unit_layouts or {})
+    shapes.update(blank_layouts or {})
     prompts.update(concept_prompts)
     for row in entries:
         versions.pop(row[0], None)
@@ -478,7 +486,8 @@ def write_reference(path, previous, entries, bidirectional, modified, concept_pr
                             legacy_conflicts=legacy, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=previous is not None and previous.compact,
                             partial_pages=pages, pdf_sources=sources, cloze_assignments=assignments,
-                            cloze_subsets=checks, cloze_pairs=pairs, tolerance_counts=counts, unit_layouts=layouts)
+                            cloze_subsets=checks, cloze_pairs=pairs, tolerance_counts=counts, unit_layouts=layouts,
+                            blank_layouts=shapes)
     Path(path).write_bytes(content)
     return len(merged)
 
@@ -548,6 +557,8 @@ class NoteIndex:
         self.originals = {}
         self._reviewed_fronts = {}  # 仅本次核对的旧题面。不会写入索引或用于匹配标识。
         self._all_clozes_reviewed = False
+        self.blank_layouts = {}  # 已写入包的空位摘要。补充原稿只参与本次核对，不能写进累计对照。
+        self._blank_complete = False
         self._blank_prompts = {}  # 不含编号的题干摘要 -> 已核对的各组题干摘要，仅用于提示冲突。
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
@@ -581,21 +592,29 @@ class NoteIndex:
         return any(self.find_note("cloze", (front, reveal_cloze(front) if repeat else card.back))
                    for front in cloze_answer_variants(card.front, printed_reading_forms, shared_style=True))
 
+    def _index_blank_layouts(self, layouts):
+        self._blank_prompts.clear()
+        self._blank_complete = len(layouts) == self.cloze_count
+        for guid, shape in layouts.items():
+            if not shape or not (prompt := self.cloze_prompts.get(guid)):
+                continue
+            # 当前分组外只需区分不存在、唯一或多种。避免同题多解时逐条反复扫描旧库。
+            prompts = self._blank_prompts.setdefault(shape, set())
+            if len(prompts) < 3:
+                prompts.add(prompt)
+
     def review_cloze_layouts(self, notes):
         """只接受完整匹配的原稿。先核对分组，空外间距和标点的比较另限短题。"""
         self._reviewed_fronts.clear()
-        self._blank_prompts.clear()
+        shapes = self.blank_layouts.copy()
         reviewed = set()
         for note in notes:
             if note.card_type != "cloze" or not (guid := self.exact(note)):
                 continue
             reviewed.add(guid)
             parts = cloze_layout(note.front)
-            if (shape := blank_layout_key(parts)) and self.cloze_prompts.get(guid) == fingerprint(parts):
-                # 当前分组外只需区分不存在、唯一或多种。避免同题多解时逐条反复扫描旧库。
-                prompts = self._blank_prompts.setdefault(shape, set())
-                if len(prompts) < 3:
-                    prompts.add(self.cloze_prompts[guid])
+            if self.cloze_prompts.get(guid) == (fingerprint(parts) if parts else ""):
+                shapes[guid] = blank_layout_key(parts)
             if len(note.front) + len(note.back) > 1024:
                 continue
             layout = cloze_unit_layout(note.front)
@@ -606,6 +625,7 @@ class NoteIndex:
                     examples.append(note.front)
         # 部分核对稿可能漏掉同题另一种已评分的排版。仍列差异，但不提供直接采用。
         self._all_clozes_reviewed = len(reviewed) == self.cloze_count
+        self._index_blank_layouts(shapes)
 
     def _matching_cloze_spacings(self, card):
         """只提示完整匹配的空外间距和标点差异，不据此沿用标识。"""
@@ -868,7 +888,7 @@ class NoteIndex:
             if prompts:
                 yield from prompts.difference((fingerprint(layout),))
         # 部分旧稿可能没包含其他版本。对未核实的短题继续检查一处答案改变造成的改组。
-        if self._all_clozes_reviewed or len(front) > 4096 or len(layout) > 33:
+        if self._blank_complete or len(front) > 4096 or len(layout) > 33:
             return
         # 下划线按首次出现顺序从 1 编号。移走第一处时，后续完全没改的答案也可能连带换号。
         labels = [label for label, _ in layout[1::2]]
@@ -985,11 +1005,18 @@ class PackageIndex(NoteIndex):
                 self._add_cloze(guid, key)
         if len(clozes) != len(self.cloze_prompts):
             raise ValueError(invalid)
+        shapes = data.get("blank_layouts", {})
+        blanks = {guid for guid, kind, *_ in self.entries if kind == "cloze"}
+        if (not isinstance(shapes, dict)
+                or any(g not in blanks or not isinstance(s, str) or (s and not _DIGEST.fullmatch(s))
+                       for g, s in shapes.items())):
+            raise ValueError(invalid)
+        self.blank_layouts = shapes
+        self._index_blank_layouts(shapes)
         assignments = data.get("cloze_assignments", {})
         if not isinstance(assignments, dict):
             raise ValueError(invalid)
         if assignments:
-            blanks = {guid for guid, kind, *_ in self.entries if kind == "cloze"}
             if any(g not in blanks or not isinstance(pair, list) or len(pair) != 2
                    or not all(isinstance(v, str) and _DIGEST.fullmatch(v) for v in pair)
                    for g, pair in assignments.items()):
@@ -1020,7 +1047,6 @@ class PackageIndex(NoteIndex):
         if not isinstance(layouts, dict):
             raise ValueError(invalid)
         if layouts:
-            blanks = {guid for guid, kind, *_ in self.entries if kind == "cloze"}
             for guid, digest in layouts.items():
                 if guid not in blanks or not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
                     raise ValueError(invalid)
@@ -1084,6 +1110,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
     sources = {}
     counts = {}
     layouts = {}
+    shapes = {}
     clozes = {}
     assignments = {}
     checks = {}
@@ -1130,6 +1157,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                 if sides != old[2]:
                     counts.pop(guid, None)
                     layouts.pop(guid, None)
+                    shapes.pop(guid, None)
                 if changed and timestamps[guid] > modified:
                     raise ValueError(f"第 {number} 份含有更早的笔记版本，请核对导入顺序和当时的对照文件。")
                 if changed and timestamps[guid] == modified:
@@ -1169,6 +1197,7 @@ def recover_reference(paths, *, from_empty=False, compact=False):
         pairs.update(package.cloze_pairs)
         counts.update(package.tolerance_counts)
         layouts.update(package.unit_layouts)
+        shapes.update(package.blank_layouts)
     if not rows:
         raise ValueError("请选择已导入的完整卡包。")
     if direction is None:
@@ -1177,5 +1206,6 @@ def recover_reference(paths, *, from_empty=False, compact=False):
                             legacy_conflicts=conflicts, note_versions=versions, cloze_prompts=clozes,
                             batch_edits=edited, compact=compact, partial_pages=pages, pdf_sources=sources,
                             cloze_assignments=assignments, cloze_subsets=checks, cloze_pairs=pairs,
-                            tolerance_counts=counts, unit_layouts=layouts)
+                            tolerance_counts=counts, unit_layouts=layouts,
+                            blank_layouts=shapes)
     return content, len(rows)
