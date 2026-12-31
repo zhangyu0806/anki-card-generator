@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from itertools import combinations, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
@@ -90,6 +91,16 @@ def _blank_groupings(labels):
             if variant not in seen:
                 seen.add(variant)
                 yield variant
+
+
+@lru_cache(maxsize=4)
+def _blank_variants(labels):
+    """仅复用编号排列，不缓存题干、答案、索引或匹配结论。"""
+    if not 2 <= len(labels) <= _SINGLE_BLANK_GROUPS:
+        return ()
+    # 32 处独立空有 496 种两空合并。共享不可变的编号与空提示，每条题仍用自己的固定文字核对。
+    items = {str(i): (str(i), "") for i in range(1, len(labels) + 1)}
+    return tuple(tuple(items[n] for n in group) for group in _blank_groupings(list(labels)))
 
 
 def _assignment_key(items, guid):
@@ -931,8 +942,8 @@ class NoteIndex:
         # 部分旧稿可能没包含其他版本，仍需核对未提供原文的旧分组。
         if self._blank_complete or len(front) > _MAX_GROUP_TEXT or len(layout) // 2 > _SINGLE_BLANK_GROUPS:
             return
-        for variant in _blank_groupings([label for label, _ in layout[1::2]]):
-            layout[1::2] = [(number, "") for number in variant]
+        for variant in _blank_variants(tuple(label for label, _ in layout[1::2])):
+            layout[1::2] = variant
             key = fingerprint(layout)
             if key in self.by_cloze:
                 yield key

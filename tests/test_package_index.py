@@ -836,6 +836,36 @@ class PackageIndexTests(unittest.TestCase):
                         self.assertFalse(updates.revised)
                         self.assertEqual(notes[0].blank_conflict, conflict)
 
+    def test_reused_blank_variants_never_share_answers_or_previous_matches(self):
+        from core.package_index import NoteIndex, _blank_groupings, _blank_variants, cloze_prompt
+
+        def text(prefix, labels, value):
+            return prefix + "、".join("{{c" + label + "::" + value + "}}" for label in labels)
+
+        _blank_variants.cache_clear()
+        self.addCleanup(_blank_variants.cache_clear)
+        for size in (2, 5, 6, 12, 32):
+            for numbers in (tuple(str(i + 1) for i in range(size)), ("1",) * size,
+                            tuple(str(1 + i % 3) for i in range(size))):
+                rows = _blank_variants(numbers)
+                self.assertEqual([tuple(n for n, _ in row) for row in rows],
+                                 [tuple(group) for group in _blank_groupings(list(numbers))])
+                self.assertTrue(all(not hint for row in rows for _, hint in row))
+        self.assertEqual(_blank_variants(("1",) * 33), ())
+        self.assertLessEqual(_blank_variants.cache_info().currsize, 4)
+
+        labels = tuple(str(i + 1) for i in range(32))
+        old = cloze_prompt(text("甲", labels[:-1] + ("1",), "旧"))
+        other = cloze_prompt(text("乙", labels[:-1] + ("2",), "旧"))
+        first, second = NoteIndex(False), NoteIndex(False)
+        first.by_cloze[old] = "甲"
+        second.by_cloze[other] = "乙"
+        hits = _blank_variants.cache_info().hits
+        for index, prefix, expected in ((first, "甲", [old]), (second, "甲", []),
+                                        (second, "乙", [other]), (first, "乙", [])):
+            self.assertEqual(list(index.regrouped_prompts(text(prefix, labels, "新"))), expected)
+        self.assertGreaterEqual(_blank_variants.cache_info().hits - hits, 3)
+
     def test_reviewed_blank_group_ignores_a_different_hint_or_fixed_text_and_resets_between_files(self):
         from core.package_index import NoteIndex, cloze_prompt, index_entry
 
