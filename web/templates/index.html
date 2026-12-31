@@ -1323,7 +1323,7 @@
                     </div>
                     <label class="option-label" for="noteFront">题面</label>
                     <textarea class="option-input" id="noteFront" rows="4" aria-errormessage="editorError"></textarea>
-                    <small id="rematchHint" hidden>题面已修改。应用后会按新题面重新核对答案修订，请在预览里确认匹配结果。</small>
+                    <small id="rematchHint" hidden>题面已修改。原题的旧答仅供参考，应用时会按修改后的题面重新核对。</small>
                     <div class="cloze-tools" id="noteCloze" hidden>
                         <div class="editor-row">
                             <select class="editor-button" aria-label="原填空编号"></select>
@@ -1368,7 +1368,7 @@
                         <div id="linkedAnswer" tabindex="0" aria-label="选中的完整旧答"></div>
                     </div>
                     <div id="draftAnswerReview" hidden>
-                        <small id="draftAnswerHint">草稿缺少旧卡核对信息，同题也可能有不同含义。请对照原页和上次导入的答案。无法确认时，取消「导出这条笔记」或另存。</small>
+                        <small id="draftAnswerHint">仅凭题面匹配的旧卡可能有不同含义。请对照原页和上次导入的答案。无法确认时，取消「导出这条笔记」或另存。</small>
                         <label><input type="checkbox" id="confirmDraftAnswer" aria-describedby="draftAnswerHint">
                             已核对，更新这张旧卡并沿用复习记录</label>
                     </div>
@@ -2072,10 +2072,15 @@
                     // 重新读取当前材料定位问题，不沿用上次请求的序号，也不自动排除。
                     offerBeforeExport('查看答案，核对或排除问题笔记');
                     checkResult.hidden = false;
+                } else if (reuse && err.field === 'draft_answer' && err.locations?.draft_reviews) {
+                    // 旧预览仍用上次的数量上限。按当前设置重读，不能让超限项一直进不了核对范围。
+                    checkResult.replaceChildren();
+                    offerBeforeExport('按当前对照和数量核对已应用的修改', 'match');
+                    checkResult.hidden = false;
                 } else if (reuse && err.locations?.blank_base_errors?.length && !sameComparison(options, previous)) {
                     const rows = err.locations.blank_base_errors;
                     checkResult.replaceChildren();
-                    offerBeforeExport('用新对照核对其余编辑，先排除' + editor.blankRows(rows), rows);
+                    offerBeforeExport('用新对照核对其余编辑，先排除' + editor.blankRows(rows), 'match', rows);
                     checkResult.hidden = false;
                 }
                 if (err.locations?.recover_history && references === previous) recovery.explain(err.message);
@@ -2131,13 +2136,13 @@
             container.appendChild(button);
         }
 
-        function offerBeforeExport(label, failedBlanks) {
+        function offerBeforeExport(label, action = 'edit', failedBlanks) {
             const edit = document.createElement('button');
             edit.type = 'button';
             edit.id = 'editBeforeExport';
             edit.className = 'editor-button';
             edit.textContent = label;
-            edit.onclick = () => generateCards(failedBlanks ? 'match' : 'edit', failedBlanks);
+            edit.onclick = () => generateCards(action, failedBlanks);
             checkResult.append(edit);
         }
 

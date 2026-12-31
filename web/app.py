@@ -988,7 +988,7 @@ def upload(editing, checking=False, progress=None, reviewing=False):
             return response
         if pending:
             i = min(pending)
-            return jsonify(error=f'有 {len(pending)} 条草稿仅凭题面匹配旧卡。请逐条核对后确认更新，'
+            return jsonify(error=f'有 {len(pending)} 条改答仅凭题面匹配旧卡。请逐条核对后确认更新，'
                                  '或取消导出以保留旧卡。', note_index=i, field='draft_answer',
                            draft_reviews=pending), 400
 

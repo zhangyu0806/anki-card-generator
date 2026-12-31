@@ -252,6 +252,13 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             }
         }
         matchedEdits = next;
+        // 先编辑、后选择对照或开启修订时，相当于读取没有旧卡依据的草稿。
+        // 状态随这次编辑保留，不能因一次限量导出或暂时排除就认为已核对。
+        saved.forEach((note, i) => {
+            if (note.type === 'concept' || note.answer_link || note.original_check || next.has(i)) return;
+            if (note.front === notes[i].front && note.back === notes[i].back) delete note.unbound_edit;
+            else if (!source.has('previous_pdf') || !updatesEnabled(source, note.type)) note.unbound_edit = true;
+        });
         edited = hasAnswerLinks() || saved.some(note => note.separate) || Object.keys(changes(saved)).length > 0;
         if (!edited || !data.no_changes) needsBackup = false;
     }
@@ -335,11 +342,15 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
                     && (switched || note.original_check !== prior?.[i]?.original_check))) check = note.original_check;
                 if (!note.include || note.separate || key) return;
                 if (check) checks[i] = check;
-                else if (comparing && note.draft_review !== undefined && updatesEnabled(body, note.type)) {
-                    const typed = manual?.get(i);
-                    if (typed && typed.front === note.front && typed.back === note.back
-                        && typed.previous === prior?.[i]?.back && typed.source === prior[i].source) return;
-                    reviews[i] = note.draft_review;
+                else if (comparing && updatesEnabled(body, note.type)) {
+                    // 直接改题也可能把修订转向另一张旧卡。只有真正按题面推断的改答才需确认。
+                    if (note.unbound_edit || promptChanged(note, originals()[i])) reviews[i] = note.draft_review ?? null;
+                    else if (note.draft_review !== undefined) {
+                        const typed = manual?.get(i);
+                        if (typed && typed.front === note.front && typed.back === note.back
+                            && typed.previous === prior?.[i]?.back && typed.source === prior[i].source) return;
+                        reviews[i] = note.draft_review;
+                    }
                 }
             });
             if (Object.keys(reviews).length) body.set('draft_reviews', JSON.stringify(reviews));
@@ -443,7 +454,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     function hasAnswerLinks() {
         // 换对照后即使还未改动已核实的旧答，也可能要回到编辑器排除这条。
         return saved?.some((note, i) => note.answer_link || note.draft_review !== undefined || matchedEdits.get(i)?.draftKey
-            || note.original_check && (note.original_check !== notes[i].original_check
+            || note.unbound_edit || promptChanged(note, notes[i]) || note.original_check && (note.original_check !== notes[i].original_check
                 || note.front !== notes[i].front || note.back !== notes[i].back));
     }
 
@@ -481,9 +492,8 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         };
     }
 
-    function draftPromptChanged(i) {
-        const note = draft[i], original = originals()[i];
-        if (!note || !original) return false;
+    function promptChanged(note, original) {
+        if (!note || !original || note.type === 'concept' || note.front === original.front) return false;
         // 只改空内答案可继续看已读取的旧稿。题干、编号或提示变了须按成品再查一次。
         const prompt = text => note.type !== 'cloze' ? text : text.replace(clozeMarkers(),
             (_, number, content) => '{{c' + number + '::' + content.slice(content.split('::', 1)[0].length) + '}}');
@@ -493,7 +503,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     async function inspectDraftTargets(err, body, signal) {
         const requests = err.locations.draft_reviews;
         for (const key of Object.values(requests)) draftTargets.delete(key);
-        if (!Object.keys(requests).some(draftPromptChanged)) return;
+        if (!Object.keys(requests).some(i => promptChanged(draft[i], originals()[i]))) return;
         if (hasPackage(body) && !body.has('previous_original')) return;
         byId('savingTitle').textContent = '正在核对改题后的旧答…';
         try {
@@ -846,7 +856,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         // 已应用的完整匹配优先于编辑前的判断。刚恢复的草稿还要等服务端核实。
         const renamed = note.draft_review !== undefined && !note.answer_link
             && (note.pending_review || (!originalStatus?.original_match && !matchedEdits.has(index)))
-            && updatesEnabled(activeSource(), note.type) && draftPromptChanged(index);
+            && updatesEnabled(activeSource(), note.type) && promptChanged(note, originals()[index]);
         const verified = !renamed && !candidate && matchedEdits.has(index) && !originalStatus?.blank_choices;
         const selectedGroup = verifiedGroups(index)?.includes(note.blank_base);
         const prior = renamed ? draftTargets.get(note.pending_review) : verified ? null : originalStatus;
@@ -933,7 +943,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         if (renamed) {
             byId('oldAnswerBlock').hidden = false;
             byId('oldAnswerSource').textContent = !note.pending_review
-                ? '草稿改了题面，应用时将按修改后的题面重新核对旧答。'
+                ? '题面已改，应用时将重新核对旧答。'
                 : old ? '改题后将更新的旧答案 · ' + old.source + '。请核对修改后的题面及词义。'
                 : '题面已改，未能读取新题面对应的旧答案。请核对上次导入的材料，无法确认时排除本条或另存。';
         } else if ((restoredEdits.get(index)?.backupKey || note.original_check && !originalMatch) && !note.answer_link) {
@@ -985,7 +995,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         const scopes = new Map();
         if (restored) scopes.set('restored', {label: '本次恢复', items: restored});
         draft.forEach((note, i) => {
-            if (note.pending_review) add('draft-answers', '需核对草稿改答', i);
+            if (note.pending_review) add('draft-answers', '需核对改答', i);
         });
         const review = draftReview(true);
         if (review.reviewItems.length) scopes.set('review-exclusions', {
@@ -1265,7 +1275,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         draft[index][key] = value;
         if (draft[index].pending_review) {
             draftTargets.delete(draft[index].pending_review);
-            if (key === 'front') {
+            if (key === 'front' || promptChanged(draft[index], originals()[index])) {
                 byId('oldAnswer').textContent = '';
                 clozeDiff.reset(null);
                 byId('oldAnswerSource').textContent = '题面已改，应用时将重新核对旧答。';
