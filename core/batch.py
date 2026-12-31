@@ -1420,11 +1420,10 @@ def reuse_package_ids(cards, index, bidirectional, updates, *, cloze_changes=Non
                 candidates = {(front, card.back) for front in layouts
                               if index.known_blank(front, card.back)}
                 if len(candidates) != 1:
-                    # 补充说明变动也会让旧编号无法完整匹配。多种空位布局同时存在时，
-                    # 只能否决按新编号推断改答，不能据此选中任何一张旧卡。
-                    card.blank_conflict = bool(candidates) or (
-                        bool(layouts) and cloze_prompt(card.front) in index.by_cloze
-                        and any(cloze_prompt(front) in index.by_cloze for front in layouts)
+                    # 只存在旧分组、另一个空或补充说明又改过时，也会因无法完整匹配而新增。
+                    # 题干与历史编号吻合只用于提醒，不能据此选中旧卡或覆盖同题的另一种答案。
+                    card.blank_conflict = bool(candidates) or any(
+                        cloze_prompt(front) in index.by_cloze for front in layouts
                     )
                     continue
                 prior = candidates.pop()

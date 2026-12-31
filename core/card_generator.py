@@ -40,7 +40,7 @@ class AnkiCard:
     prior_option_sides: Optional[Tuple[str, str]] = None  # 缩写被错拆成选项时，旧版生成的完整题答
     joined_cloze_sides: Optional[Tuple[str, str]] = None  # 旧版填空实际包含的后题、答案和解析
     cloze_sentence: str = ""  # 原文按中文句号分句前的完整填空，供旧卡逐字核对
-    blank_conflict: bool = False  # 旧分组不唯一或已由同批其他笔记占用，禁止按题面推断改答
+    blank_conflict: bool = False  # 旧分组无法完整核对、不唯一或已被占用，禁止按题面推断改答
     has_transcript: bool = False  # 本题至少一处来自 PDF 补录页，仅用于校对
     transcript_location: Optional[Tuple[int, int]] = None  # 来源以外的首个补录副本，不改变制卡页码
 

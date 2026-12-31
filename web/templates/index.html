@@ -2188,8 +2188,12 @@
                 if (stats.ocr_prompts_repaired) info += stats.ocr_prompts_repaired + ' 条问答已修正问标，沿用旧卡标识。';
                 note(info);
                 if (stats.material_warning) {
-                    const locate = !editor.hasEdits() && Object.values(stats.material_checks || {}).some(transcriptDifference);
-                    note(stats.material_warning + (locate ? '可在导出前编辑时选「补录题首或读数不同」逐条核对。' : ''), true);
+                    const kinds = Object.values(stats.material_checks || {});
+                    const filters = [];
+                    if (kinds.some(transcriptDifference)) filters.push('「补录题首或读数不同」');
+                    if (kinds.includes('conflict')) filters.push('「核对旧填空分组」');
+                    note(stats.material_warning + (!editor.hasEdits() && filters.length
+                        ? '可在导出前编辑时选' + filters.join('或') + '逐条核对。' : ''), true);
                 }
                 if (stats.unversioned_matches) note(versionWarning(stats), true);
                 if (stats.metadata_only) note(metadataWarning(stats), true);

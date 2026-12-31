@@ -3465,6 +3465,55 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("material_warning", stats)
             self.assertNotIn("material_checks", stats)
 
+    def test_legacy_blank_layout_alone_warns_about_a_duplicate_after_another_answer_changed(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        old = "电感甲{{c1::12 mH}}，乙{{c2::12mH}}，批次{{c3::第一批}}"
+        source = "电感甲___，乙___，批次___ 答案：12 mH、12mH、第一批"
+        changed = source.replace("第一批", "第二批")
+        paper = self.root / "原编号.txt"
+        paper.write_text(old, encoding="utf-8")
+        prior = self.root / "旧.apkg"
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            result = self.client.post("/upload", data=dict(text=old)).get_json()
+        prior.write_bytes(self.download(result, "apkg"))
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([prior], compact=True)[0])
+
+        def send(path, text, **options):
+            response = self.client.post(path, data=dict(text=text, update_cloze_answers="true",
+                                        previous_pdf=(io.BytesIO(previous.read_bytes()), previous.name), **options))
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for previous in (paper, prior, ref):
+            with self.subTest(old=previous.name):
+                other = changed.replace("电感甲", "另一题甲")
+                mixed = "\n".join((other, changed, "问：对照？答：保留"))
+                editor = send("/editor", mixed)
+                self.assertEqual(editor["blank_choices"], {"1": []})
+                self.assertNotIn("第一批", str(editor))
+                for path in ("/check", "/upload"):
+                    result = send(path, mixed)
+                    stats = result["stats"]
+                    self.assertEqual(stats["material_checks"], {"1": "conflict"})
+                    self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (0, 0))
+                    self.assertNotIn("第一批", str(result))
+                    self.assertNotIn("mH", stats["material_warning"])
+                    for params in (dict(export_indices="[0,2]"), dict(edits='{"1":null}'),
+                                   dict(edits="{}", separate_answers="[1]")):
+                        self.assertNotIn("material_checks", send(path, mixed, **params)["stats"])
+                    self.assertNotIn("material_checks", send(path, old.replace("第一批", "第二批"))["stats"])
+                    restored = send(path, source, edits=json.dumps(
+                        {"0": dict(front=old.replace("第一批", "第二批"), back="")}))
+                    self.assertEqual((restored["stats"]["matched_changes"], restored["stats"]["cards_generated"]), (1, 3))
+                    self.assertNotIn("material_checks", restored["stats"])
+                output = self.root / "本次.apkg"
+                output.write_bytes(self.download(result, "apkg"))
+                self.assertTrue(PackageIndex(prior).guids.isdisjoint(PackageIndex(output).guids))
+                output.write_bytes(self.download(restored, "apkg"))
+                self.assertEqual(PackageIndex(prior).guids, PackageIndex(output).guids)
+
     def test_ambiguous_blank_groups_never_displace_a_third_answer_with_the_new_layout(self):
         from core.package_index import PackageIndex, recover_reference
 

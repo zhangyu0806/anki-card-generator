@@ -871,7 +871,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         const originalMatch = prior?.original_match;
         const inferred = originalStatus?.inferred;
         if (originalStatus?.blank_choices?.length === 0) {
-            byId('noteInfo').textContent += ' · 旧填空分组无法完整核对或已由同批其他题沿用。直接导出会新增，不想新增时请排除本条。';
+            byId('noteInfo').textContent += ' · 旧填空分组无法完整核对或已由同批其他题沿用。直接导出会新增。可先排除本条，另用原题和当时的旧答核实编号后再改。';
         }
         if (inferred) {
             const page = inferred === 'page' || inferred === 'both';
@@ -1020,6 +1020,7 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             if (fragments[i]) add('scan-fragment', '原稿读数可能残缺', i);
             const prior = previous[i];
             if (prior?.inferred) add('inferred', '需核对旧版来源', i);
+            if (prior?.blank_choices) add('blank-groups', '核对旧填空分组', i);
             if (!candidate && matchedEdits.has(i) && !prior?.inferred) add('verified', '上次编辑已匹配旧卡', i);
             else if (prior) {
                 if (prior.answer_status === 'ambiguous') add('unmerged', '原稿未合并', i);

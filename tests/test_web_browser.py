@@ -13155,6 +13155,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 2))
         self.assertNotIn("仅校对", str(data))
 
+    def test_check_locates_changed_legacy_groups_for_bulk_exclusion_before_first_download(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        previous = ("电感甲{{c1::12 mH}}，乙{{c2::12mH}}，批次{{c3::第一批}}\n"
+                    "电荷甲{{c1::10 pC}}，乙{{c2::10pC}}，批次{{c3::第一批}}")
+        raw = ("问：新增？答：保留\n电感甲___，乙___，批次___ 答案：12 mH、12mH、第二批\n"
+               "电荷甲___，乙___，批次___ 答案：10 pC、10pC、第二批")
+        result = app.test_client().post("/upload", data=dict(text=previous)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(raw)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / result["files"]["apkg"])
+        loc("#updateClozeAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#checkResult").filter(has_text="核对旧填空分组").wait_for()
+        self.assertNotIn("第一批", loc("#checkResult").inner_text())
+        loc("#editBeforeExport").click()
+        loc("#materialScope").select_option("blank-groups")
+        self.assertIn("核对旧填空分组（2 条）", loc("#materialScope").inner_text())
+        self.assertIn("直接导出会新增", loc("#noteInfo").inner_text())
+        self.assertTrue(loc("#blankChoice").is_hidden())
+        self.assertIn("第二批", loc("#noteFront").input_value())
+        loc("#excludeMatches").click()
+        self.assertFalse(loc("#includeNote").is_checked())
+        loc("#undoSelection").click()
+        self.assertTrue(loc("#includeNote").is_checked())
+        loc("#excludeMatches").click()
+        with page.expect_response("**/upload") as remaining:
+            loc("#saveNotes").click()
+        self.assertTrue(remaining.value.ok)
+        self.assertEqual([n["index"] for n in remaining.value.json()["preview"]], [0])
+        self.assertNotIn("material_checks", remaining.value.json()["stats"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_choose_old_blank_numbers_then_restore_a_draft_and_refresh_without_losing_the_match(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 568})
