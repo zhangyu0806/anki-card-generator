@@ -28,7 +28,7 @@ from core.anki_exporter import metadata_only_changes, normalize_deck_name, sourc
 from core.batch import (INPUT_SUFFIXES, TYPE_NAMES, AnswerUpdates, BatchReadError, check_original_files, check_page_text, export_scope,
                         generate_batch, limit_batch, load_previous_index, match_package_edits, pdf_issue_locations, reuse_package_ids,
                         wait_for_newer_timestamp)
-from core.cloze import (PRINTED_UNITS, browser_reading_patterns, cloze_preview, cloze_warning,
+from core.cloze import (PRINTED_UNITS, browser_reading_patterns, cloze_layout, cloze_preview, cloze_warning,
                         fill_repeated_clozes, remove_revealing_hints)
 from core.console import prepare_console
 from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_answer_targets,
@@ -64,6 +64,15 @@ def save_materials(files, folder, prefix=''):
         name = file.filename.replace('\\', '/').rsplit('/', 1)[-1]
         documents.append((path, name))
     return documents
+
+
+def previous_answer(old):
+    """只供编辑器核对。填空答案在题面内，补充说明另起一行。"""
+    back = old.back
+    if old.card_type == 'cloze':
+        extra = editable_note(old)['back']
+        back = old.front + ('\n' + extra if extra else '')
+    return {'back': back, 'source': old.display_source}
 
 
 def unmerged_answer(updates, index):
@@ -445,11 +454,12 @@ def restore_reference():
     return response
 
 
+@app.post('/editor/draft-answers', defaults={'editing': False, 'checking': True, 'reviewing': True})
 @app.post('/check', defaults={'editing': False, 'checking': True})
 @app.post('/editor', defaults={'editing': True})
 @app.post('/upload', defaults={'editing': False})
 @track_batch
-def upload(editing, checking=False, progress=None):
+def upload(editing, checking=False, progress=None, reviewing=False):
     """处理上传材料和粘贴文本，返回笔记预览和实际导出数量。"""
     selection = None
     if 'export_indices' in request.form:
@@ -550,9 +560,11 @@ def upload(editing, checking=False, progress=None):
         return jsonify(error='沿用手选的旧答需要开启问答修订、添加旧包和补充原稿，或在编辑器里取消沿用。'), 400
     if 'answer_checks' in request.form and (editing or 'edits' not in request.form or not package):
         return jsonify(error='草稿中的同题旧答需要添加对应的旧包或累计对照。请先备份修改，或取消导出本条。'), 400
+    if reviewing and 'draft_reviews' not in request.form:
+        return jsonify(error='请先在编辑器中核对草稿改答。'), 400
     if 'draft_reviews' in request.form and (
-            editing or not package or not update_answers or 'edits' not in request.form):
-        return jsonify(error='核实草稿改答需要旧包或累计对照，并开启问答修订。'), 400
+            editing or not references or not (update_answers or update_cloze) or 'edits' not in request.form):
+        return jsonify(error='核实草稿改答需要旧版对照，并开启对应的答案修订。'), 400
     if supplemental:
         if not package or not (update_answers or update_cloze):
             return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
@@ -744,11 +756,7 @@ def upload(editing, checking=False, progress=None):
                 if old is None:
                     answers[str(i)] = {'package': True}
                     continue
-                back = old.back
-                if old.card_type == 'cloze':
-                    extra = editable_note(old)['back']
-                    back = old.front + ('\n' + extra if extra else '')
-                answer = answers[str(i)] = {'back': back, 'source': old.display_source}
+                answer = answers[str(i)] = previous_answer(old)
                 if supplemental and updates.qa and not updates.table_batch:
                     guid = cards[i].anki_identity[1]
                     if key := draft_answer_key(cards[i], old, previous_index, guid):
@@ -967,7 +975,17 @@ def upload(editing, checking=False, progress=None):
         return edit_error(NoteEditError(message, i))
 
     if draft_reviews:
-        pending = pending_answer_reviews(cards, indices, previous_index, updates, draft_reviews)
+        pending = pending_answer_reviews(cards, indices, previous_index, updates, draft_reviews, bases)
+        if reviewing:
+            # 改了题面，原题的旧答不能用来确认新去向。只在编辑器中返回本次最终匹配的可核实旧答。
+            # 复用预检，不生成卡包。检查、下载及错误响应中都不提供这些答案。
+            targets = {key: previous_answer(old)
+                       for i, key in pending.items() if (old := updates.revised[i]) is not None
+                       and old.front != originals[i].front
+                       and (old.card_type != 'cloze' or cloze_layout(old.front) != cloze_layout(originals[i].front))}
+            response = jsonify(success=True, targets=targets)
+            response.cache_control.no_store = True
+            return response
         if pending:
             i = min(pending)
             return jsonify(error=f'有 {len(pending)} 条草稿仅凭题面匹配旧卡。请逐条核对后确认更新，'

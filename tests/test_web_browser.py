@@ -566,14 +566,19 @@ class BrowserTests(unittest.TestCase):
         loc("#pasteSummary").click()
         mode.select_option("tsv")
         field.fill("old\tanswer")
-        with page.expect_event("dialog") as cancel:
-            restore.click()
-        cancel.value.dismiss()
+
+        def restore_backup(accept):
+            # 文件读取可能在 click 返回前就完成。先注册应答，避免确认框和浏览器相互等待。
+            page.once("dialog", lambda prompt: prompt.accept() if accept else prompt.dismiss())
+            with page.expect_event("dialog") as event:
+                restore.click()
+            self.assertEqual(event.value.type, "confirm")
+            self.assertIn("替换粘贴区已有的文字", event.value.message)
+
+        restore_backup(False)
         self.assertEqual((field.input_value(), mode.input_value()), ("old\tanswer", "tsv"))
         self.assertEqual(loc("#fileList .file-row").count(), 2)
-        with page.expect_event("dialog") as confirm:
-            restore.click()
-        confirm.value.accept()
+        restore_backup(True)
         restore.wait_for(state="detached")
         self.assertEqual((field.input_value(), mode.input_value()), (text, "csv"))
         self.assertEqual(loc("#fileList .file-row").count(), 1)
@@ -7822,6 +7827,138 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["stats"]["matched_changes"], 1)
         self.assertNotIn("河岸", str(result))
 
+    def test_legacy_cloze_draft_compares_each_occurrence_before_revising_or_saving_separately(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 650})
+        source = "bank 表示 {{c2::河岸::名词}}，又作 {{c2::堤岸}}\n问：apple？答：苹果"
+        old = "bank 表示 {{c2::银行::名词}}，又作 {{c2::金融机构}}\nlight 表示 {{c2::光线::名词}}，又作 {{c2::光源}}"
+        revised = source.splitlines()[0].replace("河岸", "河畔")
+        other = old.splitlines()[1].replace("光线", "亮光")
+        client = app.test_client()
+        before = client.post("/editor", data=dict(text=source)).get_json()
+        previous = client.post("/upload", data=dict(text=old)).get_json()
+        entry = dict(index=0, original=dict(before["notes"][0], include=True), front=revised, back="", include=True)
+        draft = dict(format="anki-card-generator/edits-v2", batch_key=before["batch_key"], count=2, entries=[entry])
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / previous["files"]["apkg"])
+        loc("#updateClozeAnswers").check()
+        loc("#changesOnly").check()
+        loc("#previousOriginal").set_input_files(dict(name="原稿.txt", mimeType="text/plain", buffer=old.encode()))
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(dict(name="旧.json", mimeType="application/json",
+                                              buffer=json.dumps(draft).encode()))
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        lookups = []
+        page.on("request", lambda r: lookups.append(r.url) if r.url.endswith("/editor/draft-answers") else None)
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+        self.assertEqual(lookups, [])
+        self.assertEqual(loc("#oldAnswer").inner_text(), old.splitlines()[0])
+        loc("#clozeDiff summary").click()
+        self.assertEqual(loc("#clozeDiff dd").all_text_contents(), ["银行", "河畔"])
+        loc("#clozeDiff select").last.select_option("1")
+        self.assertEqual(loc("#clozeDiff dd").all_text_contents(), ["金融机构", "堤岸"])
+        loc("#confirmDraftAnswer").check()
+        loc("#noteFront").fill(other)
+        self.assertFalse(loc("#confirmDraftAnswer").is_visible())
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        self.assertNotIn("金融机构", loc("#clozeDiff").text_content())
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+        self.assertEqual(len(lookups), 1)
+        self.assertEqual(loc("#oldAnswer").inner_text(), old.splitlines()[1])
+        self.assertNotIn("银行", loc("#editor").inner_text())
+        loc("#separateAnswer").check()
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertEqual(applied.value.json()["preview"][0]["answer_status"], "separate")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_unbound_draft_targets_the_edited_question_and_never_shows_a_stale_answer(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 650})
+        source = "问：bank？答：河岸\n问：apple？答：苹果"
+        old = "问：bank？答：银行\n问：light？答：光线"
+        client = app.test_client()
+        previous = client.post("/upload", data=dict(text=old)).get_json()
+        before = client.post("/editor", data=dict(text=source)).get_json()
+        entry = dict(index=0, original=dict(before["notes"][0], include=True),
+                     front="light？", back="浅色", include=True)
+        draft = dict(format="anki-card-generator/edits-v2", batch_key=before["batch_key"], count=2, entries=[entry])
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / previous["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#previousOriginal").set_input_files(dict(name="原稿.txt", mimeType="text/plain", buffer=old.encode()))
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(dict(name="旧.json", mimeType="application/json",
+                                              buffer=json.dumps(draft).encode()))
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "")
+        page.route("**/editor/draft-answers", lambda r: r.abort(), times=1)
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+        self.assertIn("未能读取", loc("#oldAnswerSource").inner_text())
+        self.assertNotIn("银行", loc("#editor").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "浅色")
+        loc("#saveNotes").click()
+        loc("#oldAnswer").filter(has_text="光线").wait_for()
+        self.assertIn("改题后", loc("#oldAnswerSource").inner_text())
+        self.assertNotIn("银行", loc("#editor").inner_text())
+        with page.expect_download() as backup:
+            loc("#exportDraft").click()
+        exported = json.loads(backup.value.path().read_bytes())
+        self.assertNotIn("光线", str(exported))
+        self.assertNotIn("银行", str(exported))
+        loc("#confirmDraftAnswer").check()
+        with page.expect_response("**/upload") as reply:
+            loc("#saveNotes").click()
+        self.assertEqual(reply.value.json()["stats"]["answers_revised"], 1)
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_text_comparison_keeps_legacy_draft_approval_and_separate_choice_distinct(self):
+        page, loc = self.page, self.page.locator
+        source = "问：bank？答：河岸\n问：apple？答：苹果"
+        before = app.test_client().post("/editor", data=dict(text=source)).get_json()
+        entry = dict(index=0, original=dict(before["notes"][0], include=True),
+                     front="bank？", back="河畔", include=True)
+        draft = dict(format="anki-card-generator/edits-v2", batch_key=before["batch_key"], count=2, entries=[entry])
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(source)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(dict(name="旧.txt", mimeType="text/plain", buffer="问：bank？答：银行".encode()))
+        loc("#updateAnswers").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#draftTools summary").click()
+        loc("#draftFile").set_input_files(dict(name="改答.json", mimeType="application/json",
+                                              buffer=json.dumps(draft).encode()))
+        loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+        with page.expect_response("**/upload") as blocked:
+            loc("#saveNotes").click()
+        self.assertEqual(blocked.value.status, 400)
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        self.assertIn("推算", loc("#draftAnswerHint").inner_text())
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+        loc("#separateAnswer").check()
+        self.assertFalse(loc("#confirmDraftAnswer").is_visible())
+        with page.expect_response("**/upload") as applied:
+            loc("#saveNotes").click()
+        self.assertEqual(applied.value.json()["preview"][0]["answer_status"], "separate")
+
     def test_unbound_legacy_draft_reviews_only_inferred_overwrites_and_forgets_approval(self):
         from core.package_index import recover_reference
 
@@ -11421,6 +11558,57 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(only_review["review"]["indices"], [0, 1, 2])
         loc("#saveNotes").click()
         loc("#exclusionImpact").filter(has_text="仍勾选 3 条").wait_for()
+
+    def test_fresh_manual_copy_protects_again_after_edit_replacement_or_saving_a_confirmation(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：bank？答：河岸\n问：apple？答：苹果")
+        loc("#previousLabel").click()
+
+        def choose(answer):
+            loc("#previousFiles").set_input_files(dict(
+                name="同名.txt", mimeType="text/plain", buffer=("问：bank？答：" + answer).encode()))
+            loc("#updateAnswers").check()
+
+        def restore(path=None):
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            if path:
+                loc("#draftFile").set_input_files(path)
+                loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+
+        def backup():
+            with page.expect_download() as download:
+                loc("#exportDraft").click()
+            return download.value.path()
+
+        choose("岸边")
+        restore()
+        loc("#noteBack").fill("河畔")
+        copy = backup()
+        self.assertNotIn("岸边", copy.read_text(encoding="utf8"))
+        loc("#cancelEdit").click()
+        restore(copy)
+        loc("#noteBack").fill("水滨")
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "岸边")
+        loc("#cancelEdit").click()
+        loc("#clearPrevious").click()
+        choose("银行")
+        restore(copy)
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        loc("#confirmDraftAnswer").check()
+        saved = backup()
+        self.assertNotIn("银行", saved.read_text(encoding="utf8"))
+        loc("#cancelEdit").click()
+        restore(saved)
+        loc("#saveNotes").click()
+        loc("#confirmDraftAnswer").wait_for()
+        self.assertFalse(loc("#confirmDraftAnswer").is_checked())
 
     def test_partial_draft_conflict_cannot_silently_discard_keep_old_answer_choice(self):
         page, loc = self.page, self.page.locator

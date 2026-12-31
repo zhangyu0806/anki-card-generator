@@ -2315,6 +2315,152 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(actual["stats"]["notes_generated"], 1)
         self.assertIn("apkg", actual["files"])
 
+    def test_editor_can_read_only_the_rechecked_target_of_a_renamed_pending_draft(self):
+        old = "问：bank？答：银行\n问：light？答：光线\n问：run？答：奔跑"
+        before = "问：bank？答：河岸\n问：run？答：经营"
+        package = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+        reads = "/editor/draft-answers"
+        edits = {"0": dict(front="light？", back="浅色"), "1": dict(front="run？", back="运行")}
+
+        def send(path, use_package=False, proof=None, **opts):
+            data = dict(text=before, update_answers="true", edits=json.dumps(edits),
+                        draft_reviews=json.dumps({"0": None, "1": None}), full_preview="1")
+            if use_package:
+                data.update(previous_pdf=(io.BytesIO(package), "旧.apkg"), changes_only="true")
+                if proof:
+                    data["previous_original"] = (io.BytesIO(proof.encode()), "核对.txt")
+            else:
+                data["previous_pdf"] = (io.BytesIO(old.encode()), "原稿.txt")
+            return self.client.post(path, data={**data, **opts})
+
+        initial = set((self.root / "output").iterdir())
+        for use_package, proof in ((False, None), (True, old), (True, None), (True, "问：bank？答：银行")):
+            args = use_package, proof
+            blocked = send("/upload", *args).get_json()
+            self.assertEqual(blocked["field"], "draft_answer")
+            for route in ("/upload", "/check"):
+                result = send(route, *args)
+                self.assertEqual(result.status_code, 400)
+                self.assertNotIn("光线", str(result.get_json()))
+                self.assertNotIn("银行", str(result.get_json()))
+            reply = send(reads, *args)
+            self.assertTrue(reply.cache_control.no_store)
+            info = reply.get_json()
+            self.assertNotIn("银行", str(info))
+            self.assertNotIn("奔跑", str(info))
+            self.assertNotIn("files", info)
+            key = blocked["draft_reviews"]["0"]
+            if not use_package or proof == old:
+                self.assertEqual(set(info["targets"]), {key})
+                self.assertEqual(info["targets"][key]["back"], "光线")
+            else:
+                self.assertEqual(info["targets"], {})
+            cleared = send(reads, *args, draft_reviews=json.dumps(blocked["draft_reviews"])).get_json()
+            self.assertEqual(cleared["targets"], {})
+        self.assertEqual(self.client.post(reads, data=dict(text=old)).status_code, 400)
+        self.assertEqual(set((self.root / "output").iterdir()), initial)
+
+    def test_unbound_draft_overwrites_require_confirmation_against_original_files_too(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        source = "问：bank？答：河岸\n问：apple？答：苹果\n城市 {{c2::台北}}，洲名 {{c5::亚洲}}"
+        for ext, value in (("txt", "问：bank？答：银行"), ("csv", "bank？,银行"),
+                           ("tsv", "bank？\t银行"), ("pdf", "问：bank？答：银行")):
+            def send(route="/upload", *, prior=value, back="河畔", review=None, **opts):
+                data = dict(text=source, update_answers="true", full_preview="1",
+                            edits=json.dumps({"0": dict(front="bank？", back=back)}),
+                            draft_reviews=json.dumps({"0": review}))
+                if ext == "pdf":
+                    data["previous_page_texts"] = json.dumps([dict(file=1, page=1, text=prior)])
+                    content = synthetic_pdf([SCAN])
+                else:
+                    content = prior.encode("utf-8")
+                data["previous_pdf"] = (io.BytesIO(content), "旧." + ext)
+                return self.client.post(route, data={**data, **opts})
+
+            with self.subTest(ext=ext):
+                result = send("/check")
+                self.assertEqual(result.status_code, 400)
+                blocked = result.get_json()
+                self.assertEqual((blocked["field"], blocked["note_index"]), ("draft_answer", 0))
+                key = blocked["draft_reviews"]["0"]
+                self.assertNotIn("银行", str(blocked))
+                self.assertNotIn("河畔", str(blocked))
+                pending = send()
+                self.assertEqual(pending.status_code, 400)
+                self.assertEqual(pending.get_json()["draft_reviews"], {"0": key})
+                self.assertNotIn("files", pending.get_json())
+                self.assertEqual(send(review=key, back="堤岸").status_code, 400)
+                self.assertEqual(send(review=key, prior=value.replace("银行", "钱庄")).status_code, 400)
+                approved = send(review=key).get_json()
+                self.assertEqual(approved["stats"]["answers_revised"], 1)
+                self.assertNotIn("draft_reviews", approved)
+                self.assertEqual(send(separate_answers="[0]").get_json()["preview"][0]["answer_status"], "separate")
+                self.assertEqual(send(export_indices="[1,2]").get_json()["stats"]["notes_generated"], 2)
+                for exact in ("河岸", "河畔"):
+                    response = send(prior=value.replace("银行", exact))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("draft_reviews", response.get_json())
+                self.assertEqual(send(update_answers="false").status_code, 400)
+
+    def test_draft_number_repair_must_restore_a_displaced_answer_not_just_an_unrelated_blank(self):
+        prior = "读数 {{c2::10 nC}}、{{c7::20 nC}}，定值 {{c8::50 nC}}"
+        source = "读数 {{c2::20nC}}、{{c7::10nC}}，定值 {{c8::50nC}}"
+
+        def revise(a, b):
+            front = "读数 {{c2::" + a + "}}、{{c7::" + b + "}}，定值 {{c8::50nC}}"
+            return self.client.post("/check", data=dict(
+                text=source, previous_pdf=(io.BytesIO(prior.encode()), "旧稿.txt"),
+                update_cloze_answers="true", draft_reviews='{"0":null}',
+                edits=json.dumps({"0": dict(front=front, back="")})))
+
+        self.assertEqual(revise("10nC", "21nC").status_code, 200)
+        self.assertEqual(revise("30nC", "20nC").status_code, 200)
+        unsure = revise("30nC", "40nC")
+        self.assertEqual(unsure.status_code, 400)
+        self.assertEqual(unsure.get_json()["field"], "draft_answer")
+        self.assertIn("复习记录", revise("30nC", "10nC").get_json()["error"])
+
+    def test_mixed_draft_checks_each_inferred_cloze_without_disclosing_its_answers(self):
+        old = ("词义 bank {{c2::银行::名词}}，又作 {{c2::银行机构}}\n问：light？答：光线\n"
+               "两地 {{c3::台北}} 与 {{c8::巴黎}}")
+        source = old.replace("银行机构", "堤岸").replace("银行", "河岸").replace("光线", "明亮")
+        package = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+        edits = {"0": dict(front=source.splitlines()[0].replace("河岸", "河畔"), back=""),
+                 "1": dict(front="light？", back="浅色"),
+                 "2": dict(front="两地 {{c3::台中}} 与 {{c8::巴黎}}", back="")}
+
+        def send(path="/upload", keys=None, **opts):
+            data = dict(text=source, previous_pdf=(io.BytesIO(package), "旧.apkg"),
+                        previous_original=(io.BytesIO(old.encode()), "核对.txt"), changes_only="true",
+                        full_preview="1", update_answers="true", update_cloze_answers="true",
+                        edits=json.dumps(edits), draft_reviews=json.dumps(keys or dict.fromkeys(edits)))
+            return self.client.post(path, data={**data, **opts})
+
+        first = send("/check")
+        self.assertEqual(first.status_code, 400)
+        keys = first.get_json()["draft_reviews"]
+        self.assertEqual(set(keys), {"0", "1"})  # 第三条原稿完整命中，不是仅凭题干推断。
+        self.assertEqual(send().get_json()["draft_reviews"], keys)
+        self.assertEqual(send("/editor/draft-answers").get_json()["targets"], {})
+        for private in ("银行", "光线", "河畔", "台北"):
+            self.assertNotIn(private, str(first.get_json()))
+        self.assertEqual(send(card_limit="1").get_json()["draft_reviews"], {"0": keys["0"]})
+        self.assertEqual(send(export_indices="[1]").get_json()["draft_reviews"], {"1": keys["1"]})
+        self.assertEqual(send(keys={"0": keys["1"], "1": keys["1"]}).get_json()["note_index"], 0)
+        approved = send(keys=keys).get_json()
+        self.assertEqual(approved["stats"]["matched_changes"], 3)
+        self.assertNotIn("draft_reviews", approved)
+        self.assertNotIn("河畔", str(approved))
+        edits["0"]["back"] = "补充说明"
+        self.assertEqual(set(send(keys=keys).get_json()["draft_reviews"]), {"0"})
+        self.assertEqual(send(keys=keys, separate_answers="[0]").get_json()["stats"]["matched_changes"], 2)
+        edits["0"]["front"] = old.splitlines()[0]
+        edits["0"]["back"] = ""
+        self.assertEqual(send(keys=keys).get_json()["stats"]["matched_changes"], 2)
+        edits["2"]["front"] = "两地 {{c3::巴黎}} 与 {{c8::台北}}"
+        self.assertIn("复习记录", send(keys=keys).get_json()["error"])
+
     def test_draft_review_only_checks_exported_inferred_revisions_and_is_bound_to_both_versions(self):
         old = "问：bank？答：银行\n问：light？答：光"
         source = "问：apple？答：苹果\n问：light？答：明亮\n问：bank？答：河岸\n城市 {{c2::台北}}，洲名 {{c5::亚洲}}。"

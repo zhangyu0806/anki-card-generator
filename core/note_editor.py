@@ -5,8 +5,8 @@ from dataclasses import replace
 
 from .anki_exporter import assign_note_ids
 from .card_generator import AnkiCard
-from .cloze import (CLOZE_START, cloze_layout, cloze_numbers, moved_cloze_answers, previous_blank_fronts,
-                    reveal_cloze, review_cloze)
+from .cloze import (CLOZE_START, cloze_answer_groups, cloze_layout, cloze_numbers, cloze_reading_front,
+                    moved_cloze_answers, previous_blank_fronts, reveal_cloze, review_cloze)
 from .package_index import fingerprint
 from .plain_text import field_text, has_surrogate
 from .qa import single_cloze_prompt, split_qa
@@ -241,16 +241,30 @@ def check_answer_targets(originals, cards, indices, index, checks, matched, prio
         raise NoteEditError(error, i, "back")
 
 
-def pending_answer_reviews(cards, indices, index, updates, reviews):
-    """草稿没有旧卡证据时，只复核最终要导出、且仅凭同题匹配的问答。"""
+def _repaired_cloze(card, old, base):
+    # 已核实旧稿且确实把错位答案放回原编号，才沿用纠错流程。未动的其他空不能作证。
+    if not old or base != old.front or not card.original_sides:
+        return False
+    before, source, after = (cloze_answer_groups(cloze_reading_front(front))
+                             for front in (base, card.original_sides[0], card.front))
+    return any(len(numbers) == 1 and numbers == after.get(key)
+               and len(source.get(key, ())) == 1 and source[key] != numbers
+               for key, numbers in before.items())
+
+
+def pending_answer_reviews(cards, indices, index, updates, reviews, cloze_bases):
+    """只复核当前要导出的草稿中，仅凭同题或同一填空布局匹配的修订。"""
     requested = [(i, card) for i, card in zip(indices, cards)
-                 if i in updates.revised and card.card_type == "qa" and str(i) in reviews]
+                 if i in updates.revised and str(i) in reviews and card.card_type in {"qa", "cloze"}]
     if not requested:
         return {}
     # 同一标识可能已经修订过。确认只对当前旧内容和本次成品有效，不能据此指定匹配。
-    previous = {guid: sides for guid, kind, sides, _ in index.entries if kind == "qa"}
+    # 旧文本、表格和 PDF 也有同一套题答摘要，只有卡包另带 entries 记录。
+    previous = {guid: sides for (_, sides), guid in index.by_note.items()}
     pending = {}
     for i, card in requested:
+        if card.card_type == "cloze" and _repaired_cloze(card, updates.revised[i], cloze_bases.get(i)):
+            continue
         guid = card.anki_identity[1]
         check = fingerprint(("draft_review", guid, previous[guid], card.note_key))
         if reviews[str(i)] != check:
