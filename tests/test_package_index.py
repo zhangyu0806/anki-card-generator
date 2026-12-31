@@ -403,6 +403,83 @@ class PackageIndexTests(unittest.TestCase):
             self.assertEqual(compare.call_count, 2048)
         self.assertIsNone(package_index.compare_cloze_pairs(current, "g", checks))
 
+    def test_printed_word_swaps_keep_case_power_and_coexisting_spellings_distinct(self):
+        from core.cloze import moved_cloze_answers
+
+        def sentence(words):
+            return "记录 " + " ".join("{{c%d::%s}}" % (i, word) for i, word in enumerate(words, 1))
+
+        cases = [
+            (["Ｐａｒｉｓ", "Ｂｅｒｌｉｎ"], ["Berlin", "Paris"], True),
+            (["Ａ１", "Ｂ２"], ["B2", "A1"], True),
+            (["Ｏ’Neill", "oﬃce", "New‑York"], ["office", "New-York", "O'Neill"], True),
+            (["Ｐａｒｉｓ", "Berlin", "Seoul"], ["Berlin", "Paris", "Oslo"], True),
+            (["Ｐａｒｉｓ", "Berlin", "Seoul"], ["Paris", "Berlin", "Oslo"], False),
+            (["Ａ", "A", "Ｐaris", "Ｂerlin"], ["Ａ", "B", "Berlin", "Paris"], True),
+            (["Ａ", "A", "Ｐaris", "Ｂerlin"], ["Ａ", "B", "Paris", "Berlin"], False),
+            (["Ａ", "A", "Ｐaris", "Ｂerlin"], ["B", "A", "Paris", "Berlin"], False),
+            (["B²", "B³"], ["B3", "B2"], False),
+            (["Ｐ", "Ｍ"], ["m", "p"], False),
+            (["1 ｍＷ", "2 ｍＡ"], ["2 MA", "1 MW"], False),
+            (["X−Y", "P−Q"], ["P-Q", "X-Y"], False),
+            (["甲①", "乙②"], ["乙2", "甲1"], False),
+        ]
+        for size in (9, 12, 28):
+            rest = [f"Item{i}" for i in range(3, size + 1)]
+            cases.append((["Ｐａｒｉｓ", "Ｂｅｒｌｉｎ", *rest], ["Berlin", "Paris", *rest], True))
+        for old, new, conflict in cases:
+            before, after = sentence(old), sentence(new)
+            with self.subTest(old=old, new=new):
+                self.assertIs(moved_cloze_answers(before, after), conflict)
+                exporter = AnkiExporter()
+                exporter.add_cards(generate_batch([], self.types, text=before)[0])
+                exporter.export(str(self.path))
+                updates = AnswerUpdates(cloze=True)
+                cards, _ = generate_batch([], self.types, text=after, answer_updates=updates)
+                self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
+                self.assertEqual(updates.reassigned_clozes, {0} if conflict else set())
+                self.assertEqual(cards[0].front, after)
+
+    def test_old_indexes_with_fullwidth_terms_check_only_confirmed_printed_swaps(self):
+        from core.cloze import single_printed_forms
+
+        def line(j, words, labels):
+            return f"路线{j} " + "、".join("{{c%d::%s}}" % pair for pair in zip(labels, words))
+
+        cases = [
+            (["Ａ１", "Ｂ２"], ["A1", "B2"], [2, 5]),
+            (["Ｐaris", "Ｂerlin"], ["Paris", "Berlin"], [2, 5]),
+            (["O’Neill", "O’Brien"], ["O'Neill", "O'Brien"], [2, 5]),
+            (["New‑York", "Cape‑Town"], ["New-York", "Cape-Town"], [2, 5]),
+            (["oﬃce", "ﬂower"], ["office", "flower"], [2, 5]),
+            (["Ｐａｒｉｓ", "Berlin", "Seoul"], ["Paris", "Berlin", "Oslo"], [2, 5, 8]),
+            (["Ｐａｒｉｓ", "Ｂｅｒｌｉｎ"] * 2, ["Paris", "Berlin"] * 2, [2, 5, 2, 5]),
+        ]
+        for size in (9, 12, 28):
+            tail = [f"Item{i}" for i in range(3, size + 1)]
+            cases.append((["Ｐａｒｉｓ", "Ｂｅｒｌｉｎ", *tail], ["Paris", "Berlin", *tail], list(range(1, size + 1))))
+
+        old_text = "\n".join(line(i, words, labels) for i, (words, _, labels) in enumerate(cases))
+        # 早期卡包对这些答案保留原字宽和词内标点。
+        with patch("core.cloze._layout_key", side_effect=lambda word: word):
+            exporter = AnkiExporter()
+            exporter.add_cards(generate_batch([], self.types, text=old_text)[0])
+            exporter.export(str(self.path))
+        for swapped in (True, False):
+            lines = []
+            for i, (_, words, labels) in enumerate(cases):
+                change = {words[0]: words[1], words[1]: words[0]} if swapped else {}
+                lines.append(line(i, [change.get(word, word) for word in words], labels))
+            updates = AnswerUpdates(cloze=True)
+            cards, _ = generate_batch([], self.types, text="\n".join(lines), answer_updates=updates)
+            self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates),
+                             set(range(len(cases))))
+            self.assertEqual(updates.reassigned_clozes, set(range(len(cases))) if swapped else set())
+        self.assertLessEqual(max(len(v) for _, v in single_printed_forms(lines[-1])), 4)
+        self.assertFalse(list(single_printed_forms(lines[-1] + " {{c29::End}}")))
+        self.assertFalse(list(single_printed_forms(lines[0] + "长" * 4096)))
+        self.assertFalse(list(single_printed_forms("甲 {{c2::A}}、乙 {{c5::Ａ}}")))
+
     def test_cloze_spacing_in_copied_answers_does_not_hide_a_number_swap(self):
         from core.cloze import moved_cloze_answers
 

@@ -133,7 +133,11 @@ def _unique_forms(keys):
 
 
 def _layout_key(answer):
-    return normalize("NFC", " ".join(_LAYOUT_CHAR.sub("", answer).split()))
+    plain = " ".join(_LAYOUT_CHAR.sub("", answer).split())
+    # 限于字母、数字、印刷连字和词内标点。整段 NFKC 会把上标、圈号等也变成普通数字。
+    if _PRINTED.search(plain):
+        plain = _IN_WORD.sub(lambda m: "'" if m[0] == "’" else "-", plain.translate(_PRINTED_WORD))
+    return normalize("NFC", plain)
 
 
 def _layout_keys(answers):
@@ -152,6 +156,8 @@ def layout_aliases(front):
                 difference = "有不可见字符"
             elif " ".join(raw.split()) != raw:
                 difference = "有连续或特殊空白"
+            elif _PRINTED.search(raw):
+                difference = "使用了全角字符、印刷连字或词内标点"
             else:
                 difference = "使用了不同的字符组合"
             where = f"c{first} 与 c{second}" if first != second else f"c{first} 内"
@@ -266,6 +272,30 @@ def printed_reading_forms(answer):
     for value in sorted(forms):
         if value != answer and _assignment_reading(value) == parts:
             yield value
+
+
+def single_printed_forms(text):
+    """旧索引可能保留全角字母等原写法。只核对独占一个编号、没有并列等价词的答案。"""
+    slots = text.count("{{c")
+    if len(text) > 4096 or not 2 <= slots <= 28:
+        return
+    groups = cloze_answer_groups(text, literal=True)
+    occupied = Counter(n for labels in groups.values() for n in labels)
+    for raw, key in _layout_keys(groups).items():
+        if len(groups[raw]) != 1 or len(key) > 128 or _assignment_reading(raw):
+            continue
+        label = next(iter(groups[raw]))
+        if occupied[label] != 1:
+            continue
+        # 一次只试一种整词排版。不会逐个字符、按题序或根据近似拼写猜答案。
+        forms = [raw, key, key.translate(_WIDE_WORD), key.translate(_WIDE_CAPS)]
+        if "'" in key or "-" in key:
+            for dash in "‐‑":
+                forms.append(_IN_PRINT.sub(lambda m: "’" if m[0] == "'" else dash, key))
+        if "f" in key or "st" in key:
+            forms.append(_LATIN_PAIR.sub(lambda m: _LIGATURE_FOR[m[0]], key))
+        # 长题沿用普通读数每空最多四种的预算。短题也不超过含容差读数的八种。
+        yield label, list(dict.fromkeys(forms))[:4 if slots > 8 else 8]
 
 
 def single_reading_forms(text):
@@ -613,7 +643,14 @@ _EXPANSIONS = {**_LIGATURES, **PRINTED_UNITS}
 _PRINTED = re.compile(r"[\uff01-\uff5e\ufb00-\ufb06’‐‑]")
 _PLAIN = {code: code - 0xfee0 for code in range(0xff01, 0xff5f)}
 _PLAIN.update(str.maketrans(_LIGATURES))
+_WIDE_WORD = {ord(c): ord(c) + 0xfee0 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"}
+_WIDE_CAPS = {c: wide for c, wide in _WIDE_WORD.items() if chr(c).isupper()}
+_PRINTED_WORD = {wide: ascii_code for ascii_code, wide in _WIDE_WORD.items()}
+_PRINTED_WORD.update(str.maketrans(_LIGATURES))
 _IN_WORD = re.compile(r"(?<=[A-Za-z])[’‐‑](?=[A-Za-z])")
+_IN_PRINT = re.compile(r"(?<=[A-Za-z])['-](?=[A-Za-z])")
+_LIGATURE_FOR = {word: mark for mark, word in _LIGATURES.items()}
+_LATIN_PAIR = re.compile("|".join(sorted(_LIGATURE_FOR, key=len, reverse=True)))
 
 
 # 只在比较时忽略排版和双向文字控制字符。保留表情和其他文字中的连接符 U+200C、U+200D。

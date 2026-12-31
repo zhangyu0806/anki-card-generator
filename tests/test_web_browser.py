@@ -14729,6 +14729,29 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
 
+    def test_printed_cloze_edits_do_not_transfer_grades_across_fullwidth_and_word_glyphs(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("甲 {{c2::Ｐａｒｉｓ}}，乙 {{c5::Ｂｅｒｌｉｎ}}，丙 {{c9::oﬃce}}，丁 {{c12::New‑York}}")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        posted = []
+        page.on("request", lambda r: posted.append(r.url) if r.url.endswith("/upload") else None)
+        for change in ("甲 {{c2::Berlin}}，乙 {{c5::Paris}}，丙 {{c9::office}}，丁 {{c12::New-York}}",
+                       "甲 {{c2::Paris}}，乙 {{c5::Berlin}}，丙 {{c9::New-York}}，丁 {{c12::office}}"):
+            loc("#noteFront").fill(change)
+            loc("#saveNotes").click()
+            loc("#editorError").filter(has_text="复习记录").wait_for()
+            self.assertEqual(loc("#noteFront").input_value(), change)
+            self.assertEqual(posted, [])
+        loc("#noteFront").fill("乙 {{c5::Berlin}}，甲 {{c2::Paris}}，丙 {{c9::office}}，丁 {{c12::New-York}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(posted), 1)
+        self.assertIn("4 张卡", loc(".preview-card-type").inner_text())
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_cloze_rotation_checks_each_answer_before_first_save(self):
         page, loc = self.page, self.page.locator
         loc("#pasteSummary").click()

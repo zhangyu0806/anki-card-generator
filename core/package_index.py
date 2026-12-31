@@ -13,7 +13,8 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_pair_layout_variants,
                     cloze_spacing_details, cloze_unit_layout,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_reading_fronts,
-                    previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_reading_forms)
+                    previous_blank_fronts, printed_reading_forms, prior_unit_blanks, reveal_cloze, single_printed_forms,
+                    single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_model_codes, scan_model_prompts, scan_reading_candidates, short_meter_prompt,
                           short_meter_reading, tolerance_count, unit_variants)
@@ -208,23 +209,27 @@ def cloze_neighbors(front, guid):
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
 
 
-def compare_legacy_readings(front, guid, checks, *, neighbors=None):
+def compare_legacy_readings(front, guid, checks, *, neighbors=None, printed=False):
     """只认能逐对核实的换号循环。所有空都能确认原编号才可单独解除提醒。"""
     slots = front.count("{{c")
     long_note = slots > 8
     if long_note:
-        # 长题只看完整的相邻组合，且每空须有自己的读数和编号。
+        # 长题只看完整的相邻组合，且每空须有自己的答案和编号。
         if not neighbors or len(neighbors) != slots:
             return None
         checks = neighbors
     forms = dict(single_reading_forms(front))
+    if printed:
+        words = dict(single_printed_forms(front))
+        if any(len(variants) > 1 for variants in words.values()):
+            forms.update(words)
     if len(forms) < 2 or (long_note and len(forms) != slots):
         return None
     previous = {label: set() for label in forms}
     spellings = {}
     pending = []
     for (left, a), (right, b) in combinations(forms.items(), 2):
-        # 普通读数每对至多 16 种写法，两项都有容差时至多 64 种。只在旧包确实收录这对读数时核对编号。
+        # 两种答案最多核对 64 对写法。只在旧包确实收录这对完整答案时核对编号。
         for x, y in product(a, b):
             if x == y:
                 continue

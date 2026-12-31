@@ -300,9 +300,10 @@ def _reassigned_cloze(card, index, guid, old):
                 old = cloze_reading_front(card.front, legacy=style)
                 if old != card.front and (pair := cloze_assignment(old, guid)) and prior[0] == pair[0]:
                     return prior[1] != pair[1]
+        if readings != card.front or status is None:
             # 长题已从新版记录核实编号时，无需再逐对尝试旧写法。
             neighbors = index.cloze_pairs.get(guid) if status is None else None
-            result = compare_legacy_readings(card.front, guid, checks, neighbors=neighbors)
+            result = compare_legacy_readings(card.front, guid, checks, neighbors=neighbors, printed=status is None)
             if result is not None:
                 if result:
                     return True

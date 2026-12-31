@@ -215,7 +215,10 @@ function movedClozeAnswers(before, after) {
                 key = '\0' + reading;
             } else {
                 key = answer.replace(/[\u00ad\u200b\u2060\ufeff\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
-                    .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim().normalize('NFC');
+                    .replace(/[\s\x1c-\x1f\x85]+/gu, ' ').trim()
+                    .replace(/[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a\ufb00-\ufb06]/gu, c => c.normalize('NFKC'))
+                    .replace(/([A-Za-z])([’‐‑])(?=[A-Za-z])/g, (_, c, mark) => c + (mark === '’' ? "'" : '-'))
+                    .normalize('NFC');
             }
             keys.set(answer, key);
             counts.set(key, (counts.get(key) || 0) + 1);
