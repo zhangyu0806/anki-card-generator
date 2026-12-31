@@ -4405,6 +4405,33 @@ class BrowserTests(unittest.TestCase):
             line.select_option(n)
             self.assertTrue(fix.is_hidden(), n)
 
+    def test_confirming_damaged_model_labels_keeps_typed_text_and_points_out_an_isolated_digit(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        loc("#fileInput").set_input_files(dict(name="型号.pdf", mimeType="application/pdf", buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        field, summary = loc("#pageTextValue"), loc("#pageCheckSummary")
+        fix = loc("#fixAnswerMark")
+        for value, marker in (("Z 型 300", "："), ("M.2 2280", "·"), ("DX-OI 5", "：")):
+            with self.subTest(value=value):
+                raw = f"问：型号是什么？\n\n{marker} {value}"
+                field.fill(raw)
+                loc("#checkPageText").click()
+                summary.filter(has_text="0 条笔记").wait_for()
+                self.assertTrue(fix.is_hidden())
+                loc("#gotoPageLine").click()
+                self.assertEqual(field.evaluate("e => e.value.slice(e.selectionStart,e.selectionEnd)"), raw)
+                self.assertNotIn(value, loc("#pageCheckResult").inner_text())
+                fix.filter(has_text="补「答：」").click()
+                summary.filter(has_text="1 条笔记").wait_for()
+                self.assertEqual(field.input_value(), "问：型号是什么？\n答： " + value)
+                self.assertEqual("需核对字符" in summary.inner_text(), value == "DX-OI 5")
+                loc("#undoAnswerMark").click()
+                summary.filter(has_text="0 条笔记").wait_for()
+                self.assertEqual(field.input_value(), raw)
+
     def test_missing_whole_model_label_selects_the_unmodified_pair_without_offering_a_repair(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

@@ -386,7 +386,7 @@ function createPageTexts(onChange, options, firstPage) {
         const q = /^(问题?|Q(?:uestion)?) *[:：] *(?:(?:设备|产品|机器|仪器)?型号(?:是什么|是多少|为何)?|(?:what is (?:the )?)?model(?: number)?)[?？]$/i;
         const label = q.exec(rows[n - 1].trim());
         if (!label || !/^[ 　]*$/.test(rows[n])) return;
-        const answer = /^([ 　]*)[:：.．·] +([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})$/.exec(rows[n + 1]?.trimEnd());
+        const answer = /^([ 　]*)[:：.．·] +([A-Za-z0-9×.·。．一刁卜丨|型 -]{1,24})$/.exec(rows[n + 1]?.trimEnd());
         if (!answer || !/\d/.test(answer[2]) || /^[A-H] *[.．·]/i.test(answer[2])) return;
         return {indent: answer[1], label: label[1].startsWith('问') ? '答：' : 'A:'};
     }

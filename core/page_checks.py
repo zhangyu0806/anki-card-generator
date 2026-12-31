@@ -1435,12 +1435,16 @@ def scan_model_prompts(question):
 
 def _broken_model(prompt, value, *, blank=False):
     # 实际扫描中出现 H × ． 300、HX 刁 00 和 0<-200。仅标出短型号内的断点，不猜字母或数字。
-    if len(value) > 24 or not re.search(r"[×一刁卜丨|<]| [·.。] ", value):
+    if len(value) > 24:
+        return False
+    # 低清页中「DX-OI 5」可能把紧挨的数字读成两个字母。仅提醒核对，不在 O、I 与 0、1 之间选边。
+    isolated = re.fullmatch(r"[A-Z]{2,6}-(?:O[Il]|[Il]O) +[0-9]", value.strip())
+    if not isolated and not re.search(r"[×一刁卜丨|<]| [·.。] ", value):
         return False
     code = "".join(value.split())
     damaged = r"(?:[A-Za-z]{0,5}×[A-Za-z]{0,3}[-.·。一刁]?|[A-Za-z]{1,6}[一刁卜丨|])[0-9]{2,6}[A-Za-z]?"
     # 点号和 <- 只看原来的间距，跳过 HT.301、10 < -200 等普通写法。
-    if not (re.fullmatch(damaged, code)
+    if not (isolated or re.fullmatch(damaged, code)
             or re.fullmatch(r"[A-Za-z]{1,6} +[.·。] +[0-9]{2,6}[A-Za-z]?", value.strip())
             or re.fullmatch(r"[0-9]{1,3}<-[0-9]{2,6}", value.strip())):
         return False
@@ -1579,7 +1583,7 @@ def model_answer_lines(text, issues):
         if not re.fullmatch(r"[ 　]*", rows[i + 1]) or any("\t" in line for line in rows[i:i + 3]):
             continue
         label = re.fullmatch(r"(问题?|Q(?:uestion)?) *[:：] *(.*)", rows[i].strip(), re.I)
-        key = re.fullmatch(r"([:：.．·] +)?([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})", rows[i + 2].strip())
+        key = re.fullmatch(r"([:：.．·] +)?([A-Za-z0-9×.·。．一刁卜丨|型 -]{1,24})", rows[i + 2].strip())
         if not label or not key or not next(scan_model_prompts(label[2]), None):
             continue
         prompt, value = label[2], key[2]
@@ -1591,7 +1595,9 @@ def model_answer_lines(text, issues):
             if not re.search(r"[-一刁卜丨|]", value):
                 continue
             code = r"[A-Z]{2,6}-[A-Z]{0,4}[0-9]{2,6}[A-Za-z]{0,3}"
-        if not re.fullmatch(code, value) and not _broken_model(prompt, value.replace("．", ".")):
+        # 「Z 型 300」「M.2 2280」的空格和点属于型号，必须连同原文保留。没有残留答标时不猜。
+        typed = key[1] and re.fullmatch(r"(?:[A-Z]{1,4} *型 *[0-9]{3,6}|M[.．]2 +[0-9]{4,5})", value)
+        if not typed and not re.fullmatch(code, value) and not _broken_model(prompt, value.replace("．", ".")):
             continue
         previous = rows[nonempty[j - 1]].strip() if j else ""
         if (previous.endswith(("?", "？")) or option_line(previous)

@@ -2902,6 +2902,33 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("没有答标", str(result), other)
             self.assertNotIn("model_marks", result)
 
+    def test_model_repair_needs_a_residual_label_and_preserves_internal_type_and_decimal_marks(self):
+        from core.page_checks import scan_fragment, symbol_checks
+
+        def check(text):
+            return self.client.post("/pdf/check-text", data={"text": text}).get_json()
+
+        for value in ("Z 型 300", "T型1200", "M.2 2280", "M．2 22110", "DX-OI 5", "XZ-lO 8"):
+            for prompt, separator in (("问：型号是什么？", "： "), ("Q: Model?", "· ")):
+                with self.subTest(value=value, prompt=prompt):
+                    raw = prompt + "\n\n" + separator + value
+                    d = check(raw)
+                    self.assertEqual(d["model_marks"], [1])
+                    self.assertNotIn(value, str(d))
+                    self.assertEqual((d["notes"], d["cards"]), (0, 0))
+                    for other in (raw + "\nB. 选项", raw + "\n答：另一种", prompt + "\n\n" + value,
+                                  raw.replace(prompt, "问：长度？")):
+                        self.assertNotIn("model_marks", check(other), other)
+        for value in ("A.2 2280", "A. Z 型 300", "M.2 22", "3.2 2200", "M.2 2280 mm", "Z 型 300 V",
+                      "M.2 2280 / M.2 2230", "Z 型 -300", "Z 型 100.5", "M.2-2280"):
+            self.assertNotIn("model_marks", check("问：型号是什么？\n\n· " + value), value)
+        self.assertEqual(scan_fragment("Model?", "DX-OI 5"), "broken_model")
+        self.assertIn("型号", str(symbol_checks("问：型号是什么？\n答： DX-OI 5")))
+        self.assertNotIn("DX-OI 5", str(symbol_checks("问：型号是什么？\n答： DX-OI 5")))
+        for value in ("DX-OI5", "DX-015", "DX-IO 15", "DX-II 5", "M.2 2280", "Z 型 300"):
+            self.assertIsNone(scan_fragment("Model?", value), value)
+        self.assertIsNone(scan_fragment("电压？", "DX-OI 5"))
+
     def test_missing_model_label_after_a_gap_requires_an_explicit_prompt_and_an_isolated_code(self):
         def check(value, **opts):
             return self.client.post("/pdf/check-text", data=dict(text=value, **opts)).get_json()
