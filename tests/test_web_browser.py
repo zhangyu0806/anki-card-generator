@@ -14121,6 +14121,34 @@ class BrowserTests(unittest.TestCase):
         loc("#editor").wait_for(state="hidden")
         self.assertEqual(loc("#statCards").inner_text(), "2")
 
+    def test_angle_and_compound_unit_selection_keeps_temperature_and_unit_case_separate(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        loc("#pasteSummary").click()
+        field = loc("#sourceText")
+        raw = ("倾角 {{c3::−30 °}}，读数 {{c7::12 N·m}}，磁通 {{c9::55 mWb}}，"
+               "核对 -30°、12N ⋅ m、55 MWb、-30°C，复测 −30°、12 N∙m、55mWb，保留 −30° F。")
+        field.fill(raw)
+        for word, number in (("-30°", 3), ("12N ⋅ m", 7), ("55 MWb", 1), ("-30°C", 2)):
+            start = raw.index(word)
+            field.evaluate("(el, range) => el.setSelectionRange(...range)", [start, start + len(word)])
+            loc("#pasteCloze [data-mark]").click()
+            raw = raw[:start] + "{{c" + str(number) + "::" + word + "}}" + raw[start + len(word):]
+            self.assertEqual(field.input_value(), raw)
+        loc("#generateBtn").click()
+        loc("#result").wait_for()
+        self.assertEqual(loc("#statCards").inner_text(), "5")
+        self.assertIn("复测 ［…］、［…］、［…］，保留 −30° F", loc("#previewCards").inner_text())
+        loc("#openEditor").click()
+        loc("#noteCloze [data-fill]").click()
+        loc("#noteCloze").filter(has_text="补挖 3 处").wait_for()
+        original = raw.rstrip("。")
+        expected = original.replace("复测 −30°、12 N∙m、55mWb", "复测 {{c3::−30°}}、{{c7::12 N∙m}}、{{c9::55mWb}}")
+        self.assertEqual(loc("#noteFront").input_value(), expected)
+        loc("#noteCloze [data-undo]").click()
+        self.assertEqual(loc("#noteFront").input_value(), original)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_concentration_selection_and_editor_keep_case_sensitive_unit_prefixes(self):
         loc = self.page.locator
         loc("#pasteSummary").click()

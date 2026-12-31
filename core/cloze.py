@@ -708,6 +708,11 @@ _FRACTION_RULES = _unit_rules(_PRINTED_UNIT, _FRACTION_READING)
 _GROUPED_RULES = _unit_rules(_PRINTED_UNIT, _READING)
 _FIELD_RULES = _unit_rules(_FIELD_UNIT, _READING)
 _CURRENT_RULES = MEASUREMENT, UNIT, READING = _unit_rules(_UNIT, _READING)
+# 补挖和选词只比较完整读数。不能让新单位改变旧卡摘要、空外单位或容差的解析。
+_EXTRA_UNIT = r"(?:°|mmol ?/ ?L|mL ?/ ?min|V ?/ ?s|mWb|N ?[·⋅∙] ?m)"
+_EXTRA_UNIT_MARK = re.compile(_EXTRA_UNIT, re.I)
+_REPEAT_UNITS = rf"(?:{_UNIT}|{_EXTRA_UNIT})"
+_REPEAT_MEASUREMENT, _REPEAT_UNIT, _ = _unit_rules(_REPEAT_UNITS, _READING)
 # 必须明确写出十的幂。1003 等扁平数字不能推断成 10⁻³。
 _TEN = (r"((?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+)? ?[×xX] ?)?10) ?"
         r"([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^ ?(?:[+−-] ?)?[0-9]+)")
@@ -721,7 +726,7 @@ def browser_reading_patterns():
         return regex.pattern.replace(_STRICT_CHARGE, _CHARGE)
 
     return dict(measurement=pattern(MEASUREMENT), unit=pattern(UNIT), reading=READING.pattern,
-                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE)
+                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE, extra_unit=_EXTRA_UNIT)
 
 
 _TEMPERATURE_FORMS = {"℃": "°C", "°C": "℃", "℉": "°F", "°F": "℉"}
@@ -893,7 +898,7 @@ def _repeat_matches(pattern, text, after_blank=False):
             sign = previous(start)
             if sign >= 0 and plain[sign] in "+±−-" and not operator(sign):
                 value = _repeat_text(match[0])
-                if _reading_parts(value) or _tolerance_parts(value):
+                if _reading_parts(value) or _tolerance_parts(value) or _REPEAT_MEASUREMENT.fullmatch(value):
                     continue
         elif (plain[start] in "+±−-" and pos > start + 1 and _SPACING.fullmatch(plain[start + 1])
               and operator(start) and re.match(r"[+±−-] [0-9]", _repeat_text(match[0]))):
@@ -903,14 +908,15 @@ def _repeat_matches(pattern, text, after_blank=False):
         if plain[start].isdecimal() or plain[start] in "+±−-":
             if inside_number(start, pos):
                 value = _repeat_text(match[0])
-                if _reading_parts(value) or _tolerance_parts(value):
+                if _reading_parts(value) or _tolerance_parts(value) or _REPEAT_MEASUREMENT.fullmatch(value):
                     continue
-        elif start and UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
+        elif start and _REPEAT_UNIT.fullmatch(_repeat_text(match[0])) and inside_unit(start):
             continue
         # 读数后的另一个单位带幂次或除号时，视为完整复合单位，例如 3 m s⁻¹、3 kg m/s²。
         if (product := _PRODUCT.match(plain, pos)) and UNIT.fullmatch(product[1]):
             value = _repeat_text(match[0])
-            if UNIT.fullmatch(value) or MEASUREMENT.fullmatch(value) or SCIENTIFIC.fullmatch(value) or _tolerance_parts(value):
+            if (_REPEAT_UNIT.fullmatch(value) or _REPEAT_MEASUREMENT.fullmatch(value)
+                    or SCIENTIFIC.fullmatch(value) or _tolerance_parts(value)):
                 continue
         if offsets is None:
             yield start, pos
@@ -958,7 +964,7 @@ def _power_spellings(plain):
     return forms
 
 
-def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False, old_charge=False):
+def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False, old_charge=False, echo=False):
     # 仅为下划线题分组和查重。用户明确写出的编号一律保留。
     value = _repeat_text(value, previous=previous).strip()
     if (old_meters and _NEW_METER.search(value)) or (old_charge and _CHARGE_MARK.search(value)):
@@ -967,6 +973,12 @@ def _repeat_key(value, *, previous=None, tolerance=True, old_meters=False, old_c
         return "".join(parts[0]) + "±" + "".join(parts[1])
     if parts := _reading_parts(value, previous):
         return "".join(parts)
+    # 题面查重和主动补挖不改变已有下划线题的自动编号，避免下次改答时错配。
+    if echo:
+        if hit := _REPEAT_MEASUREMENT.fullmatch(value):
+            return hit[1].replace(" ", "").replace("−", "-") + _repeat_unit_key(hit[2])
+        if _EXTRA_UNIT_MARK.fullmatch(value):
+            return _repeat_unit_key(value)
     _, unit, _ = previous or _CURRENT_RULES
     if unit.fullmatch(value):
         return _unit_key(value)
@@ -1023,9 +1035,9 @@ def _repeat_forms(value, powers, tolerances, visible=None):
         unit = power[3]
         if not unit or not numbers:
             return numbers
-    elif reading := MEASUREMENT.fullmatch(value):
+    elif reading := _REPEAT_MEASUREMENT.fullmatch(value):
         numbers, unit = _number_forms(reading[1]), reading[2]
-    elif UNIT.fullmatch(value):
+    elif _REPEAT_UNIT.fullmatch(value):
         return tuple(_unit_forms(value.replace(" ", "")))
     else:
         return _number_forms(value) if READING.fullmatch(value) else (value,)
@@ -1217,6 +1229,10 @@ def cloze_spacing_details(text, prior, *, verified):
     return result
 
 
+def _repeat_unit_key(unit):
+    return unit.replace(" ", "").replace("⋅", "·").replace("∙", "·")
+
+
 def _unit_forms(unit):
     # 扫描件会把 m/s 切成 m/ s。只在已识别的复合单位内允许斜线两侧有空格。
     # 只对已识别的单位枚举等价字形，保留微、毫、兆等前缀的区别。
@@ -1229,6 +1245,8 @@ def _unit_forms(unit):
         units += [s[:-1] + " " + s[-1] for s in units] + [
             s[:-1] + gap + s[-1] for s in units for dot in "·⋅∙"
             for gap in (dot, dot + " ", " " + dot, " " + dot + " ")]
+    elif re.fullmatch(r"N[·⋅∙]m", unit, re.I):
+        units = [unit[0] + left + dot + right + unit[2] for dot in "·⋅∙" for left in ("", " ") for right in ("", " ")]
     elif unit in _TEMPERATURE_FORMS:
         units = [unit, _TEMPERATURE_FORMS[unit]]
         units += ["° " + u[1:] for u in units if u.startswith("°")]
@@ -1250,8 +1268,11 @@ def _repeat_pattern(value):
     power = SCIENTIFIC.fullmatch(value)
     if READING.fullmatch(value) or (power and not power[3]):
         # 只挖数值时允许紧跟单位，但不能从另一个小数或千分位中补出半个数。
-        return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_UNIT})?(?![A-Za-z0-9_]))"), literal
+        return (_NUMBER_START, rf"(?![.,][0-9]|{_GAP}{_POWER})(?=(?:{_REPEAT_UNITS})?(?![A-Za-z0-9_]))"), literal
     end = _UNIT_END
+    if value.endswith("°"):
+        # 角度不是温度的一部分。紧排温标由 _UNIT_END 覆盖，这里保护「5° C」等写法。
+        end += rf"(?!{_SPACING.pattern}[CFcf](?![A-Za-z]))"
     if value.endswith("C"):
         end += r"(?!\+\+|#)"
     if value[-1] in "WwAa":
@@ -1259,10 +1280,10 @@ def _repeat_pattern(value):
     if _tolerance_parts(value):
         # 两段连续容差不能只挖前半段。
         return (_NUMBER_START, end + rf"(?!{_GAP}±)"), literal
-    if MEASUREMENT.fullmatch(value) or power:
+    if _REPEAT_MEASUREMENT.fullmatch(value) or power:
         # 不从负数、小数或平方单位和复合单位中截取较短的读数。
         return (_NUMBER_START, end), literal
-    if UNIT.fullmatch(value):
+    if _REPEAT_UNIT.fullmatch(value):
         return (r"(?<![A-Za-z_µμ°Ω])", end), literal
     return (left, right), (f"(?i:{literal})" if len(value) > 1 else literal)
 
@@ -1276,7 +1297,7 @@ def _repeated_pattern(values, visible, *, tolerances=None):
     # 只保留确实出现在题面的写法，避免将所有分数、负号和复合单位的空格组合同时存入内存。
     repeats = {v for value in values for v in _repeat_forms(value, powers, tolerances, plain)
                if v and v.casefold() in folded
-               and (v in plain or not (MEASUREMENT.fullmatch(v) or SCIENTIFIC.fullmatch(v)))}
+               and (v in plain or not (_REPEAT_MEASUREMENT.fullmatch(v) or SCIENTIFIC.fullmatch(v)))}
     if not repeats:
         return None
     # 先按长度匹配。仅合并相邻且边界相同的候选，避免为每个读数重复编译同一份单位规则。
@@ -1419,7 +1440,7 @@ def cloze_preview(text: str):
     """遮盖普通题面中的答案和漏标的重复词。原生 Anki 仍按原编号出题。"""
     parts, blanks, pattern = _cloze_parts(text)
     raw_answers = {(m[1], m[2].partition("::")[0].strip()) for m in blanks}
-    answers = {(number, _repeat_key(value)) for number, value in raw_answers}
+    answers = {(number, _repeat_key(value, echo=True)) for number, value in raw_answers}
     unmarked = pattern and any(match for i, part in enumerate(parts)
                                 for match in _repeat_matches(pattern, part, i > 0))
     warnings = []
@@ -1444,13 +1465,13 @@ def fill_repeated_clozes(text):
         return text, 0, 0
     by_answer = {}
     for blank in blanks:
-        key = _repeat_key(blank[2].partition("::")[0])
+        key = _repeat_key(blank[2].partition("::")[0], echo=True)
         by_answer.setdefault(key, set()).add(blank[1])
     count = skipped = 0
 
     def fill(value):
         nonlocal count, skipped
-        choices = by_answer.get(_repeat_key(value), set())
+        choices = by_answer.get(_repeat_key(value, echo=True), set())
         if len(choices) != 1:
             skipped += 1
             return value

@@ -4737,6 +4737,33 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(list(csv.reader(io.StringIO(csv_data)))[1:],
                          [[item["front"], item["back"]] for item in records])
 
+    def test_measurement_echoes_use_the_same_mask_in_both_downloads_and_keep_old_review_numbers(self):
+        raw = ("角度 {{c2::−30 °}}，复测 -30°，保留 -30°C\n"
+               "转矩 {{c5::12 N·m}}，复测 12N ⋅ m，另有 12 N·m/s")
+        data = self.client.post("/upload", data=dict(text=raw, format="all", full_preview="1")).get_json()
+        expected = ["角度 ［…］，复测 ［…］，保留 -30°C", "转矩 ［…］，复测 ［…］，另有 12 N·m/s"]
+        self.assertEqual([row["front"] for row in data["preview"]], expected)
+        self.assertTrue(all("未挖空" in row["cloze_warning"] for row in data["preview"]))
+        records = json.loads(self.download(data, "flashcards"))
+        self.assertEqual([row["front"] for row in records], expected)
+        self.assertEqual([row["back"] for row in records], ["角度 −30 °，复测 -30°，保留 -30°C",
+                                                            "转矩 12 N·m，复测 12N ⋅ m，另有 12 N·m/s"])
+        rows = list(csv.reader(io.StringIO(self.download(data, "quizlet").decode("utf-8-sig"))))
+        self.assertEqual(rows[1:], [[row["front"], row["back"]] for row in records])
+
+        old = "读数{{c1::−30 °}}，复核{{c2::-30°}}，电容{{c3::12 µF ±5%}}，另记{{c3::12μF±5%}}"
+        prior = self.client.post("/upload", data=dict(text=old)).get_json()
+        self.assertEqual(prior["stats"]["cards_generated"], 3)
+        changed = "读数___，复核___，电容___，另记___答案：−30 °、-30°、15 µF ±5%、15μF±5%"
+        result = self.client.post("/upload", data=dict(
+            text=changed, full_preview="1", update_cloze_answers="true", changes_only="true",
+            previous_pdf=(io.BytesIO(self.download(prior, "apkg")), "旧版.apkg")))
+        self.assertEqual(result.status_code, 200)
+        result = result.get_json()
+        self.assertEqual(result["stats"]["cards_generated"], 3)
+        self.assertEqual(result["stats"]["matched_changes"], 1)
+        self.assertIn("不同编号", result["preview"][0]["cloze_warning"])
+
     def test_unmarked_echo_is_hidden_before_truncation_and_in_both_plain_downloads(self):
         source = "北京" + "位于" * 60 + "{{c1::北京}}"
         for full in ("0", "1"):

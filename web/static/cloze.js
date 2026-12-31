@@ -145,6 +145,8 @@ const clozeAnswerKey = (() => {
     const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const strict = new RegExp('^(?:' + field.dataset.strictUnit + ')$');
     const similar = new RegExp(strict.source, 'i');
+    const compoundUnit = field.dataset.extraUnit
+        && new RegExp('^(?:(' + field.dataset.reading + ') ?)?(' + field.dataset.extraUnit + ')$', 'i');
     // 与服务端保持一致。pC 是电荷单位，PC 和 pc 仍按普通文字处理。
     function match(pattern, plain, group) {
         const hit = pattern && pattern.exec(plain);
@@ -182,6 +184,7 @@ const clozeAnswerKey = (() => {
         }
         if (numeric?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-');
         if (readingOnly) return null;
+        if (compoundUnit?.test(plain)) return plain.replaceAll(' ', '').replace('−', '-').replace(/[⋅∙]/g, '·');
         return Array.from(plain).length > 1 ? plain.toLowerCase() : plain;
     };
 })();

@@ -141,6 +141,48 @@ class ClozeBoundaryTests(unittest.TestCase):
             self.assertEqual(cloze_preview(text), ("［…］ / " + other, ""))
             self.assertEqual(fill_repeated_clozes(text), (text, 0, 0))
 
+    def test_compound_measurements_hide_complete_echoes_without_shortening_other_units(self):
+        for value, echo, others in (
+                ("−30 °", "-30°", "-30 °C、-30°F、-30° F、-30 °/s、30°"),
+                ("＋60 °", "+60°", "+60℃、+60 ° C、+60°/s、+60°30′"),
+                ("5°", "5 °", "5°C、5° F、15°、.5°、−5°、− 5°、X5°、5°²"),
+                ("−3.2 V/s", "-3.2V / s", "3.2 V/s、-3.2 V / s²、-3.2 mV/s、-3.2 V/S"),
+                ("30 mmol/L", "30mmol ／ L", "30 mmol / l、30 mmol / L/s、30 mol/L"),
+                ("12 mL/min", "12mL / min", "12 mL/min²、12 ml/min、12 mL/minute"),
+                ("55 mWb", "55mWb", "55 MWb、55 mWb/turn、55 mwb、55 mW"),
+                ("12 N·m", "12N ⋅m", "12 Nm、12 N·m/s、12 n·m、12 N·m^2、12 N·mm"),
+                ("N ∙ m", "N·m", "N·m/s、Nm、N×m、n·m"),
+                ("V / s", "V／s", "V/s²、V/S、kV/s、V/(s)、mV/s"),
+                ("°", "°", "° F、°C、℃、°/s")):
+            with self.subTest(value=value):
+                marked = "{{c2::" + value + "}}"
+                unchanged = marked + "，参见 " + others
+                self.assertEqual(cloze_preview(unchanged), ("［…］，参见 " + others, ""))
+                self.assertEqual(fill_repeated_clozes(unchanged), (unchanged, 0, 0))
+                raw = marked + "，复测 " + echo + "，参见 " + others
+                front, warning = cloze_preview(raw)
+                self.assertEqual(front, "［…］，复测 ［…］，参见 " + others)
+                self.assertIn("未挖空", warning)
+                fixed, count, skipped = fill_repeated_clozes(raw)
+                self.assertEqual((count, skipped), (1, 0))
+                self.assertEqual(fixed, marked + "，复测 {{c2::" + echo + "}}，参见 " + others)
+                self.assertEqual(reveal_cloze(fixed), reveal_cloze(raw))
+                self.assertEqual(cloze_warning(fixed), "")
+                hint = "{{c2::" + value + "::" + echo + "}}"
+                self.assertEqual(remove_revealing_hints(hint), (marked, 1))
+                both = marked + "、{{c7::" + echo + "}}，复测 " + echo
+                self.assertIn("不同编号", cloze_warning(both))
+                self.assertEqual(fill_repeated_clozes(both), (both, 0, 1))
+        self.assertIn("相邻文字", cloze_warning("{{c3::3 V/s}}，旁边是 3{{c2::V / s}}"))
+        self.assertNotIn("相邻文字", cloze_warning("{{c3::5°}}，旁边是 5{{c2::° C}}"))
+
+    def test_new_repeat_spellings_preserve_underlined_layouts_and_warn_when_two_numbers_expose_them(self):
+        from core.cloze import fill_blanks
+        front, _ = fill_blanks("甲___乙___丙___丁___戊___", "−30 °、-30°、30 °C、12 µF ±5% 、12μF±5%")
+        self.assertEqual(front, "甲{{c1::−30 °}}乙{{c2::-30°}}丙{{c3::30 °C}}丁{{c4::12 µF ±5%}}戊{{c4::12μF±5%}}")
+        self.assertIn("不同编号", cloze_warning(front))
+        self.assertEqual(fill_repeated_clozes(front + "，复测 −30°"), (front + "，复测 −30°", 0, 1))
+
     def test_unit_only_clozes_keep_distinct_prefixes_and_match_joined_values(self):
         raw = "功率 3 {{c2::MW::mW}} 对 4 {{c5::mW::5ｍＷ}}，标牌 3MW,4mW,4.5ＭＷ，另有 X3.5MW、4MW·h。"
         front, warning = cloze_preview(raw)
