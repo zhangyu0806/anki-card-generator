@@ -2873,6 +2873,35 @@ class MixedPDFTests(unittest.TestCase):
                 for i in range(3):
                     self.assertEqual(data["preview"][i]["reading_hint"], hints[str(i)]["reading_hint"])
 
+    def test_isolated_model_without_an_answer_label_is_located_for_manual_review_only(self):
+        def check(text):
+            return self.client.post("/pdf/check-text", data={"text": text}).get_json()
+
+        zh = "问：型号是什么？\n\nK × 一 200"
+        en = "Q: Model number?\n\nHXT-210"
+        for text in (zh, en, zh.replace("K × 一 200", "HT 一 301"), zh.replace("K × 一 200", "DX-015")):
+            d = check(text)
+            self.assertEqual(d["fragment_ranges"], {"1": 3})
+            self.assertIn("没有答标", str(d["symbols"]))
+            self.assertNotIn("model_marks", d)
+            self.assertNotIn(text.splitlines()[-1], str(d))
+            self.assertEqual((d["notes"], d["cards"]), (0, 0))
+        checks = self.client.post("/pdf/check-texts", data={"text": [zh, en]}).get_json()["checks"]
+        self.assertEqual([d["fragment_ranges"] for d in checks], [{"1": 3}, {"1": 3}])
+        mixed = check(zh + "\n\nQ: Model?\n\n· HX-300")
+        self.assertEqual(mixed["model_marks"], [5])
+        self.assertEqual(mixed["fragment_ranges"], {"1": 3})
+        for invalid in ("问：左栏？\n\n" + zh, zh + "\n答：KX-200", en + "\n\nB. VX-301",
+                        "问：甲？\n问：乙？\n答：一\n答：二\n" + zh, zh.replace("型号", "序号"),
+                        en.replace("Model", "ModeI"), en.replace("\n\n", "\n\t\n"), zh.replace("\n\n", "\f\n"),
+                        zh.replace("\n\n", "\n\n\n"), zh.replace("\n\n", "\n")):
+            self.assertNotIn("没有答标", str(check(invalid)))
+        for other in ("A × 12", "A. HX-300", "4.7 kQ", "M8×30", "A-123", "RX 7800 XT", "HT.301",
+                      "10 < -200", "1.6 x C", "100-200", "12 mV", "KX-", "1.234", "12：30", "HX-300: HT-210"):
+            result = check("问：型号是什么？\n\n" + other)
+            self.assertNotIn("没有答标", str(result), other)
+            self.assertNotIn("model_marks", result)
+
     def test_missing_model_label_after_a_gap_requires_an_explicit_prompt_and_an_isolated_code(self):
         def check(value, **opts):
             return self.client.post("/pdf/check-text", data=dict(text=value, **opts)).get_json()

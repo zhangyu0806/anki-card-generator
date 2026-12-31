@@ -4315,6 +4315,35 @@ class BrowserTests(unittest.TestCase):
             line.select_option(n)
             self.assertTrue(fix.is_hidden(), n)
 
+    def test_missing_whole_model_label_selects_the_unmodified_pair_without_offering_a_repair(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 560})
+        loc("#fileInput").set_input_files(dict(name="型号.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc(".page-text-open").click()
+        text = loc("#pageTextValue")
+        first = "问：型号是什么？\u2028　\u2028K × 一 200"
+        second = "Q: Model?\n\nHXT-210"
+        body = "📖 样例\n\n" + first + "\n\n" + second
+        text.fill(body)
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="0 条笔记").wait_for()
+        for n, item in (("3", first), ("7", second)):
+            loc("#pageCheckLine").select_option(n)
+            self.assertIn("没有答标", loc("#pageCheckMessage").inner_text())
+            self.assertNotIn(item.splitlines()[-1], loc("#pageCheckMessage").inner_text())
+            loc("#gotoPageLine").click()
+            self.assertEqual(text.evaluate("e => e.value.slice(e.selectionStart,e.selectionEnd)"), item)
+            self.assertTrue(loc("#fixAnswerMark").is_hidden())
+            self.assertEqual(text.input_value(), body)
+        text.fill(body.replace(first, "问：型号是什么？\n答：KX-200"))
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="1 条笔记").wait_for()
+        self.assertTrue(loc("#fixAnswerMark").is_hidden())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_only_restore_a_model_answer_marker_after_locating_the_pair_and_allow_undo(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

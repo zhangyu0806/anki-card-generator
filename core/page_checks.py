@@ -1565,14 +1565,13 @@ def _detached_exponents(rows):
         yield i + 1, i + 2, "这两行可能是拆开的读数，请核对原图中的乘号、上标位置和正负号。"
 
 
-def repairable_model_marks(text, issues):
-    """只给出可逐条核对的行号。题答之间保留的冒号或圆点需要本人对照原图确认。"""
+def model_answer_lines(text, issues):
+    """给出可核对的问句行号。仅有残留标点的短码可由用户逐条确认修复。"""
     if not issues or "\f" in text or not re.search(r"型号|[Mm]odel", text):
-        return []
+        return
     wanted = {n for group in issues.values() for n in group}
     rows = text.splitlines()
     nonempty = [i for i, row in enumerate(rows) if row.strip()]
-    marks = []
     for j, i in enumerate(nonempty[:-1]):
         if i + 1 not in wanted or nonempty[j + 1] != i + 2 or len(rows[i]) > 80 or len(rows[i + 2]) > 48:
             continue
@@ -1580,13 +1579,18 @@ def repairable_model_marks(text, issues):
         if not re.fullmatch(r"[ 　]*", rows[i + 1]) or any("\t" in line for line in rows[i:i + 3]):
             continue
         label = re.fullmatch(r"(问题?|Q(?:uestion)?) *[:：] *(.*)", rows[i].strip(), re.I)
-        key = re.fullmatch(r"[:：.．·] +([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})", rows[i + 2].strip())
+        key = re.fullmatch(r"([:：.．·] +)?([A-Za-z0-9×.·。．一刁卜丨| -]{1,24})", rows[i + 2].strip())
         if not label or not key or not next(scan_model_prompts(label[2]), None):
             continue
-        prompt, value = label[2], key[1]
+        prompt, value = label[2], key[2]
         if re.search(r"[Mm]ode[I1]", prompt) or re.match(r"[A-Ha-h] *[.．·]", value):
             continue
         code = r"[A-Z]{1,6}(?:-[A-Z]{1,4})?[- ]?[0-9]{2,6}(?: ?[A-Za-z]{1,3})?"
+        # 无答标时只圈出有明显断点或带完整前缀与连字符的短码，跳过单个编号和普通单位。
+        if not key[1]:
+            if not re.search(r"[-一刁卜丨|]", value):
+                continue
+            code = r"[A-Z]{2,6}-[A-Z]{0,4}[0-9]{2,6}[A-Za-z]{0,3}"
         if not re.fullmatch(code, value) and not _broken_model(prompt, value.replace("．", ".")):
             continue
         previous = rows[nonempty[j - 1]].strip() if j else ""
@@ -1597,8 +1601,7 @@ def repairable_model_marks(text, issues):
             continue
         mark = "答：" if label[1].startswith("问") else "A: "
         if split_qa(rows[i].strip() + "\n" + mark + value) == (prompt, value):
-            marks.append(i + 1)
-    return marks
+            yield i + 1, bool(key[1])
 
 
 def broken_answer_fragments(text, issues):
