@@ -1,12 +1,12 @@
 // 编辑始终使用生成当前结果时选定的文件和参数，草稿仅保留在此页面。
-function createNoteEditor(showResult, readyToEdit, showError) {
+function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     const byId = id => document.getElementById(id);
     const dialog = byId('editor');
     const open = byId('openEditor');
     const stopReading = byId('stopReading');
     const front = byId('noteFront');
     const clozeDiff = createClozeDiff(front, byId('clozeDiff'));
-    const noteImage = createNoteImage(dialog);
+    const noteImage = createNoteImage(dialog, rotationFor);
     let checking = false;
     const clozeTools = attachClozeTools(front, byId('noteCloze'), {send, canCorrect, onChecking(active) {
         // 生成请求一旦提交就使用固定的草稿内容，不能让迟到的补挖只改写编辑器。
@@ -803,7 +803,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             : '请核对是否漏读了 ± 后的容差和单位。';
     }
 
-    function display(position) {
+    function display(position, followImage = false) {
         clearError();
         comparison.open = false;
         index = position;
@@ -959,6 +959,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         back.value = note.back;
         include.checked = note.include;
         refreshCount();
+        // 仅继续翻看已打开的同一原页。换页、定位错误和恢复草稿仍从提示开始。
+        if (followImage) noteImage.reveal('start');
     }
 
     function setGroup(matches) {
@@ -1249,8 +1251,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     };
 
     matchesOnly.onchange = () => display(matchesOnly.checked && !group.has(index) ? order[0] : index);
-    byId('previousNote').onclick = () => display(previousIndex);
-    byId('nextNote').onclick = () => display(nextIndex);
+    byId('previousNote').onclick = () => display(previousIndex, true);
+    byId('nextNote').onclick = () => display(nextIndex, true);
     indexField.onchange = () => {
         const next = indexField.valueAsNumber - 1;
         display(Number.isInteger(next) && next >= 0 && next < draft.length ? next : index);

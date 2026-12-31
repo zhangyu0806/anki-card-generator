@@ -1318,6 +1318,66 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#noteBack").input_value(), "1.6 × 10⁻¹⁹ C")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_applied_page_turns_follow_only_the_same_scan_and_keep_the_next_note_in_view(self):
+        from test_pdf_recovery import QA, SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 650})
+        files = [dict(name="同名.pdf", mimeType="application/pdf", buffer=synthetic_pdf(parts))
+                 for parts in ([SCAN, SCAN], [SCAN, QA])]
+        loc("#fileInput").set_input_files(files)
+        loc("#pageRange").fill("1-2|1")
+        buttons = loc("#fileList .page-text-open")
+        rotation = loc("#pageRotation")
+        buttons.first.click()
+        rotation.select_option("90")
+        loc("#pageTextValue").fill("问：读数？答：47 kQ\n城市 {{c2::台北}}")
+        loc("#pageTextNumber").fill("2")
+        loc("#pageTextValue").fill("问：另一页？答：不转")
+        loc("#applyPageText").click()
+        buttons.first.click()
+        loc("#pageTextNumber").fill("1")
+        self.assertEqual(rotation.input_value(), "90")
+        rotation.select_option("180")
+        loc("#cancelPageText").click()
+        buttons.last.click()
+        self.assertEqual(rotation.input_value(), "0")
+        loc("#pageTextValue").fill("问：第二份？答：4.7 kΩ")
+        loc("#applyPageText").click()
+        requests = []
+        page.on("request", lambda r: requests.append(r.url) if r.url.endswith("/pdf/page-image") else None)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#noteTotal").filter(has_text="4").wait_for()
+        self.assertEqual(requests, [])
+        loc("#note-showPageImage").click()
+        image = loc("#note-pageImage")
+        image.wait_for()
+        self.assertEqual(loc("#noteRotation").input_value(), "90")
+        self.assertTrue(image.evaluate("img => img.naturalWidth > img.naturalHeight"))
+        loc("#note-zoomPageImage").click()
+        viewport = loc("#note-pageImageViewport")
+        visible = """e => {
+            const r = e.getBoundingClientRect(), box = document.getElementById('editorBody').getBoundingClientRect();
+            return r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+        }"""
+        self.assertTrue(viewport.evaluate(visible))
+        viewport.evaluate("e => e.scrollTo(80, 32)")
+        position = viewport.evaluate("e => [e.scrollLeft, e.scrollTop]")
+        self.assertGreater(position[0], 0)
+        loc("#nextNote").click()
+        self.assertTrue(viewport.evaluate(visible))
+        self.assertTrue(loc("#noteFront").evaluate(visible))
+        self.assertEqual(viewport.evaluate("e => [e.scrollLeft, e.scrollTop]"), position)
+        self.assertEqual(len(requests), 1)
+        for expected in ("另一页", "第二份"):
+            loc("#nextNote").click()
+            self.assertIn(expected, loc("#noteFront").input_value())
+            self.assertEqual(loc("#noteRotation").input_value(), "0")
+            self.assertIsNone(image.get_attribute("src"))
+        self.assertEqual(len(requests), 1)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_editor_shows_only_the_selected_original_pdf_page_and_never_saves_the_image(self):
         from core import ocr
         from test_pdf_recovery import QA, SCAN, synthetic_pdf
@@ -6173,6 +6233,44 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#ocrSize").input_value(), "1600")
         self.assertEqual(loc("#ocrColumns").input_value(), "1")
         self.assertFalse(loc("#ocrJoinLines").is_checked())
+
+    def test_applied_turns_stay_separate_from_directions_of_unfinished_pages(self):
+        from core.page_draft import FORMAT, pdf_digest
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        pdf = self.root / "横排.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        loc = self.page.locator
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), review_pages=[1, 2, 3],
+                    review_rotations=[[1, 90], [3, 270]], pages=[dict(page=2, text="Q: Two? A: Second")])
+        loc("#pageTextFile").set_input_files(
+            dict(name="未完成.json", mimeType="application/json", buffer=json.dumps(data).encode()))
+        loc("#pageTextStatus").filter(has_text="已恢复 2 页的旋转方向").wait_for()
+        loc("#pageTextNumber").fill("1")
+        loc("#pageTextValue").fill("Q: One? A: First")
+        for after_apply in (False, True):
+            if after_apply:
+                loc("#applyPageText").click()
+                loc(".page-text-open").click()
+            for n, angle in enumerate(("90", "0", "270"), 1):
+                loc("#pageTextNumber").fill(str(n))
+                self.assertEqual(loc("#pageRotation").input_value(), angle)
+        # 已填的第一页可单独调整，不能改变第三页待识别的方向。
+        loc("#pageTextNumber").fill("1")
+        loc("#pageRotation").select_option("0")
+        loc("#applyPageText").click()
+        loc(".page-text-open").click()
+        loc("#pageTextNumber").fill("1")
+        self.assertEqual(loc("#pageRotation").input_value(), "0")
+        loc("#pageTextNumber").fill("3")
+        self.assertEqual(loc("#pageRotation").input_value(), "270")
+        loc("#pageTextFile").set_input_files(
+            dict(name="未完成.json", mimeType="application/json", buffer=json.dumps(data).encode()))
+        loc("#pageTextStatus").filter(has_text="已保留当前核对范围").wait_for()
+        loc("#pageTextNumber").fill("1")
+        self.assertEqual(loc("#pageRotation").input_value(), "0")
 
     def test_only_consistent_pending_rotations_resume_without_changing_manual_choices(self):
         from core.page_draft import FORMAT, pdf_digest

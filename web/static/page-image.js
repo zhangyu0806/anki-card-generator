@@ -42,6 +42,11 @@ function createPageImage(dialog, target, rotation, prefix = '') {
             Math.max(0, y * image.offsetHeight - viewport.clientHeight / 2));
     }
 
+    function reveal(block = 'nearest') {
+        if (!prefix || panel.hidden || dialog.querySelector('textarea:focus')) return;
+        if (matchMedia('(max-width: 819px)').matches) viewport.scrollIntoView({block});
+    }
+
     scale.oninput = resize;
     zoom.onclick = () => {
         const expanded = zoomTools.hidden;
@@ -49,6 +54,7 @@ function createPageImage(dialog, target, rotation, prefix = '') {
         zoom.setAttribute('aria-pressed', String(expanded));
         zoom.textContent = expanded ? '适合宽度' : '放大';
         resize();
+        reveal();
     };
 
     toggle.onclick = async () => {
@@ -94,6 +100,7 @@ function createPageImage(dialog, target, rotation, prefix = '') {
             dialog.classList.add('with-image');
             // 隐藏时浏览器可能忽略滚动，换页后必须从新页开头开始核对。
             viewport.scrollTo(0, 0);
+            reveal();
         } catch {
             if (controller !== current) return;
             reset();
@@ -106,10 +113,10 @@ function createPageImage(dialog, target, rotation, prefix = '') {
         reset();
         toggle.click();
     }
-    return {reset, rotate};
+    return {reset, rotate, reveal};
 }
 
-function createNoteImage(dialog) {
+function createNoteImage(dialog, rotationFor) {
     const box = document.getElementById('notePage');
     const rotation = document.getElementById('noteRotation');
     const label = document.getElementById('notePageLabel');
@@ -117,9 +124,12 @@ function createNoteImage(dialog) {
     let current, pages = [];
     const viewer = createPageImage(dialog, () => current, rotation, 'note-');
     rotation.onchange = viewer.rotate;
+    function viewPage(page) {
+        current = page;
+        rotation.value = String(rotationFor(page.file, page.number));
+    }
     choice.onchange = () => {
-        current = pages[choice.selectedIndex];
-        rotation.value = '0';
+        viewPage(pages[choice.selectedIndex]);
         viewer.rotate();
     };
 
@@ -151,12 +161,12 @@ function createNoteImage(dialog) {
         reset();
         if (!next.length) return;
         pages = next;
-        current = pages[0];
+        viewPage(pages[0]);
         if (pages.length > 1) {
             pages.forEach((p, i) => choice.add(new Option(p.text, String(i))));
             choice.hidden = false;
         } else if (transcript || files.length > 1) label.textContent = current.text;
         box.hidden = false;
     }
-    return {select, reset};
+    return {select, reset, reveal: viewer.reveal};
 }

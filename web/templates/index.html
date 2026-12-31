@@ -1585,7 +1585,7 @@
         let lastTitle = '';
         let lastDelta = false;
         const comparisonNotice = document.getElementById('comparisonNotice');
-        const editor = createNoteEditor(showResult, readyToEdit, showError);
+        const editor = createNoteEditor(showResult, readyToEdit, showError, pageTexts.rotationFor);
         window.addEventListener('beforeunload', event => {
             if (!pasteTracker.pending() && !editor.hasPendingEdits() && !selectedFiles.some(pageTexts.unbacked)
                 && !references.some(pageTexts.unbacked)) return;

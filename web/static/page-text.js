@@ -1,6 +1,12 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
 function createPageTexts(onChange, options, firstPage) {
     const saved = new WeakMap();
+    // 已核对的方向仅随本页签内的补录副本保存，不写入正文、卡包或草稿。
+    const appliedAngles = new WeakMap();
+
+    function rotationFor(file, number) {
+        return appliedAngles.get(saved.get(file))?.get(number) || 0;
+    }
     // 跟随每一版补录副本，避免同名 PDF、取消编辑或恢复上次材料时串用缺页清单。
     const missingParts = new WeakMap();
     const serialized = new WeakMap();
@@ -2103,7 +2109,8 @@ function createPageTexts(onChange, options, firstPage) {
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
                     .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
-                rotations: new Map(last?.rotations), differences: new Map()};
+                rotations: new Map(appliedAngles.get(saved.get(file))), differences: new Map()};
+            for (const [n, angle] of last?.rotations ?? []) active.rotations.set(n, angle);
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
             pending = new Map(saved.get(file));
@@ -2197,6 +2204,8 @@ function createPageTexts(onChange, options, firstPage) {
         }
         const modified = changed();
         if (modified) saved.set(file, pending);
+        const current = saved.get(file);
+        if (current) appliedAngles.set(current, new Map([...active.rotations].filter(([n]) => current.has(n))));
         rememberRun(file);
         rememberComparison(file);
         updateLabel(open, file);
@@ -2219,5 +2228,5 @@ function createPageTexts(onChange, options, firstPage) {
         if (!changed()) return close();
         status.textContent = '还有未保存的补录。点击「放弃」可取消本次修改。';
     };
-    return {button, value, restore, beforeChange, unbacked, issueLinks};
+    return {button, value, restore, beforeChange, unbacked, issueLinks, rotationFor};
 }
