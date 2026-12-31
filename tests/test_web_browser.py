@@ -7822,6 +7822,91 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result["stats"]["matched_changes"], 1)
         self.assertNotIn("河岸", str(result))
 
+    def test_unbound_legacy_draft_reviews_only_inferred_overwrites_and_forgets_approval(self):
+        from core.package_index import recover_reference
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 615})
+        source = "问：bank？答：河岸\n问：apple？答：苹果\n城市 {{c2::台北}}，洲名 {{c5::亚洲}}。"
+        other = "问：bank？答：银行"
+        client = app.test_client()
+
+        def package(answer):
+            data = client.post("/upload", data=dict(text=answer, bidirectional="true")).get_json()
+            return self.root / "output" / data["files"]["apkg"]
+
+        wrong, right = package(other), package("问：bank？答：河岸")
+        compact = self.root / "其他.ankiref"
+        compact.write_bytes(recover_reference([wrong], compact=True)[0])
+
+        def start(prior, file, *, proof=False):
+            page.reload()
+            loc("#pasteSummary").click()
+            loc("#sourceText").fill(source)
+            loc("#bidirectional").check()
+            loc("#previousLabel").click()
+            loc("#previousFiles").set_input_files(prior)
+            loc("#updateAnswers").check()
+            loc("#changesOnly").check()
+            if proof:
+                loc("#previousOriginal").set_input_files({
+                    "name": "旧.txt", "mimeType": "text/plain", "buffer": other.encode()})
+            loc("#checkBtn").click()
+            loc("#editBeforeExport").click()
+            loc("#draftTools summary").click()
+            loc("#draftFile").set_input_files(file)
+            loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+
+        def save(status):
+            with page.expect_response("**/upload") as reply:
+                loc("#saveNotes").click()
+            self.assertEqual(reply.value.status, status)
+            return reply.value.json()
+
+        def blocked():
+            result = save(400)
+            self.assertEqual((result["field"], result["note_index"]), ("draft_answer", 0))
+            self.assertNotIn("files", result)
+            self.assertTrue(loc("#confirmDraftAnswer").evaluate("el => el === document.activeElement"))
+            self.assertFalse(loc("#confirmDraftAnswer").is_checked())
+            self.assertEqual(loc("#materialScope").input_value(), "draft-answers")
+
+        # 旧版仅保存原题和编辑后的答案，无法知道是否选过另一个词义。
+        editor = client.post("/editor", data=dict(text=source, bidirectional="true")).get_json()
+        entry = dict(index=0, original=dict(editor["notes"][0], include=True),
+                     front="bank？", back="河畔", include=True)
+        file = self.root / "v2.json"
+        file.write_text(json.dumps(dict(format="anki-card-generator/edits-v2", batch_key=editor["batch_key"],
+                                       count=3, entries=[entry])), encoding="utf-8")
+        start(wrong, file)
+        blocked()
+        self.assertIn("索引不含旧答案", loc("#oldAnswerSource").inner_text())
+        loc("#includeNote").uncheck()
+        self.assertEqual([n["index"] for n in save(200)["preview"]], [1, 2])
+        start(compact, file, proof=True)
+        blocked()
+        self.assertEqual(loc("#oldAnswer").inner_text(), "银行")
+        loc("#confirmDraftAnswer").check()
+        loc("#noteBack").fill("堤岸")
+        blocked()
+        loc("#confirmDraftAnswer").check()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        later = saved.value.path()
+        self.assertIn("堤岸", later.read_text(encoding="utf-8"))
+        self.assertNotIn("银行", str(json.loads(later.read_bytes())))
+        self.assertEqual(save(200)["stats"]["matched_changes"], 1)
+        start(compact, later, proof=True)
+        blocked()
+        loc("#separateAnswer").check()
+        self.assertEqual(save(200)["stats"]["previous_matches"], 0)
+        # 原文完整吻合，或草稿已导入过，都无需多确认一次。
+        start(right, file)
+        self.assertEqual(save(200)["stats"]["matched_changes"], 1)
+        start(package("问：bank？答：河畔"), file)
+        self.assertEqual(save(200)["stats"]["unchanged_notes"], 1)
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_unique_old_answer_in_an_edit_draft_cannot_silently_switch_meanings(self):
         from core.package_index import recover_reference
 

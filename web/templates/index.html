@@ -1367,6 +1367,11 @@
                         <small id="answerLinkHint" role="status"></small>
                         <div id="linkedAnswer" tabindex="0" aria-label="选中的完整旧答"></div>
                     </div>
+                    <div id="draftAnswerReview" hidden>
+                        <small id="draftAnswerHint">草稿缺少旧卡核对信息，同题也可能有不同含义。请对照原页和上次导入的答案。无法确认时，取消「导出这条笔记」或另存。</small>
+                        <label><input type="checkbox" id="confirmDraftAnswer" aria-describedby="draftAnswerHint">
+                            已核对，更新这张旧卡并沿用复习记录</label>
+                    </div>
                     <div id="separateAnswerBlock" hidden>
                         <label><input type="checkbox" id="separateAnswer"> 保留旧卡，把不同答案另存为新笔记</label>
                         <small>仅对本条生效。题答完全相同仍匹配旧卡。只想保留旧卡时，取消「导出这条笔记」。</small>

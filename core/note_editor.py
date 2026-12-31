@@ -241,6 +241,23 @@ def check_answer_targets(originals, cards, indices, index, checks, matched, prio
         raise NoteEditError(error, i, "back")
 
 
+def pending_answer_reviews(cards, indices, index, updates, reviews):
+    """草稿没有旧卡证据时，只复核最终要导出、且仅凭同题匹配的问答。"""
+    requested = [(i, card) for i, card in zip(indices, cards)
+                 if i in updates.revised and card.card_type == "qa" and str(i) in reviews]
+    if not requested:
+        return {}
+    # 同一标识可能已经修订过。确认只对当前旧内容和本次成品有效，不能据此指定匹配。
+    previous = {guid: sides for guid, kind, sides, _ in index.entries if kind == "qa"}
+    pending = {}
+    for i, card in requested:
+        guid = card.anki_identity[1]
+        check = fingerprint(("draft_review", guid, previous[guid], card.note_key))
+        if reviews[str(i)] != check:
+            pending[i] = check
+    return pending
+
+
 def _verified_answers(index, updates):
     """只认用户补充、完整命中旧包的问答。草稿中的摘要不能独立确定旧卡。"""
     if not updates or not updates.qa or updates.table_batch:

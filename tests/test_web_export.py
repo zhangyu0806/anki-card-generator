@@ -2315,6 +2315,51 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(actual["stats"]["notes_generated"], 1)
         self.assertIn("apkg", actual["files"])
 
+    def test_draft_review_only_checks_exported_inferred_revisions_and_is_bound_to_both_versions(self):
+        old = "问：bank？答：银行\n问：light？答：光"
+        source = "问：apple？答：苹果\n问：light？答：明亮\n问：bank？答：河岸\n城市 {{c2::台北}}，洲名 {{c5::亚洲}}。"
+        previous = self.download(self.client.post("/upload", data=dict(text=old)).get_json(), "apkg")
+        edits = {"1": dict(front="light？", back="浅色"), "2": dict(front="bank？", back="河畔")}
+
+        def send(path="/upload", reviews=None, package=previous, **options):
+            data = dict(text=source, update_answers="true", changes_only="true", full_preview="1",
+                        previous_pdf=(io.BytesIO(package), "旧.apkg"), edits=json.dumps(edits),
+                        draft_reviews=json.dumps(reviews if reviews is not None else {"1": None, "2": None}))
+            return self.client.post(path, data={**data, **options})
+
+        before = set((self.root / "output").iterdir())
+        pending = send("/check").get_json()["draft_reviews"]
+        self.assertEqual(set(pending), {"1", "2"})
+        blocked = send()
+        self.assertEqual(blocked.status_code, 400)
+        self.assertEqual(blocked.get_json()["draft_reviews"], pending)
+        self.assertEqual(blocked.get_json()["note_index"], 1)
+        self.assertNotIn("银行", str(blocked.get_json()))
+        self.assertNotIn("光", str(blocked.get_json()))
+        for value in ("", "[]", "{}", '{"-1":null}', '{"2":true}', '{"1":"x"}'):
+            self.assertEqual(send(draft_reviews=value).status_code, 400)
+        self.assertEqual(set((self.root / "output").iterdir()), before)
+        self.assertEqual(send(card_limit="1").get_json()["stats"]["notes_generated"], 1)
+        self.assertEqual(send(card_limit="2").get_json()["draft_reviews"], {"1": pending["1"]})
+        self.assertEqual(send(export_indices="[2]").get_json()["draft_reviews"], {"2": pending["2"]})
+        self.assertEqual(send(reviews={"1": pending["1"], "2": pending["1"]}).get_json()["note_index"], 2)
+        result = send(reviews=pending).get_json()
+        self.assertEqual(result["stats"]["matched_changes"], 2)
+        self.assertNotIn("draft_reviews", result)
+
+        # 同一张旧卡若已被改过，之前的确认不能授权再覆盖。
+        changed = self.client.post("/upload", data=dict(
+            text=old.replace("银行", "金融机构"), previous_pdf=(io.BytesIO(previous), "旧.apkg"),
+            update_answers="true")).get_json()
+        self.assertEqual(changed["stats"]["matched_changes"], 1)
+        stale = send(reviews=pending, package=self.download(changed, "apkg"))
+        self.assertEqual(stale.status_code, 400)
+        self.assertEqual(set(stale.get_json()["draft_reviews"]), {"2"})
+        edits["1"]["back"] = "光"
+        edits["2"]["back"] = "河堤"
+        self.assertEqual(set(send(reviews=pending).get_json()["draft_reviews"]), {"2"})
+        self.assertEqual(send(separate_answers="[2]").get_json()["stats"]["matched_changes"], 0)
+
     def test_changes_only_reports_verified_manual_positions_without_exporting_skipped_answers(self):
         old = "问：bank？答：银行\n问：bank？答：河岸\n问：color？答：颜色\n位置 {{c2::北方}}"
         current = "问：apple？答：苹果\n问：bank？答：堤岸\n问：color？答：颜色\n位置 {{c2::新值}}\n问：私题？答：机密"

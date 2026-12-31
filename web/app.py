@@ -34,7 +34,7 @@ from core.console import prepare_console
 from core.note_editor import (BlankBaseError, NoteEditError, apply_edits, blank_alternatives, check_answer_targets,
                               check_cloze_assignment, confirmed_cloze_bases, draft_answer_key,
                               editable_note, matched_edit_ids, original_answer_groups, original_answer_key,
-                              restore_blank_bases, review_side, selected_old_answers)
+                              pending_answer_reviews, restore_blank_bases, review_side, selected_old_answers)
 from core.plain_text import normalize_newlines, transcript_text
 from core import ocr
 from core.original_notes import original_bytes, original_note_count
@@ -550,6 +550,9 @@ def upload(editing, checking=False, progress=None):
         return jsonify(error='沿用手选的旧答需要开启问答修订、添加旧包和补充原稿，或在编辑器里取消沿用。'), 400
     if 'answer_checks' in request.form and (editing or 'edits' not in request.form or not package):
         return jsonify(error='草稿中的同题旧答需要添加对应的旧包或累计对照。请先备份修改，或取消导出本条。'), 400
+    if 'draft_reviews' in request.form and (
+            editing or not package or not update_answers or 'edits' not in request.form):
+        return jsonify(error='核实草稿改答需要旧包或累计对照，并开启问答修订。'), 400
     if supplemental:
         if not package or not (update_answers or update_cloze):
             return jsonify(error='补充原稿需要一份完整 APKG 或累计 .ankiref 对照，并开启对应的答案修订。'), 400
@@ -795,6 +798,7 @@ def upload(editing, checking=False, progress=None):
     prior_edits = {}
     linked = {}
     requested_links = {}
+    draft_reviews = {}
     restored = {}
     if ('matched_edits' in request.form or 'restored_edits' in request.form) and (
             not previous_index or 'edits' not in request.form):
@@ -833,6 +837,13 @@ def upload(editing, checking=False, progress=None):
             indices = [i for i in indices if edits.get(str(i), True) is not None]
             if not separate.issubset(indices):
                 raise ValueError('单独保留的笔记须已勾选导出，请重新核对。')
+            if 'draft_reviews' in request.form:
+                draft_reviews = json.loads(request.form['draft_reviews'])
+                if (len(request.form.getlist('draft_reviews')) != 1 or not isinstance(draft_reviews, dict)
+                        or not draft_reviews or not draft_reviews.keys() <= {str(i) for i in indices}
+                        or any(v is not None and (not isinstance(v, str) or len(v) != 64)
+                               for v in draft_reviews.values())):
+                    raise ValueError('草稿改答的核对信息有误，请重新读取草稿。')
             if previous_index:
                 prior_clozes = {}
                 edited = {int(i) for i, value in edits.items() if value is not None}
@@ -954,6 +965,14 @@ def upload(editing, checking=False, progress=None):
     if updates and (conflict := updates.cloze_conflict(indices)):
         i, message = conflict
         return edit_error(NoteEditError(message, i))
+
+    if draft_reviews:
+        pending = pending_answer_reviews(cards, indices, previous_index, updates, draft_reviews)
+        if pending:
+            i = min(pending)
+            return jsonify(error=f'有 {len(pending)} 条草稿仅凭题面匹配旧卡。请逐条核对后确认更新，'
+                                 '或取消导出以保留旧卡。', note_index=i, field='draft_answer',
+                           draft_reviews=pending), 400
 
     metadata_only = set()
     if references:

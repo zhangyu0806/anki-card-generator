@@ -22,6 +22,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     let spacingReview;
     const include = byId('includeNote');
     const separate = byId('separateAnswer');
+    const confirmDraftAnswer = byId('confirmDraftAnswer');
     const blankChoice = byId('blankChoice');
     const undoSelection = byId('undoSelection');
     let previousSelection = new Map();
@@ -282,6 +283,8 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             const bases = {};
             const links = {};
             const checks = {};
+            const reviews = {};
+            const reviewDrafts = hasPackage(body) && body.get('update_answers') === 'true';
             const switched = items === saved && !sameReference(body);
             const switching = switched && matchedEdits.size;
             const prior = candidate?.previousAnswers ?? previousAnswers;
@@ -299,8 +302,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                 // 同一对照里未变的原题已经完整核实，不要把整批核对键都发回去。
                 if (!check && note.original_check && (edits[i] || comparing
                     && (switched || note.original_check !== prior?.[i]?.original_check))) check = note.original_check;
-                if (note.include && !note.separate && !key && check) checks[i] = check;
+                if (!note.include || note.separate || key) return;
+                if (check) checks[i] = check;
+                else if (reviewDrafts && note.draft_review !== undefined) reviews[i] = note.draft_review;
             });
+            if (Object.keys(reviews).length) body.set('draft_reviews', JSON.stringify(reviews));
             if (Object.keys(links).length) body.set('answer_links', JSON.stringify(links));
             if (Object.keys(checks).length) body.set('answer_checks', JSON.stringify(checks));
             if (independent.length) body.set('separate_answers', JSON.stringify(independent));
@@ -384,6 +390,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         body.delete('separate_answers');
         body.delete('answer_links');
         body.delete('answer_checks');
+        body.delete('draft_reviews');
         body.delete('matched_edits');
         body.delete('blank_bases');
         body.delete('previous_mod');
@@ -399,7 +406,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
 
     function hasAnswerLinks() {
         // 换对照后即使还未改动已核实的旧答，也可能要回到编辑器排除这条。
-        return saved?.some((note, i) => note.answer_link || matchedEdits.get(i)?.draftKey
+        return saved?.some((note, i) => note.answer_link || note.draft_review !== undefined || matchedEdits.get(i)?.draftKey
             || note.original_check && (note.original_check !== notes[i].original_check
                 || note.front !== notes[i].front || note.back !== notes[i].back));
     }
@@ -419,6 +426,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         back.removeAttribute('aria-invalid');
         separate.removeAttribute('aria-invalid');
         answerLink.removeAttribute('aria-invalid');
+        confirmDraftAnswer.removeAttribute('aria-invalid');
         include.removeAttribute('aria-invalid');
     }
 
@@ -438,6 +446,15 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     function showEditError(err) {
+        if (err.field === 'draft_answer' && err.locations?.draft_reviews) {
+            // 完整匹配、尚未导出的条目不需要确认。按本次实际要覆盖的旧卡定位。
+            for (const [i, key] of Object.entries(err.locations.draft_reviews)) {
+                if (!draft[i] || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) continue;
+                draft[i].pending_review = key;
+                draft[i].draft_review = null;
+            }
+            prepareScopes(draftCopies.size ? new Set(draftCopies.keys()) : null, 'draft-answers');
+        }
         const followGroup = matchesOnly.checked;
         if (Number.isInteger(err.noteIndex) && draft[err.noteIndex]) display(err.noteIndex);
         error.textContent = err.message;
@@ -452,6 +469,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         }
         const field = err.field === 'front' ? front : err.field === 'back' ? back
             : err.field === 'answer_link' ? answerLink
+            : err.field === 'draft_answer' ? confirmDraftAnswer
             : err.field === 'separate' ? (byId('separateAnswerBlock').hidden ? include : separate) : null;
         if (field) {
             field.setAttribute('aria-invalid', 'true');
@@ -574,6 +592,17 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         answerComparison.hidden = true;
         answerList.replaceChildren();
     }
+
+    function showDraftAnswerReview() {
+        const note = draft[index];
+        byId('draftAnswerReview').hidden = !note.pending_review || note.separate || !note.include || !!note.answer_link;
+        confirmDraftAnswer.checked = !!note.pending_review && note.pending_review === note.draft_review;
+    }
+    confirmDraftAnswer.onchange = () => {
+        clearError();
+        const note = draft[index];
+        note.draft_review = confirmDraftAnswer.checked ? note.pending_review : null;
+    };
 
     function showAnswerLink(prior) {
         resetAnswerComparison();
@@ -837,11 +866,12 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         } else if (pending) {
             byId('oldAnswerSource').textContent += '恢复的编辑尚待核对。若与旧卡完整匹配，继续修改可能更新旧卡。请在应用后核对匹配结果。';
         }
-        byId('separateAnswerBlock').hidden = !note.separate
+        byId('separateAnswerBlock').hidden = !note.separate && !note.pending_review
             && ((!old && !originalMatch && !verified && !pending && !selectedGroup) || !!old?.cloze_conflict);
         separate.checked = !!note.separate;
         byId('oldAnswer').textContent = old?.back ?? '';
         showAnswerLink(prior);
+        showDraftAnswerReview();
         if (note.answer_link) {
             byId('oldAnswerBlock').hidden = true;
             byId('separateAnswerBlock').hidden = true;
@@ -863,7 +893,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
     }
 
     // 材料与章节只缩小当前筛选范围。「本次恢复」还包括用户同意恢复的范围外笔记。
-    function prepareScopes(restored) {
+    function prepareScopes(restored, preferred) {
         const matches = previewMatches;
         setGroup(matches);
         scope.replaceChildren();
@@ -876,6 +906,9 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const initial = originals();
         const scopes = new Map();
         if (restored) scopes.set('restored', {label: '本次恢复', items: restored});
+        draft.forEach((note, i) => {
+            if (note.pending_review) add('draft-answers', '需核对草稿改答', i);
+        });
         const review = draftReview(true);
         if (review.reviewItems.length) scopes.set('review-exclusions', {
             label: '需核对旧' + decisionLabel(review.skippedLinks, review.skippedSeparate), items: new Set(review.reviewItems)});
@@ -926,7 +959,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             scope.add(new Option(label + '（' + items.size + ' 条）', key));
         }
         scope.hidden = scope.options.length < 2;
-        if (restored) {
+        if (preferred && scopes.has(preferred)) {
+            scope.value = preferred;
+            setGroup(scopes.get(preferred).items);
+        } else if (restored) {
             scope.value = 'restored';
             setGroup(restored);
         }
@@ -995,6 +1031,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
                     saved = !notes ? fresh : fresh.map((note, i) => {
                         const {front, back, include, blank_base, cloze_count, separate, original_check, answer_link} = saved[i];
                         // 混合批次换对照后重读填空编号，不要丢掉被排除问答的旧卡选择。
+                        if (saved[i].draft_review !== undefined) note = {...note, draft_review: saved[i].draft_review};
                         if (note.type === 'qa' && (original_check || answer_link)) {
                             note = {...note, original_check, answer_link};
                         }
@@ -1148,6 +1185,11 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         const original = originalForReview()[key];
         const wasChanged = draft[index][key] !== original;
         draft[index][key] = value;
+        if (draft[index].pending_review) {
+            delete draft[index].pending_review;
+            draft[index].draft_review = null;
+            showDraftAnswerReview();
+        }
         if (key === 'front') clozeDiff.refresh();
         refreshBlankChoice();
         // 只有进入或退出改动状态时才重画原文，保留长答案的阅读位置。
@@ -1159,6 +1201,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         clearError();
         invalidateParts();
         draft[index].separate = separate.checked;
+        showDraftAnswerReview();
         refreshBlankChoice();
         applySpacing.disabled = !canApplySpacing();
     };
@@ -1168,15 +1211,17 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         clozeTools.cancel();
         previousSelection.delete(index);
         draft[index].include = include.checked;
+        showDraftAnswerReview();
         refreshCount();
     };
     byId('resetNote').onclick = () => {
         invalidateParts();
         previousSelection.delete(index);
         restoredEdits.delete(index);
-        const check = draft[index].original_check;
+        const {original_check, draft_review} = draft[index];
         draft[index] = {...originals()[index]};
-        if (check) draft[index].original_check = check;
+        if (original_check) draft[index].original_check = original_check;
+        if (draft_review !== undefined) draft[index].draft_review = null;
         display(index);
     };
 
@@ -1458,6 +1503,10 @@ function createNoteEditor(showResult, readyToEdit, showError) {
             if (entry.answer_link) next[target].answer_link = entry.answer_link;
             if (entry.answer_check) next[target].answer_check = entry.answer_check;
             if (entry.original_check) next[target].original_check = entry.original_check;
+            // 旧版草稿和未选对照时的修改可能没有匹配证据。每次恢复重新核对，不从文件读取确认。
+            if (original.type === 'qa' && !next[target].original_check) {
+                next[target].draft_review = null;
+            }
             if (base) {
                 next[target].blank_base = base;
                 next[target].cloze_count = new Set(Array.from(base.matchAll(clozeMarkers()), m => m[1])).size;
@@ -1810,6 +1859,7 @@ function createNoteEditor(showResult, readyToEdit, showError) {
         // 零变动没有可供恢复的下载文件。继续检查或重新生成时，保留已经备份过的状态。
         if (data.no_changes && draft.some((note, i) => !sameNote(note, notes[i])
             && (!draftCopies.has(i) || !sameNote(note, draftCopies.get(i))))) needsBackup = true;
+        for (const note of draft) delete note.pending_review;
         saved = draft;
         dialog.close();
         showResult(data, true, replacing);
