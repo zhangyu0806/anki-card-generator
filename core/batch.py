@@ -1428,7 +1428,7 @@ def _restore_known_clozes(cards, index, progress):
                     # 题干与历史编号吻合只用于提醒，不能据此选中旧卡或覆盖同题的另一种答案。
                     card.blank_conflict = bool(candidates) or any(
                         cloze_prompt(front) in index.by_cloze for front in layouts
-                    )
+                    ) or any(index.regrouped_prompts(card.front))
                     continue
                 prior = candidates.pop()
             if occupied is None:

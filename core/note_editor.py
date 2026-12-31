@@ -73,6 +73,7 @@ def blank_comparisons(cards, alternatives, index, updates, choices):
             continue
         # 空位、题干与某一种历史编号必须一致。同题多解或有别的分组时不展示猜测的答案。
         prompts = {cloze_prompt(front) for front in alternatives.get(i, ())} & index.by_cloze.keys()
+        prompts.update(index.regrouped_prompts(card.front))
         if len(prompts) != 1:
             continue
         prompt = prompts.pop()

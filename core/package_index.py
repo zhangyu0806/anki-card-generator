@@ -841,6 +841,34 @@ class NoteIndex:
         if key:
             self.by_cloze[key] = None if key in self.by_cloze else guid
 
+    def regrouped_prompts(self, front):
+        """单个答案变动可拆开、合并或移动同号空。只查旧题干摘要，绝不用推算的分组更新卡。"""
+        if not self.by_cloze or len(front) > 4096 or not 2 <= front.count("{{c") <= 16:
+            return
+        layout = cloze_layout(front)
+        if not layout:
+            return
+        # 下划线按首次出现顺序从 1 编号。移走第一处时，后续完全没改的答案也可能连带换号。
+        labels = [label for label, _ in layout[1::2]]
+        groups = Counter(labels)
+        targets = [*groups, None]  # None 表示拆出独立一组。
+        seen = {tuple(labels)}
+        for i, current in enumerate(labels):
+            for target in targets:
+                if current == target or (target is None and groups[current] == 1):
+                    continue
+                numbers = {}
+                changed = labels.copy()
+                changed[i] = target
+                variant = tuple(str(numbers.setdefault(label, len(numbers) + 1)) for label in changed)
+                if variant in seen:
+                    continue
+                seen.add(variant)
+                layout[1::2] = [(number, "") for number in variant]
+                key = fingerprint(layout)
+                if key in self.by_cloze:
+                    yield key
+
     def known_blank(self, front, back):
         """核对旧包的成品或原稿明确写出的填空编号，不能从自动划分的旧稿反推历史编号。"""
         guid = self.find_note("cloze", (front, back))

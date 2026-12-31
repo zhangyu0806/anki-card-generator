@@ -3523,6 +3523,92 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("material_warning", stats)
             self.assertNotIn("material_checks", stats)
 
+    def test_automatic_blank_regrouping_does_not_target_another_answer_with_the_new_numbers(self):
+        from core.package_index import PackageIndex, recover_reference
+
+        first = "读数甲___，乙___，丙___，丁___。答案：12 mV、12mV、24 mV、36 mV"
+        other = "读数甲___，乙___，丙___，丁___。答案：91 mV、92 mV、93 mV、94 mV"
+        explicit = "读数甲{{c1::91 mV}}，乙{{c2::22 mV}}，丙{{c3::93 mV}}，丁{{c4::94 mV}}。"
+        split = first.replace("12 mV", "13 mV")
+        move = first.replace("12mV", "24mV")
+        original = first + "\n" + other
+        paper = self.root / "旧稿.txt"
+        paper.write_text(original, encoding="utf8")
+        with patch("core.anki_exporter.time", return_value=1750000000):
+            data = self.client.post("/upload", data=dict(text=original)).get_json()
+        pkg = self.root / "旧.apkg"
+        pkg.write_bytes(self.download(data, "apkg"))
+        ref = self.root / "旧.ankiref"
+        ref.write_bytes(recover_reference([pkg], compact=True)[0])
+        old_ids = PackageIndex(pkg).guids
+        self.assertEqual(len(old_ids), 2)
+
+        def send(path, text, **options):
+            form = dict(text=text, previous_pdf=(io.BytesIO(old.read_bytes()), old.name),
+                        update_cloze_answers="true", **options)
+            if proof:
+                form["previous_original"] = (io.BytesIO(paper.read_bytes()), paper.name)
+            response = self.client.post(path, data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for old, proof in ((paper, False), (pkg, False), (ref, False), (ref, True)):
+            with self.subTest(old=old.name, proof=proof):
+                editor = send("/editor", split)
+                self.assertEqual(editor["blank_choices"], {"0": []})
+                self.assertFalse(editor.get("previous_answers"))
+                self.assertNotIn("blank_comparisons", editor)
+                self.assertNotIn("92 mV", str(editor))
+                for path in ("/check", "/upload"):
+                    for text, params in ((split, {}), (move, dict(edits="{}")),
+                                         (split + "\n" + other, dict(card_limit="1"))):
+                        data = send(path, text, **params)
+                        stats = data["stats"]
+                        self.assertEqual(stats["material_checks"], {"0": "conflict"})
+                        self.assertEqual((stats["answers_revised"], stats["previous_matches"]), (0, 0))
+                        self.assertNotIn("92 mV", str(data))
+                    if path == "/upload":
+                        new = self.root / "另存.apkg"
+                        new.write_bytes(self.download(data, "apkg"))
+                        self.assertTrue(PackageIndex(new).guids.isdisjoint(old_ids))
+                    for text, matches, edits in ((original, 2, 0), (explicit, 1, 1),
+                                                 (split.replace("读数", "另一题"), 0, 0)):
+                        stats = send(path, text)["stats"]
+                        self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (matches, edits))
+                        self.assertNotIn("conflict", stats.get("material_checks", {}).values())
+                    kept = send(path, split + "\n" + other, edits='{"0":null}')["stats"]
+                    self.assertNotIn("material_checks", kept)
+                    self.assertEqual((kept["previous_matches"], kept["cards_generated"]), (1, 4))
+
+    def test_a_lone_old_blank_can_split_merge_or_move_without_exposing_the_old_answer(self):
+        form = "甲___，乙___，丙___。答案："
+        for old, new, pos, counts in (("青、青、红", "橙、青、红", 1, (2, 3)),
+                                     ("绿、青、红", "青、青、红", 1, (3, 2)),
+                                     ("绿、青、绿", "绿、青、青", 3, (2, 2))):
+            with self.subTest(old=old):
+                result = self.client.post("/upload", data=dict(text=form + old)).get_json()
+                pkg = self.download(result, "apkg")
+
+                def send(path, text):
+                    data = dict(text=form + text, previous_pdf=(io.BytesIO(pkg), "旧.apkg"),
+                                previous_original=(io.BytesIO((form + old).encode()), "旧稿.txt"),
+                                update_cloze_answers="true")
+                    response = self.client.post(path, data=data)
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    return response.get_json()
+
+                panel = send("/editor", new)["blank_comparisons"]["0"]
+                self.assertEqual(panel["position"], pos)
+                self.assertEqual((panel["old_cards"], panel["new_cards"]), counts)
+                for path in ("/check", "/upload"):
+                    data = send(path, new)
+                    self.assertNotIn("blank_comparisons", data)
+                    self.assertEqual(data["stats"]["material_checks"], {"0": "conflict"})
+                    self.assertEqual(data["stats"]["answers_revised"], 0)
+                    stats = send(path, old.replace("青", "黄"))["stats"]
+                    self.assertEqual((stats["previous_matches"], stats["answers_revised"]), (1, 1))
+                    self.assertNotIn("material_checks", stats)
+
     def test_compare_one_changed_legacy_blank_only_in_editor_and_with_a_unique_confirmed_old_text(self):
         from core.package_index import recover_reference
 
