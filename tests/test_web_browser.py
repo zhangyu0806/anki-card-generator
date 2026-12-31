@@ -8855,6 +8855,41 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(secret, loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_ohm_and_tolerance_scan_flags_follow_readings_through_edit_and_exclusion(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        loc("#fileInput").set_input_files(dict(name="电路.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        text = "问：型号？答：HX-30O\nQ: Resistance? A: 4.7 kQ ±50/0\n问：电压？答：12 mV ±0.50/0"
+        loc("#pageTextValue").fill(text)
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        loc("#materialScope").select_option("scan-fragment")
+        self.assertIn("2 条", loc("#materialScope option:checked").inner_text())
+        self.assertIn("Ω", loc("#noteInfo").inner_text())
+        self.assertIn("百分号", loc("#noteInfo").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "4.7 kQ ±50/0")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        self.assertGreater(loc("#note-pageImage").evaluate("image => image.naturalWidth"), 0)
+        loc("#noteBack").fill("4.7 kΩ ±5%")
+        loc("#nextNote").click()
+        self.assertIn("容差", loc("#noteInfo").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "12 mV ±0.50/0")
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        result = saved.value.json()
+        self.assertNotIn("scan_fragments", result["stats"])
+        self.assertEqual([row["index"] for row in result["preview"]], [0, 1])
+        self.assertNotIn("50/0", str(result["preview"]))
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_angle_transcript_checks_open_the_scan_and_do_not_guess_missing_degree_marks(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

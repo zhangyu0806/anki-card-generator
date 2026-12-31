@@ -86,6 +86,7 @@ _PREFIX_REVIEW = re.compile(
     r"(?P<electric>(?:[PgWHB]|[EPVLY]I|1(?:-|\.\.)[IL])[AVWF]|[py]v|[pg]w))[。.]*")
 _RESISTANCE = re.compile(r"电阻|阻值|\bresistance\b", re.I)
 _OHM_HINT = "电阻单位 Ω 可能被识别成数字 0 或字母 O、Q，请核对原页。"
+_BROKEN_PERCENT = re.compile(r"%|\d+(?:\.\d+)?[0O]/[0O]")
 _ELECTRICAL_CASE = "请对照原页核对电流或电压单位的大小写，留意毫与兆的区别。"
 # Windows 低清扫描中，数字 10 和单位前缀可能同时变形。纯字母读数必须与单位有间隔。
 _SCANNED_ELECTRIC = re.compile(
@@ -106,8 +107,10 @@ _LENGTH_UNIT = re.compile(r"(?:(?:问题?|Q(?:uestion)?)[:·])?(?:长度的?单�
 _MICRO_HINT = "请对照原页核对长度单位，留意微米 μm 与 pm 等相似写法的区别。"
 # 读数可在容差、单位注释或另一项读数前结束。不要截断 MOhm、Q2 或三位分组的 10 000。
 _OHM_END = r"(?=\s*(?:[。.]*$|[,;、(【\[±]|\+\s*/\s*[-−]|或|和|及|(?i:or|and)\b))"
+# 检查完整数字的起点，避免把 HX-30O、HX-3.0Q 等型号的尾部当成读数。
 _OHM = re.compile(
-    r"\d(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))" + _OHM_END)
+    r"(?<![A-Za-z0-9_.‐‑−-])[+−-]?\d+(?:\.\d+)?"
+    r"(?:\s+0|\s*(?:[Oo]|(?P<q>Q)|[kKMm]\s*[0OoQ]))" + _OHM_END)
 # 低清页曾将 10 kΩ、1.0 MΩ、4.7 kΩ 分别读成 IO kQ、1 .O MQ、4.7 ICQ。
 _SCANNED_OHM = re.compile(
     r"(?<![A-Za-z0-9_.])(?P<sign>[+±−-]?)"
@@ -336,6 +339,8 @@ def _ohm_issue(question, answer):
         if any(not variable or match["unit"] != "Q" for match in _SCANNED_OHM.finditer(answer)):
             return "电阻读数中的数字或单位可能识别有误，请对照原页核对 1、0、小数点和 Ω。"
     if any(not variable or not match["q"] for match in _OHM.finditer(answer)):
+        if "±" in answer and _BROKEN_PERCENT.fullmatch("".join(answer.partition("±")[2].split()).rstrip("。.")):
+            return _OHM_HINT + "请同时核对 ± 后的数值和百分号。"
         return _OHM_HINT
     if re.search(r"\bR[Il]\s*\+\s*R[2-9]\s*=", answer):
         return "请核对电阻编号中的数字 1 与字母 I、l，并检查等式后的读数和单位。"
@@ -563,7 +568,7 @@ def _damaged_tolerance(question, nominal, tolerance):
             and bool(re.search(r"[\d.·,]", right["number"])))
 
 
-def _tolerance_issue(question, answer, *, blank=False):
+def _tolerance_issue(question, answer, *, blank=False, margin_only=False):
     """容差可能丢失百分号，也可能遮住前一项原有的单位疑点。仅检查一个完整的短读数。"""
     if ("±" not in answer or len(answer) > 64 or len(question) > 128
             or _CODE_CONTEXT.search(question) or _EXPRESSION.search(question)):
@@ -575,11 +580,11 @@ def _tolerance_issue(question, answer, *, blank=False):
     if _damaged_tolerance(question, nominal, tolerance):
         return "容差中有形似数字的字母，请对照原页核对 ± 两侧的数字、小数点和单位。"
     # 分开的两个空也可能正好以 ± 相连，不能断定丢失了后一个读数。
-    if (not tolerance and not blank) or re.fullmatch(r"%|\d+(?:\.\d+)?[0O]/[0O]", "".join(tolerance.split())):
+    if (not tolerance and not blank) or _BROKEN_PERCENT.fullmatch("".join(tolerance.split())):
         if _MEASUREMENT.fullmatch(nominal):
             return "读数可能不完整，请对照原页核对 ± 后的数值和百分号。"
         return
-    if not _MEASUREMENT.fullmatch(tolerance):
+    if margin_only or not _MEASUREMENT.fullmatch(tolerance):
         return
     if _degree_reading(question, nominal):
         return _DEGREE_HINT
@@ -1428,6 +1433,8 @@ SCAN_FRAGMENTS = {
     "unclear_power": "数字 10、上标和指数的正负号",
     "unclear_degree": "温度读数中的度数符号",
     "unclear_angle": _ANGLE_HINT,
+    "unclear_ohm": "电阻数值、Ω 和可能附带的容差百分号",
+    "unclear_tolerance": "容差中的数字、单位和百分号",
 }
 
 
@@ -1454,7 +1461,17 @@ def scan_fragment(question, answer, *, include_symbols=False):
     if not include_symbols:
         return
     # 新增笔记没有旧答可对照。只把单页已能定位的明显错符号带入筛选，不猜 1003 或 pm 的原意。
-    if (_SHORT_MEASUREMENT.fullmatch("".join(prompt.split()))
+    short = _SHORT_MEASUREMENT.fullmatch("".join(prompt.split()))
+    if short:
+        # 只把直接量名下的短读数带入初次制卡筛选。型号、热量变量和公式中的 Q 不能认作单位。
+        if (_RESISTANCE.search(prompt) and re.match(r"(?:[+±−–—-]?\s*[\dIO]|R\d+\s*=)", value)
+                and not (_CODE_CONTEXT.search(value) or _EXPRESSION.search(value) or _HEAT_OR_CHARGE.search(value))
+                and _ohm_issue(prompt, value)):
+            return "unclear_ohm"
+        # ± 后也可能另有一个填空，仅凭结尾的 ± 不提示缺数。
+        if _tolerance_issue(prompt, value, blank=True, margin_only=True):
+            return "unclear_tolerance"
+    if (short
             or re.fullmatch(r"(?:(?:small )?reading|读数|量级|指数|科学[记计]数法)\s*\?", prompt, re.I)):
         if _damaged_power(prompt, value):
             return "unclear_power"

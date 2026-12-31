@@ -2662,6 +2662,58 @@ class MixedPDFTests(unittest.TestCase):
             self.assertNotIn("scan_fragments", send(path, good)["stats"])
         self.assertNotIn("scan_fragments", self.client.post("/check", data=dict(text=low)).get_json()["stats"])
 
+    def test_electrical_scan_unit_and_tolerance_doubts_follow_the_selected_answer(self):
+        from core.page_checks import scan_cloze_hint, scan_fragment, symbol_checks
+
+        resistance = ["4.7 kQ ±5%", "47 kQ ± 5 ％", "4 ． 7 kQ ± 5 ％", "4.7 kQ ±50/0",
+                      "4.7 kQ（千欧）", "R1 = 4.7 kQ，R2 = 10 kΩ", "4.7 kQ 或 4700 Ω", "4.7 kO", "IO kQ"]
+        for prompt in ("电阻是多少？", "总电阻？", "阻值？", "Resistance?", "What is the resistance?"):
+            for value in resistance:
+                self.assertEqual(scan_fragment(prompt, value, include_symbols=True), "unclear_ohm", (prompt, value))
+        for question, value in (("电压？", "12 mV ±0.50/0"), ("Resistance?", "4.7 kΩ ±50/0"),
+                                ("Current?", "3 mA ±5O/O"), ("电容？", "4.7 μF ±I%")):
+            self.assertEqual(scan_fragment(question, value, include_symbols=True), "unclear_tolerance")
+        for question, value in (("电阻与热量关系的例子？", "R 加倍时发热量为 2Q"), ("Model?", "4.7 kQ ±50/0"),
+                                ("电阻型号？", "4.7 kQ"), ("Resistance?", "HX-30O"), ("电阻？", "4.7"),
+                                ("电阻？", "4.7 kΩ ± 5 ％"), ("电阻？", "R1 = 4.7 kΩ，R2 = 10 kΩ"),
+                                ("电压？", "12 mV ±0.5%"), ("电压？", "12 mV ±5/10"),
+                                ("Current?", "12 mA ±0.1 mA"), ("电压公式？", "3 V ±50/0"),
+                                ("Resistance?", "4.7 kΩ ±50.0%"), ("Resistance?", "2Q + kQ")):
+            self.assertIsNone(scan_fragment(question, value, include_symbols=True), (question, value))
+        for code in ("123-HX-30O", "5A-30O", "R1 = HX-30O", "4.7 kΩ，型号 HX-30O", "HX-3.0O", "HX-120Q"):
+            self.assertIsNone(scan_fragment("Resistance?", code, include_symbols=True), code)
+            self.assertFalse(any("Ω" in hint for hint in symbol_checks("问：电阻是多少？答：" + code)), code)
+        self.assertIsNone(scan_cloze_hint("电压 {{c2::12 mV}} ± {{c5::0.1 mV}}", include_symbols=True))
+        doubt = "Q: Resistance? A: 4.7 kQ ±50/0"
+        self.assertTrue(any("Ω" in w and "百分号" in w for w in symbol_checks(doubt)))
+        lines = [doubt, "问：电压是多少？答：12 mV ±0.50/0", "问：电阻是多少？答：4.7 kΩ ±5%",
+                 "电阻 {{c2::4.7}} kQ ±5%，电阻 {{c2::2}} kΩ ±50/0，电阻 {{c5::3}} kΩ"]
+        low = "\n".join(lines)
+
+        def send(path, **opts):
+            reply = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "电阻.pdf"),
+                full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=low)]), **opts))
+            self.assertEqual(reply.status_code, 200, reply.get_json())
+            return reply.get_json()
+
+        editor = send("/editor")
+        self.assertEqual(editor["notes"][0]["back"], "4.7 kQ ±50/0")
+        expected = {"0": "unclear_ohm", "1": "unclear_tolerance"}
+        hint = editor["scan_fragments"]["3"]["reading_hint"]
+        self.assertIn("c2 第 1 处（电阻", hint)
+        self.assertIn("c2 第 2 处（容差", hint)
+        self.assertNotIn("c5", hint)
+        expected["3"] = {"reading_hint": hint}
+        for path in ("/check", "/upload"):
+            result = send(path)
+            self.assertEqual(result["stats"]["scan_fragments"], expected)
+            self.assertNotIn("4.7 kQ", str(result))
+            self.assertNotIn("0.50/0", str(result))
+            self.assertEqual(send(path, export_indices="[1]")["stats"]["scan_fragments"], {"1": "unclear_tolerance"})
+            edits = {"0": dict(front="Resistance?", back="4.7 kΩ ±5%"), "1": None, "3": None}
+            self.assertNotIn("scan_fragments", send(path, edits=json.dumps(edits))["stats"])
+        self.assertNotIn("scan_fragments", self.client.post("/check", data=dict(text=low)).get_json()["stats"])
+
     def test_first_import_scan_fragment_counts_follow_edits_selection_and_retained_old_notes(self):
         low = "Q: Model? A: 28 rn3\nQ: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Area? A: 20 m²"
         expected = {"1": "missing_factor", "2": "unclear_unit"}
