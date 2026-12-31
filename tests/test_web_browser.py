@@ -15878,6 +15878,30 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertNotIn("HX-300", loc("#result").inner_text())
 
+    def test_compound_exponents_and_tolerances_stay_with_their_numbers_in_editor(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 590})
+        before = "甲{{c2::−5.0 V/s ±0.1 V/s}}，乙{{c5::+3.1 × 10⁻³ N⋅m ±5%}}，丙{{c8::旧}}"
+        after = "甲{{c2::+3.1x10^-3N·m±5%}}，乙{{c5::-5.0V/s±0.1V/s}}，丙{{c8::新}}"
+        for changed in ("-5.0V/s±0.1V", "-5.0V/S±0.1V/S", "5.0V/s±0.1V/s", "-5.0V/s±0.1"):
+            other = "甲{{c2::其他}}，乙{{c5::" + changed + "}}，丙{{c8::新}}"
+            self.assertFalse(page.evaluate("([a,b]) => movedClozeAnswers(a,b)", [before, other]))
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(before)
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#editor").wait_for()
+        sent = []
+        page.on("request", lambda r: sent.append(r.url) if r.url.endswith("/upload") else None)
+        loc("#noteFront").fill(after)
+        loc("#saveNotes").click()
+        loc("#editorError").filter(has_text="复习记录").wait_for()
+        self.assertEqual(sent, [])
+        loc("#noteFront").fill("甲{{c2::-5.0V/s±0.1V/s}}，乙{{c5::+3.1x10^-3N·m±5%}}，丙{{c8::新}}")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertEqual(len(sent), 1)
+
     def test_negative_signs_and_printed_unit_symbols_do_not_hide_switched_clozes(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 590})

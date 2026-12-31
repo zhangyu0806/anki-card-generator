@@ -246,21 +246,35 @@ def _printed_reading(number, unit):
     return number.replace("-", "−") + (" " + _TEMPERATURE_FORMS.get(unit, unit) if unit else "")
 
 
-def _tolerance_parts(plain):
+def _assignment_part(plain, *, paired=False):
+    """按整空核对复合单位。普通小数沿用旧的题面排版摘要，避免改变旧编号或下划线分组。"""
+    if power := _COMPOUND_POWER.fullmatch(plain):
+        return _power_key(power), _repeat_unit_key(power[3])
+    if paired and (reading := _COMPOUND_MEASUREMENT.fullmatch(plain)):
+        return reading[1].replace(" ", "").replace("−", "-"), _repeat_unit_key(reading[2])
+    return _reading_parts(plain)
+
+
+def _tolerance_parts(plain, *, assignment=False):
     """只认完整的标称值、± 和带单位的非负容差。不会推断缺失的单位。"""
     if plain.find("±") > 0:
         value, _, margin = plain.partition("±")
         margin = margin.lstrip()
-        nominal = _reading_parts(value.rstrip())
-        extra = _reading_parts(margin) if margin[:1].isdigit() else None
+        if not margin[:1].isdigit():
+            return None
+        if assignment:
+            nominal = _assignment_part(value.rstrip(), paired=True)
+            extra = _assignment_part(margin, paired=True)
+        else:
+            nominal, extra = _reading_parts(value.rstrip()), _reading_parts(margin)
         return (nominal, extra) if nominal and extra and extra[1] else None
 
 
 def _assignment_reading(answer):
     plain = _repeat_text(answer).strip()
-    if paired := _tolerance_parts(plain):
+    if paired := _tolerance_parts(plain, assignment=True):
         return paired
-    if nominal := _reading_parts(plain):
+    if nominal := _assignment_part(plain):
         return nominal, None
 
 
@@ -357,6 +371,11 @@ def legacy_quantity_fronts(text, coexist, complete):
             spaced = symbol.replace(slash, " " + slash + " ").replace(dot, " " + dot + " ")
             for n, value in enumerate((amount + symbol, amount + " " + symbol, amount + " " + spaced)):
                 variants[style, n] = value
+        # 印刷稿可能只把数字和小数点写成全角。旧索引有的已收窄数字，但没收窄小数点。
+        if "." in number:
+            wide = number.translate(_WIDE_WORD).replace(".", "．")
+            for gap in ("", " "):
+                variants["wide", gap] = wide + gap + unit
         if coexist({raw, key, separated[raw], *variants.values()}):
             uncertain.add(raw)
         for style, value in variants.items():
@@ -447,6 +466,9 @@ def single_reading_forms(text):
             forms.add(answer)
             if not parts[1] and len(forms) < 4 and "μ" in parts[0][1]:
                 forms.add(_reading_form(parts, "micro"))
+            # 早期紧排稿可能把乘号写作 x。只替换已核实的科学计数乘号，保留系数和有符号的幂。
+            if len(forms) < (8 if parts[1] else 4) and "×" in parts[0][0]:
+                forms.add(_reading_form(parts, "").replace("×", "x"))
             yield label, sorted(forms)
 
 
@@ -687,7 +709,7 @@ _DECIMAL = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+)?"
 # 紧排大写型号，连接符后至少三位并含连续数字。排除负数、日期和单字母变量。
 _MODEL_CODE = re.compile(r"([A-Z]{2,6})[-‐‑－–]((?=[A-Z0-9]{3})[A-Z]{0,4}[0-9]{2,6}[A-Z]{0,2})")
 _MODEL_ECHO = re.compile(_MODEL_CODE.pattern, re.ASCII | re.I)
-_QUANTITY_MARKS = str.maketrans("−－＋／⋅∙", "--+/··")
+_QUANTITY_MARKS = str.maketrans("−－＋／⋅∙．", "--+/··.")
 _LAYOUT_QUANTITY = re.compile(rf"({_DECIMAL}) ?(°|mmol ?/ ?L|mL ?/ ?min|V ?/ ?s|mWb|N ?· ?m)")
 _FRACTION_READING = r"(?:[+±−-] ?)?[0-9]+(?:[.,][0-9]+| ?/ ?[0-9]+)?"
 # 印刷数字仅接受整数部分按三位分组。小数点、逗号和分数线仍按原文区分。
@@ -732,6 +754,8 @@ _TEN = (r"((?:[+±−-] ?)?(?:[0-9]+(?:[.,][0-9]+)? ?[×xX] ?)?10) ?"
         r"([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^ ?(?:[+−-] ?)?[0-9]+)")
 _POWER_NUMBER = re.compile(r"(?<![0-9])" + _TEN)
 SCIENTIFIC = re.compile(rf"{_TEN}(?: ?({_UNIT}))?", re.I)
+_COMPOUND_POWER = re.compile(rf"{_TEN} ?({_EXTRA_UNIT})")
+_COMPOUND_MEASUREMENT = re.compile(rf"({_READING}) ?({_EXTRA_UNIT})")
 
 
 def browser_reading_patterns():
@@ -740,7 +764,8 @@ def browser_reading_patterns():
         return regex.pattern.replace(_STRICT_CHARGE, _CHARGE)
 
     return dict(measurement=pattern(MEASUREMENT), unit=pattern(UNIT), reading=READING.pattern,
-                scientific=pattern(SCIENTIFIC), strict_unit=_CHARGE, extra_unit=_EXTRA_UNIT,
+                scientific=pattern(SCIENTIFIC), compound_power=_COMPOUND_POWER.pattern,
+                strict_unit=_CHARGE, extra_unit=_EXTRA_UNIT,
                 model_code=_MODEL_CODE.pattern)
 
 

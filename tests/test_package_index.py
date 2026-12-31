@@ -981,6 +981,50 @@ class PackageIndexTests(unittest.TestCase):
                     self.assertEqual(reuse_previous_ids(cards, self.previous, self.types, answer_updates=updates), {0})
                     self.assertEqual(updates.reassigned_clozes, {0} if blocked else set())
 
+    def test_compound_power_and_tolerance_check_swaps_after_a_separate_revision(self):
+        from core.cloze import moved_cloze_answers
+
+        def line(i, left, right, tag):
+            return f"示例{i} " + "甲{{c2::%s}}，乙{{c5::%s}}，丙{{c8::%s}}" % (left, right, tag)
+
+        cases = []
+        for unit in ("V/s", "°", "mmol/L", "N·m", "mWb", "mL/min"):
+            for first, second in (("−5.0 × 10⁻³ ", "+3.1 × 10⁻³ "), ("−5.0 ", "+3.1 ")):
+                for tail in (" ±5%", " ±0.1 " + unit, ""):
+                    left, right = first + unit + tail, second + unit + tail
+                    compact = tuple(v.replace(" ", "").replace("−", "-").replace("×10⁻³", "x10^-3")
+                                    for v in (left, right))
+                    cases.extend([((left, right), compact), (compact, (left, right))])
+            cases.append((("５．０ " + unit, "３．１ " + unit), ("5.0" + unit, "3.1" + unit)))
+
+        first = [line(i, *a, "旧") for i, (a, _) in enumerate(cases)]
+        cards, _ = generate_batch([], self.types, text="\n".join(first))
+        for legacy in (True, False):
+            exporter = AnkiExporter()
+            exporter.add_cards(cards)
+            if legacy:
+                with patch("core.anki_exporter.cloze_reading_front", side_effect=lambda t: t), \
+                        patch("core.cloze._layout_key", side_effect=lambda t: t):
+                    exporter.export(str(self.path))
+            else:
+                exporter.export(str(self.path))
+            for swap in (False, True):
+                other = [line(i, *(pair[::-1] if swap else pair), "新") for i, (_, pair) in enumerate(cases)]
+                for old, new in zip(first, other):
+                    self.assertEqual(moved_cloze_answers(old, new), swap, old)
+                updates = AnswerUpdates(cloze=True)
+                revised, _ = generate_batch([], self.types, text="\n".join(other), answer_updates=updates)
+                matched = reuse_previous_ids(revised, self.previous, self.types, answer_updates=updates)
+                self.assertEqual(len(matched), len(cases))
+                self.assertEqual(updates.reassigned_clozes, matched if swap else set(), (legacy, swap))
+                self.assertEqual([c.front for c in revised], other)
+
+        # 只差正负号、幂次、精度、容差、单位大小写或缺失单位都不是同一个答案。
+        for value in ("5.0x10^3V/s±5%", "5.0x10^-3V/S±5%", "-5.0x10^-3V/s±5%", "5x10^-3V/s±5%",
+                      "5.0x1003V/s±5%", "5.0x10^-3V/s±6%", "5.0x10^-3V/s±5", "5.0x10^-3V±5%"):
+            self.assertFalse(moved_cloze_answers(line(1, "5.0 × 10⁻³ V/s ±5%", "左", "旧"),
+                                                 line(1, "右", value, "新")), value)
+
     def test_tolerance_swaps_compare_both_readings_and_keep_ambiguous_or_invalid_values_distinct(self):
         from core.cloze import cloze_reading_front, moved_cloze_answers, single_reading_forms
 

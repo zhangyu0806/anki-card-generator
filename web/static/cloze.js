@@ -141,6 +141,9 @@ const clozeAnswerKey = (() => {
     const printedUnits = JSON.parse(field.dataset.printedUnits || '{}');
     const measurement = field.dataset.measurement && new RegExp('^' + field.dataset.measurement + '$', 'i');
     const scientific = field.dataset.scientific && new RegExp('^' + field.dataset.scientific + '$', 'i');
+    const compoundPower = field.dataset.compoundPower && new RegExp('^' + field.dataset.compoundPower + '$');
+    const compoundMeasurement = field.dataset.extraUnit
+        && new RegExp('^(' + field.dataset.reading + ') ?(' + field.dataset.extraUnit + ')$');
     const unit = field.dataset.unit && new RegExp('^(?:' + field.dataset.unit + ')$', 'i');
     const numeric = field.dataset.reading && new RegExp('^' + field.dataset.reading + '$');
     const strict = new RegExp('^(?:' + field.dataset.strictUnit + ')$');
@@ -153,7 +156,7 @@ const clozeAnswerKey = (() => {
         const hit = pattern && pattern.exec(plain);
         return hit && (!hit[group] || !similar.test(hit[group]) || strict.test(hit[group])) ? hit : null;
     }
-    return function (value, readingOnly = false) {
+    return function (value, readingOnly = false, paired = false) {
         // 与补挖重复词共用行内空白规则。原文和大小写不同的单字母保持不变。
         const plain = value.replace(/[\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '').trim().normalize('NFC')
             .replace(/[\uff01-\uff5e\ufb00-\ufb06]/g, c => c.normalize('NFKC'))
@@ -166,16 +169,17 @@ const clozeAnswerKey = (() => {
             const [left, right, extra] = plain.split('±');
             const margin = right.trimStart();
             if (extra === undefined && /^[0-9]/.test(margin)
-                    && (match(measurement, margin, 2) || match(scientific, margin, 3)?.[3])) {
-                const nominal = clozeAnswerKey(left, true);
-                if (nominal) return nominal + '±' + clozeAnswerKey(margin, true);
+                    && (match(measurement, margin, 2) || match(scientific, margin, 3)?.[3]
+                        || (readingOnly && (compoundMeasurement?.test(margin) || compoundPower?.test(margin))))) {
+                const nominal = clozeAnswerKey(left, true, readingOnly);
+                if (nominal) return nominal + '±' + clozeAnswerKey(margin, true, readingOnly);
             }
         }
-        const reading = match(measurement, plain, 2);
-        const power = match(scientific, plain, 3);
+        const reading = match(measurement, plain, 2) || (paired && compoundMeasurement?.exec(plain));
+        const power = match(scientific, plain, 3) || (readingOnly && compoundPower?.exec(plain));
         if (power || reading || (!readingOnly && match(unit, plain, 0))) {
             const symbol = (power ? power[3] || '' : reading ? reading[2] : plain).replaceAll(' ', '').replaceAll('µ', 'μ')
-                .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2');
+                .replace('℃', '°C').replace('℉', '°F').replace(/([WA])[·⋅∙](h)$/i, '$1$2').replace(/[⋅∙]/g, '·');
             if (power) {
                 const base = power[1].replaceAll(' ', '').replace('−', '-').replace(/[xX]/, '×');
                 const exponent = power[2].normalize('NFKC').replace('^', '').replaceAll(' ', '').replace('−', '-');
@@ -228,7 +232,7 @@ function movedClozeAnswers(before, after) {
                 // 只在完整的大写短型号中核对连接符。数学负号和数字、字母的区别保留。
                 key = key.replace(/^([A-Z]{2,6})[‐‑－–]((?=[A-Z0-9]{3})[A-Z]{0,4}[0-9]{2,6}[A-Z]{0,2})$/, '$1-$2');
                 // 与 _LAYOUT_QUANTITY 对齐，仅在完整读数中核对符号和间距。
-                const quantity = key.replace(/[−－]/g, '-').replace(/＋/g, '+').replace(/／/g, '/').replace(/[⋅∙]/g, '·');
+                const quantity = key.replace(/[−－]/g, '-').replace(/＋/g, '+').replace(/／/g, '/').replace(/[⋅∙]/g, '·').replace(/．/g, '.');
                 if (/^(?:[+±-] ?)?[0-9]+(?:[.,][0-9]+)? ?(?:°|mmol ?\/ ?L|mL ?\/ ?min|V ?\/ ?s|mWb|N ?· ?m)$/.test(quantity)) {
                     key = quantity.replace(/ /g, '');
                 }
