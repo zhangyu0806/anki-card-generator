@@ -8855,6 +8855,70 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn(secret, loc("#result").inner_text())
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_angle_transcript_checks_open_the_scan_and_do_not_guess_missing_degree_marks(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        loc("#fileInput").set_input_files(dict(name="角度.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        text = "Q: Right angle? A: 900\nQ: Inclination? A: 15 0\nQ: Model? A: HX-300\n问：温度？答：20 °C"
+        loc("#pageTextValue").fill(text)
+        loc("#checkPageText").click()
+        loc("#pageCheckSummary").filter(has_text="2 行需核对字符").wait_for()
+        self.assertIn("角度", loc("#pageCheckMessage").inner_text())
+        loc("#gotoPageLine").click()
+        field = loc("#pageTextValue")
+        self.assertEqual(field.input_value(), text)
+        self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), text.splitlines()[0])
+        loc("#applyPageText").click()
+        loc("#generateBtn").click()
+        loc("#scanFragmentOnly").check()
+        self.assertEqual(loc(".preview-card-front").all_text_contents(), ["Right angle?", "Inclination?"])
+        self.assertNotIn("900", loc("#preview").inner_text())
+        loc("#batchEdit").click()
+        loc("#editor").wait_for()
+        self.assertIn("角度", loc("#noteInfo").inner_text())
+        self.assertEqual(loc("#noteBack").input_value(), "900")
+        loc("#note-showPageImage").click()
+        loc("#note-pageImage").wait_for()
+        self.assertGreater(loc("#note-pageImage").evaluate("img => img.naturalWidth"), 0)
+        loc("#noteBack").fill("90°")
+        loc("#nextNote").click()
+        self.assertEqual(loc("#noteBack").input_value(), "15 0")
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as saved:
+            loc("#saveNotes").click()
+        result = saved.value.json()
+        self.assertNotIn("scan_fragments", result["stats"])
+        self.assertEqual([row["index"] for row in result["preview"]], [0, 2, 3])
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_detached_answer_dot_selects_the_entire_scan_range_without_merging(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 600})
+        loc("#fileInput").set_input_files(dict(name="原图.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        field = loc("#pageTextValue")
+        angle = "问：直角是多少？答 ．\n\n． 90 。"
+        volume = "问：体积是多少？答 ．\n· 28 m3"
+        text = angle + "\n\n" + volume + "\n问：型号是什么？答：HX-300"
+        field.fill(text)
+        loc("#checkPageText").click()
+        loc("#pageCheckLine").wait_for()
+        for line, clue, expected in (("1", "角度", angle), ("5", "上标", volume)):
+            loc("#pageCheckLine").select_option(line)
+            self.assertIn(clue, loc("#pageCheckMessage").inner_text())
+            loc("#gotoPageLine").click()
+            self.assertEqual(field.evaluate("el => el.value.slice(el.selectionStart, el.selectionEnd)"), expected)
+            self.assertEqual(field.input_value(), text)
+            self.assertFalse(loc("#fixAnswerMark").is_visible())
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
     def test_first_import_scan_fragments_can_be_filtered_and_corrected_before_download(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

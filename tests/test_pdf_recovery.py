@@ -2611,6 +2611,57 @@ class MixedPDFTests(unittest.TestCase):
         self.assertEqual(repeated["stats"]["previous_matches"], 5)
         self.assertNotIn("scan_fragments", repeated["stats"])
 
+    def test_scan_angle_marks_remain_visible_before_and_after_revising_without_changing_answers(self):
+        from core.page_checks import scan_fragment, symbol_checks
+
+        suspect = [
+            ("直角是多少？", "90 。", "90°"), ("仰角是多少？", "30 。", "30 °"),
+            ("转角是多少？", "一 45 。", "−45°"), ("入射角是多少？", "28 ． 5 。", "28.5°"),
+            ("Right angle?", "900", "90°"), ("Launch angle?", "—32.50", "−32.5°"),
+            ("Inclination?", "15 0", "15 °"), ("Angle?", "３０Ｏ", "30°"),
+        ]
+        uncertain = "仰角 {{c2::30 O}}，直角 {{c2::900}}，温度 {{c5::20 °C}}"
+        cleaned = "仰角 {{c2::30°}}，直角 {{c2::90°}}，温度 {{c5::20 °C}}"
+        low = "\n".join(f"问：{q} 答：{a}" for q, a, _ in suspect) + "\n" + uncertain
+        good = "\n".join(f"问：{q} 答：{a}" for q, _, a in suspect) + "\n" + cleaned
+        for q, a in [("仰角？", "30"), ("转角是多少？", "900"), ("直角是多少？", "90"),
+                     ("Angle?", "32.50"), ("Launch angle?", "−32.50"), ("Angle?", "15 000"),
+                     ("Angle?", "28.5°"), ("Angle?", "90 deg"), ("Temperature?", "20 °C"),
+                     ("Right angle model?", "900"), ("型号？", "30 O"), ("Model?", "HX-30O"),
+                     ("角度是多少？只填数字", "15 0"), ("编号？", "900"), ("平角是多少？", "180")]:
+            with self.subTest(q=q, a=a):
+                self.assertIsNone(scan_fragment(q, a, include_symbols=True))
+        angles = [lines for hint, lines in symbol_checks(low).items() if "角度" in hint]
+        self.assertEqual(angles, [list(range(1, 10))])
+        self.assertFalse(any("角度" in hint for hint in symbol_checks(good)))
+
+        def send(path, text=low, **opts):
+            reply = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN, SCAN])), "角度.pdf"),
+                full_preview="1", page_texts=json.dumps([dict(file=1, page=2, text=text)]), **opts))
+            self.assertEqual(reply.status_code, 200, reply.get_json())
+            return reply.get_json()
+
+        editor = send("/editor")
+        self.assertEqual([n["back"] for n in editor["notes"][:8]], [r[1] for r in suspect])
+        expected = {str(i): "unclear_angle" for i in range(8)}
+        hint = editor["scan_fragments"]["8"]["reading_hint"]
+        self.assertIn("c2 第 1 处（角度", hint)
+        self.assertIn("c2 第 2 处（角度", hint)
+        self.assertNotIn("c5", hint)
+        expected["8"] = {"reading_hint": hint}
+        self.assertEqual(editor["scan_fragments"], expected)
+        for path in ("/check", "/upload"):
+            result = send(path)
+            self.assertEqual(result["stats"]["scan_fragments"], expected)
+            self.assertNotIn("—32.50", str(result))
+            self.assertNotIn("30 O", str(result))
+            self.assertEqual(send(path, export_indices="[4]")["stats"]["scan_fragments"], {"4": "unclear_angle"})
+            edits = {str(i): dict(front=q, back=answer) for i, (q, _, answer) in enumerate(suspect)}
+            edits["8"] = None
+            self.assertNotIn("scan_fragments", send(path, edits=json.dumps(edits))["stats"])
+            self.assertNotIn("scan_fragments", send(path, good)["stats"])
+        self.assertNotIn("scan_fragments", self.client.post("/check", data=dict(text=low)).get_json()["stats"])
+
     def test_first_import_scan_fragment_counts_follow_edits_selection_and_retained_old_notes(self):
         low = "Q: Model? A: 28 rn3\nQ: Charge? A: 1.6 x C\nQ: Volume? A: 28 rn3\nQ: Area? A: 20 m²"
         expected = {"1": "missing_factor", "2": "unclear_unit"}
@@ -3908,6 +3959,29 @@ class MixedPDFTests(unittest.TestCase):
                                update_answers="true", page_texts=json.dumps([dict(file=1, page=1, text=text)])).get_json()
             self.assertEqual(data["stats"]["review_revisions"], expected)
             self.assertTrue(data["preview"][0]["review_revision"])
+
+    def test_damaged_chinese_answer_colon_locates_the_detached_scan_without_filling_it(self):
+        def check(text):
+            return self.client.post("/pdf/check-text", data=dict(text=text)).get_json()
+
+        for question, value, hint in (("直角", "90 。", "角度"), ("体积", "28 m3", "上标")):
+            for gap in ("\n", "\n\n"):
+                sample = f"问：{question}是多少？答 ．{gap}． {value}"
+                result = check(sample)
+                self.assertEqual((result["notes"], result["cards"]), (0, 0))
+                self.assertEqual(result["fragment_ranges"], {"1": 1 + len(gap)})
+                self.assertTrue(any("答标" in msg and hint in msg for msg in result["symbols"]))
+                self.assertNotIn(value, str(result))
+        text = "问：体积是多少？答 ．\n\n· 28 m3"
+        self.assertEqual(check(text)["fragment_ranges"], {"1": 3})
+        for invalid in (text.replace("答", "A"), text.replace("体积", "型号"),
+                        text.replace("m3", "m2"), text.replace("· ", "·"),
+                        text.replace("\n\n", "\n\n\n"), text.replace("\n\n", "\n题注\n"),
+                        text.replace(" 28", "\t28"), "问：上题？\n" + text,
+                        text + "\n答案：正确", text + "\nB. 19 m3", text + "\n\nb · 19 m3"):
+            self.assertNotIn("fragment_ranges", check(invalid), invalid)
+        separate = self.client.post("/pdf/check-texts", data={"text": text.split("\n\n")}).get_json()
+        self.assertTrue(all("fragment_ranges" not in row for row in separate["checks"]))
 
     def test_check_page_text_locates_broken_readings_without_guessing_a_choice_or_changing_answers(self):
         def check(text, **opts):

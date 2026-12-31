@@ -116,6 +116,7 @@ function transcriptDifference(kind) {
         case 'unclear_unit': return '请核对单位字母和上标';
         case 'unclear_power': return '请核对数字 10、上标和指数的正负号';
         case 'unclear_degree': return '请核对温度读数中的度数符号';
+        case 'unclear_angle': return '请核对角度的正负号和 °，留意数字 0、字母 O 和句号';
         case 'reading_format': return '读数写法不同';
         case 'unit_spacing': return '填空后的单位间距不同';
         case 'unit_spacing_period': return '单位间距和句末的中文句号不同';

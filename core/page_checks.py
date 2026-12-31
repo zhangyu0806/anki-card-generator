@@ -341,6 +341,27 @@ def _ohm_issue(question, answer):
         return "请核对电阻编号中的数字 1 与字母 I、l，并检查等式后的读数和单位。"
 
 
+_ANGLE_QUESTION = re.compile(
+    r"(?:(?:问题?|Q(?:uestion)?)\s*[:.·]\s*)?(?:"
+    r"(?:角度|(?:直|平|仰|俯|转|入射|反射|折射|倾|夹|方位|旋转|观测)角度?)约?[是为]?(?:多少度?|多大|几度)?|"
+    r"(?:what is (?:(?:the|a) )?)?(?:(?:(?:right|launch|rotation|incidence|reflection|inclination) )?angle|inclination))"
+    r"\s*\?", re.I)
+_ANGLE_FRAGMENT = re.compile(
+    r"(?:[+±−一–—-]?\s*\d{1,4}(?:[ \t]*[.,·][ \t]*\d{1,4})?(?:[ \t]+[0。]|[ \t]*[Oo•])"
+    r"|[一–—]\s*\d{1,3}[.,]\d{1,3}0|\d[ \t]*&[ \t]*\d[ \t]+。)[。.]*")
+_ANGLE_HINT = "角度读数的正负号和 °，留意数字 0、字母 O 和句号"
+
+
+def _unclear_angle(question, answer):
+    # 真实扫描里 90° 读作 900。只在直角题检查这个连写值，不能把普通数字或旋转圈数当错答。
+    prompt = " ".join(question.split())
+    if not _ANGLE_QUESTION.fullmatch(prompt):
+        return False
+    value = answer.strip()
+    return bool(_ANGLE_FRAGMENT.fullmatch(value)
+                or (value.rstrip("。.") == "900" and re.search(r"直角|right angle", prompt, re.I)))
+
+
 def _degree_reading(question, answer):
     if len(answer) > 64 or _CODE_CONTEXT.search(question):
         return False
@@ -489,6 +510,8 @@ def _incomplete_reading(question, answer):
         return
     if _missing_exponent(question, answer):
         return _EXPONENT_WARNING
+    if _unclear_angle(question, answer):
+        return f"请对照原页核对{_ANGLE_HINT}。"
     value = "".join(answer.split()).rstrip("。.")
     if any(c in value for c in "×xXr"):
         prompt = re.sub(r"^(?:问题?|Q(?:uestion)?)\s*[:·]\s*", "", question.strip(), flags=re.I)
@@ -1404,6 +1427,7 @@ SCAN_FRAGMENTS = {
     "unclear_unit": "单位字母和上标",
     "unclear_power": "数字 10、上标和指数的正负号",
     "unclear_degree": "温度读数中的度数符号",
+    "unclear_angle": _ANGLE_HINT,
 }
 
 
@@ -1412,7 +1436,10 @@ def scan_fragment(question, answer, *, include_symbols=False):
     if len(question) > 80 or len(answer) > 48:
         return
     prompt = " ".join(normalize("NFKC", question).split())
-    value = _scan_symbols(answer).strip().rstrip("。.")
+    value = _scan_symbols(answer).strip()
+    if _unclear_angle(prompt, value):
+        return "unclear_angle"
+    value = value.rstrip("。.")
     if _missing_exponent(prompt, value):
         return "missing_exponent"
     if fragment := _short_unit_fragment(prompt, value):
@@ -1478,18 +1505,23 @@ def broken_answer_fragments(text, issues):
         question = prompt[0]
         end = n
         tail = line[label.end() + prompt.end():].strip()
-        if not tail and n < len(rows):
+        # 冒号的两点有时分别落在「答」后和下一行读数前。只定位，不拼接或套用到 A. 选项。
+        split = bool(re.fullmatch(r"答案? *[.．·]", tail))
+        if (not tail or split) and n < len(rows):
             end = n + (1 if rows[n].strip() else 2)
             if end > len(rows) or len(rows[end - 1]) > 80:
                 continue
             tail = rows[end - 1].strip()
-        if (any("\t" in row for row in rows[n - 1:end])
-                or not (key := re.fullmatch(r"(?:A|答案?) *(?:[:：] *|[.．] +)(.+)", tail))):
+        pattern = r"[.．·] +(.+)" if split else r"(?:A|答案?) *(?:[:：] *|[.．] +)(.+)"
+        if any("\t" in row for row in rows[n - 1:end]) or not (key := re.fullmatch(pattern, tail)):
             continue
         value = key[1]
         if kind := scan_fragment(question, value):
             clue = SCAN_FRAGMENTS[kind]
-        elif (next(scan_model_prompts(question), None) and next(scan_model_codes(value), None)
+        elif (split and re.fullmatch(r"(?:体积|容积)约?[是为]?(?:多少|多大)?\?", normalize("NFKC", question))
+              and re.fullmatch(r"\d+(?:\.\d+)? *(?:[kcdmμun]?m) *3[。.]*", normalize("NFKC", value))):
+            clue = "体积读数及单位上标"
+        elif (not split and next(scan_model_prompts(question), None) and next(scan_model_codes(value), None)
               and (re.search(r"[Mm]ode[I1]", question) or re.search(r"\d [IOl]|[IOl] \d", value))):
             clue = "型号题中的字母 I、l、O 与数字 1、0"
         else:
@@ -1502,7 +1534,8 @@ def broken_answer_fragments(text, issues):
         if (option_line(following) or ANSWER.match(following)
                 or re.match(r"[A-H](?:[\s.·、:)]|$)", normalize("NFKC", following[:4]), re.I)):
             continue
-        yield n, end, "请对照原页核对" + clue + "。"
+        issue = "答标的两点可能被拆到不同行。" if split else ""
+        yield n, end, issue + "请对照原页核对" + clue + "。"
 
 
 def _blank_suffix(after):
