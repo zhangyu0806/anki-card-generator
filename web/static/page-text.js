@@ -1,7 +1,7 @@
 // 每份材料按 File 对象保存，避免同名、换序或移除后串页。提交前不改动已经生成的材料。
 function createPageTexts(onChange, options, firstPage) {
     const saved = new WeakMap();
-    // 已核对的方向仅随本页签内的补录副本保存，不写入正文、卡包或草稿。
+    // 已核对的方向随对应补录副本和本地 PDF 补录稿保存，不写入正文、卡包或编辑草稿。
     const appliedAngles = new WeakMap();
 
     function rotationFor(file, number) {
@@ -924,10 +924,10 @@ function createPageTexts(onChange, options, firstPage) {
                 && tracked.angle === Number(rotation.value)));
         const next = more && {value: preview.value, report: candidateInfo.report, end: preview.selectionEnd,
             settings: recognitionSettings(), angle: rotation.value, tracked};
-        const wasBacked = backed.get(active.file)?.get(n) === before;
+        const priorBackup = backed.get(active.file)?.get(n);
         if (tracked) tracked.text = replacement;
         if (comparison) {
-            if (comparison.saved) backed.get(active.file).set(n, replacement);
+            if (comparison.saved) backed.get(active.file).set(n, {text: replacement, angle: comparison.angle});
             finishComparison();
         }
         // 两份单页试算都不能代表合并结果。追加后让用户按实际题型重新检查。
@@ -953,7 +953,7 @@ function createPageTexts(onChange, options, firstPage) {
                 active.differences.set(n, comparison);
                 renderDifferences();
             }
-            if (wasBacked) backed.get(active.file).set(n, before);
+            if (priorBackup?.text === before) backed.get(active.file).set(n, priorBackup);
             renderList();
             updateActions();
             status.textContent = '已恢复第 ' + n + (adding ? ' 页追加前的补录。' : ' 页替换前的补录。');
@@ -1232,12 +1232,14 @@ function createPageTexts(onChange, options, firstPage) {
         const pages = active?.file === file ? pending : saved.get(file);
         if (!pages?.size) return 0;
         const copy = backed.get(file);
+        const angles = active?.file === file ? active.rotations : appliedAngles.get(pages);
         let count = 0;
         for (const [n, value] of pages) {
-            if (copy?.get(n) !== value) count++;
+            const row = copy?.get(n);
+            if (!row || row.text !== value || row.angle !== (angles?.get(n) || 0)) count++;
         }
         // 只有同一批次的分份才能一起恢复。未下载齐时不能用另一次备份里的页补足。
-        if (count && active?.file === file && splitDraft?.sent && splitDraft.current()) {
+        if (count && active?.file === file && splitDraft?.sent && splitDraft.sent < pages.size && splitDraft.current()) {
             return pages.size - splitDraft.sent;
         }
         return count;
@@ -1344,14 +1346,16 @@ function createPageTexts(onChange, options, firstPage) {
                 if (sources.size) versions = coverage.map(n => origins.has(n) ? origins.get(n) ?? '' : null);
             }
         }
-        const encode = pages => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
-            pages, review_pages: review, review_rotations: rotations, review_settings: settings,
+        // 已填页的方向只附在该页所在分份，不混入待识别页的设置。保留原有的 page/text 两列。
+        const encode = (pages, turns) => new Blob([JSON.stringify({format: draftFormat, pdf_sha256: digest,
+            pages, page_rotations: turns?.length ? turns : undefined,
+            review_pages: review, review_rotations: rotations, review_settings: settings,
             backup_pages: coverage, backup_id: version, backup_origins: versions})],
             {type: 'application/json'});
         const prefix = 'anki-pages-' + digest.slice(0, 8) + '-' + Date.now();
-        const save = (pages, suffix = '', button) => {
+        const save = ({pages, turns, omitted}, suffix = '', button) => {
             const link = document.createElement('a');
-            link.href = URL.createObjectURL(encode(pages));
+            link.href = URL.createObjectURL(encode(pages, turns));
             link.download = prefix + suffix + '.json';
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -1362,23 +1366,27 @@ function createPageTexts(onChange, options, firstPage) {
             // 分份只在整组都请求下载后计入文件备份。保留此前整组或读入的记录，供撤销后核对。
             if (groups.length === 1 || splitDraft.sent === pending.size) {
                 const copy = backed.get(active.file) || new Map();
-                for (const [n, value] of pending) copy.set(n, value);
+                const savedAngles = new Map(groups.flatMap(group => group.turns));
+                for (const [n, value] of pending) copy.set(n, {text: value, angle: savedAngles.get(n) || 0});
                 backed.set(active.file, copy);
             }
             showBackupHint();
             const hint = review ? '已附上批核对页码。' : omitReview ? '空间不足以附带上批核对页码，请另行记下。' : '';
             const direction = rotations ? '已记录 ' + rotations.length + ' 个待补页的旋转方向。'
                 : omitAngles ? '空间不足以记录旋转方向，请另行记下。' : '';
+            const views = (turns.length ? '已记录 ' + turns.length + ' 个已填页的旋转方向。' : '')
+                + (omitted ? '单页接近 8 MB，已保留文字，请另行记下本页方向。' : '');
             const recognition = settings ? (settings.language ? '已记录上批识别设置。' : '已记录上批分栏。')
                 : omitSettings ? '空间不足以记录上批设置，请另行记下。' : '';
             const warning = recordPages === false ? '空间不足以记录整组页码，请手动核对分份。'
                 : coverage && !version ? '未记录备份批次，请手动核对分份版本。' : '';
-            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + recognition + warning + '请确认文件已保存并妥善保管。';
+            status.textContent = '已请求下载 ' + pages.length + ' 页补录。' + hint + direction + views + recognition + warning + '请确认文件已保存并妥善保管。';
         };
         // 按实际 UTF-8 字节数分份，计入外层对象、JSON 转义和逗号，每份都能单独恢复。
         const encoder = new TextEncoder();
         const base = encode([]).size;
-        let group = [];
+        const viewHeader = ',"page_rotations":[]'.length;
+        let group = {pages: [], turns: []};
         const groups = [group];
         let bytes = base;
         for (const [page, text] of entries(pending)) {
@@ -1394,13 +1402,25 @@ function createPageTexts(onChange, options, firstPage) {
                 status.textContent = '第 ' + page + ' 页单独超过 8 MB，请先另存本页文字并缩短后重试。';
                 return;
             }
-            if (bytes + size + (group.length ? 1 : 0) > maxDraft) {
-                group = [];
+            const angle = active.rotations.get(page);
+            const turn = angle && [page, angle];
+            const pairSize = turn ? JSON.stringify(turn).length : 0;  // 页码与角度均为 ASCII 数字
+            const extra = turn ? pairSize + (group.turns.length ? 1 : viewHeader) : 0;
+            if (group.pages.length && bytes + size + 1 + extra > maxDraft) {
+                group = {pages: [], turns: []};
                 groups.push(group);
                 bytes = base;
             }
-            bytes += size + (group.length ? 1 : 0);
-            group.push(row);
+            bytes += size + (group.pages.length ? 1 : 0);
+            group.pages.push(row);
+            if (turn) {
+                const cost = pairSize + (group.turns.length ? 1 : viewHeader);
+                if (bytes + cost > maxDraft) group.omitted = true;
+                else {
+                    group.turns.push(turn);
+                    bytes += cost;
+                }
+            }
         }
         if (groups.length === 1) return save(groups[0]);
         if (recordPages === undefined) return downloadDraft(digest, {...options, recordPages: true});
@@ -1414,15 +1434,15 @@ function createPageTexts(onChange, options, firstPage) {
                 && sameEntries(origins, openVersions(pending)) && sameEntries(directions, active.rotations)
         };
         splitDraft = draft;
-        groups.forEach((pages, i) => {
+        groups.forEach((group, i) => {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'editor-button';
-            const label = '第 ' + (i + 1) + ' 份（' + pages.length + ' 页）';
+            const label = '第 ' + (i + 1) + ' 份（' + group.pages.length + ' 页）';
             button.textContent = '下载' + label;
             button.onclick = () => {
                 if (controller || !candidate.hidden || splitDraft !== draft || !draft.current()) return;
-                save(pages, '-part' + (i + 1) + '-of-' + groups.length, button);
+                save(group, '-part' + (i + 1) + '-of-' + groups.length, button);
                 button.textContent = '已请求' + label;
             };
             draftParts.appendChild(button);
@@ -1458,7 +1478,7 @@ function createPageTexts(onChange, options, firstPage) {
         return numbers;
     }
 
-    // 旋转方向只跟随待补页。损坏或混用的元数据不能影响正文与核对列表的恢复。
+    // 方向按页码递增。损坏或混用的元数据不能影响正文与核对列表的恢复。
     function sharedRotations(previous, pairs = []) {
         if (previous === null || !Array.isArray(pairs) || (previous && pairs.length !== previous.length)) return null;
         let last = 0;
@@ -1538,6 +1558,8 @@ function createPageTexts(onChange, options, firstPage) {
             }
             // 逐份解码，整组核对通过才触碰已有补录与差异列表。
             let additions = new Map(), progressHint = '';
+            const views = new Map();
+            let invalidViews = false;
             let review, reviewRanges, rotations, settings;
             const expected = openVersions(pending);
             let versionHint = '';
@@ -1570,6 +1592,12 @@ function createPageTexts(onChange, options, firstPage) {
                 if (data.pdf_sha256 !== digest) {
                     status.textContent = part + '补录稿与当前 PDF 不匹配，请选择原文件。本次未合并。';
                     return;
+                }
+                if (data.page_rotations !== undefined) {
+                    const numbers = new Set(data.pages.map(row => row?.page));
+                    const pairs = sharedRotations(undefined, data.page_rotations);
+                    if (!pairs || pairs.some(([n]) => !numbers.has(n))) invalidViews = true;
+                    else for (const [n, angle] of pairs) views.set(n, angle);
                 }
                 review = sharedReview(review, data.review_pages);
                 rotations = sharedRotations(rotations, data.review_rotations);
@@ -1633,21 +1661,30 @@ function createPageTexts(onChange, options, firstPage) {
             active.differences.clear();
             active.comparison = null;
             let skipped = 0, restored = 0;
+            const applied = new Map();
             const known = backed.get(active.file) || new Map();
             for (const [n, value] of entries(additions)) {
                 if (n > bounds.total) outside.push(n);
                 else if (pending.has(n)) {
                     skipped++;
-                    if (pending.get(n) !== value) active.differences.set(n, {text: value, saved: !progress});
-                }
-                else {
+                    if (pending.get(n) !== value) {
+                        active.differences.set(n, {text: value, saved: !progress, angle: views.get(n) || 0});
+                    } else if (known.get(n)?.text === value && known.get(n).angle === (active.rotations.get(n) || 0)) {
+                        continue;  // 同文但不同方向的备份不能抹掉已有的有效备份记录。
+                    }
+                } else {
                     if (!restored) page.value = String(n);
                     restored++;
                     pending.set(n, value);
+                    if (views.has(n) && !active.rotations.has(n) && !active.manualDirections.has(n)) {
+                        applied.set(n, views.get(n));
+                    }
                     active.errors.delete(n);
                 }
                 // 进度文件可能在命令行成功退出时被清理，不能视为已下载的正式稿。
-                if (!progress && n <= bounds.total && pending.get(n) === value) known.set(n, value);
+                if (!progress && n <= bounds.total && pending.get(n) === value) {
+                    known.set(n, {text: value, angle: views.get(n) || 0});
+                }
             }
             backed.set(active.file, known);
             missingParts.set(pending, openVersions(pending, expected));
@@ -1673,8 +1710,9 @@ function createPageTexts(onChange, options, firstPage) {
                         resume.checkDirections = true;
                         reviewHint += '稿内旋转方向无效或各份不一致，请逐页核对。';
                     } else if (rotations?.length) {
-                        if (active.rotations.size) reviewHint += '已保留手动设置的旋转方向，未套用稿内方向。';
-                        else {
+                        if (active.rotations.size || active.manualDirections.size) {
+                            reviewHint += '已保留手动设置的旋转方向，未套用稿内方向。';
+                        } else {
                             active.rotations = new Map(rotations);
                             reviewHint += '已恢复 ' + rotations.length + ' 页的旋转方向。';
                         }
@@ -1695,6 +1733,10 @@ function createPageTexts(onChange, options, firstPage) {
                     reviewHint += '请确认各份已读齐，再核对识别设置。';
                 }
             }
+            // 先恢复待补页，再合并已填页。已填页的方向不能使待补页被误判为手动设置。
+            for (const [n, angle] of applied) active.rotations.set(n, angle);
+            if (applied.size) reviewHint += '已恢复 ' + applied.size + ' 个已填页的旋转方向。';
+            if (invalidViews) reviewHint += '部分已填页方向无效，已忽略该份方向，请对照原图。';
             if (resume) {
                 active.run = resume;
                 showRun(resume);
@@ -2140,7 +2182,7 @@ function createPageTexts(onChange, options, firstPage) {
                 reported: new Map(pages.filter(([, , kind]) => ['symbols', 'questions', 'unmatched'].includes(kind))
                     .map(([n, reason]) => [n, reason])),
                 invalid: new Set(pages.filter(([, , kind]) => kind === 'out_of_range').map(([n]) => n)),
-                rotations: new Map(appliedAngles.get(saved.get(file))), differences: new Map()};
+                rotations: new Map(appliedAngles.get(saved.get(file))), manualDirections: new Set(), differences: new Map()};
             for (const [n, angle] of last?.rotations ?? []) active.rotations.set(n, angle);
             advance.hidden = !rest.length;
             advance.title = rest.length ? '应用本份补录，继续核对' + rest[0].label : '';
@@ -2178,6 +2220,7 @@ function createPageTexts(onChange, options, firstPage) {
     rotation.onchange = () => {
         const n = page.valueAsNumber;
         const angle = Number(rotation.value);
+        active.manualDirections.add(n);
         if (angle) active.rotations.set(n, angle);
         else active.rotations.delete(n);
         original.rotate();

@@ -5452,6 +5452,9 @@ class BrowserTests(unittest.TestCase):
                 field.dispatchEvent(new Event('input'));
             }
         }""")
+        for number, angle in (("1", "90"), ("32", "270")):
+            loc("#pageTextNumber").fill(number)
+            loc("#pageRotation").select_option(angle)
         loc("#exportPageText").click()
         loc("#pageTextStatus").filter(has_text="分为 2 份").wait_for()
         self.assertFalse(self.can_leave())
@@ -5466,6 +5469,7 @@ class BrowserTests(unittest.TestCase):
             path = download.value.path()
             self.assertLessEqual(path.stat().st_size, MAX_BYTES)
             self.assertEqual(json.loads(path.read_bytes())["backup_pages"], list(range(1, 33)))
+            self.assertEqual(json.loads(path.read_bytes())["page_rotations"], [[1, 90]] if i == 0 else [[32, 270]])
             backup_ids.add(json.loads(path.read_bytes())["backup_id"])
             all_rows.extend(read_draft(pdf, path))
             self.assertEqual(self.can_leave(), i == 1)
@@ -6176,6 +6180,7 @@ class BrowserTests(unittest.TestCase):
         backup.value.save_as(draft)
         self.assertEqual(json.loads(draft.read_bytes())["review_pages"], [2, 3, 4, 6])
         self.assertEqual(json.loads(draft.read_bytes())["review_rotations"], [[3, 90]])
+        self.assertEqual(json.loads(draft.read_bytes())["page_rotations"], [[4, 270]])
         self.assertEqual(json.loads(draft.read_bytes())["review_settings"], {"columns": 1})
         self.assertEqual([row["page"] for row in read_draft(pdf, draft)], [2, 4, 6])
         page.reload()
@@ -6188,11 +6193,15 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(loc("#pageTextNumber").input_value(), "3")
         self.assertIn("批量载入原文 1 页", loc("#batchPageText").inner_text())
         self.assertEqual(loc("#pageRotation").input_value(), "90")
+        loc("#pageTextTargets").select_option("4")
+        self.assertEqual(loc("#pageRotation").input_value(), "270")
+        loc("#pageTextTargets").select_option("3")
         loc("#pageTextValue").fill("问：手动补题？答：补充")
         with page.expect_download() as complete:
             loc("#exportPageText").click()
         self.assertNotIn("review_pages", json.loads(complete.value.path().read_bytes()))
         self.assertNotIn("review_rotations", json.loads(complete.value.path().read_bytes()))
+        self.assertEqual(json.loads(complete.value.path().read_bytes())["page_rotations"], [[3, 90], [4, 270]])
         self.assertNotIn("review_settings", json.loads(complete.value.path().read_bytes()))
         loc("#applyPageText").click()
         self.assertEqual(loc("#pageRange").input_value(), "1-4")
@@ -6353,6 +6362,66 @@ class BrowserTests(unittest.TestCase):
         loc("#pageTextStatus").filter(has_text="已保留当前核对范围").wait_for()
         loc("#pageTextNumber").fill("1")
         self.assertEqual(loc("#pageRotation").input_value(), "0")
+
+    def test_filled_page_angles_are_backed_up_without_overwriting_existing_or_manual_directions(self):
+        from core.page_draft import FORMAT, pdf_digest, read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf = self.root / "方向.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        loc("#fileInput").set_input_files(pdf)
+        rows = [dict(page=n, text=f"问：第{n}页？答：原文") for n in (1, 2, 3)]
+        value = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), pages=rows,
+                     page_rotations=[[1, 90], [2, 180], [3, 270]])
+
+        def load(data):
+            payload = dict(name="方向.json", mimeType="application/json", buffer=json.dumps(data).encode())
+            loc("#pageTextFile").set_input_files(payload)
+            loc("#pageTextStatus").filter(has_text="已读取").wait_for()
+
+        def check(n, angle):
+            loc("#pageTextNumber").fill(str(n))
+            self.assertEqual(loc("#pageTextValue").input_value(), rows[n - 1]["text"])
+            self.assertEqual(loc("#pageRotation").input_value(), str(angle))
+
+        for bad in ([[1, 45]], [[1, 90], [1, 180]], [[2, 90], [1, 90]], [[1, 90], [4, 270]], None):
+            loc(".page-text-open").click()
+            load(dict(value, page_rotations=bad))
+            self.assertIn("已填页方向无效", loc("#pageTextStatus").inner_text())
+            check(1, 0)
+            loc("#cancelPageText").click()
+        loc(".page-text-open").click()
+        load(value)
+        self.assertTrue(self.can_leave())
+        check(1, 90)
+        check(2, 180)
+        loc("#pageRotation").select_option("270")
+        self.assertFalse(self.can_leave())
+        self.assertIn("1 页补录尚未备份", loc("#pageBackupHint").inner_text())
+        loc("#applyPageText").click()
+        self.assertFalse(self.can_leave())
+        loc(".page-text-open").click()
+        check(2, 270)
+        with self.page.expect_download() as saved:
+            loc("#exportPageText").click()
+        backup = saved.value.path()
+        self.assertEqual(read_draft(pdf, backup), rows)
+        self.assertEqual(json.loads(backup.read_bytes())["page_rotations"], [[1, 90], [2, 270], [3, 270]])
+        self.assertTrue(self.can_leave())
+
+        self.page.reload()
+        loc("#fileInput").set_input_files(pdf)
+        loc(".page-text-open").click()
+        loc("#pageTextValue").fill(rows[0]["text"])
+        loc("#pageTextNumber").fill("2")
+        loc("#pageRotation").select_option("90")
+        loc("#pageRotation").select_option("0")
+        load(value)
+        check(1, 0)
+        check(2, 0)
+        check(3, 270)
+        self.assertFalse(self.can_leave())
 
     def test_only_consistent_pending_rotations_resume_without_changing_manual_choices(self):
         from core.page_draft import FORMAT, pdf_digest
