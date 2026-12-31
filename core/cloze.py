@@ -208,6 +208,19 @@ def _comparison_groups(answers, other=()):
     return {keys.get(answer, answer): numbers for answer, numbers in answers.items()}
 
 
+def prior_layout_fronts(front):
+    """同一题按旧版的两种方式核对。只有新旧排版规则不一致时才需要优先核对原写法。"""
+    groups = cloze_answer_groups(front, literal=True)
+    if len(groups) != front.count("{{c") or len(set().union(*groups.values())) != len(groups):
+        return
+    if not any(raw != _layout_key(raw) for raw in groups):
+        return
+    yield front
+    prior = _replace_answer_keys(front, _unique_forms({raw: _prior_layout_key(raw) for raw in groups}))
+    if prior != front:
+        yield prior
+
+
 def distinct_layouts(front, coexist):
     """旧包若同时记录了 New York 和 New  York，改掉前者后仍需保留后者的原写法。"""
     if len(front) > 4096 or front.count("{{c") > 28:
@@ -371,12 +384,17 @@ def legacy_quantity_fronts(text, coexist, complete):
             spaced = symbol.replace(slash, " " + slash + " ").replace(dot, " " + dot + " ")
             for n, value in enumerate((amount + symbol, amount + " " + symbol, amount + " " + spaced)):
                 variants[style, n] = value
-        # 印刷稿可能只把数字和小数点写成全角。旧索引有的已收窄数字，但没收窄小数点。
+        # 旧稿的全角小数点可与正负号一起出现。逐题尝试统一写法，_legacy_layouts 也会核对
+        # 只收窄了数字却没收窄小数点的中间版本。不改变正负方向或小数位数。
         if "." in number:
             wide = number.translate(_WIDE_WORD).replace(".", "．")
-            for gap in ("", " "):
-                variants["wide", gap] = wide + gap + unit
-        if coexist({raw, key, separated[raw], *variants.values()}):
+            for minus in ("-", "−", "－"):
+                for plus in ("+", "＋"):
+                    amount = wide.replace("-", minus).replace("+", plus)
+                    for gap in ("", " "):
+                        variants["wide", minus, plus, gap] = amount + gap + unit
+        forms = {raw, key, separated[raw], *variants.values()}
+        if coexist(forms | {_prior_layout_key(v) for v in forms if "．" in v}):
             uncertain.add(raw)
         for style, value in variants.items():
             layouts.setdefault(style, {})[raw] = value
@@ -407,7 +425,7 @@ def _legacy_layouts(text, layouts, uncertain, complete, separated=None):
                 yield candidate
 
 
-def single_printed_forms(text):
+def _single_printed_answers(text):
     """旧索引可能保留全角字母等原写法。只核对独占一个编号、没有并列等价词的答案。"""
     slots = text.count("{{c")
     if len(text) > 4096 or not 2 <= slots <= 28:
@@ -418,8 +436,42 @@ def single_printed_forms(text):
         if len(groups[raw]) != 1 or len(key) > 128 or _assignment_reading(raw):
             continue
         label = next(iter(groups[raw]))
-        if occupied[label] != 1:
-            continue
+        if occupied[label] == 1:
+            yield label, raw, key
+
+
+def mixed_decimal_forms(text):
+    """短题中同一行的两处完整读数可能来自不同次补录。只供旧索引核对两空，不生成整题排列。"""
+    if text.count("{{c") > 8 or not ("." in text or "．" in text):
+        return
+    quantities = {}
+    for label, _, key in _single_printed_answers(text):
+        if (match := _LAYOUT_QUANTITY.fullmatch(key)) and "." in match[1]:
+            quantities[label] = match.groups()
+    if len(quantities) < 2:
+        return
+    # 斜杠或乘点的间距只按同一套旧稿排版试。正负方向、数字、小数位数和单位都必须一致。
+    for slash, point in (("/", "·"), (" / ", " · "), (" /", " ·"), ("/ ", "· "), ("／", "⋅")):
+        variants = {}
+        for label, (number, unit) in quantities.items():
+            symbol = unit.replace("/", slash).replace("·", point)
+            if slash != "/" and symbol == unit:
+                continue
+            signs = {"-": ("-", "−", "－"), "+": ("+", "＋")}.get(number[0], ("",))
+            digits = number.lstrip("+-")
+            numbers = (digits, digits.translate(_WIDE_WORD))
+            amounts = [s.replace(".", "．") for s in numbers]
+            if slash == "/":
+                amounts.extend(numbers)
+            variants[label] = [sign + amount + gap + symbol for amount in amounts
+                               for sign in signs for gap in ("", " ")]
+        if len(variants) >= 2:
+            yield variants
+
+
+def single_printed_forms(text):
+    slots = text.count("{{c")
+    for label, raw, key in _single_printed_answers(text):
         # 一次只试一种整词排版。不会逐个字符、按题序或根据近似拼写猜答案。
         if quantity := _LAYOUT_QUANTITY.fullmatch(key):
             number, unit = quantity.groups()

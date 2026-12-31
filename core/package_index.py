@@ -7,15 +7,16 @@ import re
 import unicodedata
 from collections import Counter
 from functools import lru_cache
-from itertools import combinations, product
+from itertools import combinations, islice, product
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from .cloze import (cloze_answer_groups, cloze_answer_variants, cloze_layout, cloze_pair_layout_variants,
                     cloze_spacing_details, cloze_unit_layout,
                     cloze_unit_spacing_variants, distinct_layouts, layout_aliases, layout_front, legacy_code_fronts,
-                    legacy_quantity_fronts, legacy_reading_fronts, previous_blank_fronts, printed_reading_forms,
-                    prior_unit_blanks, reveal_cloze, single_printed_forms, single_reading_forms)
+                    legacy_quantity_fronts, legacy_reading_fronts, mixed_decimal_forms, previous_blank_fronts,
+                    printed_reading_forms, prior_layout_fronts, prior_unit_blanks, reveal_cloze,
+                    single_printed_forms, single_reading_forms)
 from .page_checks import (SCAN_FRAGMENTS, meter_unit, reading_variants, revision_variants, scan_fragment,
                           scan_model_codes, scan_model_prompts, scan_prompt_variant, scan_reading_candidates,
                           short_meter_prompt, short_meter_reading, tolerance_count, unit_variants)
@@ -121,9 +122,16 @@ def _assignment_pair(items, guid):
 def assignment_fronts(front, readings, guid, checks, subset_count, full_key):
     """只根据已有的双答案摘要识别旧稿里并列的等价写法，不推断它们的编号。"""
     slots = front.count("{{c")
-    # 短题先给其他答案各预留一空。长题只查两种写法合计最多占三个编号的情况。
-    limit = slots - max(0, subset_count - 2) if slots <= 8 else 3
-    remaining = 2048
+    # 短题先给其他答案各预留一空。长题若每个空各有一种答案，旧版有一整组及每种答案的一对邻居，
+    # 不必再尝试同一答案占多个编号。其余长题只查两种写法合计最多占三个编号的情况。
+    distinct_slots = (3 <= slots <= 8 and subset_count == slots
+                      or 9 <= slots <= 28 and not subset_count and len(checks) == slots + 1)
+    if distinct_slots:
+        limit = 2
+    else:
+        limit = slots - max(0, subset_count - 2) if slots <= 8 else 3
+    # 一条带符号的小数可有 26 种常见旧写法，核对同题并列写法需 325 对。上限仍按空数线性增长。
+    remaining = max(2048, slots * 384) if distinct_slots else 2048
 
     def coexist(forms):
         nonlocal remaining
@@ -137,6 +145,14 @@ def assignment_fronts(front, readings, guid, checks, subset_count, full_key):
                     if fingerprint([guid, [(left, size), (right, total - size)]]) in checks:
                         return True
         return False
+
+    # 长题只收录排序相邻的两项。旧稿中同值异写的两项未必相邻，不能因未找到该对，
+    # 就把未改的一项当作另一项换号。先看原样或中间版本能否核实除一处外的全部编号。
+    if distinct_slots and slots > 8 and readings == front and len(front) <= 4096:
+        for candidate in prior_layout_fronts(front):
+            if compare_cloze_pairs(candidate, guid, checks, literal=True) is False:
+                yield candidate, True
+                return
 
     distinct = distinct_layouts(front, coexist)
 
@@ -270,6 +286,24 @@ def cloze_neighbors(front, guid):
     return dict(pair for items in _neighbors(groups) if (pair := _assignment_pair(items, guid)))
 
 
+def _reading_pairs(front, forms, printed):
+    for (left, a), (right, b) in combinations(forms.items(), 2):
+        # 常规写法每两空最多 64 对，长题每两空最多 16 对。
+        yield left, right, product(a, b)
+    if not printed:
+        return
+    # 仅在整题排版无法核实时检查混排小数。每题最多追加核对 2048 对，不枚举整道题的写法。
+    remaining = 2048
+    for variants in mixed_decimal_forms(front):
+        for (left, a), (right, b) in combinations(variants.items(), 2):
+            if left not in forms or right not in forms:
+                continue
+            yield left, right, islice(product(a, b), remaining)
+            remaining -= len(a) * len(b)
+            if remaining <= 0:
+                return
+
+
 def compare_legacy_readings(front, guid, checks, *, neighbors=None, printed=False):
     """只认能逐对核实的换号循环。所有空都能确认原编号才可单独解除提醒。"""
     slots = front.count("{{c")
@@ -289,9 +323,8 @@ def compare_legacy_readings(front, guid, checks, *, neighbors=None, printed=Fals
     previous = {label: set() for label in forms}
     spellings = {}
     pending = []
-    for (left, a), (right, b) in combinations(forms.items(), 2):
-        # 两种答案最多核对 64 对写法。只在旧包确实收录这对完整答案时核对编号。
-        for x, y in product(a, b):
+    for left, right, pairs in _reading_pairs(front, forms, printed):
+        for x, y in pairs:
             if x == y:
                 continue
             group = _assignment_key(sorted(((x, {left}), (y, {right}))), guid)
