@@ -2431,6 +2431,96 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(can_leave())
         self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length"), 0)
 
+    def test_applied_unsaved_page_is_still_guarded_when_editing_a_backed_version(self):
+        from core.page_draft import FORMAT, pdf_digest, read_draft
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        pdf = self.root / "应用.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN] * 3))
+        starter, private = "问：一？答：海", "问：一？答：西湖，尚未备份"
+        data = dict(format=FORMAT, pdf_sha256=pdf_digest(pdf), page_rotations=[[1, 90]],
+                    pages=[dict(page=n, text=t) for n, t in enumerate((starter, "山", "水"), 1)])
+        old = dict(name="核对.json", mimeType="application/json", buffer=json.dumps(data).encode())
+        loc("#fileInput").set_input_files(pdf)
+        opener, text = loc("#fileList .page-text-open"), loc("#pageTextValue")
+        hint = loc("#pageBackupHint")
+        opener.click()
+        loc("#pageTextFile").set_input_files(old)
+        loc("#pageTextStatus").filter(has_text="已读取 3 页").wait_for()
+        self.assertTrue(self.can_leave())
+        text.fill(private)
+        loc("#applyPageText").click()
+        for mode in ("clear", "retype", "new", "use"):
+            opener.click()
+            self.assertEqual(text.input_value(), private)
+            if mode == "use":
+                loc("#pageTextFile").set_input_files(old)
+                loc("#draftDifferences").select_option("1")
+                loc("#useOcr").click()
+                self.assertEqual(text.input_value(), starter)
+            else:
+                text.fill({"clear": "", "retype": starter, "new": "手录"}[mode])
+            self.assertIn("上次应用的补录另有 1 页尚未备份", hint.inner_text())
+            self.assertNotIn(private, hint.inner_text())
+            self.assertFalse(self.can_leave(), mode)
+            if mode == "use":
+                with page.expect_download() as download:
+                    loc("#exportPageText").click()
+                self.assertEqual(read_draft(pdf, download.value.path()), data["pages"])
+                self.assertFalse(self.can_leave())
+                with page.expect_event("dialog") as dialog:
+                    page.evaluate("() => setTimeout(() => location.reload(), 0)")
+                self.assertEqual(dialog.value.type, "beforeunload")
+                dialog.value.dismiss()
+            loc("#cancelPageText").click()
+            self.assertFalse(self.can_leave())
+        opener.click()
+        self.assertEqual(text.input_value(), private)
+        with page.expect_download() as download:
+            loc("#exportPageText").click()
+        self.assertEqual(read_draft(pdf, download.value.path())[0]["text"], private)
+        self.assertTrue(self.can_leave())
+        # 已下载的手改稿和备选旧稿都可恢复。采用另一份再放弃，不能遗忘第一份备份。
+        loc("#pageTextFile").set_input_files(old)
+        loc("#draftDifferences").select_option("1")
+        loc("#useOcr").click()
+        self.assertTrue(self.can_leave())
+        loc("#pageRotation").select_option("180")
+        self.assertFalse(self.can_leave())
+        loc("#cancelPageText").click()
+        self.assertTrue(self.can_leave())
+        opener.click()
+        self.assertEqual(text.input_value(), private)
+        self.assertEqual(loc("#pageRotation").input_value(), "90")
+        self.assertNotIn("尚未备份", hint.inner_text())
+
+    def test_previous_pdf_backup_does_not_cover_the_applied_rotation_or_a_different_draft(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        loc = self.page.locator
+        pdf = self.root / "两版.pdf"
+        pdf.write_bytes(synthetic_pdf([SCAN]))
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(pdf)
+        opener = loc("#previousNames .page-text-open")
+        opener.click()
+        loc("#pageTextValue").fill("手改版本")
+        with self.page.expect_download():
+            loc("#exportPageText").click()
+        loc("#pageRotation").select_option("90")
+        loc("#applyPageText").click()
+        opener.click()
+        loc("#pageRotation").select_option("0")
+        self.assertFalse(self.can_leave())
+        self.assertIn("上次应用", loc("#pageBackupHint").inner_text())
+        loc("#pageTextValue").fill("新修改")
+        with self.page.expect_download():
+            loc("#exportPageText").click()
+        self.assertFalse(self.can_leave())
+        loc("#applyPageText").click()
+        self.assertTrue(self.can_leave())
+
     def test_protect_applied_transcripts_before_replacing_or_removing_same_named_files(self):
         page = self.page
         page.set_viewport_size({"width": 320, "height": 500})

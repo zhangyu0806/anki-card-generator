@@ -930,7 +930,7 @@ function createPageTexts(onChange, options, firstPage) {
         const priorBackup = backed.get(active.file)?.get(n);
         if (tracked) tracked.text = replacement;
         if (comparison) {
-            if (comparison.saved) backed.get(active.file).set(n, {text: replacement, angle: comparison.angle});
+            if (comparison.saved) markBackup(backed.get(active.file), n, {text: replacement, angle: comparison.angle});
             finishComparison();
         }
         // 两份单页试算都不能代表合并结果。追加后让用户按实际题型重新检查。
@@ -958,7 +958,7 @@ function createPageTexts(onChange, options, firstPage) {
                 active.differences.set(n, comparison);
                 renderDifferences();
             }
-            if (priorBackup && priorBackup.text === before) backed.get(active.file).set(n, priorBackup);
+            if (priorBackup && priorBackup.text === before) markBackup(backed.get(active.file), n, priorBackup);
             renderList();
             updateActions();
             status.textContent = !before ? '已撤销第 ' + n + ' 页填入，待选稿仍在。'
@@ -1246,16 +1246,50 @@ function createPageTexts(onChange, options, firstPage) {
         showCandidate(row.text, candidateSource(row), row.check, {fromList: true, fromOcr: !!row.ocr});
     };
 
-    // 只在当前页面按原文件和原页码比对；不把补录写入浏览器存储。
+    // 窗口里的文字和上次应用的文字都可以找回。新备份只能证明对应页的文字和方向已经保存。
+    function matchesCopy(row, value, angle) {
+        return row && row.text === value && row.angle === angle;
+    }
+
+    function markBackup(copies, n, row) {
+        const file = active.file;
+        const prior = copies.get(n);
+        if (matchesCopy(prior, saved.get(file)?.get(n), rotationFor(file, n))) {
+            active.appliedCopies.set(n, prior);
+        }
+        copies.set(n, row);
+    }
+
+    function hasBackup(file, copies, n, value, angle) {
+        return matchesCopy(copies?.get(n), value, angle) ||
+            (active?.file === file && matchesCopy(active.appliedCopies.get(n), value, angle));
+    }
+
+    // 统计仍可用「放弃」找回的其他未备份版本。当前窗口同一份文字和方向只统计一次。
+    function otherUnbacked(file) {
+        if (active?.file !== file) return 0;
+        const applied = saved.get(file), copies = backed.get(file);
+        let count = 0;
+        for (const [n, value] of applied || []) {
+            const angle = rotationFor(file, n);
+            if (pending.get(n) === value && (active.rotations.get(n) || 0) === angle) continue;
+            if (!hasBackup(file, copies, n, value, angle)) count++;
+        }
+        return count;
+    }
+
     function unbacked(file) {
+        return currentUnbacked(file) || otherUnbacked(file);
+    }
+
+    function currentUnbacked(file) {
         const pages = active?.file === file ? pending : saved.get(file);
         if (!pages?.size) return 0;
         const copy = backed.get(file);
         const angles = active?.file === file ? active.rotations : appliedAngles.get(pages);
         let count = 0;
         for (const [n, value] of pages) {
-            const row = copy?.get(n);
-            if (!row || row.text !== value || row.angle !== (angles?.get(n) || 0)) count++;
+            if (!hasBackup(file, copy, n, value, angles?.get(n) || 0)) count++;
         }
         // 只有同一批次的分份才能一起恢复。未下载齐时不能用另一次备份里的页补足。
         if (count && active?.file === file && splitDraft?.sent && splitDraft.sent < pages.size && splitDraft.current()) {
@@ -1288,10 +1322,14 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function showBackupHint() {
-        const count = unbacked(active.file);
+        const count = currentUnbacked(active.file), prior = otherUnbacked(active.file);
         const hint = byId('pageBackupHint');
         hint.textContent = missingHint(pending) + (count ? '本文件有 ' + count + ' 页补录尚未备份，刷新或关闭网页前请下载补录稿。' : '');
         if (count && splitDraft) hint.textContent += '请下载同一批次的全部分份。';
+        if (prior) {
+            hint.textContent += '上次应用的补录另有 ' + prior + ' 页尚未备份。下载只保存当前稿。'
+                + '若要保留上次的版本，请先备份本次修改，再点「放弃」并重新打开补录窗口下载。';
+        }
         if (active.differences.size) {
             hint.textContent += '还有 ' + active.differences.size + ' 页待选稿，只在当前网页保留，不参与制卡或备份。';
         }
@@ -1389,7 +1427,7 @@ function createPageTexts(onChange, options, firstPage) {
             if (groups.length === 1 || splitDraft.sent === pending.size) {
                 const copy = backed.get(active.file) || new Map();
                 const savedAngles = new Map(groups.flatMap(group => group.turns));
-                for (const [n, value] of pending) copy.set(n, {text: value, angle: savedAngles.get(n) || 0});
+                for (const [n, value] of pending) markBackup(copy, n, {text: value, angle: savedAngles.get(n) || 0});
                 backed.set(active.file, copy);
             }
             showBackupHint();
@@ -1719,7 +1757,7 @@ function createPageTexts(onChange, options, firstPage) {
                 }
                 // 进度文件可能在命令行成功退出时被清理，不能视为已下载的正式稿。
                 if (!progress && n <= bounds.total && pending.get(n) === value) {
-                    known.set(n, {text: value, angle: views.get(n) || 0});
+                    markBackup(known, n, {text: value, angle: views.get(n) || 0});
                 }
             }
             backed.set(active.file, known);
@@ -2216,7 +2254,7 @@ function createPageTexts(onChange, options, firstPage) {
         const start = (pages = [], rest = []) => {
             const last = unfinished.get(file);
             const resume = pages.length ? null : last?.run;
-            active = {file, open, previous, originalPages: pages, rest, run: last?.run,
+            active = {file, open, previous, originalPages: pages, rest, run: last?.run, appliedCopies: new Map(),
                 firstPage: firstPage(file, previous),
                 errors: new Map(last?.errors), checks: new Map(),
                 mixed: new Set(pages.filter(([, , kind]) => kind === 'mixed').map(([n]) => n)),
@@ -2295,6 +2333,11 @@ function createPageTexts(onChange, options, firstPage) {
     }
 
     function close() {
+        // 放弃窗口内的新稿或应用原文时，还原仍与已应用版本吻合的备份记录。
+        const {file, appliedCopies} = active;
+        for (const [n, row] of appliedCopies) {
+            if (matchesCopy(row, saved.get(file)?.get(n), rotationFor(file, n))) backed.get(file).set(n, row);
+        }
         clearParts();
         original.reset();
         resetUndo();
