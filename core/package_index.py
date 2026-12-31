@@ -57,6 +57,41 @@ def blank_layout_key(layout):
     return ""
 
 
+# 5 空共有 52 种首次出现顺序合法的分组。更长的旧题只尝试一处答案变动，不枚举所有分区。
+_FULL_BLANK_GROUPS = 5
+_SINGLE_BLANK_GROUPS = 32
+_MAX_GROUP_TEXT = 4096
+
+
+def _blank_groupings(labels):
+    if len(labels) <= _FULL_BLANK_GROUPS:
+        def extend(group, highest):
+            if len(group) == len(labels):
+                if group != labels:
+                    yield group
+                return
+            for n in range(1, highest + 2):
+                yield from extend(group + [str(n)], max(highest, n))
+
+        yield from extend(["1"], 1)
+        return
+    # 下划线按首次出现顺序从 1 编号。移走第一处时，后续完全没改的答案也可能连带换号。
+    groups = Counter(labels)
+    targets = [*groups, None]  # None 表示拆出独立一组。
+    seen = {tuple(labels)}
+    for i, current in enumerate(labels):
+        for target in targets:
+            if current == target or (target is None and groups[current] == 1):
+                continue
+            numbers = {}
+            changed = labels.copy()
+            changed[i] = target
+            variant = tuple(str(numbers.setdefault(label, len(numbers) + 1)) for label in changed)
+            if variant not in seen:
+                seen.add(variant)
+                yield variant
+
+
 def _assignment_key(items, guid):
     return fingerprint([guid, [(a, len(labels)) for a, labels in items]])
 
@@ -559,6 +594,7 @@ class NoteIndex:
         self._all_clozes_reviewed = False
         self.blank_layouts = {}  # 已写入包的空位摘要。补充原稿只参与本次核对，不能写进累计对照。
         self._blank_complete = False
+        self._unchecked_prompts = set()
         self._blank_prompts = {}  # 不含编号的题干摘要 -> 已核对的各组题干摘要，仅用于提示冲突。
         self._text_guids = set()  # 只在本次用旧文本或表格推算标识时记录，不写进卡包。
 
@@ -595,6 +631,7 @@ class NoteIndex:
     def _index_blank_layouts(self, layouts):
         self._blank_prompts.clear()
         self._blank_complete = len(layouts) == self.cloze_count
+        self._unchecked_prompts = {p for g, p in self.cloze_prompts.items() if p and g not in layouts}
         for guid, shape in layouts.items():
             if not shape or not (prompt := self.cloze_prompts.get(guid)):
                 continue
@@ -782,7 +819,7 @@ class NoteIndex:
         """只提示成品中可能因来源、分组或补录差异而重复的笔记。"""
         if not self.guids:
             return ""
-        pages = blanks = conflicts = 0
+        pages = blanks = conflicts = unverified = 0
         transcripts = Counter()
         for i, card in enumerate(cards):
             if not card.anki_identity:
@@ -795,6 +832,7 @@ class NoteIndex:
                 continue
             if (card.blank_conflict or card.prior_blank_front) and guid not in self.guids and i not in separate:
                 conflicts += 1
+                unverified += int(card.blank_evidence_missing)
                 if affected is not None:
                     affected[i] = "conflict"
                 continue
@@ -814,8 +852,11 @@ class NoteIndex:
             warnings.append(f"{blanks} 条下划线题按当前规则推算旧编号。只用原稿不能确认当时的填空分组，"
                             "旧版编号不同时重导可能重复新增。请优先使用已导入的完整 APKG 或累计对照 .ankiref。")
         if conflicts:
-            warnings.append(f"{conflicts} 条下划线题的旧填空分组不唯一、与本次对照不符或已由同批其他题沿用。"
+            warnings.append(f"{conflicts} 条下划线题的旧填空分组无法完整核对、存在多个候选或已由同批其他题沿用。"
                             "本次不自动更新旧卡，导入可能重复新增。请核对原编号，不想新增时排除该题。")
+        if unverified:
+            warnings.append(f"其中 {unverified} 条的旧对照缺少其他填空的分组依据。请补充上次导入的完整核对稿，"
+                            "或用原题核实编号后再改。")
         if marks := transcripts["question_mark"]:
             warnings.append(f"{marks} 条补录问答的题面与旧题仅末尾问号写法或间距不同，原样导入会新增笔记。"
                             "请对照原页和旧稿核对题意、全角或半角问号及答案。若是同一道题，请先修正补录或排除本条。")
@@ -887,29 +928,24 @@ class NoteIndex:
             prompts = self._blank_prompts.get(blank_layout_key(layout))
             if prompts:
                 yield from prompts.difference((fingerprint(layout),))
-        # 部分旧稿可能没包含其他版本。对未核实的短题继续检查一处答案改变造成的改组。
-        if self._blank_complete or len(front) > 4096 or len(layout) > 33:
+        # 部分旧稿可能没包含其他版本，仍需核对未提供原文的旧分组。
+        if self._blank_complete or len(front) > _MAX_GROUP_TEXT or len(layout) // 2 > _SINGLE_BLANK_GROUPS:
             return
-        # 下划线按首次出现顺序从 1 编号。移走第一处时，后续完全没改的答案也可能连带换号。
-        labels = [label for label, _ in layout[1::2]]
-        groups = Counter(labels)
-        targets = [*groups, None]  # None 表示拆出独立一组。
-        seen = {tuple(labels)}
-        for i, current in enumerate(labels):
-            for target in targets:
-                if current == target or (target is None and groups[current] == 1):
-                    continue
-                numbers = {}
-                changed = labels.copy()
-                changed[i] = target
-                variant = tuple(str(numbers.setdefault(label, len(numbers) + 1)) for label in changed)
-                if variant in seen:
-                    continue
-                seen.add(variant)
-                layout[1::2] = [(number, "") for number in variant]
-                key = fingerprint(layout)
-                if key in self.by_cloze:
-                    yield key
+        for variant in _blank_groupings([label for label, _ in layout[1::2]]):
+            layout[1::2] = [(number, "") for number in variant]
+            key = fingerprint(layout)
+            if key in self.by_cloze:
+                yield key
+
+    def unchecked_other_groups(self, front, *, single_change=False):
+        """有其他填空缺少旧分组依据，且超出当前能逐一核对的范围。"""
+        if not self._unchecked_prompts:
+            return False
+        count = front.count("{{c")
+        limit = _SINGLE_BLANK_GROUPS if single_change else _FULL_BLANK_GROUPS
+        if count < 2 or (count <= limit and len(front) <= _MAX_GROUP_TEXT):
+            return False
+        return len(self._unchecked_prompts) > 1 or cloze_prompt(front) not in self._unchecked_prompts
 
     def known_blank(self, front, back):
         """核对旧包的成品或原稿明确写出的填空编号，不能从自动划分的旧稿反推历史编号。"""

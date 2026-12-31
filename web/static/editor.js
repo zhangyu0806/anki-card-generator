@@ -75,8 +75,10 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         for (const [i, front] of Object.entries(data.blank_origins ?? {})) {
             if (result[i]?.original_match) result[i].blank_origin = front;
         }
+        const needsProof = new Set(data.blank_proof_needed);
         for (const [i, positions] of Object.entries(data.blank_choices ?? {})) {
-            result[i] = {...result[i], blank_choices: positions, blank_comparison: data.blank_comparisons?.[i]};
+            result[i] = {...result[i], blank_choices: positions, blank_comparison: data.blank_comparisons?.[i],
+                blank_proof_needed: needsProof.has(Number(i))};
         }
         return result;
     }
@@ -888,7 +890,10 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         const prior = renamed ? draftTargets.get(note.pending_review) : verified ? null : originalStatus;
         const originalMatch = prior?.original_match;
         const inferred = originalStatus?.inferred;
-        if (originalStatus?.blank_comparison) {
+        if (originalStatus?.blank_proof_needed) {
+            byId('noteInfo').textContent += ' · 旧对照缺少其他填空的分组依据。直接导出会新增，可排除本条，'
+                + '补充上次导入的完整核对稿，或用原题核实编号后再改。';
+        } else if (originalStatus?.blank_comparison) {
             byId('noteInfo').textContent += ' · 本次原题与旧稿的分组不同。直接导出会新增，可先排除本条。';
         } else if (originalStatus?.blank_choices?.length === 0) {
             byId('noteInfo').textContent += ' · 旧填空分组无法完整核对或已由同批其他题沿用。直接导出会新增。可先排除本条，另用原题和当时的旧答核实编号后再改。';

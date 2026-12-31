@@ -748,6 +748,8 @@ def upload(editing, checking=False, progress=None, reviewing=False):
                 positions = [j for j, front in enumerate(alternatives.get(i, ()))
                              if previous_index.known_blank(front, card.back)]
                 data.setdefault('blank_choices', {})[i] = positions
+                if card.blank_evidence_missing:
+                    data.setdefault('blank_proof_needed', []).append(i)
         if comparisons := blank_comparisons(cards, alternatives, previous_index, updates, data.get('blank_choices')):
             data['blank_comparisons'] = comparisons
         if package and (conflicts := source_conflicts(cards, previous_index)):

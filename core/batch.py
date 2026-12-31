@@ -13,7 +13,7 @@ from .card_generator import AnkiCardGenerator
 from .choices import CHOICE_KEY_ISSUE, QUESTION
 from .cloze import (CLOZE_START, cloze_answer_variants, cloze_back, cloze_numbers, cloze_reading_front,
                     moved_cloze_answers, outside_cloze, previous_blank_fronts,
-                    reordered_cloze_fronts, reveal_cloze)
+                    reordered_cloze_fronts, reveal_cloze, single_blank_change)
 from .original_notes import read_originals
 from .package_index import (SCOPES, NoteIndex, PackageIndex, assignment_fronts, cloze_assignment, cloze_prompt, cloze_subsets,
                             compare_cloze_pairs, compare_legacy_readings, fingerprint, incompatible_repeats,
@@ -559,10 +559,18 @@ class AnswerUpdates:
         if key == period:
             # 仍然需要核对来源和编号。先还原已核实的完整题面，旧版整句对照才能发现换位。
             card.front, card.back = _cloze_sentence_sides(card)
-        self.revised[i] = index.originals.get(guid) or self.verified_originals.get(guid)
-        self.review_pdf_revision(i, card, index, guid)
+        original = index.originals.get(guid) or self.verified_originals.get(guid)
         if card.card_type == "cloze":
-            reassigned = _reassigned_cloze(card, index, guid, self.revised[i])
+            reassigned = _reassigned_cloze(card, index, guid, original)
+            # 只补了碰巧同号的另一道题，仍不能证明本题应覆盖它。明确的换号继续交给原校验拦截。
+            if not reassigned and card.automatic_blanks and index.unchecked_other_groups(card.front):
+                if original is not None:
+                    uncertain = original.front != card.front and not single_blank_change(original.front, card.front)
+                else:
+                    uncertain = reassigned is None or len(cloze_numbers(card.front)) == 1
+                if uncertain:
+                    card.blank_conflict = card.blank_evidence_missing = True
+                    return None
             if reassigned:
                 self.reassigned_clozes.add(i)
             elif reassigned is None:
@@ -570,6 +578,8 @@ class AnswerUpdates:
             if reassigned is not False and isinstance(index, PackageIndex):
                 if hint := unverified_layout_hint(card.front, guid, index.cloze_checks(guid)):
                     self.cloze_layout_hints[i] = hint
+        self.revised[i] = original
+        self.review_pdf_revision(i, card, index, guid)
         self.review_transcription(i, card, index, guid)
         return guid
 
@@ -1429,6 +1439,8 @@ def _restore_known_clozes(cards, index, progress):
                     card.blank_conflict = bool(candidates) or any(
                         cloze_prompt(front) in index.by_cloze for front in layouts
                     ) or any(index.regrouped_prompts(card.front))
+                    if not card.blank_conflict and index.unchecked_other_groups(card.front, single_change=True):
+                        card.blank_conflict = card.blank_evidence_missing = True
                     continue
                 prior = candidates.pop()
             if occupied is None:

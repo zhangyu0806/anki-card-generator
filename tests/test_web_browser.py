@@ -13184,6 +13184,51 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual((stats["previous_matches"], stats["matched_changes"], stats["cards_generated"]), (1, 1, 2))
         self.assertNotIn("仅校对", str(data))
 
+    def test_explain_when_an_early_blank_package_needs_the_whole_original_instead_of_one_candidate(self):
+        from zipfile import ZipFile
+        from core.package_index import INDEX_FILE
+
+        loc = self.page.locator
+        self.page.set_viewport_size({"width": 320, "height": 650})
+        first = "长题" + "、".join(["___"] * 33) + " 答案：" + "、".join(str(i) for i in range(33))
+        other = "短题甲___，乙___ 答案：旧甲、旧乙"
+        raw = first + "\n" + other
+        new = first.replace("、32", "、新值")
+        data = app.test_client().post("/upload", data=dict(text=raw)).get_json()
+        with ZipFile(self.root / "output" / data["files"]["apkg"]) as built:
+            index = json.loads(built.read(INDEX_FILE))
+        index.pop("blank_layouts")
+        prior = self.root / "旧版.apkg"
+        with ZipFile(prior, "w") as package:
+            package.writestr(INDEX_FILE, json.dumps(index))
+            package.writestr("collection.anki2", b"unused")
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill(new)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(prior)
+        loc("#updateClozeAnswers").check()
+        for proof in (first, raw):
+            loc("#previousOriginal").set_input_files(dict(name="原稿.txt", mimeType="text/plain", buffer=proof.encode()))
+            with self.page.expect_response("**/check") as checked:
+                loc("#checkBtn").click()
+            stats = checked.value.json()["stats"]
+            loc("#editBeforeExport").click()
+            loc("#editor").wait_for()
+            self.assertTrue(loc("#editorBody").evaluate("e => e.clientWidth >= e.scrollWidth"))
+            info = loc("#noteInfo").inner_text()
+            if proof == first:
+                self.assertEqual(stats["material_checks"], {"0": "conflict"})
+                self.assertIn("完整核对稿", stats["material_warning"])
+                self.assertIn("其他填空的分组依据", info)
+                self.assertIn("直接导出会新增", info)
+                self.assertTrue(loc("#oldAnswerBlock").is_hidden())
+            else:
+                self.assertEqual(stats["answers_revised"], 1)
+                self.assertNotIn("material_checks", stats)
+                self.assertNotIn("完整核对稿", info)
+                self.assertTrue(loc("#oldAnswerBlock").is_visible())
+            loc("#cancelEdit").click()
+
     def test_compare_group_change_by_position_without_exporting_the_private_old_answer(self):
         page, loc = self.page, self.page.locator
         page.set_viewport_size({"width": 320, "height": 620})

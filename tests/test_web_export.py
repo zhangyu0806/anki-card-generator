@@ -3523,6 +3523,66 @@ class WebExportTests(unittest.TestCase):
             self.assertNotIn("material_warning", stats)
             self.assertNotIn("material_checks", stats)
 
+    def test_unverified_automatic_groups_need_more_than_the_other_old_meaning(self):
+        from core.package_index import INDEX_FILE, recover_reference
+
+        def line(n, word, label="编号"):
+            return label + str(n) + "、".join("___" for _ in range(n)) + " 答案：" + "、".join(
+                ["词" + str(i) for i in range(n - 1)] + [word])
+
+        orig = "\n".join(line(size, "词0") for size in (4, 17, 40))
+        second = "\n".join(line(size, "另解") for size in (4, 17, 40))
+        current = second.replace("另解", "本次")
+        clean = orig.replace("编号", "别题") + "\n" + second
+        old = orig + "\n" + second
+
+        def earlier(text):
+            data = self.client.post("/upload", data=dict(text=text)).get_json()
+            with ZipFile(io.BytesIO(self.download(data, "apkg"))) as z:
+                record = json.loads(z.read(INDEX_FILE))
+            record.pop("blank_layouts")
+            path = self.root / "旧.apkg"
+            with ZipFile(path, "w") as z:
+                z.writestr(INDEX_FILE, json.dumps(record))
+                z.writestr("collection.anki2", b"unused")
+            ref = self.root / "旧.ankiref"
+            ref.write_bytes(recover_reference([path], compact=True)[0])
+            return path, ref
+
+        def send(path, proof=None, text=current, **extra):
+            form = dict(previous_pdf=(io.BytesIO(prior.read_bytes()), prior.name), text=text,
+                        update_cloze_answers="true", **extra)
+            if proof:
+                form["previous_original"] = (io.BytesIO(proof.encode()), "原稿.txt")
+            response = self.client.post(path, data=form)
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()
+
+        for prior in earlier(old):
+            for proof in (None, second, old):
+                with self.subTest(path=prior.suffix, proof=bool(proof)):
+                    editor = send("/editor", proof)
+                    self.assertEqual(editor.get("blank_proof_needed", []), [] if proof == old else [2])
+                    self.assertFalse(editor["previous_answers"])
+                    for path in ("/check", "/upload"):
+                        data = send(path, proof)
+                        stats = data["stats"]
+                        self.assertEqual(stats["material_checks"], {"0": "conflict", "1": "conflict", "2": "conflict"})
+                        self.assertEqual((stats["answers_revised"], stats["previous_matches"]), (0, 0))
+                        self.assertEqual("完整核对稿" in stats["material_warning"], proof != old)
+                        self.assertNotIn("另解", str(data))
+                        one = send(path, proof, export_indices="[0]")["stats"]
+                        self.assertNotIn("完整核对稿", one["material_warning"])
+                    exact = send("/check", proof, text=old)["stats"]
+                    self.assertEqual(exact["previous_matches"], 6)
+                    self.assertNotIn("material_checks", exact)
+        for prior in earlier(clean):
+            self.assertEqual(send("/check", clean)["stats"]["answers_revised"], 3)
+        for prior in earlier(line(40, "另解")):
+            stats = send("/check", text=line(40, "修订"))["stats"]
+            self.assertEqual(stats["answers_revised"], 1)
+            self.assertNotIn("material_checks", stats)
+
     def test_only_exported_blank_layouts_replace_their_own_shapes_in_cumulative_references(self):
         from core.package_index import PackageIndex, recover_reference
 

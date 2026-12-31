@@ -43,6 +43,7 @@ class AnkiCard:
     blank_conflict: bool = False  # 旧分组无法完整核对、不唯一或已被占用，禁止按题面推断改答
     has_transcript: bool = False  # 本题至少一处来自 PDF 补录页，仅用于校对
     transcript_location: Optional[Tuple[int, int]] = None  # 来源以外的首个补录副本，不改变制卡页码
+    blank_evidence_missing: bool = False  # 早期对照中有其他填空未能核对分组，不能断言实际存在两套编号
 
     @property
     def kept_blank_numbers(self):
