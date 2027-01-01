@@ -1498,6 +1498,15 @@ SCAN_FRAGMENTS = {
 }
 
 
+def _separated_degree_zero(question, value):
+    # 只在明确温度题中提示单独隔开的 0，不能把 300C 猜成 30°C，也不拼接拆散的数位。
+    if not (part := re.fullmatch(r"(.+?)[ \t]+0[ \t]*[CF]", value)):
+        return False
+    if not temperature_prompt(question) or re.search(r"\d\s+\d", part[1]):
+        return False
+    return bool(re.fullmatch(_DEGREE_RANGE, "".join(part[1].split())))
+
+
 def scan_fragment(question, answer, *, include_symbols=False):
     """只定位本次读数的残缺处。不能从残片推算旧值，也不能用它判定两次是同一题。"""
     if len(question) > 80 or len(answer) > 48:
@@ -1541,7 +1550,8 @@ def scan_fragment(question, answer, *, include_symbols=False):
             return "unclear_power"
     if (re.fullmatch(r"(?:(?:what is (?:the )?)?(?:temperature(?: (?:rise|range))?|rise|range)|"
                      r"(?:温度(?:范围)?|气温|室温|温差|温升|体温|水温)约?[是为]?(?:多少|多大)?)\s*\?", prompt, re.I)
-            and _DEGREE_READING.fullmatch("".join(value.split()))):
+            and (_DEGREE_READING.fullmatch("".join(value.split()))
+                 or ("⁰" not in answer and _separated_degree_zero(prompt, value)))):
         return "unclear_degree"
 
 

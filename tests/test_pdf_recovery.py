@@ -5416,6 +5416,42 @@ class MixedPDFTests(unittest.TestCase):
         self.assertNotIn("review_revisions", safe["stats"])
         self.assertEqual(safe["stats"]["notes_generated"], 2)
 
+    def test_separated_zero_in_temperature_unit_survives_into_first_import_review_only(self):
+        positive = ("问：室温是多少？答：20 0C\nQ: Temperature? A: − 18 0 F\n问：体温？答：３６．５　０Ｃ\n"
+                    "问：温度？答：−15 到 +20 0C\n"
+                    "温度为 {{c3::20 0C}}，气温为 {{c3::−18}} 0 F。\n气温{{c5::−5 0}} C。")
+        controls = ("Q: Temperature? A: 300C\nQ: Temperature? A: 1 8 0C\nQ: Temperature? A: 3. 0C\n"
+                    "Q: Temperature? A: −18 °F\n问：体温？答：３６．５　℃\n问：气温？答：20\n"
+                    "电荷量为 {{c2::20 0C}}，气温为 {{c7::300}} C。\n型号为 {{c2::20 0F}}。\n"
+                    "问：温度表型号？答：20 0C\nQ: Capacitance at room temperature? A: 10 0F\n"
+                    "Q: Range? A: 20 0C\n问：温度？答：20 0 K\n问：气温？答：20 ⁰C")
+        corrected = ("问：室温是多少？答：20 °C\nQ: Temperature? A: −18 °F\n问：体温？答：36.5 ℃\n"
+                     "问：温度？答：−15 到 +20 °C\n温度为 {{c3::20 °C}}，气温为 {{c3::−18}} °F。\n气温{{c5::−5 °}} C。")
+
+        def send(path, text, **options):
+            result = self.client.post(path, data=dict(file=(io.BytesIO(synthetic_pdf([SCAN])), "温度.pdf"),
+                                      full_preview="1", page_texts=json.dumps([dict(file=1, page=1, text=text)]),
+                                      **options))
+            self.assertEqual(result.status_code, 200, result.get_json())
+            return result.get_json()
+
+        editor = send("/editor", positive)
+        fragments = editor["scan_fragments"]
+        self.assertEqual(set(fragments), set("012345"))
+        self.assertEqual([fragments[str(i)] for i in range(4)], ["unclear_degree"] * 4)
+        for n in (1, 2):
+            self.assertIn(f"c3 第 {n} 处（温度", fragments["4"]["reading_hint"])
+        self.assertIn("c5 第 1 处（温度", fragments["5"]["reading_hint"])
+        self.assertNotIn("scan_fragments", send("/editor", controls))
+        for path in ("/check", "/upload"):
+            data = send(path, positive)
+            self.assertEqual(data["stats"]["scan_fragments"], fragments)
+            self.assertNotIn("20 0C", str(data))
+            self.assertEqual(send(path, positive, export_indices="[1]")["stats"]["scan_fragments"],
+                             {"1": "unclear_degree"})
+            self.assertNotIn("scan_fragments", send(path, corrected)["stats"])
+            self.assertNotIn("scan_fragments", self.client.post(path, data={"text": positive}).get_json()["stats"])
+
     def test_temperature_unit_after_the_blank_is_checked_without_confusing_english_of(self):
         text = ("Q: Temperature ___ OF. A: -20\nQ: Low temperature ___ oc.\nA: —5\n"
                 "气温{{c1::一 5}} 。 C。\n问：水的沸点 ___ 0 C。答：100\n室内温度{{c2::20::读数}} O C。")
