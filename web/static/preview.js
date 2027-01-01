@@ -12,7 +12,7 @@ function scanWarning(stats) {
     return findings.length + ' 条新增笔记的补录读数可能残缺，请查看原页。' + detail + more;
 }
 
-function renderDownloads(container, data, prefix = '下载 ') {
+function renderDownloads(container, data, onDownload, prefix = '下载 ') {
     container.replaceChildren();
     const formats = {apkg: 'Anki (.apkg)', flashcards: 'Flashcards JSON', quizlet: 'Quizlet CSV',
         original: '核对稿 JSON（' + data.stats.original_notes + ' 条，含明文答案）'};
@@ -33,6 +33,10 @@ function renderDownloads(container, data, prefix = '下载 ') {
                 if (!confirm([...warnings, question].join('\n'))) event.preventDefault();
             };
         }
+        // 未通过下载前核对，或仅取走核对稿，都不能解除未下载编辑的提醒。
+        if (format !== 'original') link.addEventListener('click', event => {
+            if (!event.defaultPrevented) onDownload();
+        });
         container.append(link);
     }
     if (data.stats.no_original_notes) container.append('本次没有导出问答或填空，未生成核对稿。');
@@ -183,7 +187,7 @@ function sourceConflictWarning({source_conflicts: conflicts}) {
 }
 
 // 搜索只使用服务端已遮住答案的题面。原始序号负责在筛选、翻页和排除后定位笔记。
-function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, rememberSelection) {
+function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead, trackDownloads}, rememberSelection) {
     const byId = id => document.getElementById(id);
     const search = byId('questionSearch');
     const type = byId('questionType');
@@ -238,7 +242,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
         saveSelection.textContent = '停止等待';
         status.textContent = '正在按原顺序生成筛选结果…';
         try {
-            const result = await exportSelection([...matchedIndices()], signal);
+            const indices = matchedIndices();
+            const result = await exportSelection([...indices], signal);
             if (signal.aborted) return;
             const {notes_generated, cards_generated} = result.stats;
             const cards = result.files.apkg ? ' · ' + cards_generated + ' 张 Anki 卡片' : '';
@@ -247,7 +252,8 @@ function createQuestionPreview({openAt, studyAt, exportSelection, cancelRead}, r
             status.textContent += scanWarning(result.stats) + (result.stats.material_warning || '')
                 + sourceConflictWarning(result.stats) + metadataWarning(result.stats) + originalSummary(result.stats)
                 + revisionWarning(result.stats) + keptBlankNumbers(result.stats);
-            renderDownloads(links, result, '下载筛选结果 · ');
+            trackDownloads(indices, false);
+            renderDownloads(links, result, () => trackDownloads(indices, true), '下载筛选结果 · ');
             renderReference(reference, result);
             rememberSelection(result);
             saveSelection.hidden = true;

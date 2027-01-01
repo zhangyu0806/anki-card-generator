@@ -95,7 +95,9 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     // 部分恢复时能准确定位但暂未采用的决定。只记录决定，不复制题答。
     const pendingDecisions = new Map();
     let edited = false;
-    let needsBackup = false;
+    const appliedCopies = new Map();
+    const unbackedEdits = new Set();
+    const downloadCoverage = new Map();
     let pendingRead = null;
     // 新一批的原题与下载分开保留，核对后成功导出才替换上次结果。
     let candidate = null;
@@ -128,7 +130,10 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         manualReviews.clear();
         sessionVersions.clear();
         edited = false;
-        needsBackup = false;
+        appliedCopies.clear();
+        downloadCoverage.clear();
+        unbackedEdits.clear();
+        updateBackupHint();
         front.value = back.value = '';
         index = 0;
         dialog.close();
@@ -262,7 +267,20 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             else if (!source.has('previous_pdf') || !updatesEnabled(source, note.type)) note.unbound_edit = true;
         });
         edited = hasAnswerLinks() || saved.some(note => note.separate) || Object.keys(changes(saved)).length > 0;
-        if (!edited || !data.no_changes) needsBackup = false;
+        // 整批请求返回完整预览，序号仍对应原稿。实际生成了一部分不代表排除、超限或增量跳过的修改也能找回。
+        unbackedEdits.clear();
+        for (const [i, entry] of downloadCoverage) {
+            if (!sameNote(saved[i], entry.note)) downloadCoverage.delete(i);
+        }
+        if (edited && (data.preview.length < saved.length || downloadCoverage.size)) {
+            const exported = new Set(data.preview.map(item => item.index));
+            saved.forEach((note, i) => {
+                if (sameNote(note, notes[i]) || hasAppliedCopy(i)) return;
+                // 曾点过同版下载，或另存时漏掉这版修改，以该记录为准。尚无记录时按当前整批范围判断。
+                if (!(downloadCoverage.get(i)?.clicked ?? exported.has(i))) unbackedEdits.add(i);
+            });
+        }
+        updateBackupHint();
     }
 
     function appendBases(body, field, versions, items) {
@@ -1414,6 +1432,50 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
         if (!file.entries.some(entry => entry.answer_link)) return '';
         return '恢复旧卡选择时，请同时添加对应旧包和补充原稿。可用只含该题完整旧问答的 TXT。';
     }
+    function hasAppliedCopy(i) {
+        return appliedCopies.has(i) && sameNote(saved[i], appliedCopies.get(i));
+    }
+
+    // 另存不改变上方整批下载。勾选题用完整的原序号集合核对，不能只看另存响应里的前五条。
+    function trackDownloads(indices, clicked) {
+        if (!edited) return;
+        if (clicked) {
+            for (const i of indices) {
+                if (sameNote(saved[i], notes[i])) continue;
+                downloadCoverage.set(i, {note: {...saved[i]}, clicked: true});
+                unbackedEdits.delete(i);
+            }
+        } else {
+            saved.forEach((note, i) => {
+                if (indices.has(i) || sameNote(note, notes[i]) || hasAppliedCopy(i)
+                    || downloadCoverage.get(i)?.clicked) return;
+                downloadCoverage.set(i, {note: {...note}, clicked: false});
+                unbackedEdits.add(i);
+            });
+        }
+        updateBackupHint();
+    }
+
+    function updateBackupHint() {
+        const count = unbackedEdits.size;
+        byId('pendingApplied').textContent = count
+            ? count + ' 条修改或排除项未写入本次下载，离开前请备份编辑草稿。' : '';
+    }
+
+    // 分份下载期间仍能改题，记录生成文件时的状态。只有完全相同的版本才可解除离开提醒。
+    function draftSnapshots(file, items) {
+        return new Map(file.entries.map(({index}) => [index, {...items[index]}]));
+    }
+
+    function rememberAppliedCopies(copies) {
+        for (const [i, copy] of copies) {
+            if (!sameNote(saved[i], copy)) continue;
+            appliedCopies.set(i, copy);
+            unbackedEdits.delete(i);
+        }
+        updateBackupHint();
+    }
+
     byId('backupApplied').onclick = () => {
         if (!edited || !saved || candidate) return;
         const result = byId('backupAppliedStatus');
@@ -1424,8 +1486,9 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             return;
         }
         const message = document.createElement('small');
+        const copies = draftSnapshots(file, saved);
         draftFiles.download(file, result, () => {
-            needsBackup = false;
+            rememberAppliedCopies(copies);
             message.textContent = '请确认保留了 ' + file.entries.length + ' 条修改的草稿。' + draftAnswerHint(file);
             result.append(message);
         });
@@ -1470,10 +1533,11 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
                 dialog.inert = false;
             }
         }
+        const copies = draftSnapshots(file, draft);
         draftFiles.download(file, parts, () => {
             rememberManualCopy(file);
-            for (const entry of file.entries) draftCopies.set(entry.index, entry);
-            if (!candidate && draft.every((note, i) => sameNote(note, saved[i]))) needsBackup = false;
+            for (const [i, copy] of copies) draftCopies.set(i, copy);
+            if (!candidate) rememberAppliedCopies(copies);
             status.textContent = `草稿包含 ${file.entries.length} 条修改，尚未更新牌组下载。`;
             status.textContent += draftAnswerHint(file);
             if (indices.length) status.textContent += '另保留 ' + indices.length + ' 条待核对提醒，未自动套用旧决定。';
@@ -1707,8 +1771,14 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
     }
 
     function hasPendingEdits() {
-        if (needsBackup) return true;
-        if (!dialog.open || !draft) return false;
+        if (!dialog.open || !draft) return unbackedEdits.size > 0;
+        for (const i of unbackedEdits) {
+            // 明确恢复了已勾选的草稿时，可替换单纯的排除决定。取消编辑后仍保留原提醒。
+            // 上次应用过的手改内容始终单独保护，不能被新读入的版本遮住。
+            if (!candidate && restoredEdits.has(i) && draft[i].include && !saved[i].include
+                && sameNote({...saved[i], include: true}, notes[i])) continue;
+            return true;
+        }
         const before = baseline();
         return draft.some((note, i) => !sameNote(note, before[i])
             && (!draftCopies.has(i) || !sameNote(note, draftCopies.get(i))));
@@ -1980,6 +2050,8 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             if (exact?.draftKey || exact?.backupKey) note.answer_link = originalAnswerLink(note, i, exact, true);
         }
         if (candidate) {
+            appliedCopies.clear();
+            downloadCoverage.clear();
             matchedEdits.clear();
             sessionVersions.clear();
             source = candidate.source;
@@ -1995,16 +2067,14 @@ function createNoteEditor(showResult, readyToEdit, showError, rotationFor) {
             if (!matchedEdits.has(i) && restoredEdits.has(i)) matchedEdits.set(i, restoredEdits.get(i));
         }
         modified = data.modified ?? modified;
-        // 零变动没有可供恢复的下载文件。继续检查或重新生成时，保留已经备份过的状态。
-        if (data.no_changes && draft.some((note, i) => !sameNote(note, notes[i])
-            && (!draftCopies.has(i) || !sameNote(note, draftCopies.get(i))))) needsBackup = true;
         for (const note of draft) delete note.pending_review;
         draftTargets.clear();
         saved = draft;
+        rememberAppliedCopies(draftCopies);
         dialog.close();
         showResult(data, true, replacing);
         byId(data.no_changes ? 'previousSummary' : 'downloadButtons').scrollIntoView({block: 'center'});
     };
     return {reset, cancelRead, setReviewAction, openAt, studyAt, exportSelection, prepare, accept, editBatch, blankRows, forEditing,
-        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasAnswerLinks, hasPendingEdits, rememberMatches};
+        matchesSelection, matchesOptions, matchesMaterials, materials, hasEdits, hasAnswerLinks, hasPendingEdits, rememberMatches, trackDownloads};
 }

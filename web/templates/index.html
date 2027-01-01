@@ -1058,6 +1058,7 @@
                     <div id="batchReference" class="reference-info"></div>
                 </div>
                 <div id="appliedDraft" class="reference-info" hidden>
+                    <span id="pendingApplied" role="status"></span>
                     <button type="button" class="editor-button" id="backupApplied">备份已应用的编辑草稿</button>
                     <small>含答案和排除项，仅供本人恢复。下次先检查材料，再读取草稿。</small>
                     <span id="backupAppliedStatus" role="status"></span>
@@ -2342,7 +2343,6 @@
             issues.replaceChildren();
             const originals = editor.materials();
             editor.rememberMatches(data);
-            if (data.no_changes && editor.hasEdits()) summary.textContent += '校对内容只留在本页，关闭前请备份编辑草稿。';
             lastPackage.remember(data, originals);
             const samePrevious = () => editor.matchesOptions({previous_pages: previousRanges.value(),
                 previous_page_texts: pageTexts.value(previousFiles())}, previousFiles());
@@ -2379,7 +2379,8 @@
                 details.appendChild(item);
             });
 
-            renderDownloads(document.getElementById('downloadButtons'), data);
+            renderDownloads(document.getElementById('downloadButtons'), data,
+                () => editor.trackDownloads(data.preview.map(note => note.index), true));
             renderReference(document.getElementById('batchReference'), data);
 
             document.getElementById('preview').hidden = !!data.no_changes;

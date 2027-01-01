@@ -12642,6 +12642,224 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator("#noteBack").input_value(), "答案7")
         self.assertTrue(page.locator("#stopReading").is_hidden())
 
+    def test_restore_over_a_plain_exclusion_does_not_hide_unbacked_text_in_an_edited_exclusion(self):
+        page, loc = self.page, self.page.locator
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：公开？答：一\n问：备注？答：原答")
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("旧备份")
+        loc("#draftTools summary").click()
+        with page.expect_download() as old:
+            loc("#exportDraft").click()
+        loc("#cancelEdit").click()
+
+        for changed in (False, True):
+            loc("#openEditor").click()
+            loc("#noteBack").wait_for()
+            if changed:
+                loc("#includeNote").check()
+                loc("#noteBack").fill("未备份的手改")
+            loc("#includeNote").uncheck()
+            loc("#saveNotes").click()
+            loc("#editor").wait_for(state="hidden")
+            self.assertFalse(self.can_leave())
+            loc("#openEditor").click()
+            loc("#draftTools summary").click()
+            loc("#draftFile").set_input_files(old.value.path())
+            loc("#restoreAll").click()
+            loc("#draftStatus").filter(has_text="已恢复 1 条").wait_for()
+            self.assertEqual(loc("#noteBack").input_value(), "旧备份")
+            self.assertEqual(self.can_leave(), not changed)
+            loc("#cancelEdit").click()
+            self.assertFalse(self.can_leave())
+        with page.expect_download() as saved:
+            loc("#backupApplied").click()
+        item, = json.loads(saved.value.path().read_bytes())["entries"]
+        self.assertEqual((item["include"], item["back"]), (False, "未备份的手改"))
+        self.assertTrue(self.can_leave())
+
+    def test_filtered_download_protects_the_remaining_edits_across_pages_until_actually_included(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 610})
+        loc("#pasteSummary").click()
+        rows = [f"问：练习{i}？答：答案{i}" for i in range(7)]
+        loc("#sourceText").fill("\n".join(rows + ["问：旁题？答：其余"]))
+        loc("#outputFormat").select_option("all")
+        loc("#saveOriginal").check()
+        loc("#generateBtn").click()
+        loc("#openEditor").click()
+        loc("#noteIndex").fill("7")
+        loc("#noteIndex").press("Tab")
+        loc("#noteBack").fill("第二页的修改")
+        loc("#nextNote").click()
+        loc("#noteBack").fill("未公开的修改")
+        loc("#saveNotes").click()
+        loc("#editor").wait_for(state="hidden")
+        self.assertTrue(self.can_leave())
+
+        def select(query):
+            loc("#questionSearch").fill(query)
+            with page.expect_response("**/upload") as reply:
+                loc("#saveSelection").click()
+            self.assertTrue(reply.value.ok)
+            loc("#selectionDownloads a").first.wait_for()
+            return reply.value.json()
+
+        first = select("练习")
+        self.assertEqual((len(first["preview"]), first["stats"]["notes_generated"]), (5, 7))
+        self.assertIn("1 条修改或排除项", loc("#pendingApplied").inner_text())
+        self.assertNotIn("未公开的修改", loc("#result").inner_text())
+        self.assertFalse(self.can_leave())
+        with page.expect_download() as saved:
+            loc("#selectionDownloads a").filter(has_text="Flashcards").click()
+        notes = json.loads(saved.value.path().read_bytes())
+        self.assertEqual(notes[-1]["back"], "第二页的修改")
+        self.assertNotIn("未公开的修改", str(notes))
+        self.assertFalse(self.can_leave())
+        loc("#clearFilter").click()
+        self.assertFalse(self.can_leave())
+        with page.expect_download():
+            loc("#downloadButtons a").filter(has_text="核对稿").click()
+        self.assertFalse(self.can_leave())
+        select("旁题")
+        self.assertFalse(self.can_leave())
+        with page.expect_download():
+            loc("#selectionDownloads a").filter(has_text="Anki").click()
+        self.assertTrue(self.can_leave())
+        self.assertEqual(loc("#pendingApplied").inner_text(), "")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+    def test_already_downloaded_edit_is_not_lost_when_the_limit_shrinks_and_newer_text_stays_protected(self):
+        page, loc = self.page, self.page.locator
+        original = "问：型号？答：DX-015"
+        prior = app.test_client().post("/upload", data=dict(text=original)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：新增？答：一\n" + original)
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / prior["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("DX-016")
+        loc("#saveNotes").click()
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        loc("#cardLimit").fill("1")
+        with page.expect_response("**/upload") as reply:
+            loc("#generateBtn").click()
+        self.assertEqual([r["index"] for r in reply.value.json()["preview"]], [0])
+        loc("#statNotes").filter(has_text="1").wait_for()
+        self.assertTrue(self.can_leave())
+        self.assertEqual(loc("#pendingApplied").inner_text(), "")
+        loc("#openEditor").click()
+        loc("#noteIndex").fill("2")
+        loc("#noteIndex").press("Tab")
+        self.assertEqual(loc("#noteBack").input_value(), "DX-016")
+        loc("#noteBack").fill("DX-017")
+        loc("#saveNotes").click()
+        loc("#pendingApplied").filter(has_text="1 条修改").wait_for()
+        self.assertFalse(self.can_leave())
+        with page.expect_download():
+            loc("#downloadButtons a").first.click()
+        self.assertFalse(self.can_leave())
+        with page.expect_download() as saved:
+            loc("#backupApplied").click()
+        self.assertEqual(json.loads(saved.value.path().read_bytes())["entries"][0]["back"], "DX-017")
+        self.assertTrue(self.can_leave())
+
+    def test_download_of_other_notes_does_not_discard_an_unbacked_excluded_edit(self):
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 576})
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：同行？答：可分享\n问：备注？答：原答")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("私人修改")
+        loc("#includeNote").uncheck()
+        with page.expect_response("**/upload") as sent:
+            loc("#saveNotes").click()
+        self.assertEqual([item["index"] for item in sent.value.json()["preview"]], [0])
+        self.assertNotIn("私人修改", str(sent.value.json()))
+        hint = loc("#pendingApplied")
+        hint.filter(has_text="1 条修改或排除项").wait_for()
+        self.assertNotIn("私人修改", loc("#result").inner_text())
+        self.assertFalse(self.can_leave())
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+
+        # 备份另一个临时版本再取消，不能把先前应用的排除项也标为已备份。
+        loc("#openEditor").click()
+        loc("#noteBack").wait_for()
+        self.assertEqual(loc("#noteBack").input_value(), "私人修改")
+        loc("#includeNote").check()
+        loc("#noteBack").fill("临时版本")
+        loc("#draftTools summary").click()
+        with page.expect_download() as temp:
+            loc("#exportDraft").click()
+        self.assertEqual(json.loads(temp.value.path().read_bytes())["entries"][0]["back"], "临时版本")
+        self.assertFalse(self.can_leave())
+        loc("#cancelEdit").click()
+        self.assertFalse(self.can_leave())
+        with page.expect_download() as backup:
+            loc("#backupApplied").click()
+        item, = json.loads(backup.value.path().read_bytes())["entries"]
+        self.assertEqual((item["index"], item["include"], item["back"]), (1, False, "私人修改"))
+        self.assertTrue(self.can_leave())
+        self.assertEqual(hint.inner_text(), "")
+        with page.expect_response("**/upload"):
+            loc("#generateBtn").click()
+        loc("#backupApplied").wait_for()
+        self.assertTrue(self.can_leave())
+
+    def test_partial_delta_guards_skipped_and_limited_edits_until_backed_up_or_included(self):
+        page, loc = self.page, self.page.locator
+        text = "问：体积？答：28 m³\n问：型号？答：原型号"
+        prior = app.test_client().post("/upload", data=dict(text=text)).get_json()
+        loc("#pasteSummary").click()
+        loc("#sourceText").fill("问：新增？答：新增\n问：体积？答：28 rn3\n问：型号？答：原型号")
+        loc("#previousLabel").click()
+        loc("#previousFiles").set_input_files(self.root / "output" / prior["files"]["apkg"])
+        loc("#updateAnswers").check()
+        loc("#changesOnly").check()
+        loc("#cardLimit").fill("1")
+        loc("#checkBtn").click()
+        loc("#editBeforeExport").click()
+        loc("#nextNote").click()
+        loc("#noteBack").fill("28 m³")
+        loc("#nextNote").click()
+        loc("#noteBack").fill("新型号")
+        with page.expect_response("**/upload") as sent:
+            loc("#saveNotes").click()
+        self.assertEqual([item["index"] for item in sent.value.json()["preview"]], [0])
+        hint = loc("#pendingApplied")
+        hint.filter(has_text="2 条修改或排除项").wait_for()
+        self.assertFalse(self.can_leave())
+        self.assertNotIn("新型号", loc("#result").inner_text())
+        loc("#cardLimit").fill("")
+        with page.expect_response("**/upload") as expanded:
+            loc("#generateBtn").click()
+        self.assertEqual([item["index"] for item in expanded.value.json()["preview"]], [0, 2])
+        hint.filter(has_text="1 条修改或排除项").wait_for()
+        self.assertFalse(self.can_leave())
+        loc("#openEditor").click()
+        loc("#draftTools summary").click()
+        with page.expect_download() as saved:
+            loc("#exportDraft").click()
+        self.assertEqual([e["index"] for e in json.loads(saved.value.path().read_bytes())["entries"]], [1, 2])
+        self.assertTrue(self.can_leave())
+        loc("#cancelEdit").click()
+        loc("#cardLimit").fill("1")
+        with page.expect_response("**/upload") as limited:
+            loc("#generateBtn").click()
+        self.assertEqual(limited.value.json()["stats"]["notes_generated"], 1)
+        loc("#backupApplied").wait_for()
+        self.assertTrue(self.can_leave())
+        self.assertEqual(hint.inner_text(), "")
+
     def test_editor_refresh_warning_follows_unsaved_changes_through_preview_and_download(self):
         page = self.page
         loc = page.locator
