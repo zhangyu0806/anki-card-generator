@@ -10044,6 +10044,51 @@ class BrowserTests(unittest.TestCase):
             self.assertFalse(loc("#fixAnswerMark").is_visible())
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_scan_download_names_only_the_checks_in_the_selected_notes(self):
+        from test_pdf_recovery import SCAN, synthetic_pdf
+
+        page, loc = self.page, self.page.locator
+        page.set_viewport_size({"width": 320, "height": 640})
+        loc("#fileInput").set_input_files(dict(name="补录.pdf", mimeType="application/pdf",
+                                              buffer=synthetic_pdf([SCAN])))
+        loc("#fileList .page-text-open").click()
+        raw = ("Q: Model? A: DX-OI 5\nQ: Model number? A: HX . 300\nQ: Right angle? A: 900\n"
+               "Q: Charge? A: 1.6 x C\nVolume {{c7::28 rn3}}.")
+        loc("#pageTextValue").fill(raw)
+        loc("#applyPageText").click()
+        loc("#checkBtn").click()
+        check = loc("#checkResult").filter(has_text="5 条新增笔记")
+        check.wait_for()
+        self.assertIn("型号中的字母", check.inner_text())
+        self.assertIn("另有 1 类", check.inner_text())
+        loc("#generateBtn").click()
+        loc("#sourceConflicts").filter(has_text="另有 1 类").wait_for()
+        notices, downloads = [], []
+        page.on("download", lambda item: downloads.append(item.suggested_filename))
+        for query, count, hint, absent in (
+            ("Model", 2, "型号中的字母", "乘号"),
+            ("Right angle", 1, "角度的正负号", "型号"),
+            ("Charge", 1, "乘号与单位之间", "角度"),
+            ("Volume", 1, "c7 第 1 处（单位字母和上标）", "乘号"),
+        ):
+            loc("#questionSearch").fill(query)
+            with page.expect_response("**/upload") as saved:
+                loc("#saveSelection").click()
+            self.assertEqual(saved.value.json()["stats"]["notes_generated"], count)
+            status = loc("#selectionStatus").filter(has_text=hint)
+            status.wait_for()
+            page.once("dialog", lambda d: (notices.append(d.message), d.dismiss()))
+            loc("#selectionDownloads a").first.click()
+            self.assertEqual(notices[-1].count(hint), 1)
+            self.assertIn(f"{count} 条新增笔记", notices[-1])
+            self.assertNotIn(absent, notices[-1] + status.inner_text())
+            self.assertNotIn("另有", notices[-1])
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        self.assertEqual(len(notices), 4)
+        self.assertFalse(downloads)
+        for answer in ("DX-OI 5", "HX . 300", "900", "1.6 x C", "28 rn3"):
+            self.assertNotIn(answer, "".join(notices) + loc("#result").inner_text())
+
     def test_first_import_scan_fragments_can_be_filtered_and_corrected_before_download(self):
         from test_pdf_recovery import SCAN, synthetic_pdf
 

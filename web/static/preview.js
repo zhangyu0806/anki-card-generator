@@ -1,6 +1,15 @@
 function scanWarning(stats) {
-    const count = Object.keys(stats.scan_fragments ?? {}).length;
-    return count ? count + ' 条新增笔记的补录读数可能残缺，请查看原页核对乘号后的读数、指数和单位符号。' : '';
+    const findings = Object.values(stats.scan_fragments ?? {});
+    if (!findings.length) return '';
+    const checks = new Set();
+    for (const kind of findings) {
+        // 空号只在单题内有意义。多题合并提醒时，引导回到各题上查看具体位置。
+        const hint = kind?.reading_hint && findings.length > 1 ? '请逐题核对填空中标出的读数' : transcriptDifference(kind);
+        if (hint) checks.add(hint);
+    }
+    const detail = [...checks].slice(0, 3).map(hint => hint + '。').join('');
+    const more = checks.size > 3 ? '另有 ' + (checks.size - 3) + ' 类疑点，请逐条核对。' : '';
+    return findings.length + ' 条新增笔记的补录读数可能残缺，请查看原页。' + detail + more;
 }
 
 function renderDownloads(container, data, prefix = '下载 ') {
